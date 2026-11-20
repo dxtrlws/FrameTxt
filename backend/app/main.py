@@ -12,7 +12,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from . import worker
 from .api import router
+from .api_layout import router as layout_router
+from .api_settings import router as settings_router
 from .config import get_settings
 from .crypto import SecretUnreadable
 from .db import init_engine, run_migrations
@@ -35,14 +38,20 @@ async def lifespan(_app: FastAPI):
     run_migrations()
     init_engine()
     recover_interrupted_jobs()
+    worker.recover()
     scheduler = SyncScheduler(float(os.environ.get("FRAMETXT_SYNC_HOURS", "6")))
     scheduler.start()
+    pool = worker.WorkerPool()
+    pool.start()
     yield
+    pool.stop()
     scheduler.stop()
 
 
 app = FastAPI(title="FrameTxt", version=__version__, lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
 app.include_router(router)
+app.include_router(settings_router)
+app.include_router(layout_router)
 
 
 @app.exception_handler(PlexError)

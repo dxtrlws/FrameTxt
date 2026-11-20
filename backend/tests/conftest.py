@@ -16,6 +16,8 @@ def frametxt_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMETXT_ASSETS", str(tmp_path / "assets"))
     monkeypatch.setenv("FRAMETXT_STATIC", str(tmp_path / "static"))
     monkeypatch.setenv("FRAMETXT_SYNC_HOURS", "0")
+    monkeypatch.setenv("FRAMETXT_WORKERS", "0")  # tests run jobs themselves
+    monkeypatch.setenv("FRAMETXT_FACE_MODEL", str(tmp_path / "no-face-model.onnx"))
     from app.config import get_settings
 
     get_settings.cache_clear()

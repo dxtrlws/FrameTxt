@@ -1,0 +1,174 @@
+"""Lay out one episode's card: stills -> theme -> faces & spots -> AI choice -> render.
+
+The result is a new card version with status needs_review. Nothing touches Plex.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from sqlalchemy import func, select
+
+from . import assets, crypto, events, plex_service, settings_store, stills
+from .ai.layout_ai import choose_zone
+from .ai.providers import AIError, ModelConfig
+from .config import get_settings
+from .db import session_scope
+from .fonts import get_registry
+from .imaging import layout, render, zones
+from .imaging.faces import get_detector
+from .models import AIModel, Card, CardVersion, Still
+from .theme import ensure_theme, to_layout_theme
+from .tmdb import TMDB
+
+log = logging.getLogger("frametxt.pipeline")
+
+
+class PipelineError(Exception):
+    def __init__(self, message: str, kind: str = "error") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass
+class _Candidate:
+    still_id: int
+    asset_id: int
+    quality: float
+    source: str
+
+
+def default_model_config(db) -> tuple[ModelConfig | None, str | None]:
+    row = db.scalars(select(AIModel).where(AIModel.is_default.is_(True))).first()
+    if row is None or not row.supports_vision:
+        return None, None
+    key = crypto.decrypt(row.api_key) if row.api_key else None
+    return ModelConfig(provider=row.provider, model=row.model, base_url=row.base_url, api_key=key), f"{row.name} ({row.model})"
+
+
+_NOTES = {
+    "video_file_not_in_media": "video file not found under /media",
+    "tmdb_no_stills": "TMDB has no still yet",
+    "tmdb_show_not_found": "show not found on TMDB",
+    "plex_thumb_unusable": "Plex thumbnail is a placeholder or too small",
+    "ffmpeg_missing": "ffmpeg isn't installed",
+}
+
+
+def run_card(card_id: int, *, refresh_stills: bool = False) -> int:
+    """Lay out the card and return the new version id. Raises PipelineError."""
+    fonts = get_registry()
+    settings = get_settings()
+
+    # 1. Inputs, theme and stills (DB + network).
+    with session_scope() as db:
+        card = db.get(Card, card_id)
+        if card is None:
+            raise PipelineError("Card no longer exists", "not_found")
+        ep = card.episode
+        show = ep.show
+        library = show.library
+        card.status = "generating"
+        title, season, number = ep.title, ep.season, ep.number
+        server = plex_service.current_server(db)
+        plex = plex_service.client_for(db, server) if server else None
+        tmdb_key = settings_store.get(db, settings_store.TMDB_KEY)
+        spoiler = show.spoiler_safe_override if show.spoiler_safe_override is not None else library.spoiler_safe
+        src = stills.StillSources(
+            plex=plex,
+            tmdb=TMDB(tmdb_key) if tmdb_key else None,
+            plex_prefix=settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
+            media_root=settings.media_dir,
+            spoiler_safe=bool(spoiler),
+            frames_enabled=settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",
+        )
+        theme_row = ensure_theme(db, show, plex)
+        theme = to_layout_theme(theme_row, fonts)
+        gathered = stills.gather(db, ep, show, src, refresh=refresh_stills)
+        candidates = [
+            _Candidate(s.id, s.asset_id, s.quality_score or 0.0, s.source)
+            for s in sorted(gathered.stills, key=lambda s: -(s.quality_score or 0.0))
+            if s.asset_id
+        ][:3]
+        if not candidates:
+            why = " · ".join(_NOTES.get(n, n) for n in gathered.notes) or "no source returned an image"
+            raise PipelineError(f"No usable still found ({why})", "no_still")
+        asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in candidates}
+        model_cfg, model_name = default_model_config(db)
+
+    # 2. Pick the still with the best mix of quality and free space.
+    label = layout.episode_label(season, number)
+    block = layout.measure(title, label, theme, fonts)
+    detector = get_detector()
+    flags: list[str] = [] if detector else ["no_face_detection"]
+    best = None
+    for cand in candidates:
+        img = assets.open_image(asset_rows[cand.asset_id])
+        faces = detector.detect(img) if detector else []
+        scores = zones.analyse(img, faces, block=block)
+        top = zones.best_zone(scores)
+        combined = 0.5 * cand.quality + 0.5 * (top.score if top.eligible else top.score * 0.3)
+        if best is None or combined > best[0]:
+            best = (combined, cand, img, faces, scores, top)
+    assert best is not None
+    _, cand, img, faces, scores, top = best
+    if not top.eligible:
+        flags.append("faces_everywhere")
+
+    # 3. Ask the model (if there is one); rules decide otherwise.
+    zone, scale, source, reason = top.zone, layout.TITLE_SCALE, "rules", None
+    if model_cfg is not None:
+        try:
+            choice = choose_zone(model_cfg, img, title, label, scores, faces, block)
+            if scores[choice.zone].eligible or not top.eligible:
+                zone, scale, source, reason = choice.zone, choice.title_scale, "vision_model", choice.reason
+            else:
+                alt = zones.best_zone(scores, avoid=set(choice.avoid))
+                zone, reason = alt.zone, f"The model picked {choice.zone}, which overlaps a detected face; used {alt.zone} instead."
+                flags.append("ai_choice_overridden")
+        except AIError as exc:
+            flags.append(f"ai_failed:{exc.kind}")
+            reason = f"AI model failed ({exc}); used the face-detection layout instead."
+    if reason is None:
+        z = scores[zone]
+        reason = f"Rules: {zone.replace('_', ' ')} is clear of faces with the calmest background (busyness {z.busy:.2f})."
+
+    result = layout.build(img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces)
+    flags.extend(result.flags)
+    result.doc["layers"][0]["still_id"] = cand.still_id
+    jpeg = render.to_jpeg(render.render(result.doc, img, fonts))
+
+    # 4. Save the version.
+    with session_scope() as db:
+        card = db.get(Card, card_id)
+        assert card is not None
+        render_asset = assets.save_image(db, "render", jpeg)
+        for s in db.scalars(select(Still).where(Still.episode_id == card.episode_id)):
+            s.chosen = s.id == cand.still_id
+        version_no = (db.scalar(select(func.max(CardVersion.version_no)).where(CardVersion.card_id == card.id)) or 0) + 1
+        version = CardVersion(
+            card_id=card.id,
+            version_no=version_no,
+            still_id=cand.still_id,
+            layers=result.doc,
+            safe_zones={
+                "zones": {k: v.as_dict() for k, v in scores.items()},
+                "faces": [f.as_dict() for f in faces],
+                "block": [round(block[0], 4), round(block[1], 4)],
+                "text_box": result.block.as_dict() if result.block else None,
+                "contrast": result.contrast,
+                "still_source": cand.source,
+            },
+            layout_source=source,
+            model_used=model_name if source == "vision_model" else None,
+            reason=reason,
+            flags=sorted(set(flags)),
+            render_asset_id=render_asset.id,
+        )
+        db.add(version)
+        db.flush()
+        card.current_version_id = version.id
+        card.status = "needs_review"
+        events.log(db, "card", "card_laid_out", card.id, episode_id=card.episode_id, version=version_no, zone=zone, source=source, flags=version.flags)
+        return version.id

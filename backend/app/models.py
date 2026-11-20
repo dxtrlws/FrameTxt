@@ -115,6 +115,8 @@ class Episode(Base):
     title: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     air_date: Mapped[date | None] = mapped_column(Date)
     plex_thumb_url: Mapped[str | None] = mapped_column(String(500))
+    file_path: Mapped[str | None] = mapped_column(String(1000))  # as Plex sees it
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
     thumb_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     kometa_overlay: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
@@ -192,6 +194,8 @@ class CardVersion(Base):
     safe_zones: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     layout_source: Mapped[str] = mapped_column(String(20), nullable=False)  # vision_model / rules / user
     model_used: Mapped[str | None] = mapped_column(String(200))
+    reason: Mapped[str | None] = mapped_column(Text)  # the model's "why", or the rule that decided
+    flags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)  # things review should look at
     render_asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 

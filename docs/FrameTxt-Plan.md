@@ -39,13 +39,13 @@ The API answers the UI and talks to Plex; long work (AI calls, rendering, upload
 | Front end | React + Vite + TypeScript, Tailwind + shadcn/ui | Fast to build, good dark-theme components |
 | Card editor canvas | Konva.js (react-konva) | Real layers, drag handles, text editing, export to PNG |
 | Backend API | Python 3.12, FastAPI | Async, typed, auto-generated API docs |
-| Plex access | python-plexapi | Reads shows, seasons, episodes and their current thumbnails; uploads new ones |
+| Plex access | Plex HTTP API via `requests` (python-plexapi dropped in Phase 1) | One paged request per library for all shows or all episodes; uploads new thumbnails |
 | Episode stills | TMDB API (user's own free API key) | Official episode stills, often several per episode |
 | Frame grabs | ffmpeg, media folder mounted read-only | Clean frames from the video file when no good still exists |
 | AI layout model | One adapter over OpenAI-compatible, Anthropic and Google APIs; Ollama / LM Studio for local | You bring the key or the local model; any vision-capable model works |
-| Job queue | Huey with SQLite storage (or a simple DB-polled worker) | Background jobs without running Redis |
+| Job queue | DB-polled worker threads over the `job` table (chosen in Phase 2) | Background jobs without running Redis; survives restarts; pause/retry |
 | Live progress | Server-Sent Events | Push job progress to the Queue and Library screens |
-| Image work | Pillow, OpenCV, MediaPipe face detection | Palette extraction, saliency, face boxes, final render |
+| Image work | Pillow, OpenCV (YuNet face detection), NumPy | Palette extraction, saliency, face boxes, final render |
 | Database | SQLite (WAL mode) via SQLAlchemy + Alembic | One file, zero admin; can move to Postgres later |
 | Packaging | Docker image; volumes for /config and /assets, /media (read-only) | Runs beside Plex on Unraid, a NAS or any Docker host |
 
@@ -91,7 +91,7 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 | Canvas | 1920×1080 (16:9) | Matches Plex episode thumbnails |
 | Safe margin | 5% from each edge | Clear of overscan and Plex UI |
 | Text block width | ≤ 40% of width | Leaves the scene the other 60% |
-| Episode title size | 14–17% of height | ~150–180 px at 1080p; max 2 lines (raised from 6–8% after Paper round 4) |
+| Episode title size | 13–17% of height | ~150–180 px at 1080p; two lines, shrinking to 9% only if needed; three lines at ≥8% is flagged (raised from 6–8% after Paper round 4) |
 | Episode label | S02 · E05, ~4–5% of height, letter-spaced, above title | Format is a setting |
 | Placements | Bottom-left, bottom-right, middle-left, middle-right | Never in the top part of the card |
 | Scrim (default): soft vignette | oval shadow from the text corner/edge, black 78% → 0% by 75% | Used automatically |
@@ -171,13 +171,13 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 
 ## Build roadmap
 
-1. **Foundations** — Docker skeleton, SQLite + migrations, Plex sign-in and sync, read-only Library. Gate: Library matches Plex.
-2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face.
+1. **Foundations** — Docker skeleton, SQLite + migrations, Plex sign-in and sync, read-only Library. Gate: Library matches Plex. ✓ Done, tested by Dexter.
+2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face. Built on branch `phase-2-stills-layout`; check the gate with the show page's face/text overlay.
 3. **Editor and review** — Konva editor, Review, versions, preview-vs-render test. Gate: preview and JPG match.
 4. **Plex apply and log** — apply with backup/restore, Plex thumbnail locks, Series review, History, About + TMDB credit. Gate: locked thumbnails survive a full Plex metadata refresh.
 5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release.
 
-## Decisions (locked Nov 20, 2026)
+## Decisions (locked Nov 20, 2026; Phase 2 additions the same day)
 
 | Decision | Choice |
 | --- | --- |
@@ -202,6 +202,9 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Title colour | Actual colour from the show poster, made to stand out by the vignette; lighter tint only if contrast fails |
 | Auto-apply | Optional per library (off by default); when on, cards go straight to Plex without review |
 | Retry failed | Skips Plex sign-in errors (401) and stops retrying them until Plex is reconnected |
+| Face detection | OpenCV YuNet model, downloaded at image build; the AI model double-checks for faces it misses (cartoon, turned away) |
+| Fonts | 9 OFL fonts bundled in the repo + 11 fetched from google/fonts at build; genre → font map in `backend/fonts/fonts.json`; drop-in fonts in /config/fonts |
+| Layout decision | Rules rank the four spots (faces rule a spot out; then calm, unremarkable, dark); the AI model picks among them and its choice is overridden if it lands on a detected face |
 
 **Phase 4 checklist**
 
