@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
 import { navigate } from "../router";
-import { AiModelList, MediaForm, TmdbForm } from "../SettingsForms";
+import { AiModelList, MediaForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { Banner, Button, PageHeader, Spinner, Toggle } from "../ui";
 
 function TmdbLogo() {
@@ -125,6 +125,11 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
       <section className={section}>
         <span className="label-caps">TMDB</span>
         <TmdbForm onSaved={onChanged} />
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">Still sources</span>
+        <StillsForm />
       </section>
 
       <section className={section}>

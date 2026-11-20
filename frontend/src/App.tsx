@@ -66,7 +66,7 @@ export function App() {
 
   const showMatch = path.match(/^\/shows\/(\d+)/);
   let page;
-  if (showMatch) page = <ShowDetail id={Number(showMatch[1])} />;
+  if (showMatch) page = <ShowDetail id={Number(showMatch[1])} status={status} />;
   else if (path.startsWith("/history")) page = <History />;
   else if (path.startsWith("/queue")) page = <Queue onChanged={refresh} />;
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;

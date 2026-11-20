@@ -123,7 +123,7 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
             <JobThumb job={j} />
             <Who job={j} />
             <span className="flex items-center gap-2 text-sm">
-              <Spinner className="text-accent" /> Laying out · started {timeAgo(j.started_at)}
+              <Spinner className="text-accent" /> {j.message || "Laying out"} · started {timeAgo(j.started_at)}
             </span>
           </div>
         ))}

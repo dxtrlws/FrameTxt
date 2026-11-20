@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, cardImage, epLabel, type EpisodeRow, type ShowDetailResponse } from "../api";
+import { api, ApiError, cardImage, epLabel, type EpisodeRow, type ShowDetailResponse, type Status } from "../api";
 import { Link } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { CardPreview } from "./CardPreview";
@@ -13,6 +13,22 @@ const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" 
   applied: { text: "On Plex", tone: "approved" },
   failed: { text: "Failed", tone: "stale" },
 };
+
+/** Who chose where the text went: your AI model, or FrameTxt's built-in rules. */
+export function SourceChip({ source }: { source: string }) {
+  const ai = source === "vision_model";
+  return (
+    <span
+      title={ai ? "Your AI model chose the spot" : "FrameTxt's built-in rules chose the spot"}
+      className={cx(
+        "absolute right-2 bottom-2 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-wider uppercase",
+        ai ? "bg-accent text-on-accent" : "bg-ground/80 text-muted",
+      )}
+    >
+      {ai ? "AI" : "Rules"}
+    </span>
+  );
+}
 
 function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
   const status = STATUS[ep.status];
@@ -40,6 +56,7 @@ function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
             <Pill tone={status.tone}>{status.text}</Pill>
           </span>
         )}
+        {ep.layout_source && !busy && <SourceChip source={ep.layout_source} />}
       </div>
       <div className="flex flex-col gap-0.5">
         <span className="font-mono text-[11px] text-muted">{epLabel(ep.season, ep.number)}</span>
@@ -52,7 +69,7 @@ function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
   );
 }
 
-export function ShowDetail({ id }: { id: number }) {
+export function ShowDetail({ id, status }: { id: number; status: Status | null }) {
   const [data, setData] = useState<ShowDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [season, setSeason] = useState<number | null>(null);
@@ -100,12 +117,16 @@ export function ShowDetail({ id }: { id: number }) {
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
   const todo = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
 
-  const layout = async (force: boolean, seasonOnly?: number) => {
+  const byAi = all.filter((e) => e.layout_source === "vision_model").length;
+  const byRules = all.filter((e) => e.layout_source === "rules").length;
+  const caps = status?.capabilities;
+
+  const layout = async (force: boolean, refreshTmdb = false) => {
     setBusy(true);
     try {
       const r = await api.post<{ queued: number; skipped_waiting_title: number }>(`/api/shows/${show.id}/layout`, {
         force,
-        season: seasonOnly ?? null,
+        refresh_tmdb: refreshTmdb,
       });
       setNotice(
         r.queued
@@ -137,13 +158,37 @@ export function ShowDetail({ id }: { id: number }) {
               {waiting > 0 && <Pill tone="muted">{waiting} waiting for title</Pill>}
               {show.tmdb_id ? <Pill tone="review">TMDB {show.tmdb_id}</Pill> : <Pill tone="stale">No TMDB match yet</Pill>}
             </div>
+            <p className="text-xs text-muted">
+              Placement:{" "}
+              {caps?.ai_model ? (
+                <span className="text-accent">{caps.ai_model}</span>
+              ) : (
+                <span className="text-text">built-in rules{caps?.ai_model_problem ? ` (${caps.ai_model_problem})` : " (no AI model set)"}</span>
+              )}
+              {(byAi > 0 || byRules > 0) && (
+                <>
+                  {" "}
+                  · {byAi} placed by AI, {byRules} by rules
+                </>
+              )}
+            </p>
           </div>
         </div>
         <div className="flex gap-2.5">
           {done > 0 && (
-            <Button onClick={() => layout(true)} busy={busy} disabled={!!working}>
-              Redo all
-            </Button>
+            <>
+              <Button
+                onClick={() => layout(true, true)}
+                busy={busy}
+                disabled={!!working || !caps?.tmdb}
+                title={caps?.tmdb ? "Download new stills from TMDB, then lay out every episode again" : "Add a TMDB key in Settings first"}
+              >
+                Redo with fresh TMDB stills
+              </Button>
+              <Button onClick={() => layout(true)} busy={busy} disabled={!!working}>
+                Redo all
+              </Button>
+            </>
           )}
           <Button variant="primary" onClick={() => layout(false)} busy={busy} disabled={!todo}>
             {todo ? `Lay out ${todo} episodes` : "All laid out"}

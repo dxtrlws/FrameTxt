@@ -13,7 +13,7 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from .fonts import FontRegistry, get_registry
-from .imaging.color import OFF_WHITE, extract_palette, pick_title_color
+from .imaging.color import OFF_WHITE, extract_palette, pick_title_color, readable_on_dark
 from .imaging.layout import Theme
 from .models import Show
 from .models import Theme as ThemeRow
@@ -56,10 +56,21 @@ def ensure_theme(db: Session, show: Show, client: PlexClient | None, *, refresh:
     return row
 
 
+TITLE_SCALE_DEFAULT = 0.15
+
+
+def title_scale(row: ThemeRow) -> float:
+    """One title size per show, so every episode matches (long titles may still shrink to fit)."""
+    try:
+        return float((row.label_style or {}).get("title_scale", TITLE_SCALE_DEFAULT))
+    except (TypeError, ValueError):
+        return TITLE_SCALE_DEFAULT
+
+
 def to_layout_theme(row: ThemeRow, fonts: FontRegistry) -> Theme:
     label_font = (row.label_style or {}).get("font") or fonts.label_family()
     return Theme(
         title_font=row.title_font if fonts.has(row.title_font) else fonts.for_genres([]),
-        title_color=row.title_color or OFF_WHITE,
+        title_color=readable_on_dark(row.title_color or OFF_WHITE),
         label_font=label_font if fonts.has(label_font) else fonts.label_family(),
     )

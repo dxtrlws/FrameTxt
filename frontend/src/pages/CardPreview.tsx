@@ -52,11 +52,11 @@ export function CardPreview({ cardId, onClose, onChanged }: { cardId: number; on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
-  const redo = async (refresh_stills: boolean) => {
+  const redo = async (opts: { refresh_tmdb?: boolean; still_id?: number }) => {
     if (!data) return;
     setBusy(true);
     try {
-      await api.post(`/api/episodes/${data.episode.id}/layout`, { refresh_stills });
+      await api.post(`/api/episodes/${data.episode.id}/layout`, opts);
       await load();
       onChanged();
     } catch (e) {
@@ -86,6 +86,16 @@ export function CardPreview({ cardId, onClose, onChanged }: { cardId: number; on
                 </span>
                 <h2 className="font-display text-[28px] leading-8 font-extrabold tracking-[-0.03em]">{data.episode.title}</h2>
               </div>
+              {v && (
+                <span
+                  className={cx(
+                    "ml-auto self-center rounded-full px-3 py-1.5 text-xs font-semibold",
+                    v.layout_source === "vision_model" ? "bg-accent text-on-accent" : "border border-line text-text",
+                  )}
+                >
+                  {v.layout_source === "vision_model" ? `Placed by ${v.model_used ?? "your AI model"}` : "Placed by built-in rules"}
+                </span>
+              )}
               <button aria-label="Close" className="text-2xl leading-none text-muted hover:text-text" onClick={onClose}>
                 ×
               </button>
@@ -147,7 +157,12 @@ export function CardPreview({ cardId, onClose, onChanged }: { cardId: number; on
                   <span className="label-caps">Why here</span>
                   <p className="text-sm leading-6 text-text">{v.reason}</p>
                   <span className="text-xs text-muted">
-                    {v.layout_source === "vision_model" ? `Chosen by ${v.model_used}` : "Chosen by the built-in rules"} · still from{" "}
+                    {v.layout_source === "vision_model"
+                      ? `Chosen by ${v.model_used}`
+                      : v.model_used
+                        ? `Built-in rules (${v.model_used} wasn't used for this card, see below)`
+                        : "Chosen by the built-in rules (no AI model set)"}{" "}
+                    · still from{" "}
                     {analysis.still_source === "tmdb" ? "TMDB" : analysis.still_source === "frame" ? "the video file" : "Plex"} ·
                     contrast {analysis.contrast}:1 · version {v.version_no}
                   </span>
@@ -176,16 +191,45 @@ export function CardPreview({ cardId, onClose, onChanged }: { cardId: number; on
               </div>
             )}
 
+            {data.stills.length > 0 && (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="label-caps">Stills · click one to use it</span>
+                  <Button variant="ghost" onClick={() => redo({ refresh_tmdb: true })} busy={busy} disabled={!!busyStatus} className="px-2 py-1">
+                    Get fresh stills from TMDB
+                  </Button>
+                </div>
+                <div className="flex gap-2.5 overflow-x-auto pb-1">
+                  {data.stills.map((st) => {
+                    const inUse = v?.still_id === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        disabled={inUse || !!busyStatus}
+                        onClick={() => redo({ still_id: st.id })}
+                        title={inUse ? "In use" : "Lay out again with this still"}
+                        className={cx(
+                          "relative shrink-0 overflow-hidden rounded",
+                          inUse ? "outline-2 outline-accent" : "opacity-80 hover:opacity-100 hover:outline-2 hover:outline-text",
+                        )}
+                      >
+                        <img src={`/api/stills/${st.id}/image?w=320`} alt="" className="h-[90px] w-[160px] object-cover" />
+                        <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 font-mono text-[10px] uppercase">
+                          {st.source === "frame" ? "video" : st.source} · {st.width}px
+                        </span>
+                        {inUse && <span className="absolute top-1 right-1 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-on-accent">In use</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between border-t border-line pt-5">
               <span className="text-xs text-muted">Approving and sending to Plex arrive with the review screens.</span>
-              <div className="flex gap-2.5">
-                <Button onClick={() => redo(true)} busy={busy} disabled={!!busyStatus}>
-                  New stills and layout
-                </Button>
-                <Button variant="primary" onClick={() => redo(false)} busy={busy} disabled={!!busyStatus}>
-                  Lay out again
-                </Button>
-              </div>
+              <Button variant="primary" onClick={() => redo({})} busy={busy} disabled={!!busyStatus}>
+                Lay out again
+              </Button>
             </div>
           </>
         )}

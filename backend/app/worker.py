@@ -6,6 +6,7 @@ threads claims queued jobs one at a time.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -35,7 +36,32 @@ _claim_lock = threading.Lock()
 # -- queue helpers -----------------------------------------------------------------
 
 
-def enqueue_layout(db: Session, episodes: list[Episode], *, force: bool = False, refresh_stills: bool = False) -> dict:
+def _options(refresh_stills: bool | list[str], still_id: int | None) -> str | None:
+    opts: dict = {}
+    if refresh_stills:
+        opts["refresh"] = True if refresh_stills is True else sorted(refresh_stills)
+    if still_id is not None:
+        opts["still_id"] = still_id
+    return "opts:" + json.dumps(opts) if opts else None
+
+
+def _parse_options(message: str | None) -> dict:
+    if message and message.startswith("opts:"):
+        try:
+            return json.loads(message[5:])
+        except ValueError:
+            return {}
+    return {"refresh": True} if message == "refresh" else {}
+
+
+def enqueue_layout(
+    db: Session,
+    episodes: list[Episode],
+    *,
+    force: bool = False,
+    refresh_stills: bool | list[str] = False,
+    still_id: int | None = None,
+) -> dict:
     """Queue layout for these episodes. Skips placeholder titles, cards already
     queued/running, and (unless force) cards that already have a layout."""
     queued = skipped_title = skipped_done = skipped_busy = 0
@@ -55,7 +81,7 @@ def enqueue_layout(db: Session, episodes: list[Episode], *, force: bool = False,
             skipped_done += 1
             continue
         card.status = "queued"
-        db.add(Job(type="layout", card_id=card.id, status="queued", message="refresh" if refresh_stills else None))
+        db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id)))
         queued += 1
     db.flush()
     if queued:
@@ -144,7 +170,7 @@ def wake() -> None:
     _wake.set()
 
 
-def _claim() -> tuple[int, int | None, bool] | None:
+def _claim() -> tuple[int, int | None, dict] | None:
     with _claim_lock, session_scope() as db:
         if is_paused(db):
             return None
@@ -154,9 +180,9 @@ def _claim() -> tuple[int, int | None, bool] | None:
         job.status = "running"
         job.started_at = utcnow()
         job.attempts += 1
-        refresh = job.message == "refresh"
-        job.message = "Laying out"
-        return job.id, job.card_id, refresh
+        options = _parse_options(job.message)
+        job.message = "Starting"
+        return job.id, job.card_id, options
 
 
 def _finish(job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None) -> None:
@@ -185,11 +211,24 @@ def process_one() -> bool:
     claimed = _claim()
     if claimed is None:
         return False
-    job_id, card_id, refresh = claimed
+    job_id, card_id, options = claimed
+
+    def progress(msg: str) -> None:
+        with session_scope() as db:
+            job = db.get(Job, job_id)
+            if job is not None:
+                job.message = msg[:500]
+
+    refresh = options.get("refresh", False)
     try:
         if card_id is None:
             raise PipelineError("Job has no card", "error")
-        run_card(card_id, refresh_stills=refresh)
+        run_card(
+            card_id,
+            refresh_stills=set(refresh) if isinstance(refresh, list) else bool(refresh),
+            still_id=options.get("still_id"),
+            progress=progress,
+        )
         _finish(job_id, card_id)
     except PipelineError as exc:
         _finish(job_id, card_id, error=str(exc), kind=exc.kind)

@@ -33,7 +33,13 @@ def capabilities(db: Session) -> dict[str, Any]:
     default = db.scalars(select(AIModel).where(AIModel.is_default.is_(True))).first()
     return {
         "tmdb": bool(settings_store.get(db, settings_store.TMDB_KEY)),
-        "ai_model": default.name if default else None,
+        # Only a default model that passed the image test is used for layout.
+        "ai_model": default.name if default and default.supports_vision else None,
+        "ai_model_problem": (
+            f"{default.name} couldn't read the test image, so layouts use the built-in rules"
+            if default and not default.supports_vision
+            else None
+        ),
         "face_detection": get_detector() is not None,
         "media_folder": settings.media_dir.is_dir() and any(settings.media_dir.iterdir()),
         "media_prefix": settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
@@ -109,6 +115,7 @@ def _model_out(m: AIModel) -> dict[str, Any]:
         "api_key": _mask(crypto.decrypt(m.api_key)) if m.api_key else None,
         "supports_vision": m.supports_vision,
         "is_default": m.is_default,
+        "used_for_layout": m.is_default and m.supports_vision,
     }
 
 
@@ -255,3 +262,32 @@ def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
     settings_store.put(db, settings_store.MEDIA_PREFIX_KEY, prefix)
     events.log(db, "settings", "media_prefix_detected", prefix=prefix)
     return _media_out(db)
+
+
+# -- still sources -------------------------------------------------------------------
+
+
+class StillsBody(BaseModel):
+    prefer: str = Field(default="tmdb", pattern="^(tmdb|plex)$")
+    use_plex: bool = True
+
+
+def _stills_out(db: Session) -> dict[str, Any]:
+    return {
+        "prefer": settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
+        "use_plex": settings_store.get(db, settings_store.STILLS_USE_PLEX_KEY, "1") == "1",
+        "tmdb_configured": bool(settings_store.get(db, settings_store.TMDB_KEY)),
+    }
+
+
+@router.get("/settings/stills")
+def get_stills(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _stills_out(db)
+
+
+@router.put("/settings/stills")
+def put_stills(body: StillsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    settings_store.put(db, settings_store.STILLS_PREFER_KEY, body.prefer)
+    settings_store.put(db, settings_store.STILLS_USE_PLEX_KEY, "1" if body.use_plex else "0")
+    events.log(db, "settings", "still_sources_saved", prefer=body.prefer, use_plex=body.use_plex)
+    return _stills_out(db)

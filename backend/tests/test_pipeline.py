@@ -63,12 +63,24 @@ def test_layout_a_show_with_rules(client, fake_plex):
     img = client.get(f"/api/cards/{done[0]['card_id']}/render", params={"w": 480})
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
 
-    # Laying out again without force skips finished cards; with force makes version 2.
+    # Every card of a show uses the same colour and font.
+    other = client.get(f"/api/cards/{done[1]['card_id']}").json()["version"]["layers"]["layers"][3]
+    first = v["layers"]["layers"][3]
+    assert (first["color"], first["font"], first["size"]) == (other["color"], other["font"], other["size"])
+    assert all(e["layout_source"] == "rules" for e in done)
+
+    # Pick a still by hand.
+    still_id = card["stills"][0]["id"]
+    assert client.post(f"/api/episodes/{done[0]['id']}/layout", json={"still_id": still_id}).json()["queued"] == 1
+    _drain()
+    assert client.get(f"/api/cards/{done[0]['card_id']}").json()["version"]["still_id"] == still_id
+
+    # Laying out again without force skips finished cards; with force makes a new version.
     assert client.post(f"/api/shows/{harbor['id']}/layout", json={}).json()["skipped_done"] == 2
     client.post(f"/api/episodes/{done[0]['id']}/layout", json={})
     _drain()
     card = client.get(f"/api/cards/{done[0]['card_id']}").json()
-    assert card["version"]["version_no"] == 2 and len(card["versions"]) == 2
+    assert card["version"]["version_no"] == 3 and len(card["versions"]) == 3
 
 
 def test_layout_uses_ai_model_when_set(client, fake_plex):
@@ -128,3 +140,23 @@ def test_queue_pause_retry(client, fake_plex):
     q = client.get("/api/queue").json()
     assert q["summary"]["failed"] == 2 and "No usable still" in q["failed"][0]["error"]
     assert client.post("/api/queue/retry", json={}).json()["retried"] == 2
+
+
+def test_plex_thumbnails_can_be_switched_off(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    assert client.put("/api/settings/stills", json={"prefer": "tmdb", "use_plex": False}).json()["use_plex"] is False
+    client.post(f"/api/shows/{harbor['id']}/layout", json={})
+    _drain()
+    q = client.get("/api/queue").json()
+    # No TMDB key and no /media in the test, so with Plex switched off there's nothing to use.
+    assert q["summary"]["failed"] == 2 and "No usable still" in q["failed"][0]["error"]
+
+
+def test_status_explains_unusable_ai_model(client, fake_plex):
+    _setup(client, fake_plex)
+    with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (200, {"choices": [{"message": {"content": '{"zone": "x"}'}}]})}) as llm:
+        saved = client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "text-only", "base_url": llm.url}).json()
+    assert saved["model"]["used_for_layout"] is False
+    caps = client.get("/api/status").json()["capabilities"]
+    assert caps["ai_model"] is None and "couldn't read the test image" in caps["ai_model_problem"]

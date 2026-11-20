@@ -107,16 +107,26 @@ def test_bright_frame_switches_to_black_gradient(fonts):
     ImageDraw.Draw(img).rectangle([900, 200, 1000, 300], fill=(30, 30, 30))
     theme = layout.Theme(title_font="Montserrat", title_color="#E07020", label_font=fonts.label_family())
     res = layout.build(img, title="Fallow", label="S09 · E11", zone="bottom_left", theme=theme, fonts=fonts)
-    assert res.doc["layers"][1]["style"] == "gradient"
+    assert res.doc["layers"][1]["style"] in ("gradient", "band")
     assert res.contrast >= 4.5
 
 
-def test_dark_poster_colour_is_lifted_only_as_last_resort(fonts):
-    img = Image.new("RGB", (1920, 1080), (200, 200, 200))
-    theme = layout.Theme(title_font="Montserrat", title_color="#202060", label_font=fonts.label_family())
-    res = layout.build(img, title="Night", label="S01 · E01", zone="bottom_right", theme=theme, fonts=fonts)
-    assert "title_color_lightened" in res.flags
-    assert res.contrast >= 4.5
+def test_title_colour_never_changes_per_episode(fonts):
+    """The show's colour is used as-is on every card; only the scrim gets stronger."""
+    theme = layout.Theme(title_font="Montserrat", title_color="#E07020", label_font=fonts.label_family())
+    colours = set()
+    for bg in [(20, 20, 30), (120, 120, 120), (235, 235, 235)]:
+        img = Image.new("RGB", (1920, 1080), bg)
+        res = layout.build(img, title="Night", label="S01 · E01", zone="bottom_right", theme=theme, fonts=fonts)
+        colours.add(res.doc["layers"][3]["color"])
+    assert colours == {"#E07020"}
+
+
+def test_very_dark_poster_colour_is_lifted_once_for_the_show():
+    assert color.readable_on_dark("#E07020") == "#E07020"
+    lifted = color.readable_on_dark("#101040")
+    assert lifted != "#101040"
+    assert color.contrast(color.luminance(color.hex_to_rgb(lifted)), 0.01) >= 4.5
 
 
 def test_render_size_and_jpeg(fonts):

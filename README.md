@@ -8,15 +8,16 @@ The full plan is in [docs/FrameTxt-Plan.md](docs/FrameTxt-Plan.md).
 
 - **Plex:** sign in with Plex (PIN) or a server address and token, pick your TV libraries,
   and sync shows and episodes on demand and every 6 hours.
-- **Stills:** each episode gets a background from Plex's thumbnail, TMDB's episode stills
-  (with a TMDB key) or frames grabbed from the video file (with `/media` mounted), whichever
-  is sharpest and has the most open space. Spoiler-safe libraries only use TMDB stills and
+- **Stills:** each episode gets a background from TMDB's episode stills (with a TMDB key),
+  Plex's current thumbnail (can be switched off in Settings), or frames grabbed from the
+  video file (with `/media` mounted), whichever is sharpest and has the most open space.
+  Any card can fetch fresh TMDB stills or use a still you pick. Spoiler-safe libraries only use TMDB stills and
   frames from the first third of an episode.
 - **Show theme:** the title colour comes from the show poster, and the font is picked from
-  the show's genres. Both are kept so every episode of a show matches.
+  the show's genres. Colour, font and size are the same on every episode of a show.
 - **Placement:** face detection rules out spots where a face would be covered. The rest are
   ranked by how calm and dark they are, and your own AI model (if you add one) makes the
-  final pick. Titles only go bottom-left, bottom-right, middle-left or middle-right.
+  final pick. Each card shows an AI or Rules badge. Titles only go bottom-left, bottom-right, middle-left or middle-right.
 - **Cards:** soft vignette by default, black gradient on bright frames, a contrast check
   (the shadow gets stronger before the colour is touched), long titles wrap onto a second line.
 - **Screens:**

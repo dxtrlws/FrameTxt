@@ -85,3 +85,13 @@ def lift_for_contrast(color: str, background_lum: float, target: float = 4.5, ma
         current = mix(rgb, (255, 255, 255), step / max_steps)
         ratio = contrast(luminance(current), background_lum)
     return rgb_to_hex(current), ratio
+
+
+def readable_on_dark(color: str, target: float = 4.5, scrim_lum: float = 0.01) -> str:
+    """The show's title colour, lifted toward white once (for the whole show) if it
+    could never reach `target` contrast even on a nearly black scrim. Very dark
+    poster colours (navy, maroon) would otherwise vanish on every card."""
+    if contrast(luminance(hex_to_rgb(color)), scrim_lum) >= target:
+        return color.upper()
+    lifted, _ = lift_for_contrast(color, scrim_lum, target, max_steps=20)
+    return lifted

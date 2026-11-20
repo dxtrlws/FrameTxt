@@ -76,6 +76,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
         }
       />
 
+      {status && <Capabilities status={status} />}
       <SyncBanner status={status} onRetry={syncNow} />
       {error && <Banner tone="error" title="Something went wrong" children={error} />}
 
@@ -110,6 +111,28 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
           {shows.length === 0 && <p className="py-10 text-sm text-muted">No shows match “{query}”.</p>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** What FrameTxt will use for new cards, so it's clear whether the AI model is involved. */
+function Capabilities({ status }: { status: Status }) {
+  const c = status.capabilities;
+  const item = (on: boolean, text: string, title?: string) => (
+    <span title={title} className={cx("flex items-center gap-1.5", on ? "text-text" : "text-muted")}>
+      <span className={cx("h-1.5 w-1.5 rounded-full", on ? "bg-approved" : "bg-queued")} />
+      {text}
+    </span>
+  );
+  return (
+    <div className="-mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+      {item(!!c.ai_model, c.ai_model ? `Placement by ${c.ai_model}` : "Placement by built-in rules", c.ai_model_problem ?? undefined)}
+      {item(c.face_detection, c.face_detection ? "Face detection on" : "Face detection off")}
+      {item(c.tmdb, c.tmdb ? "TMDB stills" : "No TMDB key")}
+      {item(c.media_folder, c.media_folder ? "Frame grabs" : "No media folder")}
+      <Link href="/settings" className="text-muted underline-offset-4 hover:text-text hover:underline">
+        Change
+      </Link>
     </div>
   );
 }

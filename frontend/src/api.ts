@@ -52,6 +52,7 @@ export type Job = {
 export type Capabilities = {
   tmdb: boolean;
   ai_model: string | null;
+  ai_model_problem: string | null;
   face_detection: boolean;
   media_folder: boolean;
   media_prefix: string | null;
@@ -101,6 +102,7 @@ export type EpisodeRow = {
   status: string;
   card_id: number | null;
   version_id: number | null;
+  layout_source: "vision_model" | "rules" | "user" | null;
 };
 
 export type ShowRow = {
@@ -158,7 +160,10 @@ export type AIModel = {
   api_key: string | null;
   supports_vision: boolean;
   is_default: boolean;
+  used_for_layout: boolean;
 };
+
+export type StillSettings = { prefer: "tmdb" | "plex"; use_plex: boolean; tmdb_configured: boolean };
 
 export type ModelTest = {
   ok: boolean;
@@ -234,13 +239,13 @@ export function cardImage(cardId: number, versionId: number | null, w: number): 
 
 export const FLAG_TEXT: Record<string, string> = {
   no_face_detection: "Face detection is off",
+  ai_model_cannot_read_images: "AI model can't read images, used rules",
   faces_everywhere: "Faces in every spot",
   ai_choice_overridden: "AI picked a spot with a face",
   title_shrunk: "Title made smaller to fit",
   title_three_lines: "Title needed three lines",
   title_too_long: "Title too long",
   scrim_strengthened: "Stronger shadow for contrast",
-  title_color_lightened: "Poster colour lightened",
   low_contrast: "Low contrast",
   covers_face: "Text may touch a face",
 };

@@ -7,7 +7,7 @@ Live version: https://claude.ai/artifact/8nUZ22GGUcevGaXJPpRrxq
 
 FrameTxt is a self-hosted Docker app that redesigns Plex **per-episode thumbnails**: it takes a real still of each episode, uses AI to decide where the episode title and number go and how they should look, and keeps the text off faces and the key parts of the scene. SQLite is the database, and every thumbnail is stored as an editable layer document rather than a flat image.
 
-**Where the image comes from, in order:** the thumbnail Plex already has → the episode still from The Movie Database (TMDB) → a frame grabbed from the video file. There is no AI image generation in v1; AI's only job is design and placement.
+**Where the image comes from, in order:** the episode still from The Movie Database (TMDB) → the thumbnail Plex already has (optional; other apps may have changed it) → a frame grabbed from the video file. Plex-first can be chosen in Settings. There is no AI image generation in v1; AI's only job is design and placement.
 
 Design principles:
 
@@ -79,7 +79,7 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 ## Thumbnail pipeline
 
 1. **Sync the episode.** Title, season, episode number, show IDs from Plex. Back up the current Plex thumbnail as `original_thumb`.
-2. **Collect candidate stills, cheapest first:** Plex's current thumbnail (≥1280 px, not a placeholder) → TMDB episode stills → ffmpeg frames from the read-only media mount.
+2. **Collect candidate stills:** TMDB episode stills → Plex's current thumbnail (can be switched off; ≥640 px, not a placeholder) → ffmpeg frames from the read-only media mount. Any card can fetch fresh TMDB stills or use a still picked by hand.
 3. **Pick the best still** by resolution, sharpness, brightness and open space. **Spoiler-safe stills** (setting per library, overridable per show): only TMDB stills and frames from the first third of the episode.
 4. **Apply the show's theme** (palette, title font, label style), locked per show.
 5. **Map safe zones:** face detection + saliency score bottom-left, bottom-right, middle-left, middle-right.
@@ -97,7 +97,7 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 | Scrim (default): soft vignette | oval shadow from the text corner/edge, black 78% → 0% by 75% | Used automatically |
 | Scrim (auto): black gradient | black 88% → 0% within 48%, along the bottom or text side | Switched in automatically when the area behind the text is too bright for the vignette |
 | Scrim (manual): soft gradient | black 55% → 0% over 60%, from the text side | Pick by hand for dark, moody shows |
-| Title colour | The actual accent colour from the show poster | If contrast is too low, the vignette is darkened first; a lighter tint of the colour is the last resort; never forced to white |
+| Title colour | The actual accent colour from the show poster, same on every episode | If contrast is too low the scrim gets stronger (vignette → black gradient → solid band); the colour never changes per episode |
 | Scrim tint | black or darkest palette colour | Keeps the show's mood |
 | Text effect | 2 px drop shadow, 40% black | Only when contrast is borderline |
 
@@ -183,7 +183,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | --- | --- |
 | Name | FrameTxt |
 | Replaced in Plex | Per-episode thumbnails |
-| Image source | Plex thumbnail → TMDB still → video frame; no AI image generation in v1 |
+| Image source | TMDB still → Plex thumbnail (optional) → video frame; fresh TMDB stills and hand-picked stills per card; no AI image generation in v1 |
 | What the AI does | Designs layout: title + S/E label placement, size, font, colour, scrim; avoids faces and key scene parts |
 | AI model | Bring your own: cloud API key or local model |
 | Deployment | Docker; media mounted read-only |
@@ -199,7 +199,9 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Side per episode | Chosen per episode (left or right); no need to match across a season |
 | Long titles | Wrap onto a second line; if it still doesn't fit, flag for review |
 | Placeholder titles | Skip episodes titled "Episode N", "TBD"/"TBA" or similar; retry on later syncs once the real title is published |
-| Title colour | Actual colour from the show poster, made to stand out by the vignette; lighter tint only if contrast fails |
+| Title colour | Actual colour from the show poster, identical on every episode; a stronger scrim (up to a solid band) handles bright stills. Only a colour too dark to ever read is lifted, once for the whole show |
+| Title size and font | Same per show (15% of height); the AI model only picks the spot, not the size; only titles too long for two lines shrink |
+| AI visibility | Each card shows an AI or Rules badge; Library and show pages say what places new cards; a default model that fails the image test is reported, not silently skipped |
 | Auto-apply | Optional per library (off by default); when on, cards go straight to Plex without review |
 | Retry failed | Skips Plex sign-in errors (401) and stops retrying them until Plex is reconnected |
 | Face detection | OpenCV YuNet model, downloaded at image build; the AI model double-checks for faces it misses (cartoon, turned away) |
