@@ -1,0 +1,110 @@
+"""Schema and sync-to-database tests (need SQLAlchemy + Alembic, i.e. run them in Docker)."""
+
+from datetime import timedelta
+
+import pytest
+
+pytest.importorskip("sqlalchemy")
+pytest.importorskip("alembic")
+
+from alembic.autogenerate import compare_metadata  # noqa: E402
+from alembic.migration import MigrationContext  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
+
+from app import db as dbmod  # noqa: E402
+from app.models import Base, Card, Episode, Library, PlexServer, Show, utcnow  # noqa: E402
+from app.plex.parse import EpisodeInfo, ShowInfo  # noqa: E402
+from app.sync import SyncCounts, prune, upsert_library  # noqa: E402
+
+
+@pytest.fixture
+def database(tmp_path):
+    url = f"sqlite:///{tmp_path / 'test.db'}"
+    dbmod.run_migrations(url)
+    dbmod.init_engine(url)
+    yield url
+
+
+def test_migration_matches_models(database):
+    engine = dbmod.get_engine()
+    with engine.connect() as conn:
+        ctx = MigrationContext.configure(conn, opts={"compare_type": True})
+        diff = compare_metadata(ctx, Base.metadata)
+    assert diff == [], diff
+
+
+def test_wal_mode(database):
+    with dbmod.get_engine().connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+
+
+def _seed_library(db) -> int:
+    server = PlexServer(name="Fake", base_url="http://x", token="t", machine_id="m")
+    db.add(server)
+    db.flush()
+    lib = Library(server_id=server.id, plex_key="1", title="TV Shows", enabled=True)
+    db.add(lib)
+    db.flush()
+    return lib.id
+
+
+def _show(key, title):
+    return ShowInfo(rating_key=key, title=title, sort_title=None, year=2020)
+
+
+def _ep(key, show_key, season, number, title="Real Title", labels=()):
+    return EpisodeInfo(
+        rating_key=key, show_rating_key=show_key, season=season, number=number, title=title,
+        air_date=None, thumb_path=f"/library/metadata/{key}/thumb/1", labels=list(labels),
+    )
+
+
+def test_upsert_and_prune(database):
+    with dbmod.session_scope() as db:
+        lib_id = _seed_library(db)
+
+    first = utcnow()
+    counts = SyncCounts()
+    with dbmod.session_scope() as db:
+        upsert_library(
+            db, lib_id,
+            [_show("1", "A"), _show("2", "B")],
+            [_ep("11", "1", 1, 1), _ep("12", "1", 1, 2, "TBA"), _ep("21", "2", 1, 1, labels=["Overlay"]), _ep("99", "missing", 1, 1)],
+            first, counts,
+        )
+        prune(db, [lib_id], first, counts)
+    assert (counts.shows, counts.episodes, counts.new_episodes) == (2, 3, 3)
+    assert counts.waiting_titles == 1 and counts.kometa_overlays == 1
+
+    # Second sync: show B and episode 12 are gone from Plex; episode 11 has a card so... it stays anyway.
+    second = first + timedelta(minutes=5)
+    counts2 = SyncCounts()
+    with dbmod.session_scope() as db:
+        ep21 = db.scalars(select(Episode).where(Episode.rating_key == "21")).one()
+        db.add(Card(episode_id=ep21.id, status="applied"))
+    with dbmod.session_scope() as db:
+        upsert_library(db, lib_id, [_show("1", "A renamed")], [_ep("11", "1", 1, 1, "New name")], second, counts2)
+        prune(db, [lib_id], second, counts2)
+
+    with dbmod.session_scope() as db:
+        keys = set(db.scalars(select(Episode.rating_key)))
+        assert keys == {"11", "21"}  # 12 removed; 21 kept because it has a card
+        assert db.scalar(select(func.count(Show.id))) == 2  # B kept: it still has a carded episode
+        a = db.scalars(select(Show).where(Show.rating_key == "1")).one()
+        assert a.title == "A renamed"
+        assert a.episodes[0].title == "New name"
+    assert counts2.new_episodes == 0 and counts2.removed_episodes == 1
+
+
+def test_settings_store_encrypts(database):
+    from app import settings_store
+    from app.models import Setting
+
+    with dbmod.session_scope() as db:
+        settings_store.put(db, "secret.thing", "hunter2", secret=True)
+    with dbmod.session_scope() as db:
+        row = db.get(Setting, "secret.thing")
+        assert row.encrypted and "hunter2" not in row.value
+        assert settings_store.get(db, "secret.thing") == "hunter2"
+        cid = settings_store.client_identifier(db)
+        assert cid.startswith("frametxt-") and settings_store.client_identifier(db) == cid

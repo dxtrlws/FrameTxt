@@ -1,0 +1,18 @@
+services:
+  frametxt:
+    build: .
+    image: frametxt:local
+    container_name: frametxt
+    ports:
+      - "8789:8789"
+    environment:
+      - TZ=America/New_York
+      # Hours between automatic syncs with Plex (0 turns them off).
+      - FRAMETXT_SYNC_HOURS=6
+    volumes:
+      - ./data/config:/config   # database + secret.key (back these up together)
+      - ./data/assets:/assets   # stills, renders, backed-up original thumbnails
+      # Your TV folders, read-only. Not used until frame grabs arrive; uncomment and
+      # point it at the same folders Plex uses, e.g. "D:/Media/TV:/media:ro".
+      # - /path/to/tv:/media:ro
+    restart: unless-stopped

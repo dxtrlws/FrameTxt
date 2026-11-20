@@ -1,0 +1,237 @@
+"""Database tables (see the Database design section of docs/FrameTxt-Plan.md).
+
+Phase 1 writes to setting, plex_server, library, show, episode, job and event.
+The remaining tables (still, theme, card, card_version, asset, ai_model) are
+created now so later phases don't need to reshape the schema.
+
+All timestamps are stored as naive UTC.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Setting(Base):
+    __tablename__ = "setting"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str | None] = mapped_column(Text)
+    encrypted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class PlexServer(Base):
+    __tablename__ = "plex_server"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    base_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    token: Mapped[str] = mapped_column(Text, nullable=False)  # encrypted
+    machine_id: Mapped[str | None] = mapped_column(String(100))
+    version: Mapped[str | None] = mapped_column(String(50))
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    libraries: Mapped[list[Library]] = relationship(back_populates="server", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class Library(Base):
+    __tablename__ = "library"
+    __table_args__ = (UniqueConstraint("server_id", "plex_key", name="uq_library_server_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    server_id: Mapped[int] = mapped_column(ForeignKey("plex_server.id", ondelete="CASCADE"), nullable=False)
+    plex_key: Mapped[str] = mapped_column(String(50), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    auto_apply: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    spoiler_safe: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    server: Mapped[PlexServer] = relationship(back_populates="libraries")
+    shows: Mapped[list[Show]] = relationship(back_populates="library", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class Show(Base):
+    __tablename__ = "show"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("library.id", ondelete="CASCADE"), nullable=False, index=True)
+    rating_key: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    tmdb_id: Mapped[int | None] = mapped_column(Integer)
+    tvdb_id: Mapped[int | None] = mapped_column(Integer)
+    imdb_id: Mapped[str | None] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    sort_title: Mapped[str | None] = mapped_column(String(300))
+    year: Mapped[int | None] = mapped_column(Integer)
+    genres: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    poster_path: Mapped[str | None] = mapped_column(String(500))
+    spoiler_safe_override: Mapped[bool | None] = mapped_column(Boolean)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    library: Mapped[Library] = relationship(back_populates="shows")
+    episodes: Mapped[list[Episode]] = relationship(
+        back_populates="show",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by=lambda: [Episode.season, Episode.number],
+    )
+    theme: Mapped[Theme | None] = relationship(back_populates="show", cascade="all, delete-orphan", uselist=False)
+
+
+class Episode(Base):
+    __tablename__ = "episode"
+    __table_args__ = (Index("ix_episode_show_season_number", "show_id", "season", "number"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    show_id: Mapped[int] = mapped_column(ForeignKey("show.id", ondelete="CASCADE"), nullable=False)
+    rating_key: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    season: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    number: Mapped[int | None] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    air_date: Mapped[date | None] = mapped_column(Date)
+    plex_thumb_url: Mapped[str | None] = mapped_column(String(500))
+    thumb_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    kometa_overlay: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    show: Mapped[Show] = relationship(back_populates="episodes")
+    card: Mapped[Card | None] = relationship(back_populates="episode", uselist=False)
+
+
+class Asset(Base):
+    __tablename__ = "asset"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # original_thumb / still / render
+    path: Mapped[str] = mapped_column(String(500), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    bytes: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class Still(Base):
+    __tablename__ = "still"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), nullable=False, index=True)
+    source: Mapped[str] = mapped_column(String(10), nullable=False)  # plex / tmdb / frame
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    quality_score: Mapped[float | None] = mapped_column(Float)
+    chosen: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class Theme(Base):
+    __tablename__ = "theme"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    show_id: Mapped[int] = mapped_column(ForeignKey("show.id", ondelete="CASCADE"), unique=True, nullable=False)
+    palette: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    title_color: Mapped[str | None] = mapped_column(String(9))  # taken from the show poster
+    title_font: Mapped[str | None] = mapped_column(String(100))
+    label_style: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    mood_keywords: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    scrim_style: Mapped[str] = mapped_column(String(20), default="vignette", nullable=False)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    show: Mapped[Show] = relationship(back_populates="theme")
+
+
+class Card(Base):
+    __tablename__ = "card"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), unique=True, nullable=False)
+    # none / queued / generating / needs_review / approved / applied / failed / stale
+    status: Mapped[str] = mapped_column(String(20), default="none", nullable=False, index=True)
+    current_version_id: Mapped[int | None] = mapped_column(Integer)
+    applied_version_id: Mapped[int | None] = mapped_column(Integer)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    episode: Mapped[Episode] = relationship(back_populates="card")
+
+
+class CardVersion(Base):
+    __tablename__ = "card_version"
+    __table_args__ = (UniqueConstraint("card_id", "version_no", name="uq_card_version_no"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("card.id", ondelete="CASCADE"), nullable=False)
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    still_id: Mapped[int | None] = mapped_column(ForeignKey("still.id", ondelete="SET NULL"))
+    layers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    safe_zones: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    layout_source: Mapped[str] = mapped_column(String(20), nullable=False)  # vision_model / rules / user
+    model_used: Mapped[str | None] = mapped_column(String(200))
+    render_asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class AIModel(Base):
+    __tablename__ = "ai_model"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    provider: Mapped[str] = mapped_column(String(30), nullable=False)  # openai_compatible / anthropic / google / ollama
+    base_url: Mapped[str | None] = mapped_column(String(500))
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    api_key: Mapped[str | None] = mapped_column(Text)  # encrypted
+    supports_vision: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class Job(Base):
+    __tablename__ = "job"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)  # sync / fetch_stills / layout / ...
+    card_id: Mapped[int | None] = mapped_column(ForeignKey("card.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(20), default="queued", nullable=False, index=True)
+    progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    message: Mapped[str | None] = mapped_column(String(500))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Event(Base):
+    __tablename__ = "event"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    entity_id: Mapped[int | None] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(50), nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

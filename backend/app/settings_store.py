@@ -1,0 +1,47 @@
+"""Small key-value settings stored in the `setting` table."""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy.orm import Session
+
+from . import crypto
+from .models import Setting
+
+CLIENT_ID_KEY = "plex.client_identifier"
+ACCOUNT_TOKEN_KEY = "plex.account_token"
+
+
+def get(db: Session, key: str, default: str | None = None) -> str | None:
+    row = db.get(Setting, key)
+    if row is None or row.value is None:
+        return default
+    return crypto.decrypt(row.value) if row.encrypted else row.value
+
+
+def put(db: Session, key: str, value: str | None, *, secret: bool = False) -> None:
+    row = db.get(Setting, key)
+    stored = crypto.encrypt(value) if (secret and value is not None) else value
+    if row is None:
+        db.add(Setting(key=key, value=stored, encrypted=secret))
+    else:
+        row.value = stored
+        row.encrypted = secret
+    db.flush()
+
+
+def delete(db: Session, key: str) -> None:
+    row = db.get(Setting, key)
+    if row is not None:
+        db.delete(row)
+        db.flush()
+
+
+def client_identifier(db: Session) -> str:
+    """Stable ID Plex uses to recognise this FrameTxt install (shown in Plex's device list)."""
+    value = get(db, CLIENT_ID_KEY)
+    if not value:
+        value = f"frametxt-{uuid.uuid4()}"
+        put(db, CLIENT_ID_KEY, value)
+    return value

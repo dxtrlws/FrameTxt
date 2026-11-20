@@ -1,0 +1,392 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { api, ApiError, type LibraryInfo, type PlexServerResource, type Status } from "../api";
+import { navigate } from "../router";
+import { Button, cx, Logo, Spinner, Toggle } from "../ui";
+
+type Step = "plex" | "servers" | "manual" | "libraries";
+
+const RAIL: { id: string; label: string; later?: boolean }[] = [
+  { id: "plex", label: "Connect Plex" },
+  { id: "libraries", label: "TV libraries" },
+  { id: "tmdb", label: "TMDB key", later: true },
+  { id: "ai", label: "Your AI model", later: true },
+  { id: "defaults", label: "Defaults & media folder", later: true },
+];
+
+export function Setup({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
+  const [step, setStep] = useState<Step>(() =>
+    status?.server && new URLSearchParams(window.location.search).get("step") !== "plex" ? "libraries" : "plex",
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [libraries, setLibraries] = useState<LibraryInfo[] | null>(null);
+  const [servers, setServers] = useState<PlexServerResource[]>([]);
+
+  const plexDone = step === "libraries";
+  const railState = (id: string) => {
+    if (id === "plex") return plexDone ? "done" : "current";
+    if (id === "libraries") return plexDone ? "current" : "todo";
+    return "later";
+  };
+
+  const connected = async (libs: LibraryInfo[]) => {
+    setLibraries(libs);
+    setError(null);
+    setStep("libraries");
+    await onChanged();
+  };
+
+  return (
+    <div
+      className="flex min-h-screen items-center justify-center gap-[72px] px-10 py-16"
+      style={{ background: "radial-gradient(ellipse 70% 60% at 30% 20%, rgba(242,162,58,0.08), transparent 70%), var(--color-ground)" }}
+    >
+      <div className="flex w-[300px] flex-col gap-9">
+        <div className="flex flex-col gap-3">
+          <Logo size={30} />
+          <p className="text-sm leading-[21px] text-muted">
+            Connect your Plex server and pick the TV libraries FrameTxt should look after.
+          </p>
+        </div>
+        <ol className="flex flex-col gap-0.5">
+          {RAIL.map((item, i) => {
+            const state = railState(item.id);
+            return (
+              <li key={item.id} className="flex items-center gap-3.5 py-2.5">
+                <span
+                  className={cx(
+                    "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full font-mono text-[11px]",
+                    state === "done" && "bg-approved text-ground",
+                    state === "current" && "border-2 border-accent font-semibold text-accent",
+                    (state === "todo" || state === "later") && "border border-line text-muted",
+                  )}
+                >
+                  {state === "done" ? "✓" : i + 1}
+                </span>
+                <span className={cx("text-sm", state === "current" ? "font-semibold text-text" : state === "done" ? "text-text" : "text-muted")}>
+                  {item.label}
+                </span>
+                {item.later && <span className="ml-auto font-mono text-[10px] tracking-wider text-muted/60 uppercase">later</span>}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+
+      <div className="flex w-[640px] flex-col gap-6 rounded-2xl border border-line bg-surface p-10 shadow-[0_30px_80px_rgba(0,0,0,0.45)]">
+        {step === "plex" && (
+          <PlexSignIn
+            onServers={(list) => {
+              setServers(list);
+              setStep("servers");
+            }}
+            onManual={() => setStep("manual")}
+            setError={setError}
+          />
+        )}
+        {step === "servers" && (
+          <ServerPick servers={servers} onConnected={connected} onManual={() => setStep("manual")} setError={setError} />
+        )}
+        {step === "manual" && <ManualConnect onConnected={connected} onBack={() => setStep("plex")} setError={setError} />}
+        {step === "libraries" && (
+          <LibraryPick
+            initial={libraries}
+            onChangeServer={() => setStep("plex")}
+            onDone={async () => {
+              await onChanged();
+              navigate("/", true);
+            }}
+            setError={setError}
+          />
+        )}
+        {error && (
+          <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-4 py-3 text-sm text-text">
+            {error}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StepHead({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2.5">
+      <span className="label-caps text-accent!">Step {n} of 2</span>
+      <h1 className="font-display text-[30px] leading-8 font-extrabold tracking-[-0.03em]">{title}</h1>
+      <p className="text-sm leading-[21px] text-muted">{children}</p>
+    </div>
+  );
+}
+
+function PlexSignIn({
+  onServers,
+  onManual,
+  setError,
+}: {
+  onServers: (s: PlexServerResource[]) => void;
+  onManual: () => void;
+  setError: (e: string | null) => void;
+}) {
+  const [waiting, setWaiting] = useState(false);
+  const [authUrl, setAuthUrl] = useState<string | null>(null);
+  const cancelled = useRef(false);
+
+  useEffect(() => () => void (cancelled.current = true), []);
+
+  const signIn = async () => {
+    setError(null);
+    // Open the window straight away so pop-up blockers allow it, then point it at Plex.
+    const popup = window.open("", "frametxt-plex", "width=620,height=760");
+    setWaiting(true);
+    try {
+      const pin = await api.post<{ id: number; auth_url: string }>("/api/plex/pin");
+      setAuthUrl(pin.auth_url);
+      if (popup) popup.location.href = pin.auth_url;
+      const deadline = Date.now() + 5 * 60_000;
+      while (!cancelled.current && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const res = await api.get<{ authorized: boolean }>(`/api/plex/pin/${pin.id}`);
+        if (res.authorized) {
+          popup?.close();
+          const { servers } = await api.get<{ servers: PlexServerResource[] }>("/api/plex/servers");
+          if (!servers.length) {
+            setError("Your Plex account doesn't have any servers FrameTxt can see. You can enter the address by hand instead.");
+            setWaiting(false);
+            return;
+          }
+          onServers(servers);
+          return;
+        }
+      }
+      if (!cancelled.current) setError("The Plex sign-in timed out. Try again.");
+    } catch (e) {
+      popup?.close();
+      setError(e instanceof ApiError ? e.message : "Sign-in failed.");
+    }
+    setWaiting(false);
+  };
+
+  return (
+    <>
+      <StepHead n={1} title="Connect Plex">
+        Sign in with your Plex account and FrameTxt finds your server. It reads your TV libraries and, later, uploads the
+        episode thumbnails you approve.
+      </StepHead>
+      <div className="flex flex-col items-start gap-4">
+        <Button variant="primary" onClick={signIn} busy={waiting}>
+          {waiting ? "Waiting for Plex…" : "Sign in with Plex"}
+        </Button>
+        {waiting && authUrl && (
+          <p className="text-xs text-muted">
+            Plex sign-in didn't open?{" "}
+            <a className="text-text underline" href={authUrl} target="_blank" rel="noreferrer">
+              Open it here
+            </a>
+            .
+          </p>
+        )}
+      </div>
+      <div className="border-t border-line pt-5">
+        <button className="text-sm text-muted underline-offset-4 hover:text-text hover:underline" onClick={onManual}>
+          Enter the server address and token by hand instead
+        </button>
+      </div>
+    </>
+  );
+}
+
+function ServerPick({
+  servers,
+  onConnected,
+  onManual,
+  setError,
+}: {
+  servers: PlexServerResource[];
+  onConnected: (libs: LibraryInfo[]) => Promise<void>;
+  onManual: () => void;
+  setError: (e: string | null) => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const connect = async (s: PlexServerResource) => {
+    setBusy(s.machine_id);
+    setError(null);
+    try {
+      const res = await api.post<{ libraries: LibraryInfo[] }>(`/api/plex/servers/${encodeURIComponent(s.machine_id)}/connect`);
+      await onConnected(res.libraries);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't connect to that server.");
+    }
+    setBusy(null);
+  };
+
+  return (
+    <>
+      <StepHead n={1} title="Pick your server">
+        These servers are on your Plex account. FrameTxt tries the local address first.
+      </StepHead>
+      <div className="flex flex-col gap-2">
+        {servers.map((s) => (
+          <div key={s.machine_id} className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5">
+            <div className="flex flex-1 flex-col gap-1">
+              <span className="text-sm font-semibold">{s.name}</span>
+              <span className="font-mono text-[11px] text-muted">
+                {s.owned ? "Your server" : "Shared with you"}
+                {s.version ? ` · ${s.version}` : ""} · {s.connections.filter((c) => !c.relay).length} addresses
+              </span>
+            </div>
+            <Button variant={servers.length === 1 ? "primary" : "secondary"} busy={busy === s.machine_id} disabled={!!busy} onClick={() => connect(s)}>
+              Connect
+            </Button>
+          </div>
+        ))}
+      </div>
+      <button className="self-start text-sm text-muted underline-offset-4 hover:text-text hover:underline" onClick={onManual}>
+        Enter the server address by hand instead
+      </button>
+    </>
+  );
+}
+
+function ManualConnect({
+  onConnected,
+  onBack,
+  setError,
+}: {
+  onConnected: (libs: LibraryInfo[]) => Promise<void>;
+  onBack: () => void;
+  setError: (e: string | null) => void;
+}) {
+  const [url, setUrl] = useState("http://");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.post<{ libraries: LibraryInfo[] }>("/api/plex/manual", { base_url: url, token });
+      await onConnected(res.libraries);
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.kind === "unauthorized"
+          ? "Plex answered, but refused that token. Check it and try again."
+          : err instanceof ApiError
+            ? err.message
+            : "Couldn't connect.",
+      );
+    }
+    setBusy(false);
+  };
+
+  const field = "rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm text-text outline-none focus:border-accent";
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-6">
+      <StepHead n={1} title="Connect by address">
+        Use the address FrameTxt's container can reach, for example http://192.168.1.10:32400. Your Plex token is in Plex
+        Web: open any item's menu, Get Info, View XML, and copy the X-Plex-Token value from the address.
+      </StepHead>
+      <label className="flex flex-col gap-2">
+        <span className="text-xs text-muted">Server address</span>
+        <input className={field} value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
+      </label>
+      <label className="flex flex-col gap-2">
+        <span className="text-xs text-muted">Plex token</span>
+        <input className={field} type="password" value={token} onChange={(e) => setToken(e.target.value)} required autoComplete="off" />
+      </label>
+      <div className="flex items-center justify-between pt-1">
+        <button type="button" className="text-sm text-muted hover:text-text" onClick={onBack}>
+          ← Back
+        </button>
+        <Button variant="primary" type="submit" busy={busy}>
+          Connect
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function LibraryPick({
+  initial,
+  onChangeServer,
+  onDone,
+  setError,
+}: {
+  initial: LibraryInfo[] | null;
+  onChangeServer: () => void;
+  onDone: () => Promise<void>;
+  setError: (e: string | null) => void;
+}) {
+  const [libs, setLibs] = useState<LibraryInfo[] | null>(initial);
+  const [chosen, setChosen] = useState<Set<number>>(new Set((initial ?? []).filter((l) => l.enabled).map((l) => l.id)));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initial) return;
+    api
+      .get<{ libraries: LibraryInfo[]; plex_error: { message: string } | null }>("/api/libraries?refresh=true")
+      .then((res) => {
+        setLibs(res.libraries);
+        setChosen(new Set(res.libraries.filter((l) => l.enabled).map((l) => l.id)));
+        if (res.plex_error) setError(`Showing the last known libraries: ${res.plex_error.message}`);
+      })
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load libraries."));
+  }, [initial, setError]);
+
+  const start = async () => {
+    if (!libs) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.put("/api/libraries", { libraries: libs.map((l) => ({ id: l.id, enabled: chosen.has(l.id) })) });
+      await api.post("/api/sync");
+      await onDone();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <StepHead n={2} title="Pick your TV libraries">
+        FrameTxt only reads the libraries you switch on. Movie libraries aren't listed: FrameTxt works on episode
+        thumbnails.
+      </StepHead>
+      {!libs ? (
+        <div className="flex items-center gap-3 text-sm text-muted">
+          <Spinner /> Reading libraries from Plex…
+        </div>
+      ) : libs.length === 0 ? (
+        <p className="text-sm text-muted">This server has no TV libraries.</p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {libs.map((lib) => (
+            <div key={lib.id} className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5">
+              <span className="flex-1 text-sm font-medium">{lib.title}</span>
+              <Toggle
+                label={`Include ${lib.title}`}
+                checked={chosen.has(lib.id)}
+                onChange={(on) => {
+                  const next = new Set(chosen);
+                  if (on) next.add(lib.id);
+                  else next.delete(lib.id);
+                  setChosen(next);
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center justify-between pt-1">
+        <button className="text-sm text-muted hover:text-text" onClick={onChangeServer}>
+          ← Use a different server
+        </button>
+        <Button variant="primary" onClick={start} busy={busy} disabled={!chosen.size}>
+          Start first sync
+        </Button>
+      </div>
+    </>
+  );
+}
