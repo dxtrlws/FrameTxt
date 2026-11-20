@@ -1,0 +1,127 @@
+"""A tiny fake Plex Media Server for tests (runs on a random local port)."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+TOKEN = "good-token"
+MACHINE_ID = "fake-machine-123"
+
+SHOWS = [
+    {
+        "ratingKey": "100",
+        "title": "Harbor Lights",
+        "titleSort": "Harbor Lights",
+        "year": 2021,
+        "thumb": "/library/metadata/100/thumb/1700000000",
+        "Genre": [{"tag": "Drama"}],
+        "Guid": [{"id": "tmdb://5001"}, {"id": "tvdb://7001"}, {"id": "imdb://tt0000001"}],
+    },
+    {
+        "ratingKey": "200",
+        "title": "The Quiet Year",
+        "titleSort": "Quiet Year",
+        "year": 2014,
+        "thumb": "/library/metadata/200/thumb/1700000001",
+        "guid": "com.plexapp.agents.thetvdb://7002?lang=en",
+    },
+]
+
+
+def _episodes() -> list[dict]:
+    eps = []
+    for n in range(1, 4):
+        eps.append(
+            {
+                "ratingKey": f"10{n}",
+                "grandparentRatingKey": "100",
+                "parentIndex": 1,
+                "index": n,
+                "title": ["Low Tide", "Driftwood", "Episode 3"][n - 1],
+                "originallyAvailableAt": f"2021-01-0{n}",
+                "thumb": f"/library/metadata/10{n}/thumb/1700000100",
+            }
+        )
+    for season in (0, 1, 2):
+        for n in range(1, 3):
+            eps.append(
+                {
+                    "ratingKey": f"2{season}{n}",
+                    "grandparentRatingKey": "200",
+                    "parentIndex": season,
+                    "index": n,
+                    "title": "TBA" if (season, n) == (2, 2) else f"Fallow {season}-{n}",
+                    "thumb": f"/library/metadata/2{season}{n}/thumb/1",
+                    "Label": [{"tag": "Overlay"}] if (season, n) == (1, 1) else [],
+                }
+            )
+    return eps
+
+
+class FakePlex:
+    def __init__(self) -> None:
+        self.shows = list(SHOWS)
+        self.episodes = _episodes()
+        self.requests: list[str] = []
+        state = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # silence
+                pass
+
+            def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _json(self, payload: dict) -> None:
+                self._send(200, json.dumps(payload).encode())
+
+            def do_GET(self):  # noqa: N802
+                url = urlparse(self.path)
+                qs = {k: v[0] for k, v in parse_qs(url.query).items()}
+                state.requests.append(self.path)
+                if url.path == "/identity":
+                    return self._json({"MediaContainer": {"machineIdentifier": MACHINE_ID, "version": "1.41.0"}})
+                token = self.headers.get("X-Plex-Token") or qs.get("X-Plex-Token")
+                if token != TOKEN:
+                    return self._send(401, b"Unauthorized", "text/plain")
+                if url.path == "/":
+                    return self._json({"MediaContainer": {"friendlyName": "Fake Plex", "machineIdentifier": MACHINE_ID}})
+                if url.path == "/library/sections":
+                    return self._json(
+                        {
+                            "MediaContainer": {
+                                "Directory": [
+                                    {"key": "1", "type": "show", "title": "TV Shows", "uuid": "u1"},
+                                    {"key": "2", "type": "movie", "title": "Movies", "uuid": "u2"},
+                                ]
+                            }
+                        }
+                    )
+                if url.path == "/library/sections/1/all":
+                    items = state.shows if qs.get("type") == "2" else state.episodes
+                    start = int(qs.get("X-Plex-Container-Start", 0))
+                    size = int(qs.get("X-Plex-Container-Size", 50))
+                    page = items[start : start + size]
+                    return self._json({"MediaContainer": {"size": len(page), "totalSize": len(items), "Metadata": page}})
+                if url.path == "/photo/:/transcode" or url.path.startswith("/library/metadata/"):
+                    return self._send(200, b"\xff\xd8\xff fake-jpeg", "image/jpeg")
+                return self._send(404, b"not found", "text/plain")
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self) -> FakePlex:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.server.shutdown()
+        self.server.server_close()

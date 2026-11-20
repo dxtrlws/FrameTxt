@@ -1,0 +1,421 @@
+"""HTTP API used by the web UI (everything under /api)."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from datetime import date, datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import __version__, events, plex_service, settings_store, sync
+from .config import get_settings
+from .db import get_db
+from .models import Card, Episode, Event, Job, Library, Show
+from .plex.account import PlexAccount, find_working_connection
+from .plex.client import PlexClient, PlexError
+from .titles import is_placeholder_title
+
+router = APIRouter(prefix="/api")
+
+# Only episode/show artwork may be proxied, never arbitrary Plex endpoints.
+_IMAGE_PATH = re.compile(r"^/library/metadata/\d+/(thumb|art|poster)(/\d+)?$")
+
+
+def iso(value: datetime | date | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat(timespec="seconds") + "Z"
+    return value.isoformat()
+
+
+def job_out(job: Job | None) -> dict[str, Any] | None:
+    if job is None:
+        return None
+    return {
+        "id": job.id,
+        "status": job.status,
+        "progress": job.progress,
+        "message": job.message,
+        "error": job.error,
+        "created_at": iso(job.created_at),
+        "started_at": iso(job.started_at),
+        "finished_at": iso(job.finished_at),
+    }
+
+
+def _account(db: Session) -> PlexAccount:
+    return PlexAccount(settings_store.client_identifier(db), timeout=get_settings().plex_timeout)
+
+
+def _require_server(db: Session):
+    server = plex_service.current_server(db)
+    if server is None:
+        raise PlexError("No Plex server is connected yet", kind="not_configured")
+    return server
+
+
+# -- status ------------------------------------------------------------------
+
+
+@router.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "version": __version__}
+
+
+@router.get("/status")
+def status(db: Session = Depends(get_db)) -> dict[str, Any]:
+    server = plex_service.current_server(db)
+    libs = list(db.scalars(select(Library).where(Library.server_id == server.id))) if server else []
+    enabled = [lib for lib in libs if lib.enabled]
+    return {
+        "version": __version__,
+        "server": None
+        if server is None
+        else {
+            "name": server.name,
+            "base_url": server.base_url,
+            "version": server.version,
+            "last_sync_at": iso(server.last_sync_at),
+        },
+        "libraries_total": len(libs),
+        "libraries_enabled": len(enabled),
+        "setup_complete": server is not None and bool(enabled),
+        "sync": job_out(sync.latest_job(db)),
+    }
+
+
+# -- Plex sign-in ------------------------------------------------------------
+
+
+@router.post("/plex/pin")
+def create_pin(db: Session = Depends(get_db)) -> dict[str, Any]:
+    pin = _account(db).create_pin()
+    return {"id": pin.id, "code": pin.code, "auth_url": pin.auth_url}
+
+
+@router.get("/plex/pin/{pin_id}")
+def check_pin(pin_id: int, db: Session = Depends(get_db)) -> dict[str, bool]:
+    token = _account(db).check_pin(pin_id)
+    if token:
+        settings_store.put(db, settings_store.ACCOUNT_TOKEN_KEY, token, secret=True)
+        events.log(db, "plex_account", "signed_in")
+    return {"authorized": bool(token)}
+
+
+@router.get("/plex/servers")
+def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
+    token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
+    if not token:
+        raise HTTPException(409, "Sign in with Plex first")
+    servers = _account(db).servers(token)
+    return {
+        "servers": [
+            {
+                "name": s.name,
+                "machine_id": s.machine_id,
+                "owned": s.owned,
+                "version": s.version,
+                "connections": [{"uri": c.uri, "local": c.local, "relay": c.relay} for c in s.connections],
+            }
+            for s in servers
+        ]
+    }
+
+
+def _finish_connect(db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None):
+    server = plex_service.save_server(db, name=name, base_url=base_url, token=token, machine_id=machine_id, version=version)
+    libs = plex_service.refresh_libraries(db, server, client)
+    return {"server": {"name": server.name, "base_url": server.base_url, "version": server.version}, "libraries": [_lib_out(db, lib) for lib in libs]}
+
+
+@router.post("/plex/servers/{machine_id}/connect")
+def connect_server(machine_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    account_token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
+    if not account_token:
+        raise HTTPException(409, "Sign in with Plex first")
+    account = _account(db)
+    match = next((s for s in account.servers(account_token) if s.machine_id == machine_id), None)
+    if match is None:
+        raise HTTPException(404, "That server isn't on your Plex account any more")
+    token = match.access_token or account_token
+    client_id = settings_store.client_identifier(db)
+    found = find_working_connection(match, token, client_id)
+    if found is None:
+        raise PlexError(
+            f"FrameTxt can't reach {match.name} at any of its addresses. "
+            "Check that the container can see your Plex server, or enter the address by hand.",
+            kind="unreachable",
+        )
+    uri, version = found
+    client = PlexClient(uri, token, client_id, timeout=get_settings().plex_timeout)
+    return _finish_connect(db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version)
+
+
+class ManualServer(BaseModel):
+    base_url: str = Field(min_length=4, max_length=500)
+    token: str = Field(min_length=4, max_length=200)
+
+
+@router.post("/plex/manual")
+def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[str, Any]:
+    base_url = body.base_url.strip().rstrip("/")
+    if not re.match(r"^https?://", base_url):
+        base_url = "http://" + base_url
+    client = PlexClient(base_url, body.token.strip(), settings_store.client_identifier(db), timeout=8)
+    ident = client.identity()
+    name = client.server_name()  # fails with 401 if the token is wrong
+    return _finish_connect(
+        db, client, name=name, base_url=base_url, token=body.token.strip(), machine_id=ident.machine_id, version=ident.version
+    )
+
+
+# -- libraries ---------------------------------------------------------------
+
+
+def _lib_out(db: Session, lib: Library) -> dict[str, Any]:
+    count = db.scalar(select(func.count(Show.id)).where(Show.library_id == lib.id)) or 0
+    return {
+        "id": lib.id,
+        "title": lib.title,
+        "enabled": lib.enabled,
+        "auto_apply": lib.auto_apply,
+        "spoiler_safe": lib.spoiler_safe,
+        "show_count": count,
+    }
+
+
+@router.get("/libraries")
+def list_libraries(refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+    server = _require_server(db)
+    plex_error = None
+    if refresh:
+        try:
+            plex_service.refresh_libraries(db, server, plex_service.client_for(db, server))
+        except PlexError as exc:
+            plex_error = {"kind": exc.kind, "message": str(exc)}
+    libs = db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))
+    return {"libraries": [_lib_out(db, lib) for lib in libs], "plex_error": plex_error}
+
+
+class LibraryUpdate(BaseModel):
+    id: int
+    enabled: bool | None = None
+    auto_apply: bool | None = None
+    spoiler_safe: bool | None = None
+
+
+class LibraryUpdates(BaseModel):
+    libraries: list[LibraryUpdate]
+
+
+@router.put("/libraries")
+def update_libraries(body: LibraryUpdates, db: Session = Depends(get_db)) -> dict[str, Any]:
+    server = _require_server(db)
+    for upd in body.libraries:
+        lib = db.get(Library, upd.id)
+        if lib is None or lib.server_id != server.id:
+            raise HTTPException(404, f"Library {upd.id} not found")
+        changes = {}
+        for field in ("enabled", "auto_apply", "spoiler_safe"):
+            value = getattr(upd, field)
+            if value is not None and value != getattr(lib, field):
+                setattr(lib, field, value)
+                changes[field] = value
+        if changes:
+            events.log(db, "library", "library_settings_changed", lib.id, title=lib.title, **changes)
+    db.flush()
+    libs = db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))
+    return {"libraries": [_lib_out(db, lib) for lib in libs]}
+
+
+# -- sync --------------------------------------------------------------------
+
+
+@router.post("/sync")
+def start_sync(db: Session = Depends(get_db)) -> dict[str, Any]:
+    _require_server(db)
+    db.commit()  # release the request's session before the sync thread writes
+    job_id = sync.start_sync("manual")
+    return {"job": job_out(db.get(Job, job_id))}
+
+
+@router.get("/sync")
+def sync_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return {"job": job_out(sync.latest_job(db))}
+
+
+# -- shows -------------------------------------------------------------------
+
+
+def _ep_out(ep: Episode, status: str | None) -> dict[str, Any]:
+    return {
+        "id": ep.id,
+        "season": ep.season,
+        "number": ep.number,
+        "title": ep.title,
+        "air_date": iso(ep.air_date),
+        "thumb": ep.plex_thumb_url,
+        "waiting_title": is_placeholder_title(ep.title),
+        "kometa_overlay": ep.kometa_overlay,
+        "status": status or "none",
+    }
+
+
+@router.get("/shows")
+def list_shows(
+    library_id: int | None = None,
+    q: str | None = Query(default=None, max_length=200),
+    strip: int = Query(default=8, ge=0, le=24),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    server = plex_service.current_server(db)
+    if server is None:
+        return {"shows": [], "libraries": [], "totals": {"shows": 0, "episodes": 0, "waiting_titles": 0}}
+    libs = list(
+        db.scalars(select(Library).where(Library.server_id == server.id, Library.enabled.is_(True)).order_by(Library.title))
+    )
+    lib_ids = [lib.id for lib in libs]
+    if library_id is not None:
+        lib_ids = [i for i in lib_ids if i == library_id]
+    stmt = select(Show).where(Show.library_id.in_(lib_ids))
+    if q:
+        stmt = stmt.where(Show.title.ilike(f"%{q.strip()}%"))
+    shows = list(db.scalars(stmt))
+    shows.sort(key=lambda s: (s.sort_title or s.title).casefold())
+
+    episodes_by_show: dict[int, list[tuple[Episode, str | None]]] = defaultdict(list)
+    if shows:
+        rows = db.execute(
+            select(Episode, Card.status)
+            .outerjoin(Card, Card.episode_id == Episode.id)
+            .where(Episode.show_id.in_([s.id for s in shows]))
+            .order_by(Episode.show_id, Episode.season, Episode.number)
+        )
+        for ep, card_status in rows:
+            episodes_by_show[ep.show_id].append((ep, card_status))
+
+    lib_titles = {lib.id: lib.title for lib in libs}
+    out = []
+    total_eps = total_waiting = 0
+    for s in shows:
+        eps = episodes_by_show.get(s.id, [])
+        regular = [(e, st) for e, st in eps if e.season > 0]
+        seasons = sorted({e.season for e, _ in regular})
+        waiting = sum(1 for e, _ in eps if is_placeholder_title(e.title))
+        status_counts: dict[str, int] = defaultdict(int)
+        for _, st in eps:
+            status_counts[st or "none"] += 1
+        strip_season = seasons[-1] if seasons else (eps[0][0].season if eps else None)
+        strip_eps = [(e, st) for e, st in eps if e.season == strip_season][:strip] if strip_season is not None else []
+        total_eps += len(eps)
+        total_waiting += waiting
+        out.append(
+            {
+                "id": s.id,
+                "title": s.title,
+                "year": s.year,
+                "poster": s.poster_path,
+                "library_id": s.library_id,
+                "library_title": lib_titles.get(s.library_id),
+                "episode_count": len(eps),
+                "season_count": len(seasons),
+                "specials": sum(1 for e, _ in eps if e.season == 0),
+                "waiting_titles": waiting,
+                "kometa_overlays": sum(1 for e, _ in eps if e.kometa_overlay),
+                "status_counts": dict(status_counts),
+                "strip_season": strip_season,
+                "strip": [_ep_out(e, st) for e, st in strip_eps],
+            }
+        )
+    return {
+        "shows": out,
+        "libraries": [{"id": lib.id, "title": lib.title} for lib in libs],
+        "totals": {"shows": len(out), "episodes": total_eps, "waiting_titles": total_waiting},
+    }
+
+
+@router.get("/shows/{show_id}")
+def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    show = db.get(Show, show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    rows = db.execute(
+        select(Episode, Card.status)
+        .outerjoin(Card, Card.episode_id == Episode.id)
+        .where(Episode.show_id == show.id)
+        .order_by(Episode.season, Episode.number)
+    )
+    seasons: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for ep, st in rows:
+        seasons[ep.season].append(_ep_out(ep, st))
+    ordered = sorted(seasons.items(), key=lambda kv: (kv[0] == 0, kv[0]))  # specials last
+    return {
+        "show": {
+            "id": show.id,
+            "title": show.title,
+            "year": show.year,
+            "poster": show.poster_path,
+            "genres": show.genres,
+            "tmdb_id": show.tmdb_id,
+            "tvdb_id": show.tvdb_id,
+            "library_title": show.library.title,
+        },
+        "seasons": [{"season": n, "episodes": eps} for n, eps in ordered],
+    }
+
+
+# -- images ------------------------------------------------------------------
+
+
+@router.get("/plex/image")
+def plex_image(
+    path: str,
+    w: int | None = Query(default=None, ge=16, le=1920),
+    h: int | None = Query(default=None, ge=16, le=1920),
+    db: Session = Depends(get_db),
+) -> Response:
+    if not _IMAGE_PATH.match(path):
+        raise HTTPException(400, "Not an artwork path")
+    server = _require_server(db)
+    resp = plex_service.client_for(db, server).image(path, w, h)
+    return Response(
+        content=resp.content,
+        media_type=resp.headers.get("Content-Type", "image/jpeg"),
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
+# -- history -----------------------------------------------------------------
+
+
+@router.get("/events")
+def list_events(
+    limit: int = Query(default=100, ge=1, le=500),
+    before_id: int | None = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    stmt = select(Event).order_by(Event.id.desc()).limit(limit)
+    if before_id is not None:
+        stmt = stmt.where(Event.id < before_id)
+    rows = list(db.scalars(stmt))
+    return {
+        "events": [
+            {
+                "id": e.id,
+                "ts": iso(e.ts),
+                "entity_type": e.entity_type,
+                "entity_id": e.entity_id,
+                "action": e.action,
+                "details": e.details,
+            }
+            for e in rows
+        ],
+        "next_before_id": rows[-1].id if len(rows) == limit else None,
+    }
+

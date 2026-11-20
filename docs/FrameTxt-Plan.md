@@ -1,0 +1,209 @@
+# FrameTxt — Architecture & UI Plan
+
+Locked in: Nov 20, 2026 · Owner: Dexter
+Live version: https://claude.ai/artifact/8nUZ22GGUcevGaXJPpRrxq
+
+## Overview
+
+FrameTxt is a self-hosted Docker app that redesigns Plex **per-episode thumbnails**: it takes a real still of each episode, uses AI to decide where the episode title and number go and how they should look, and keeps the text off faces and the key parts of the scene. SQLite is the database, and every thumbnail is stored as an editable layer document rather than a flat image.
+
+**Where the image comes from, in order:** the thumbnail Plex already has → the episode still from The Movie Database (TMDB) → a frame grabbed from the video file. There is no AI image generation in v1; AI's only job is design and placement.
+
+Design principles:
+
+- **Non-destructive.** The background, scrim and text are separate layers saved as JSON. The flat JPG sent to Plex is just a render of that document, so any card can be re-edited later.
+- **Review before it touches Plex.** Layout is automatic; applying to Plex is a deliberate step. The original Plex thumbnail is always backed up so it can be restored.
+- **Placement is computed, not guessed.** Faces and busy areas are detected, then the text goes to the candidate spot that covers the least.
+- **Bring your own AI model.** Point FrameTxt at an API key you already have (OpenAI, Anthropic, Google) or a local model (Ollama, LM Studio, any OpenAI-compatible endpoint). If no vision model is set, placement still works using face and busy-area detection alone.
+- **Simple to run.** One container, one database file, one assets folder. No Redis or Postgres needed for a home library.
+
+## System architecture
+
+A Python backend with a React front end: Python has the best libraries for Plex, image processing and face detection, and React has mature canvas tools for the layer editor.
+
+```
+                    ┌──────────── FrameTxt (Docker) ────────────┐
+                    │  Web UI (React + Konva canvas editor)      │
+                    │        │                                   │
+Plex Media Server ◄─┼─► API server (FastAPI) ──► Job worker ◄────┼─► Your AI model (API key or local; vision layout)
+ (episode metadata, │        │                    │              │
+  thumbnails,       │   SQLite DB             Assets folder ◄────┼── TMDB (episode stills)
+  webhooks, uploads)│ (episodes, cards, log)  (stills, renders)  │
+                    └────────────────────────────────────────────┘
+```
+
+The API answers the UI and talks to Plex; long work (AI calls, rendering, uploading) goes to the job worker so the UI never blocks. Both read and write the same SQLite file.
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Front end | React + Vite + TypeScript, Tailwind + shadcn/ui | Fast to build, good dark-theme components |
+| Card editor canvas | Konva.js (react-konva) | Real layers, drag handles, text editing, export to PNG |
+| Backend API | Python 3.12, FastAPI | Async, typed, auto-generated API docs |
+| Plex access | python-plexapi | Reads shows, seasons, episodes and their current thumbnails; uploads new ones |
+| Episode stills | TMDB API (user's own free API key) | Official episode stills, often several per episode |
+| Frame grabs | ffmpeg, media folder mounted read-only | Clean frames from the video file when no good still exists |
+| AI layout model | One adapter over OpenAI-compatible, Anthropic and Google APIs; Ollama / LM Studio for local | You bring the key or the local model; any vision-capable model works |
+| Job queue | Huey with SQLite storage (or a simple DB-polled worker) | Background jobs without running Redis |
+| Live progress | Server-Sent Events | Push job progress to the Queue and Library screens |
+| Image work | Pillow, OpenCV, MediaPipe face detection | Palette extraction, saliency, face boxes, final render |
+| Database | SQLite (WAL mode) via SQLAlchemy + Alembic | One file, zero admin; can move to Postgres later |
+| Packaging | Docker image; volumes for /config and /assets, /media (read-only) | Runs beside Plex on Unraid, a NAS or any Docker host |
+
+## Database design
+
+Twelve tables built around the episode. Images never go in the database; it stores file paths and hashes, and the files live in the assets folder. SQLite fits a single-user home library; SQLAlchemy keeps a later move to Postgres a connection-string change.
+
+| Table | Key columns | Purpose |
+| --- | --- | --- |
+| plex_server | id, name, base_url, token (encrypted), machine_id, last_sync_at | The connected Plex server |
+| library | id, server_id, plex_key, title, enabled | Which TV libraries to watch |
+| show | id, library_id, rating_key (unique), tmdb_id, tvdb_id, title, year, genres, poster_path, last_seen_at | Mirror of each Plex show; IDs for TMDB lookups |
+| episode | id, show_id, rating_key (unique), season, number, title, air_date, plex_thumb_url, thumb_locked, kometa_overlay (for the warning), last_seen_at | The unit FrameTxt works on |
+| still | id, episode_id, source (plex/tmdb/frame), asset_id, width, height, quality_score, chosen | Candidate background images; one chosen per card |
+| theme | id, show_id, palette (json), title_font, label_style, mood_keywords, locked | The show's look, consistent across episodes |
+| card | id, episode_id (unique), status, current_version_id, applied_version_id, applied_at | One thumbnail slot per episode |
+| card_version | id, card_id, version_no, still_id, layers (json), safe_zones (json), layout_source (vision_model/rules/user), model_used, render_asset_id, created_at | Every layout and edit; the layer document lives here |
+| asset | id, kind (original_thumb/still/render), path, sha256, width, height, bytes | Every file on disk, incl. backed-up originals |
+| ai_model | id, name, provider (openai_compatible/anthropic/google/ollama), base_url, model, api_key (encrypted), supports_vision, is_default | Your own models; tested on save |
+| job | id, type (sync/fetch_stills/layout/render/apply/restore), card_id, status, progress, attempts, error, started_at, finished_at | Work queue and history |
+| event | id, ts, entity_type, entity_id, action, details (json) | Append-only activity log |
+
+Plus a small `setting` key-value table (secrets encrypted with a key in the config volume).
+
+**Card status:** none → queued → generating → needs_review → approved → applied, plus failed and stale (stale = Plex changed the episode or the theme was edited).
+
+**The log:** `card` answers "which episodes have a FrameTxt thumbnail and in what state"; `event` answers "what happened, when".
+
+`episode.rating_key` links to Plex; fall back to show TMDB/TVDB ID + season + episode number if a library is rebuilt.
+
+## Thumbnail pipeline
+
+1. **Sync the episode.** Title, season, episode number, show IDs from Plex. Back up the current Plex thumbnail as `original_thumb`.
+2. **Collect candidate stills, cheapest first:** Plex's current thumbnail (≥1280 px, not a placeholder) → TMDB episode stills → ffmpeg frames from the read-only media mount.
+3. **Pick the best still** by resolution, sharpness, brightness and open space. **Spoiler-safe stills** (setting per library, overridable per show): only TMDB stills and frames from the first third of the episode.
+4. **Apply the show's theme** (palette, title font, label style), locked per show.
+5. **Map safe zones:** face detection + saliency score bottom-left, bottom-right, middle-left, middle-right.
+6. **AI designs the layout:** your vision model gets the still with face boxes, the zones and scores, title, label (e.g. S02 · E05) and theme; returns JSON (zone, alignment, size, font, colour, scrim). No vision model → best-scoring zone with default styling.
+7. **Check, render, save:** reject overlaps with faces or contrast below 4.5:1 (strengthen scrim or fall back to rules). Render JPG, save `card_version`, set `needs_review`, log `event`. Nothing reaches Plex until approved.
+
+| Setting | Default | Note |
+| --- | --- | --- |
+| Canvas | 1920×1080 (16:9) | Matches Plex episode thumbnails |
+| Safe margin | 5% from each edge | Clear of overscan and Plex UI |
+| Text block width | ≤ 40% of width | Leaves the scene the other 60% |
+| Episode title size | 14–17% of height | ~150–180 px at 1080p; max 2 lines (raised from 6–8% after Paper round 4) |
+| Episode label | S02 · E05, ~4–5% of height, letter-spaced, above title | Format is a setting |
+| Placements | Bottom-left, bottom-right, middle-left, middle-right | Never in the top part of the card |
+| Scrim (default): soft vignette | oval shadow from the text corner/edge, black 78% → 0% by 75% | Used automatically |
+| Scrim (auto): black gradient | black 88% → 0% within 48%, along the bottom or text side | Switched in automatically when the area behind the text is too bright for the vignette |
+| Scrim (manual): soft gradient | black 55% → 0% over 60%, from the text side | Pick by hand for dark, moody shows |
+| Title colour | The actual accent colour from the show poster | If contrast is too low, the vignette is darkened first; a lighter tint of the colour is the last resort; never forced to white |
+| Scrim tint | black or darkest palette colour | Keeps the show's mood |
+| Text effect | 2 px drop shadow, 40% black | Only when contrast is borderline |
+
+## Plex locks and Kometa
+
+- **Locking:** after each upload FrameTxt locks the episode's thumbnail field so "Refresh all metadata" and new-episode scans leave it alone. A nightly check compares image hashes, flags changes and offers to re-apply. Restore unlocks after putting the original back.
+- **Kometa:** no integration in v1. Kometa keeps to show and season posters; FrameTxt to episode thumbnails. FrameTxt warns if an episode carries Kometa's "Overlay" label.
+
+## Layer model
+
+```json
+{
+  "canvas": {"width": 1920, "height": 1080},
+  "layers": [
+    {"id": "bg", "type": "image", "still_id": 9031, "fit": "cover", "locked": true},
+    {"id": "scrim", "type": "gradient", "style": "side", "side": "left",
+     "color": "#000000", "from_opacity": 0.7, "to_opacity": 0, "extent": 0.45},
+    {"id": "label", "type": "text", "text": "S02 · E05", "font": "Inter", "size": 0.028,
+     "weight": 600, "color": "#C9B79C", "tracking": 0.2, "anchor": "bottom-left", "x": 0.05, "y": 0.84},
+    {"id": "title", "type": "text", "text": "The Long Way Home", "font": "Bebas Neue", "size": 0.07,
+     "weight": 400, "color": "#F2EEE6", "tracking": 0.04, "anchor": "bottom-left", "x": 0.05, "y": 0.95,
+     "max_width": 0.4, "max_lines": 2, "shadow": null}
+  ],
+  "layout_source": "vision_model"
+}
+```
+
+- Positions and sizes are fractions of the canvas (0–1).
+- Text is always a live layer; editing it needs no AI call.
+- One renderer: Pillow on the server, Konva preview in the browser with the same bundled fonts; pixel-diff test between them.
+- Exports: flat JPG/PNG for Plex; layered PSD (ag-psd) or ZIP of PNG layers + JSON.
+- Fonts: curated 15–20 open-licence display fonts mapped to genres, plus a drop-in fonts folder.
+
+## UI plan
+
+Nine screens, left sidebar (Library · Review · Queue · History · Settings), dark theme. Navigation: Library (shows) → Show detail (seasons/episodes) → Editor (one episode).
+
+| Screen | What's on it | Key interactions |
+| --- | --- | --- |
+| Setup wizard | Connect Plex → TV libraries → TMDB key → your AI model → defaults | plex.tv PIN sign-in; "Test" on each step; AI step checks image input + JSON output; media mount check |
+| Library | Show posters with episode progress bar and status dot; filters; search | Multi-select → Lay out all, Review series, Apply, Restore originals |
+| Show detail | Theme at top; seasons as tabs; 16:9 episode grid with status badges | Edit/lock theme, spoiler-safe toggle, open editor, compare with original |
+| Series review | Every episode of a show on one page, one row per season (e.g. 13 seasons), zoomable contact sheet; show-wide style panel | Change style once → all episodes re-render (no AI call); before/after; flagged episodes; approve per season or whole series |
+| Card editor | 16:9 canvas; layers left; inspector right; stills filmstrip (Plex/TMDB/frame); versions, Re-run AI layout, Approve, Apply | 4 placement presets + drag; face/busy-area overlay; contrast badge; model's "why" note; undo/redo |
+| Review queue | One episode at a time with original inset | A approve, L re-layout, S next still, E edit, → skip |
+| Queue | Running/waiting/failed jobs | Pause, cancel, retry |
+| History (log) | Events: date, show, episode, action, version, who, thumbnail | Filter, export CSV |
+| Settings + About | Plex, libraries, TMDB key, AI models, media mount, spoiler-safe default, label format, fonts, scrim, margins, automation | Re-sync, test model, verify Plex locks; About shows TMDB logo + notice |
+
+States for every screen: empty, loading, in-progress, error, stale.
+
+## Key workflows
+
+1. **First run:** Connect Plex (PIN popup) → pick libraries → TMDB key + AI model with Test → defaults → first sync.
+2. **Bulk lay out and review:** Library filter "Has missing episodes" → Lay out all → Series review per show → approve by season or series → "Apply N to Plex" (each upload locked).
+3. **Fine-tune one episode:** preset or drag → inspector tweaks with live contrast → swap still or re-run AI layout → Approve → Apply.
+4. **New episode arrives:** Plex webhook (Plex Pass) or scheduled sync → skipped while the title is a placeholder ("Episode 5", "TBD") → retries TMDB for a few days before frame grab → queued with locked theme → Review (or straight to Plex if the library has auto-apply on).
+5. **Restore:** re-upload backed-up original, unlock; card returns to approved.
+
+Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDrive", Literal "Connecting to Goodreads" (setup); Midjourney "Edit Your Images", VEED Projects, Canva All projects (library/bulk); Midjourney editor, Givingli Customize, VEED image editor, Canva edit image (editor).
+
+## Paper design iteration plan
+
+| Round | Built in Paper | Artboards | Done when |
+| --- | --- | --- | --- |
+| 0. Foundations | Tokens: dark palette, status colours, type scale, spacing, radius | 1 token sheet | Tokens reused everywhere |
+| 1. Wireframes | Library, Card editor, Review, Queue, Setup | 5 at 1440×900 | Navigation agreed |
+| 2. Layout options | 2–3 variants of Library and Editor | 4–6 | One chosen per screen |
+| 3. High fidelity | Chosen layouts, all states, Series review, History, Settings | 10–14 | Ready for front-end build |
+| 4. Thumbnail templates | 4 placements × 3 scrims × 3 stills, title + S/E label | 36 tiles | Done: vignette default, black gradient auto on bright frames |
+
+## Build roadmap
+
+1. **Foundations** — Docker skeleton, SQLite + migrations, Plex sign-in and sync, read-only Library. Gate: Library matches Plex.
+2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face.
+3. **Editor and review** — Konva editor, Review, versions, preview-vs-render test. Gate: preview and JPG match.
+4. **Plex apply and log** — apply with backup/restore, Plex thumbnail locks, Series review, History, About + TMDB credit. Gate: locked thumbnails survive a full Plex metadata refresh.
+5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release.
+
+## Decisions (locked Nov 20, 2026)
+
+| Decision | Choice |
+| --- | --- |
+| Name | FrameTxt |
+| Replaced in Plex | Per-episode thumbnails |
+| Image source | Plex thumbnail → TMDB still → video frame; no AI image generation in v1 |
+| What the AI does | Designs layout: title + S/E label placement, size, font, colour, scrim; avoids faces and key scene parts |
+| AI model | Bring your own: cloud API key or local model |
+| Deployment | Docker; media mounted read-only |
+| Review | Review first by default; Series review for whole shows |
+| Spoilers | Spoiler-safe stills setting (per library, per-show override) |
+| Plex overwrites | Lock thumbnails; nightly check re-applies changes |
+| Kometa | No integration in v1; Kometa does show/season posters only |
+| Library layout | B · Show rows: one row per show with stats, progress and a strip of real episode thumbnails (chosen in Paper round 2) |
+| Editor layout | C · Season flow: original and new side by side, one settings bar, season strip with arrow keys and A = approve and next; "More settings" opens full controls (chosen in Paper round 2) |
+| Default scrim | C · Soft vignette, applied automatically; black gradient swapped in automatically on bright frames; soft gradient available by hand (chosen in Paper round 4) |
+| Title size | ~14–17% of card height, as shown in the round 4 templates |
+| Text placement | Bottom-left, bottom-right, middle-left, middle-right only; no top placements |
+| Side per episode | Chosen per episode (left or right); no need to match across a season |
+| Long titles | Wrap onto a second line; if it still doesn't fit, flag for review |
+| Placeholder titles | Skip episodes titled "Episode N", "TBD"/"TBA" or similar; retry on later syncs once the real title is published |
+| Title colour | Actual colour from the show poster, made to stand out by the vignette; lighter tint only if contrast fails |
+| Auto-apply | Optional per library (off by default); when on, cards go straight to Plex without review |
+| Retry failed | Skips Plex sign-in errors (401) and stops retrying them until Plex is reconnected |
+
+**Phase 4 checklist**
+
+- [ ] Locked thumbnails survive "Refresh all metadata" and a new-episode scan.
+- [ ] About page credits TMDB with its logo and the notice: "This product uses the TMDB API but is not endorsed or certified by TMDB." (https://developer.themoviedb.org/docs/faq)

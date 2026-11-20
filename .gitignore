@@ -1,0 +1,19 @@
+# Runtime data (database, secret key, images)
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Web
+frontend/node_modules/
+frontend/dist/
+backend/static/
+
+# Local env
+.env
+*.db
+secret.key
