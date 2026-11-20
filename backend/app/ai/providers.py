@@ -1,0 +1,170 @@
+"""Send one image + instructions to a vision model and get its text reply back."""
+
+from __future__ import annotations
+
+import base64
+import time
+from dataclasses import dataclass
+from urllib.parse import urlparse
+
+import requests
+
+OPENAI_URL = "https://api.openai.com/v1"
+ANTHROPIC_URL = "https://api.anthropic.com"
+GOOGLE_URL = "https://generativelanguage.googleapis.com"
+
+PROVIDERS = ("openai_compatible", "anthropic", "google")
+
+
+class AIError(Exception):
+    def __init__(self, message: str, kind: str = "error") -> None:
+        super().__init__(message)
+        self.kind = kind  # unreachable / unauthorized / timeout / bad_request / not_found / error
+
+
+@dataclass
+class ModelConfig:
+    provider: str
+    model: str
+    base_url: str | None = None
+    api_key: str | None = None
+    timeout: float = 60.0
+
+
+def normalize_base_url(provider: str, base_url: str | None) -> str:
+    if provider == "anthropic":
+        return (base_url or ANTHROPIC_URL).rstrip("/")
+    if provider == "google":
+        return (base_url or GOOGLE_URL).rstrip("/")
+    url = (base_url or OPENAI_URL).strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    # "http://192.168.1.20:11434" (Ollama) or ":1234" (LM Studio) -> add the OpenAI-compatible /v1 path.
+    if urlparse(url).path in ("", "/"):
+        url += "/v1"
+    return url
+
+
+def _post(url: str, headers: dict, body: dict, timeout: float) -> dict:
+    try:
+        resp = requests.post(url, headers=headers, json=body, timeout=timeout)
+    except requests.Timeout as exc:
+        raise AIError(f"The model didn't answer within {timeout:.0f} s", "timeout") from exc
+    except requests.RequestException as exc:
+        raise AIError(f"Can't reach the model server: {exc.__class__.__name__}", "unreachable") from exc
+    return _check(resp)
+
+
+def _get(url: str, headers: dict, timeout: float) -> dict:
+    try:
+        resp = requests.get(url, headers=headers, timeout=timeout)
+    except requests.RequestException as exc:
+        raise AIError(f"Can't reach the model server: {exc.__class__.__name__}", "unreachable") from exc
+    return _check(resp)
+
+
+def _check(resp: requests.Response) -> dict:
+    if resp.status_code in (401, 403):
+        raise AIError("The model server refused the API key", "unauthorized")
+    if resp.status_code == 404:
+        raise AIError("The model server says that model or address doesn't exist (404)", "not_found")
+    if resp.status_code == 429:
+        raise AIError("The model server is rate-limiting FrameTxt (429)", "rate_limited")
+    if resp.status_code >= 400:
+        detail = resp.text[:300].replace("\n", " ")
+        raise AIError(f"The model server returned {resp.status_code}: {detail}", "bad_request" if resp.status_code < 500 else "error")
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise AIError("The model server sent something that isn't JSON") from exc
+
+
+def _openai_text(data: dict) -> str:
+    try:
+        content = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise AIError("Unexpected reply shape from the model server") from exc
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return content or ""
+
+
+def ask_vision(cfg: ModelConfig, image_jpeg: bytes, system: str, prompt: str) -> str:
+    """The model's text reply to `prompt` about the image."""
+    b64 = base64.b64encode(image_jpeg).decode()
+    base = normalize_base_url(cfg.provider, cfg.base_url)
+    if cfg.provider == "openai_compatible":
+        headers = {"Content-Type": "application/json"}
+        if cfg.api_key:
+            headers["Authorization"] = f"Bearer {cfg.api_key}"
+        body = {
+            "model": cfg.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                    ],
+                },
+            ],
+        }
+        return _openai_text(_post(f"{base}/chat/completions", headers, body, cfg.timeout))
+    if cfg.provider == "anthropic":
+        headers = {"x-api-key": cfg.api_key or "", "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
+        body = {
+            "model": cfg.model,
+            "max_tokens": 600,
+            "system": system,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
+        }
+        data = _post(f"{base}/v1/messages", headers, body, cfg.timeout)
+        return "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
+    if cfg.provider == "google":
+        headers = {"x-goog-api-key": cfg.api_key or "", "Content-Type": "application/json"}
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/jpeg", "data": b64}}, {"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        data = _post(f"{base}/v1beta/models/{cfg.model}:generateContent", headers, body, cfg.timeout)
+        try:
+            parts = data["candidates"][0]["content"]["parts"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise AIError("The model returned no answer (it may have been blocked)") from exc
+        return "".join(p.get("text", "") for p in parts)
+    raise AIError(f"Unknown provider {cfg.provider!r}", "bad_request")
+
+
+def list_models(cfg: ModelConfig) -> list[str]:
+    base = normalize_base_url(cfg.provider, cfg.base_url)
+    if cfg.provider == "openai_compatible":
+        headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+        data = _get(f"{base}/models", headers, 15)
+        return sorted(m["id"] for m in data.get("data") or [] if m.get("id"))
+    if cfg.provider == "anthropic":
+        data = _get(f"{base}/v1/models", {"x-api-key": cfg.api_key or "", "anthropic-version": "2023-06-01"}, 15)
+        return [m["id"] for m in data.get("data") or [] if m.get("id")]
+    if cfg.provider == "google":
+        data = _get(f"{base}/v1beta/models", {"x-goog-api-key": cfg.api_key or ""}, 15)
+        return sorted(
+            m["name"].removeprefix("models/")
+            for m in data.get("models") or []
+            if "generateContent" in (m.get("supportedGenerationMethods") or [])
+        )
+    raise AIError(f"Unknown provider {cfg.provider!r}", "bad_request")
+
+
+def timed(fn, *args, **kwargs):
+    start = time.monotonic()
+    result = fn(*args, **kwargs)
+    return result, time.monotonic() - start

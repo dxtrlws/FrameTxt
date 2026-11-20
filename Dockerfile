@@ -17,7 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FRAMETXT_STATIC=/app/static \
     FRAMETXT_PORT=8789
 
-# ffmpeg is used for frame grabs from your video files (next phase).
+# ffmpeg grabs frames from your video files when Plex and TMDB have no good still.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/*
@@ -28,6 +28,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./
 COPY --from=web /web/dist ./static
+
+# Extra title fonts (SIL OFL, from github.com/google/fonts), the YuNet face-detection
+# model (OpenCV Zoo, MIT) and TMDB's logo for the About credit. A failed download only
+# disables that extra; the build carries on.
+RUN python fonts/download.py || echo "WARNING: some fonts didn't download"
+RUN mkdir -p models && python -c "import urllib.request as u; u.urlretrieve('https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx', 'models/face_detection_yunet_2023mar.onnx')" \
+ || echo "WARNING: face model download failed; face detection will be off"
+RUN python -c "import urllib.request as u; u.urlretrieve('https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg', 'static/tmdb-logo.svg')" \
+ || echo "WARNING: TMDB logo download failed; About shows the name instead"
 
 VOLUME ["/config", "/assets"]
 EXPOSE 8789

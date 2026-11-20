@@ -1,0 +1,404 @@
+// Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
+import { useEffect, useState, type ReactNode } from "react";
+import { api, ApiError, type AIModel, type MediaSettings, type ModelTest } from "./api";
+import { Button, cx, Spinner, Toggle } from "./ui";
+
+const field =
+  "w-full rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
+
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <label className="flex min-w-0 flex-1 flex-col gap-2">
+      <span className="text-xs text-muted">{label}</span>
+      {children}
+      {hint && <span className="text-[11px] leading-4 text-muted">{hint}</span>}
+    </label>
+  );
+}
+
+function ErrorLine({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text">
+      {text}
+    </p>
+  );
+}
+
+// -- TMDB ------------------------------------------------------------------------------
+
+export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
+  const [state, setState] = useState<{ configured: boolean; key: string | null } | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.get<{ configured: boolean; key: string | null }>("/api/settings/tmdb").then(setState).catch(() => setState({ configured: false, key: null }));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setState(await api.put("/api/settings/tmdb", { key }));
+      setKey("");
+      onSaved?.();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save the key.");
+    }
+    setBusy(false);
+  };
+
+  const remove = async () => {
+    const r = await fetch("/api/settings/tmdb", { method: "DELETE" });
+    if (r.ok) setState(await r.json());
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {state?.configured && (
+        <div className="flex items-center gap-3 rounded-lg border border-approved/30 bg-approved/5 px-3.5 py-2.5 text-sm">
+          <span className="text-approved">✓ Key saved</span>
+          <span className="font-mono text-xs text-muted">{state.key}</span>
+          <button className="ml-auto text-xs text-muted hover:text-text" onClick={remove}>
+            Remove
+          </button>
+        </div>
+      )}
+      <div className="flex items-end gap-3">
+        <Field
+          label={state?.configured ? "Replace key" : "TMDB API key or read access token"}
+          hint={
+            <>
+              Free from{" "}
+              <a className="underline" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">
+                themoviedb.org → Settings → API
+              </a>
+              . Either the short API key or the long read access token works.
+            </>
+          }
+        >
+          <input className={field} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="paste it here" />
+        </Field>
+        <Button onClick={save} busy={busy} disabled={key.trim().length < 10} className="mb-[22px]">
+          Check and save
+        </Button>
+      </div>
+      <ErrorLine text={error} />
+    </div>
+  );
+}
+
+// -- AI model --------------------------------------------------------------------------
+
+type ProviderChoice = "openai" | "anthropic" | "google" | "local";
+
+const PROVIDERS: { id: ProviderChoice; label: string; sub: string }[] = [
+  { id: "openai", label: "OpenAI", sub: "or compatible" },
+  { id: "anthropic", label: "Anthropic", sub: "API key" },
+  { id: "google", label: "Google", sub: "API key" },
+  { id: "local", label: "Local", sub: "Ollama · LM Studio" },
+];
+
+function apiProvider(p: ProviderChoice): AIModel["provider"] {
+  return p === "anthropic" ? "anthropic" : p === "google" ? "google" : "openai_compatible";
+}
+
+export function TestResult({ test }: { test: ModelTest }) {
+  const good = "text-approved";
+  const bad = "text-failed";
+  return (
+    <div
+      className={cx(
+        "flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border px-4 py-3 text-sm",
+        test.ok ? "border-approved/30 bg-approved/5" : "border-failed/40 bg-failed/5",
+      )}
+    >
+      <span className={test.reads_images ? good : bad}>{test.reads_images ? "✓" : "✕"} Reads images</span>
+      <span className={test.valid_json ? good : bad}>{test.valid_json ? "✓" : "✕"} Returns a valid layout</span>
+      {test.seconds != null && <span className="font-mono text-muted">{test.seconds} s</span>}
+      {test.error && <span className="w-full text-xs text-muted">{test.error}</span>}
+    </div>
+  );
+}
+
+export function AiModelForm({ onSaved, primary = true }: { onSaved?: (m: AIModel) => void; primary?: boolean }) {
+  const [provider, setProvider] = useState<ProviderChoice>("local");
+  const [baseUrl, setBaseUrl] = useState("http://");
+  const [apiKey, setApiKey] = useState("");
+  const [model, setModel] = useState("");
+  const [available, setAvailable] = useState<string[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [test, setTest] = useState<ModelTest | null>(null);
+  const [busy, setBusy] = useState<"test" | "save" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const body = () => ({
+    provider: apiProvider(provider),
+    base_url: provider === "local" ? baseUrl : null,
+    api_key: provider === "local" ? apiKey || null : apiKey,
+    model,
+  });
+
+  const ready = provider === "local" ? baseUrl.length > 8 : apiKey.length > 8;
+
+  const loadModels = async () => {
+    if (!ready) return;
+    setLoadingModels(true);
+    const r = await api.post<{ models: string[]; error?: string }>("/api/ai-models/available", body()).catch(() => ({ models: [], error: "Couldn't list models" }));
+    setAvailable(r.models);
+    if (r.error) setError(`Couldn't list models: ${r.error}`);
+    else setError(null);
+    setLoadingModels(false);
+  };
+
+  const runTest = async () => {
+    setBusy("test");
+    setError(null);
+    try {
+      setTest(await api.post<ModelTest>("/api/ai-models/test", body()));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Test failed.");
+    }
+    setBusy(null);
+  };
+
+  const save = async () => {
+    setBusy("save");
+    setError(null);
+    try {
+      const r = await api.post<{ model: AIModel; test: ModelTest }>("/api/ai-models", { ...body(), name: "", make_default: true });
+      setTest(r.test);
+      if (r.test.reads_images) onSaved?.(r.model);
+      else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it for layout.");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+    }
+    setBusy(null);
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-2">
+        <span className="text-xs text-muted">Provider</span>
+        <div className="grid grid-cols-4 gap-2">
+          {PROVIDERS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                setProvider(p.id);
+                setAvailable([]);
+                setTest(null);
+              }}
+              className={cx(
+                "flex flex-col items-start gap-1 rounded-lg px-3 py-3 text-left",
+                provider === p.id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line hover:bg-raised",
+              )}
+            >
+              <span className={cx("text-sm", provider === p.id ? "font-semibold" : "font-medium")}>{p.label}</span>
+              <span className={cx("text-[11px]", provider === p.id ? "text-accent" : "text-muted")}>{p.sub}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex gap-3">
+        {provider === "local" ? (
+          <Field label="Server URL" hint="Ollama is usually :11434, LM Studio :1234. Use an address the container can reach.">
+            <input className={field} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} onBlur={loadModels} placeholder="http://192.168.1.20:11434" />
+          </Field>
+        ) : (
+          <Field label="API key">
+            <input className={field} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} onBlur={loadModels} autoComplete="off" />
+          </Field>
+        )}
+        <Field label="Model" hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
+          <div className="flex gap-2">
+            <input className={field} list="frametxt-models" value={model} onChange={(e) => setModel(e.target.value)} placeholder="model name" />
+            <datalist id="frametxt-models">
+              {available.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            <Button type="button" variant="ghost" onClick={loadModels} disabled={!ready} busy={loadingModels} className="px-2">
+              List
+            </Button>
+          </div>
+        </Field>
+      </div>
+
+      {test && <TestResult test={test} />}
+      <ErrorLine text={error} />
+
+      <div className="flex gap-2.5">
+        <Button onClick={runTest} busy={busy === "test"} disabled={!ready || !model || !!busy}>
+          Test
+        </Button>
+        <Button variant={primary ? "primary" : "secondary"} onClick={save} busy={busy === "save"} disabled={!ready || !model || !!busy}>
+          Save as default
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function AiModelList() {
+  const [models, setModels] = useState<AIModel[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [tests, setTests] = useState<Record<number, ModelTest>>({});
+  const [busy, setBusy] = useState<number | null>(null);
+
+  const load = () => api.get<{ models: AIModel[] }>("/api/ai-models").then((r) => setModels(r.models));
+  useEffect(() => {
+    load();
+  }, []);
+
+  const retest = async (m: AIModel) => {
+    setBusy(m.id);
+    const r = await api.post<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${m.id}/test`);
+    setTests({ ...tests, [m.id]: r.test });
+    await load();
+    setBusy(null);
+  };
+
+  if (!models) return <Spinner className="text-muted" />;
+  return (
+    <div className="flex flex-col gap-3">
+      {models.map((m) => (
+        <div key={m.id} className="flex flex-col gap-2 border-t border-line pt-3">
+          <div className="flex items-center gap-3">
+            <div className="flex flex-1 flex-col gap-0.5">
+              <span className="text-sm font-medium">
+                {m.name} {m.is_default && <span className="ml-1.5 rounded-full border border-accent/50 px-2 py-0.5 text-[10px] text-accent">default</span>}
+              </span>
+              <span className="font-mono text-[11px] text-muted">
+                {m.provider === "openai_compatible" ? m.base_url : m.provider} · {m.supports_vision ? "reads images" : "can't read images"}
+              </span>
+            </div>
+            <Button variant="ghost" onClick={() => retest(m)} busy={busy === m.id}>
+              Test
+            </Button>
+            {!m.is_default && (
+              <Button variant="ghost" onClick={async () => setModels((await api.post<{ models: AIModel[] }>(`/api/ai-models/${m.id}/default`)).models)}>
+                Make default
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              onClick={async () => {
+                const r = await fetch(`/api/ai-models/${m.id}`, { method: "DELETE" });
+                if (r.ok) setModels((await r.json()).models);
+              }}
+            >
+              Remove
+            </Button>
+          </div>
+          {tests[m.id] && <TestResult test={tests[m.id]} />}
+        </div>
+      ))}
+      {models.length === 0 && !adding && (
+        <p className="text-sm text-muted">No model yet. Placement uses face detection and the busy-area check on their own.</p>
+      )}
+      {adding ? (
+        <div className="border-t border-line pt-4">
+          <AiModelForm
+            onSaved={() => {
+              setAdding(false);
+              load();
+            }}
+          />
+        </div>
+      ) : (
+        <Button className="self-start" onClick={() => setAdding(true)}>
+          Add a model
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// -- media folder ----------------------------------------------------------------------
+
+export function MediaForm({ onSaved }: { onSaved?: () => void }) {
+  const [m, setM] = useState<MediaSettings | null>(null);
+  const [prefix, setPrefix] = useState("");
+  const [busy, setBusy] = useState<"detect" | "save" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const apply = (r: MediaSettings) => {
+    setM(r);
+    setPrefix(r.plex_prefix ?? "");
+  };
+  useEffect(() => {
+    api.get<MediaSettings>("/api/settings/media").then(apply);
+  }, []);
+
+  const detect = async () => {
+    setBusy("detect");
+    setError(null);
+    try {
+      apply(await api.post<MediaSettings>("/api/settings/media/detect"));
+      onSaved?.();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't detect it.");
+    }
+    setBusy(null);
+  };
+
+  const save = async (frames?: boolean) => {
+    setBusy("save");
+    setError(null);
+    try {
+      apply(await api.put<MediaSettings>("/api/settings/media", { plex_prefix: prefix || null, frames: frames ?? m?.frames ?? true }));
+      onSaved?.();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+    }
+    setBusy(null);
+  };
+
+  if (!m) return <Spinner className="text-muted" />;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className={cx("rounded-lg border px-3.5 py-2.5 text-sm", m.mounted ? "border-approved/30 bg-approved/5" : "border-stale/40 bg-stale/5")}>
+        {m.mounted ? (
+          <span className="text-approved">✓ Your TV folders are mounted at {m.media_root}</span>
+        ) : (
+          <span className="text-stale">
+            Nothing is mounted at {m.media_root}. Add your TV folders read-only in docker-compose.yml (e.g.
+            <span className="font-mono"> D:/Media/TV:/media:ro</span>) and restart. Until then FrameTxt uses Plex and TMDB stills only.
+          </span>
+        )}
+      </div>
+      <div className="flex items-end gap-3">
+        <Field label="Folder as Plex sees it" hint="This part of each Plex file path is swapped for /media.">
+          <input className={field} value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="/data/tv  or  D:\Media\TV" />
+        </Field>
+        <Button onClick={detect} busy={busy === "detect"} disabled={!m.mounted || !!busy} className="mb-[22px]">
+          Detect
+        </Button>
+        <Button onClick={() => save()} busy={busy === "save"} disabled={!!busy} className="mb-[22px]">
+          Save
+        </Button>
+      </div>
+      {m.sample.plex_path && (
+        <div className="flex flex-col gap-1 rounded-lg bg-raised px-3.5 py-2.5 font-mono text-[11px] text-muted">
+          <span>Plex: {m.sample.plex_path}</span>
+          <span className={m.sample.found ? "text-approved" : "text-stale"}>
+            {m.sample.found ? "✓ " : "✕ "}FrameTxt: {m.sample.container_path ?? "not under that folder"}
+          </span>
+        </div>
+      )}
+      <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm">Grab frames from video files</span>
+          <span className="text-xs text-muted">Used when Plex and TMDB have no good still. {m.ffmpeg ? "" : "ffmpeg isn't available."}</span>
+        </div>
+        <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
+      </div>
+      <ErrorLine text={error} />
+    </div>
+  );
+}

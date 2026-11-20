@@ -1,0 +1,257 @@
+"""Settings API: TMDB key, AI models, media folder mapping, capabilities."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import crypto, events, media, settings_store
+from .ai.layout_ai import test_model
+from .ai.providers import PROVIDERS, AIError, ModelConfig, list_models, normalize_base_url
+from .config import get_settings
+from .db import get_db
+from .fonts import get_registry
+from .imaging.faces import get_detector
+from .models import AIModel, Episode
+from .tmdb import TMDB, TMDBError
+
+router = APIRouter(prefix="/api")
+
+
+def _mask(secret: str | None) -> str | None:
+    if not secret:
+        return None
+    return "••••" + secret[-4:]
+
+
+def capabilities(db: Session) -> dict[str, Any]:
+    settings = get_settings()
+    default = db.scalars(select(AIModel).where(AIModel.is_default.is_(True))).first()
+    return {
+        "tmdb": bool(settings_store.get(db, settings_store.TMDB_KEY)),
+        "ai_model": default.name if default else None,
+        "face_detection": get_detector() is not None,
+        "media_folder": settings.media_dir.is_dir() and any(settings.media_dir.iterdir()),
+        "media_prefix": settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
+        "ffmpeg": media.tools_available(),
+        "fonts": len(get_registry().names()),
+    }
+
+
+@router.get("/settings/capabilities")
+def get_capabilities(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return capabilities(db)
+
+
+# -- TMDB --------------------------------------------------------------------------
+
+
+class TMDBKey(BaseModel):
+    key: str = Field(min_length=10, max_length=600)
+
+
+@router.get("/settings/tmdb")
+def get_tmdb(db: Session = Depends(get_db)) -> dict[str, Any]:
+    key = settings_store.get(db, settings_store.TMDB_KEY)
+    return {"configured": bool(key), "key": _mask(key)}
+
+
+@router.put("/settings/tmdb")
+def put_tmdb(body: TMDBKey, db: Session = Depends(get_db)) -> dict[str, Any]:
+    key = body.key.strip()
+    try:
+        TMDB(key, timeout=10).check()
+    except TMDBError as exc:
+        raise HTTPException(400 if exc.kind == "unauthorized" else 502, detail=str(exc)) from exc
+    settings_store.put(db, settings_store.TMDB_KEY, key, secret=True)
+    events.log(db, "settings", "tmdb_key_saved")
+    return {"configured": True, "key": _mask(key)}
+
+
+@router.delete("/settings/tmdb")
+def delete_tmdb(db: Session = Depends(get_db)) -> dict[str, Any]:
+    settings_store.delete(db, settings_store.TMDB_KEY)
+    events.log(db, "settings", "tmdb_key_removed")
+    return {"configured": False, "key": None}
+
+
+# -- AI models ---------------------------------------------------------------------
+
+
+class ModelBody(BaseModel):
+    name: str = Field(default="", max_length=200)
+    provider: str
+    model: str = Field(min_length=1, max_length=200)
+    base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=600)
+    make_default: bool = True
+
+
+class ProbeBody(BaseModel):
+    provider: str
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+    model_id: int | None = None  # reuse a saved model's key when the field is left blank
+
+
+def _model_out(m: AIModel) -> dict[str, Any]:
+    return {
+        "id": m.id,
+        "name": m.name,
+        "provider": m.provider,
+        "model": m.model,
+        "base_url": m.base_url,
+        "api_key": _mask(crypto.decrypt(m.api_key)) if m.api_key else None,
+        "supports_vision": m.supports_vision,
+        "is_default": m.is_default,
+    }
+
+
+def _config(db: Session, body: ProbeBody | ModelBody, model: str | None = None) -> ModelConfig:
+    if body.provider not in PROVIDERS:
+        raise HTTPException(400, f"Provider must be one of {', '.join(PROVIDERS)}")
+    key = body.api_key or None
+    model_id = getattr(body, "model_id", None)
+    if not key and model_id:
+        saved = db.get(AIModel, model_id)
+        if saved is not None and saved.api_key:
+            key = crypto.decrypt(saved.api_key)
+    return ModelConfig(
+        provider=body.provider,
+        model=model or body.model or "",
+        base_url=normalize_base_url(body.provider, body.base_url),
+        api_key=key,
+        timeout=90,
+    )
+
+
+@router.get("/ai-models")
+def get_models(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return {"models": [_model_out(m) for m in db.scalars(select(AIModel).order_by(AIModel.id))]}
+
+
+@router.post("/ai-models/available")
+def available_models(body: ProbeBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return {"models": list_models(_config(db, body, "x"))}
+    except AIError as exc:
+        return {"models": [], "error": str(exc), "kind": exc.kind}
+
+
+@router.post("/ai-models/test")
+def test_unsaved(body: ProbeBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    if not body.model:
+        raise HTTPException(400, "Pick a model first")
+    return test_model(_config(db, body))
+
+
+@router.post("/ai-models")
+def save_model(body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    cfg = _config(db, body)
+    result = test_model(cfg)
+    if body.make_default:
+        for m in db.scalars(select(AIModel)):
+            m.is_default = False
+    row = AIModel(
+        name=body.name.strip() or cfg.model,
+        provider=cfg.provider,
+        model=cfg.model,
+        base_url=cfg.base_url,
+        api_key=crypto.encrypt(cfg.api_key) if cfg.api_key else None,
+        supports_vision=bool(result["reads_images"]),
+        is_default=body.make_default,
+    )
+    db.add(row)
+    db.flush()
+    events.log(db, "ai_model", "ai_model_saved", row.id, name=row.name, provider=row.provider, reads_images=row.supports_vision)
+    return {"model": _model_out(row), "test": result}
+
+
+@router.post("/ai-models/{model_id}/test")
+def test_saved(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    row = db.get(AIModel, model_id)
+    if row is None:
+        raise HTTPException(404, "Model not found")
+    cfg = ModelConfig(row.provider, row.model, row.base_url, crypto.decrypt(row.api_key) if row.api_key else None, 90)
+    result = test_model(cfg)
+    row.supports_vision = bool(result["reads_images"])
+    return {"model": _model_out(row), "test": result}
+
+
+@router.post("/ai-models/{model_id}/default")
+def make_default(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    row = db.get(AIModel, model_id)
+    if row is None:
+        raise HTTPException(404, "Model not found")
+    for m in db.scalars(select(AIModel)):
+        m.is_default = m.id == model_id
+    return {"models": [_model_out(m) for m in db.scalars(select(AIModel).order_by(AIModel.id))]}
+
+
+@router.delete("/ai-models/{model_id}")
+def delete_model(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    row = db.get(AIModel, model_id)
+    if row is None:
+        raise HTTPException(404, "Model not found")
+    events.log(db, "ai_model", "ai_model_removed", row.id, name=row.name)
+    db.delete(row)
+    db.flush()
+    return {"models": [_model_out(m) for m in db.scalars(select(AIModel).order_by(AIModel.id))]}
+
+
+# -- media folder ------------------------------------------------------------------
+
+
+class MediaBody(BaseModel):
+    plex_prefix: str | None = Field(default=None, max_length=500)
+    frames: bool = True
+
+
+def _media_out(db: Session) -> dict[str, Any]:
+    settings = get_settings()
+    prefix = settings_store.get(db, settings_store.MEDIA_PREFIX_KEY)
+    sample = db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(1)).first()
+    mapped = media.map_path(sample, prefix, settings.media_dir) if sample else None
+    return {
+        "media_root": str(settings.media_dir),
+        "mounted": settings.media_dir.is_dir() and any(settings.media_dir.iterdir()),
+        "plex_prefix": prefix,
+        "frames": settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",
+        "ffmpeg": media.tools_available(),
+        "sample": {"plex_path": sample, "container_path": str(mapped) if mapped else None, "found": bool(mapped and mapped.is_file())},
+    }
+
+
+@router.get("/settings/media")
+def get_media(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _media_out(db)
+
+
+@router.put("/settings/media")
+def put_media(body: MediaBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    settings_store.put(db, settings_store.MEDIA_PREFIX_KEY, (body.plex_prefix or "").strip() or None)
+    settings_store.put(db, settings_store.FRAMES_KEY, "1" if body.frames else "0")
+    events.log(db, "settings", "media_settings_saved", prefix=body.plex_prefix, frames=body.frames)
+    return _media_out(db)
+
+
+@router.post("/settings/media/detect")
+def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
+    settings = get_settings()
+    paths = list(db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(25)))
+    if not paths:
+        raise HTTPException(409, "Sync with Plex first so FrameTxt knows where your episodes are")
+    prefix = media.detect_prefix(paths, settings.media_dir)
+    if prefix is None:
+        raise HTTPException(
+            404,
+            f"None of your episode files were found under {settings.media_dir}. Check the /media volume in docker-compose.yml.",
+        )
+    settings_store.put(db, settings_store.MEDIA_PREFIX_KEY, prefix)
+    events.log(db, "settings", "media_prefix_detected", prefix=prefix)
+    return _media_out(db)

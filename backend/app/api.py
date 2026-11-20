@@ -12,13 +12,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, events, plex_service, settings_store, sync
+from . import __version__, events, plex_service, settings_store, sync, worker
 from .config import get_settings
 from .db import get_db
 from .models import Card, Episode, Event, Job, Library, Show
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
 from .titles import is_placeholder_title
+
+
+def capabilities(db: Session) -> dict[str, Any]:
+    from .api_settings import capabilities as caps  # avoid an import cycle
+
+    return caps(db)
 
 router = APIRouter(prefix="/api")
 
@@ -87,6 +93,8 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "libraries_enabled": len(enabled),
         "setup_complete": server is not None and bool(enabled),
         "sync": job_out(sync.latest_job(db)),
+        "queue": worker.summary(db),
+        "capabilities": capabilities(db),
     }
 
 
@@ -253,7 +261,7 @@ def sync_status(db: Session = Depends(get_db)) -> dict[str, Any]:
 # -- shows -------------------------------------------------------------------
 
 
-def _ep_out(ep: Episode, status: str | None) -> dict[str, Any]:
+def _ep_out(ep: Episode, card: Card | None) -> dict[str, Any]:
     return {
         "id": ep.id,
         "season": ep.season,
@@ -263,7 +271,9 @@ def _ep_out(ep: Episode, status: str | None) -> dict[str, Any]:
         "thumb": ep.plex_thumb_url,
         "waiting_title": is_placeholder_title(ep.title),
         "kometa_overlay": ep.kometa_overlay,
-        "status": status or "none",
+        "status": card.status if card else "none",
+        "card_id": card.id if card else None,
+        "version_id": card.current_version_id if card else None,
     }
 
 
@@ -289,16 +299,16 @@ def list_shows(
     shows = list(db.scalars(stmt))
     shows.sort(key=lambda s: (s.sort_title or s.title).casefold())
 
-    episodes_by_show: dict[int, list[tuple[Episode, str | None]]] = defaultdict(list)
+    episodes_by_show: dict[int, list[tuple[Episode, Card | None]]] = defaultdict(list)
     if shows:
         rows = db.execute(
-            select(Episode, Card.status)
+            select(Episode, Card)
             .outerjoin(Card, Card.episode_id == Episode.id)
             .where(Episode.show_id.in_([s.id for s in shows]))
             .order_by(Episode.show_id, Episode.season, Episode.number)
         )
-        for ep, card_status in rows:
-            episodes_by_show[ep.show_id].append((ep, card_status))
+        for ep, card in rows:
+            episodes_by_show[ep.show_id].append((ep, card))
 
     lib_titles = {lib.id: lib.title for lib in libs}
     out = []
@@ -309,8 +319,8 @@ def list_shows(
         seasons = sorted({e.season for e, _ in regular})
         waiting = sum(1 for e, _ in eps if is_placeholder_title(e.title))
         status_counts: dict[str, int] = defaultdict(int)
-        for _, st in eps:
-            status_counts[st or "none"] += 1
+        for _, card in eps:
+            status_counts[card.status if card else "none"] += 1
         strip_season = seasons[-1] if seasons else (eps[0][0].season if eps else None)
         strip_eps = [(e, st) for e, st in eps if e.season == strip_season][:strip] if strip_season is not None else []
         total_eps += len(eps)
@@ -346,7 +356,7 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     if show is None:
         raise HTTPException(404, "Show not found")
     rows = db.execute(
-        select(Episode, Card.status)
+        select(Episode, Card)
         .outerjoin(Card, Card.episode_id == Episode.id)
         .where(Episode.show_id == show.id)
         .order_by(Episode.season, Episode.number)

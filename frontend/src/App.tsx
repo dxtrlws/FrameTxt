@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Status } from "./api";
 import { History } from "./pages/History";
 import { Library } from "./pages/Library";
+import { Queue } from "./pages/Queue";
 import { Settings } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
 import { ShowDetail } from "./pages/ShowDetail";
@@ -30,10 +31,13 @@ export function App() {
   }, [refresh]);
 
   // Poll quickly while a sync runs (progress bar), slowly otherwise (scheduled syncs).
-  const running = status?.sync?.status === "running" || status?.sync?.status === "queued";
+  const running =
+    status?.sync?.status === "running" ||
+    status?.sync?.status === "queued" ||
+    (!!status && !status.queue.paused && status.queue.running + status.queue.queued > 0);
   useEffect(() => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(refresh, running ? 1500 : 30000);
+    timer.current = window.setTimeout(refresh, running ? 2500 : 30000);
     return () => window.clearTimeout(timer.current);
   }, [status, running, refresh]);
 
@@ -64,6 +68,7 @@ export function App() {
   let page;
   if (showMatch) page = <ShowDetail id={Number(showMatch[1])} />;
   else if (path.startsWith("/history")) page = <History />;
+  else if (path.startsWith("/queue")) page = <Queue onChanged={refresh} />;
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;
   else page = <Library status={status} onSync={refresh} />;
 

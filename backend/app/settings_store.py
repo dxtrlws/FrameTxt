@@ -11,6 +11,10 @@ from .models import Setting
 
 CLIENT_ID_KEY = "plex.client_identifier"
 ACCOUNT_TOKEN_KEY = "plex.account_token"
+TMDB_KEY = "tmdb.key"  # secret
+MEDIA_PREFIX_KEY = "media.plex_prefix"  # Plex-side path that maps to /media
+FRAMES_KEY = "media.frames"  # "1" (default) or "0": grab frames from video files
+QUEUE_PAUSED_KEY = "queue.paused"  # "1" while paused
 
 
 def get(db: Session, key: str, default: str | None = None) -> str | None:
