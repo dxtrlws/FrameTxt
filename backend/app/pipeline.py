@@ -19,7 +19,7 @@ from .fonts import get_registry
 from .imaging import layout, render, zones
 from .imaging.faces import get_detector
 from .models import AIModel, Card, CardVersion, Still
-from .theme import ensure_theme, to_layout_theme
+from .theme import ensure_theme, title_scale, to_layout_theme
 from .tmdb import TMDB
 
 log = logging.getLogger("frametxt.pipeline")
@@ -39,12 +39,15 @@ class _Candidate:
     source: str
 
 
-def default_model_config(db) -> tuple[ModelConfig | None, str | None]:
+def default_model_config(db) -> tuple[ModelConfig | None, str | None, str | None]:
+    """(config, display name, why-not). Only a default model that passed the image test is used."""
     row = db.scalars(select(AIModel).where(AIModel.is_default.is_(True))).first()
-    if row is None or not row.supports_vision:
-        return None, None
+    if row is None:
+        return None, None, None
+    if not row.supports_vision:
+        return None, row.name, "ai_model_cannot_read_images"
     key = crypto.decrypt(row.api_key) if row.api_key else None
-    return ModelConfig(provider=row.provider, model=row.model, base_url=row.base_url, api_key=key), f"{row.name} ({row.model})"
+    return ModelConfig(provider=row.provider, model=row.model, base_url=row.base_url, api_key=key), row.name, None
 
 
 _NOTES = {
@@ -56,10 +59,22 @@ _NOTES = {
 }
 
 
-def run_card(card_id: int, *, refresh_stills: bool = False) -> int:
-    """Lay out the card and return the new version id. Raises PipelineError."""
+def run_card(
+    card_id: int,
+    *,
+    refresh_stills: bool | set[str] = False,
+    still_id: int | None = None,
+    progress=None,
+) -> int:
+    """Lay out the card and return the new version id. Raises PipelineError.
+
+    refresh_stills: True (all sources) or a set such as {"tmdb"} to fetch fresh stills.
+    still_id: use exactly this still (picked by hand in the preview).
+    progress: optional callback(str) for the Queue screen.
+    """
     fonts = get_registry()
     settings = get_settings()
+    say = progress or (lambda _msg: None)
 
     # 1. Inputs, theme and stills (DB + network).
     with session_scope() as db:
@@ -82,10 +97,20 @@ def run_card(card_id: int, *, refresh_stills: bool = False) -> int:
             media_root=settings.media_dir,
             spoiler_safe=bool(spoiler),
             frames_enabled=settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",
+            use_plex=settings_store.get(db, settings_store.STILLS_USE_PLEX_KEY, "1") == "1",
+            prefer=settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
         )
         theme_row = ensure_theme(db, show, plex)
         theme = to_layout_theme(theme_row, fonts)
-        gathered = stills.gather(db, ep, show, src, refresh=refresh_stills)
+        scale = title_scale(theme_row)
+        if still_id is not None:
+            picked = db.get(Still, still_id)
+            if picked is None or picked.episode_id != ep.id or not picked.asset_id:
+                raise PipelineError("That still isn't available any more", "not_found")
+            gathered = stills.Gathered([picked])
+        else:
+            say("Collecting stills")
+            gathered = stills.gather(db, ep, show, src, refresh=refresh_stills)
         candidates = [
             _Candidate(s.id, s.asset_id, s.quality_score or 0.0, s.source)
             for s in sorted(gathered.stills, key=lambda s: -(s.quality_score or 0.0))
@@ -95,11 +120,12 @@ def run_card(card_id: int, *, refresh_stills: bool = False) -> int:
             why = " · ".join(_NOTES.get(n, n) for n in gathered.notes) or "no source returned an image"
             raise PipelineError(f"No usable still found ({why})", "no_still")
         asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in candidates}
-        model_cfg, model_name = default_model_config(db)
+        model_cfg, model_name, model_problem = default_model_config(db)
 
     # 2. Pick the still with the best mix of quality and free space.
+    say("Finding faces and open space")
     label = layout.episode_label(season, number)
-    block = layout.measure(title, label, theme, fonts)
+    block = layout.measure(title, label, theme, fonts, scale)
     detector = get_detector()
     flags: list[str] = [] if detector else ["no_face_detection"]
     best = None
@@ -117,12 +143,16 @@ def run_card(card_id: int, *, refresh_stills: bool = False) -> int:
         flags.append("faces_everywhere")
 
     # 3. Ask the model (if there is one); rules decide otherwise.
-    zone, scale, source, reason = top.zone, layout.TITLE_SCALE, "rules", None
+    #    The title size stays the show's size: the model only picks the spot.
+    zone, source, reason = top.zone, "rules", None
+    if model_problem:
+        flags.append(model_problem)
     if model_cfg is not None:
+        say(f"Asking {model_name}")
         try:
             choice = choose_zone(model_cfg, img, title, label, scores, faces, block)
             if scores[choice.zone].eligible or not top.eligible:
-                zone, scale, source, reason = choice.zone, choice.title_scale, "vision_model", choice.reason
+                zone, source, reason = choice.zone, "vision_model", choice.reason
             else:
                 alt = zones.best_zone(scores, avoid=set(choice.avoid))
                 zone, reason = alt.zone, f"The model picked {choice.zone}, which overlaps a detected face; used {alt.zone} instead."
@@ -134,6 +164,7 @@ def run_card(card_id: int, *, refresh_stills: bool = False) -> int:
         z = scores[zone]
         reason = f"Rules: {zone.replace('_', ' ')} is clear of faces with the calmest background (busyness {z.busy:.2f})."
 
+    say("Rendering")
     result = layout.build(img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces)
     flags.extend(result.flags)
     result.doc["layers"][0]["still_id"] = cand.still_id
@@ -161,7 +192,7 @@ def run_card(card_id: int, *, refresh_stills: bool = False) -> int:
                 "still_source": cand.source,
             },
             layout_source=source,
-            model_used=model_name if source == "vision_model" else None,
+            model_used=model_name if source == "vision_model" or any(f.startswith("ai_") for f in flags) else None,
             reason=reason,
             flags=sorted(set(flags)),
             render_asset_id=render_asset.id,

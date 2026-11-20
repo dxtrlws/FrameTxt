@@ -1,6 +1,6 @@
 // Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, type AIModel, type MediaSettings, type ModelTest } from "./api";
+import { api, ApiError, type AIModel, type MediaSettings, type ModelTest, type StillSettings } from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
 
 const field =
@@ -274,7 +274,14 @@ export function AiModelList() {
                 {m.name} {m.is_default && <span className="ml-1.5 rounded-full border border-accent/50 px-2 py-0.5 text-[10px] text-accent">default</span>}
               </span>
               <span className="font-mono text-[11px] text-muted">
-                {m.provider === "openai_compatible" ? m.base_url : m.provider} · {m.supports_vision ? "reads images" : "can't read images"}
+                {m.provider === "openai_compatible" ? m.base_url : m.provider} · {m.model}
+              </span>
+              <span className={cx("text-xs", m.used_for_layout ? "text-approved" : "text-stale")}>
+                {m.used_for_layout
+                  ? "✓ Used for layout: it picks the spot on every new card (cards show an AI badge)"
+                  : !m.supports_vision
+                    ? "Not used: it couldn't read the test image. Test again, or pick a model that supports images."
+                    : "Not used: only the default model is used"}
               </span>
             </div>
             <Button variant="ghost" onClick={() => retest(m)} busy={busy === m.id}>
@@ -399,6 +406,60 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
         <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
       </div>
       <ErrorLine text={error} />
+    </div>
+  );
+}
+
+
+// -- still sources -----------------------------------------------------------------------
+
+export function StillsForm() {
+  const [st, setSt] = useState<StillSettings | null>(null);
+  useEffect(() => {
+    api.get<StillSettings>("/api/settings/stills").then(setSt);
+  }, []);
+  const save = async (next: Partial<StillSettings>) => {
+    if (!st) return;
+    setSt(await api.put<StillSettings>("/api/settings/stills", { prefer: next.prefer ?? st.prefer, use_plex: next.use_plex ?? st.use_plex }));
+  };
+  if (!st) return <Spinner className="text-muted" />;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2">
+        <span className="text-xs text-muted">Try first</span>
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them."],
+              ["plex", "Plex's thumbnails", "Whatever Plex shows today, which other apps may have changed."],
+            ] as const
+          ).map(([id, label, sub]) => (
+            <button
+              key={id}
+              onClick={() => save({ prefer: id })}
+              className={cx(
+                "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left",
+                st.prefer === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line hover:bg-raised",
+              )}
+            >
+              <span className="text-sm font-medium">{label}</span>
+              <span className="text-[11px] leading-4 text-muted">{sub}</span>
+            </button>
+          ))}
+        </div>
+        {!st.tmdb_configured && <span className="text-xs text-stale">Add a TMDB key above to use TMDB stills.</span>}
+      </div>
+      <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm">Use Plex's current thumbnails</span>
+          <span className="text-xs text-muted">Turn off if other apps have put overlays or their own cards on them.</span>
+        </div>
+        <Toggle label="Use Plex thumbnails" checked={st.use_plex} onChange={(on) => save({ use_plex: on })} />
+      </div>
+      <p className="text-xs text-muted">
+        Changes apply to new layouts. To fetch new stills for cards you already have, use "Redo with fresh TMDB stills" on a show,
+        or "Get fresh stills from TMDB" on a card.
+      </p>
     </div>
   );
 }

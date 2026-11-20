@@ -21,8 +21,13 @@ router = APIRouter(prefix="/api")
 
 class LayoutBody(BaseModel):
     force: bool = False  # lay out again even if a layout exists
-    refresh_stills: bool = False  # fetch stills again
+    refresh_stills: bool = False  # fetch stills again from every source
+    refresh_tmdb: bool = False  # fetch fresh stills from TMDB only
+    still_id: int | None = None  # use this still (episode layout only)
     season: int | None = None
+
+    def refresh(self) -> bool | list[str]:
+        return True if self.refresh_stills else (["tmdb"] if self.refresh_tmdb else False)
 
 
 @router.post("/shows/{show_id}/layout")
@@ -31,7 +36,7 @@ def layout_show(show_id: int, body: LayoutBody, db: Session = Depends(get_db)) -
     if show is None:
         raise HTTPException(404, "Show not found")
     eps = [e for e in show.episodes if body.season is None or e.season == body.season]
-    return worker.enqueue_layout(db, eps, force=body.force, refresh_stills=body.refresh_stills)
+    return worker.enqueue_layout(db, eps, force=body.force or bool(body.refresh()), refresh_stills=body.refresh())
 
 
 @router.post("/episodes/{episode_id}/layout")
@@ -41,7 +46,11 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
         raise HTTPException(404, "Episode not found")
     if is_placeholder_title(ep.title):
         raise HTTPException(409, "This episode doesn't have a real title yet, so it's skipped until it does")
-    return worker.enqueue_layout(db, [ep], force=True, refresh_stills=body.refresh_stills)
+    if body.still_id is not None:
+        still = db.get(Still, body.still_id)
+        if still is None or still.episode_id != ep.id:
+            raise HTTPException(404, "That still doesn't belong to this episode")
+    return worker.enqueue_layout(db, [ep], force=True, refresh_stills=body.refresh(), still_id=body.still_id)
 
 
 # -- cards -------------------------------------------------------------------------

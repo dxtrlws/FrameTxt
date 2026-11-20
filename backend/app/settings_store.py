@@ -15,6 +15,8 @@ TMDB_KEY = "tmdb.key"  # secret
 MEDIA_PREFIX_KEY = "media.plex_prefix"  # Plex-side path that maps to /media
 FRAMES_KEY = "media.frames"  # "1" (default) or "0": grab frames from video files
 QUEUE_PAUSED_KEY = "queue.paused"  # "1" while paused
+STILLS_PREFER_KEY = "stills.prefer"  # "tmdb" (default) or "plex"
+STILLS_USE_PLEX_KEY = "stills.use_plex"  # "1" (default) or "0"
 
 
 def get(db: Session, key: str, default: str | None = None) -> str | None:

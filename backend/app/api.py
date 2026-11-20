@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from . import __version__, events, plex_service, settings_store, sync, worker
 from .config import get_settings
 from .db import get_db
-from .models import Card, Episode, Event, Job, Library, Show
+from .models import Card, CardVersion, Episode, Event, Job, Library, Show
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
 from .titles import is_placeholder_title
@@ -274,7 +274,18 @@ def _ep_out(ep: Episode, card: Card | None) -> dict[str, Any]:
         "status": card.status if card else "none",
         "card_id": card.id if card else None,
         "version_id": card.current_version_id if card else None,
+        # "vision_model" (your AI model chose the spot), "rules" (built-in), or None
+        "layout_source": getattr(card, "_layout_source", None) if card else None,
     }
+
+
+def _with_sources(rows) -> list[tuple[Episode, Card | None]]:
+    out = []
+    for ep, card, source in rows:
+        if card is not None:
+            card._layout_source = source  # transient, for _ep_out
+        out.append((ep, card))
+    return out
 
 
 @router.get("/shows")
@@ -302,12 +313,13 @@ def list_shows(
     episodes_by_show: dict[int, list[tuple[Episode, Card | None]]] = defaultdict(list)
     if shows:
         rows = db.execute(
-            select(Episode, Card)
+            select(Episode, Card, CardVersion.layout_source)
             .outerjoin(Card, Card.episode_id == Episode.id)
+            .outerjoin(CardVersion, CardVersion.id == Card.current_version_id)
             .where(Episode.show_id.in_([s.id for s in shows]))
             .order_by(Episode.show_id, Episode.season, Episode.number)
         )
-        for ep, card in rows:
+        for ep, card in _with_sources(rows):
             episodes_by_show[ep.show_id].append((ep, card))
 
     lib_titles = {lib.id: lib.title for lib in libs}
@@ -356,13 +368,14 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     if show is None:
         raise HTTPException(404, "Show not found")
     rows = db.execute(
-        select(Episode, Card)
+        select(Episode, Card, CardVersion.layout_source)
         .outerjoin(Card, Card.episode_id == Episode.id)
+        .outerjoin(CardVersion, CardVersion.id == Card.current_version_id)
         .where(Episode.show_id == show.id)
         .order_by(Episode.season, Episode.number)
     )
     seasons: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for ep, st in rows:
+    for ep, st in _with_sources(rows):
         seasons[ep.season].append(_ep_out(ep, st))
     ordered = sorted(seasons.items(), key=lambda kv: (kv[0] == 0, kv[0]))  # specials last
     return {

@@ -6,8 +6,9 @@ Rules (from the plan and the round 4 decisions):
   two lines still don't fit, and gets flagged for review if even that fails.
 - Label ("S02 · E05") about 4.5% of the height, letter-spaced, above the title.
 - Scrim: soft vignette by default; black gradient when the area is bright.
-- Title colour is the show-poster colour. If it doesn't reach 4.5:1 contrast the
-  scrim gets stronger first; lightening the colour is the last resort.
+- Title colour and font are the show's, identical on every episode. If the colour
+  doesn't reach 4.5:1 contrast on a still, the scrim behind the text gets stronger
+  (and a shadow is added); the colour itself never changes per episode.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import numpy as np
 from PIL import Image
 
 from ..fonts import FontRegistry
-from .color import contrast, hex_to_rgb, lift_for_contrast, luminance, mix, rgb_to_hex
+from .color import contrast, hex_to_rgb, luminance, mix, rgb_to_hex
 from .faces import Box
 from .render import CANVAS, apply_scrim, cover, line_width
 from .zones import MARGIN_X, MARGIN_Y
@@ -196,33 +197,39 @@ def build(
     small = cover(still, (480, 270))
     region_lum = float(np.percentile(_region(np.asarray(small.convert("L"), dtype=np.float32) / 255.0, block), 75))
     first = ("gradient" if region_lum > BRIGHT_P75 else "vignette") if scrim_style == "auto" else scrim_style
-    attempts = [(first, BASE_OPACITY.get(first, 0.78))]
+    base = BASE_OPACITY.get(first, 0.78)
+    attempts = [(first, base, 1.0)]
     if first != "none":
-        attempts.append((first, min(0.95, BASE_OPACITY.get(first, 0.78) + 0.12)))
-    if first != "gradient" or scrim_style == "auto":
-        attempts.append(("gradient", 0.95))
+        attempts.append((first, min(0.95, base + 0.12), 1.0))
+    # Last resort: a band that is solid behind the whole text block, then fades.
+    if zone.startswith("bottom"):
+        reach = (1.0 - block.y) + 0.04
+    else:
+        reach = (block.x1 if zone.endswith("left") else 1.0 - block.x) + 0.03
+    attempts += [("gradient", 0.95, 1.0), ("gradient", 0.97, 1.4), ("band", 0.9, round(min(0.7, reach), 3)), ("band", 0.97, round(min(0.7, reach), 3))]
 
-    title_rgb = hex_to_rgb(theme.title_color)
-    title_lum = luminance(title_rgb)
+    # The title colour is the show's colour on every episode: only the shadow behind
+    # the text changes from card to card, never the colour itself.
+    color = theme.title_color
+    title_lum = luminance(hex_to_rgb(color))
     chosen = attempts[0]
     ratio = 0.0
-    bg_lum = 1.0
-    for style, opacity in attempts:
-        comp = apply_scrim(small, {"style": style, "anchor": zone, "opacity": opacity, "color": theme.scrim_color})
+    for style, opacity, extent in attempts:
+        comp = apply_scrim(small, {"style": style, "anchor": zone, "opacity": opacity, "extent": extent, "color": theme.scrim_color})
         bg_lum = float(np.percentile(_region(_relative_luminance_map(comp), block), 90))
         ratio = contrast(title_lum, bg_lum)
-        chosen = (style, opacity)
+        chosen = (style, opacity, extent)
         if ratio >= TARGET_CONTRAST:
             break
-    if chosen[0] != first:
+    if chosen != attempts[0]:
         flags.append("scrim_strengthened")
-    color = theme.title_color
     if ratio < TARGET_CONTRAST:
-        color, ratio = lift_for_contrast(theme.title_color, bg_lum, TARGET_CONTRAST)
-        flags.append("title_color_lightened")
-        if ratio < TARGET_CONTRAST:
-            flags.append("low_contrast")
-    shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.004, "opacity": 0.4} if ratio < SHADOW_BELOW else None
+        flags.append("low_contrast")
+        shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.006, "opacity": 0.75}
+    elif ratio < SHADOW_BELOW:
+        shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.004, "opacity": 0.4}
+    else:
+        shadow = None
     label_color = rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35))
 
     doc = {
@@ -230,7 +237,15 @@ def build(
         "zone": zone,
         "layers": [
             {"id": "bg", "type": "image", "fit": "cover", "locked": True},
-            {"id": "scrim", "type": "scrim", "style": chosen[0], "anchor": zone, "opacity": round(chosen[1], 3), "color": theme.scrim_color},
+            {
+                "id": "scrim",
+                "type": "scrim",
+                "style": chosen[0],
+                "anchor": zone,
+                "opacity": round(chosen[1], 3),
+                "extent": chosen[2],
+                "color": theme.scrim_color,
+            },
             {
                 "id": "label",
                 "type": "text",

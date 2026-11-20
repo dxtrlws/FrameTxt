@@ -37,21 +37,26 @@ def _corner(anchor: str) -> tuple[float, float]:
     return x, y
 
 
-def scrim_alpha(style: str, anchor: str, opacity: float, size: tuple[int, int]) -> np.ndarray:
-    """Alpha mask (H×W, 0..1) for a scrim that darkens toward the text's corner/edge."""
+def scrim_alpha(style: str, anchor: str, opacity: float, size: tuple[int, int], extent: float = 1.0) -> np.ndarray:
+    """Alpha mask (H×W, 0..1) for a scrim that darkens toward the text's corner/edge.
+    `extent` > 1 reaches further into the frame (used when a bright still needs more)."""
     W, H = size
     ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
     u, v = xs / max(1, W - 1), ys / max(1, H - 1)
     cx, cy = _corner(anchor)
     bottom = anchor.startswith("bottom")
     if style == "vignette":
-        rx, ry = (0.75, 0.95) if bottom else (0.60, 0.85)
+        rx, ry = (0.75 * extent, 0.95 * extent) if bottom else (0.60 * extent, 0.85 * extent)
         d = np.sqrt(((u - cx) / rx) ** 2 + ((v - cy) / ry) ** 2)
         a = np.interp(d, [0.0, 0.45, 0.75], [opacity, opacity * 0.49, 0.0])
     elif style == "gradient":
         t = (1.0 - v) if bottom else (u if cx == 0.0 else 1.0 - u)
-        stops = [0.0, 0.20, 0.48] if bottom else [0.0, 0.22, 0.50]
+        stops = [x * extent for x in ([0.0, 0.20, 0.48] if bottom else [0.0, 0.22, 0.50])]
         a = np.interp(t, stops, [opacity, opacity * 0.625, 0.0])
+    elif style == "band":
+        # Solid behind the text out to `extent` (a fraction of the frame), then fades.
+        t = (1.0 - v) if bottom else (u if cx == 0.0 else 1.0 - u)
+        a = np.interp(t, [0.0, extent, min(1.0, extent + 0.35)], [opacity, opacity, 0.0])
     elif style == "soft":
         dx = u if cx == 0.0 else 1.0 - u
         t = (dx + (1.0 - v)) / 2 if bottom else dx
@@ -62,7 +67,13 @@ def scrim_alpha(style: str, anchor: str, opacity: float, size: tuple[int, int]) 
 
 
 def apply_scrim(img: Image.Image, layer: dict) -> Image.Image:
-    alpha = scrim_alpha(layer.get("style", "vignette"), layer.get("anchor", "bottom_left"), float(layer.get("opacity", 0.78)), img.size)
+    alpha = scrim_alpha(
+        layer.get("style", "vignette"),
+        layer.get("anchor", "bottom_left"),
+        float(layer.get("opacity", 0.78)),
+        img.size,
+        float(layer.get("extent", 1.0)),
+    )
     color = np.array(hex_to_rgb(layer.get("color", "#000000")), dtype=np.float32)
     base = np.asarray(img.convert("RGB"), dtype=np.float32)
     out = base * (1.0 - alpha[..., None]) + color * alpha[..., None]
