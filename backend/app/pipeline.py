@@ -70,19 +70,43 @@ _FALLBACK_NOTES = {
 }
 
 
+def spots_for(img, faces, *, title: str, label: str, theme, fonts, scale: float, art=None, art_label=False):
+    """Measure the text block and score each spot on this still: (block, scores, top, cap_scale).
+
+    A title wider than the usual 40% (kept at the show's size) that would cover a face in every
+    spot is made smaller, only as far as it takes to clear one; `cap_scale` is then that size
+    (pass it to `layout.build`), otherwise None."""
+    block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
+    scores = zones.analyse(img, faces, block=block)
+    top = zones.best_zone(scores)
+    if top.eligible or not faces or art is not None or block[0] <= layout.MAX_WIDTH + 1e-6:
+        return block, scores, top, None
+    cap = scale
+    while cap > layout.MIN_TITLE_SCALE + 1e-6:
+        cap = round(max(layout.MIN_TITLE_SCALE, cap - 0.005), 4)
+        b = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label, cap_scale=cap)
+        s = zones.analyse(img, faces, block=b)
+        t = zones.best_zone(s)
+        if t.eligible:
+            return b, s, t, cap
+        if b[0] <= layout.MAX_WIDTH + 1e-6:
+            break  # back to the normal width and still no clear spot: keep the show's size
+    return block, scores, top, None
+
+
 def rules_layout(img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None, art=None, art_label=False):
     """Lay out one still with the built-in rules (used for style previews: no AI calls).
     Pass `zone` to reuse a card's existing spot."""
     detector = get_detector()
     faces = detector.detect(img) if detector else []
     if zone is None:
-        block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
-        scores = zones.analyse(img, faces, block=block)
-        top = zones.best_zone(scores)
+        _, scores, top, cap = spots_for(
+            img, faces, title=title, label=label, theme=theme, fonts=fonts, scale=scale, art=art, art_label=art_label
+        )
         trial = {
             z: layout.build(
                 img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces, art=art,
-                art_label=art_label,
+                art_label=art_label, cap_scale=cap,
             )
             for z, sc in scores.items()
             if sc.eligible or not top.eligible
@@ -232,20 +256,21 @@ def run_card(
 
     # 2. Pick the still with the best mix of quality and free space.
     say("Finding faces and open space")
-    block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
     detector = get_detector()
     flags: list[str] = [] if detector else ["no_face_detection"]
     best = None
     for cand in candidates:
         img = assets.open_image(asset_rows[cand.asset_id])
         faces = detector.detect(img) if detector else []
-        scores = zones.analyse(img, faces, block=block)
-        top = zones.best_zone(scores)
-        combined = 0.5 * cand.quality + 0.5 * (top.score if top.eligible else top.score * 0.3)
+        block, scores, top, cap = spots_for(
+            img, faces, title=title, label=label, theme=theme, fonts=fonts, scale=scale, art=art_img, art_label=art_label
+        )
+        # A still that keeps the show's size beats one where the title had to shrink to clear a face.
+        combined = 0.5 * cand.quality + 0.5 * (top.score if top.eligible else top.score * 0.3) - (0.1 if cap else 0.0)
         if best is None or combined > best[0]:
-            best = (combined, cand, img, faces, scores, top)
+            best = (combined, cand, img, faces, block, scores, top, cap)
     assert best is not None
-    _, cand, img, faces, scores, top = best
+    _, cand, img, faces, block, scores, top, cap = best
     if not top.eligible:
         flags.append("faces_everywhere")
 
@@ -253,7 +278,7 @@ def run_card(
     trial = {
         z: layout.build(
             img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces,
-            art=art_img, art_asset_id=art_asset_id, art_label=art_label,
+            art=art_img, art_asset_id=art_asset_id, art_label=art_label, cap_scale=cap,
         )
         for z, sc in scores.items()
         if sc.eligible or not top.eligible
@@ -296,6 +321,8 @@ def run_card(
     result = trial[zone]
     flags.extend(result.flags)
     flags.extend(art_flags)
+    if cap:
+        reason = f"{reason} The title is a little smaller than the show's size here, so it doesn't cover a face."
     if art_note:
         reason = f"{reason} {art_note}"
     if cand.source in gathered.fallback:
