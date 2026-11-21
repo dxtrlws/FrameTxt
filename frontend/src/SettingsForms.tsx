@@ -1,6 +1,6 @@
 // Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, type AIModel, type ImageModelSettings, type MediaSettings, type ModelTest, type StillSettings } from "./api";
+import { api, ApiError, type AIModel, type ImageModelSettings, type ImageProvider, type MediaSettings, type ModelTest, type StillSettings } from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
 
 const field =
@@ -31,8 +31,9 @@ function ErrorLine({ text }: { text: string | null }) {
  * titles are typed in a font. Only used from a show's Title style window. */
 export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
   const [state, setState] = useState<ImageModelSettings | null>(null);
-  const [provider, setProvider] = useState<"openai" | "google">("openai");
+  const [provider, setProvider] = useState<ImageProvider>("openai");
   const [model, setModel] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
   const [quality, setQuality] = useState<"low" | "medium" | "high">("medium");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -44,6 +45,7 @@ export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
     if (s.configured && s.provider) {
       setProvider(s.provider);
       setModel(s.model ?? "");
+      setBaseUrl(s.base_url ?? "");
       setQuality(s.quality ?? "medium");
     }
   };
@@ -57,7 +59,7 @@ export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
     setError(null);
     setResult(null);
     try {
-      const r = await api.put<ImageModelSettings>("/api/settings/image-model", { provider, model, quality, api_key: key || null });
+      const r = await api.put<ImageModelSettings>("/api/settings/image-model", { provider, model, quality, api_key: key || null, base_url: local ? baseUrl || null : null });
       load(r);
       setResult(r.test ?? null);
       setKey("");
@@ -78,18 +80,19 @@ export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
   };
 
   const fallback = state?.defaults?.[provider] ?? "";
+  const local = provider === "ollama" || provider === "openai_local";
   return (
     <div className="flex flex-col gap-4">
       <p className="text-xs text-muted">
-        Draws each episode title in the style of the show's logo, like a designer would in Photoshop. Optional: without it,
-        titles are typed in a font. It's only used when you ask for it in a show's Title style, and each episode costs one
-        image request.
+        This is the only model that <span className="text-text">draws</span> anything: it draws each episode title in the
+        style of the show's logo, like a designer would in Photoshop. Optional: without it, titles are typed in a font. It's
+        only used when you ask for it in a show's Title style, and each episode is one image request.
       </p>
       {state?.configured && (
         <div className="flex items-center gap-3 rounded-lg border border-approved/30 bg-approved/5 px-3.5 py-2.5 text-sm">
           <span className="text-approved">✓ {state.name}</span>
           <span className="font-mono text-xs text-muted">
-            {state.api_key ?? (state.key_from_ai_model ? "using your AI model's key" : "no key")}
+            {state.api_key ?? (state.key_from_ai_model ? "using your AI model's key" : state.local ? state.base_url ?? "localhost" : "no key")}
           </span>
           <button className="ml-auto text-xs text-muted hover:text-text" onClick={remove}>
             Remove
@@ -98,12 +101,14 @@ export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
       )}
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Company">
-          <select className={field} value={provider} onChange={(e) => setProvider(e.target.value as "openai" | "google")}>
+          <select className={field} value={provider} onChange={(e) => setProvider(e.target.value as ImageProvider)}>
             <option value="openai">OpenAI</option>
             <option value="google">Google (Gemini)</option>
+            <option value="ollama">Ollama (local)</option>
+            <option value="openai_local">Other local server (OpenAI-style)</option>
           </select>
         </Field>
-        <Field label="Model" hint={`Blank uses ${fallback}`}>
+        <Field label="Model" hint={fallback ? `Blank uses ${fallback}` : "As named on your server"}>
           <input className={field} value={model} onChange={(e) => setModel(e.target.value)} placeholder={fallback} spellCheck={false} />
         </Field>
         {provider === "openai" && (
@@ -116,13 +121,40 @@ export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
           </Field>
         )}
       </div>
+      {local && (
+        <>
+          <p className="rounded-lg border border-line bg-raised/50 px-3.5 py-2.5 text-xs text-muted">
+            Local models can't look at the poster, so your AI model first describes the logo's lettering in words (once per
+            show) and the local model draws from that description. The match is usually looser than with OpenAI or Google.
+            {provider === "ollama" && (
+              <>
+                {" "}
+                Ollama's image generation is experimental: pull an image model first, e.g.{" "}
+                <span className="font-mono text-text">ollama pull x/z-image-turbo</span>.
+              </>
+            )}
+          </p>
+          <Field
+            label="Server address"
+            hint={
+              provider === "ollama"
+                ? "Where Ollama runs, as seen from the FrameTxt container, e.g. http://192.168.1.20:11434. Blank uses http://localhost:11434."
+                : "Base address of a server with /v1/images/generations (LocalAI, ComfyUI or Stable Diffusion wrappers), e.g. http://192.168.1.20:8080/v1"
+            }
+          >
+            <input className={field} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://192.168.1.20:11434" spellCheck={false} />
+          </Field>
+        </>
+      )}
       <div className="flex items-end gap-3">
-        <Field
-          label={state?.configured ? "Replace API key" : "API key"}
-          hint="Leave blank to use the key of an AI model you saved from the same company."
-        >
-          <input className={field} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="paste it here" />
-        </Field>
+        {provider !== "ollama" && (
+          <Field
+            label={state?.configured && state.api_key ? "Replace API key" : local ? "API key (if your server needs one)" : "API key"}
+            hint={local ? undefined : "Leave blank to use the key of an AI model you saved from the same company."}
+          >
+            <input className={field} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="paste it here" />
+          </Field>
+        )}
         <Button onClick={save} busy={busy} className="mb-[22px]">
           Check and save
         </Button>
