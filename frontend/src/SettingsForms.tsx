@@ -99,7 +99,7 @@ export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
           </button>
         </div>
       )}
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-start gap-3">
         <Field label="Company">
           <select className={field} value={provider} onChange={(e) => setProvider(e.target.value as ImageProvider)}>
             <option value="openai">OpenAI</option>
