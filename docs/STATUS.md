@@ -152,23 +152,18 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 5. Change a sent thumbnail by hand in Plex, then run a sync in FrameTxt: the card shows "Changed in Plex" and
    **Send again** fixes it.
 
-### Phase 5: polish and release (Nov 21, branch )
+### Phase 5: polish and release (Nov 21, branch `phase-5-release`)
 
 1. **Fix:** two workers laying out a new show no longer fail on its title style (UNIQUE theme.show_id).
 2. **Settings:** auto-apply per library (asks first), cards on Plex / locked / changed in Plex, "Check Plex now"
    (runs a sync, which ends with the change check), link to Fonts.
-3. **Fonts** (): bundled, Google-fetched and your own fonts with live samples and the genres they're for.
+3. **Fonts** (`/fonts`): bundled, Google-fetched and your own fonts with live samples and the genres they're for.
 4. **Export** (editor → More settings): layered PSD (built in the browser with ag-psd 34.1.0) or a ZIP of
    full-size transparent layer PNGs + card.jpg + layers.json. Hidden layers (typed title behind title art) included.
-5. **Release:** README rewritten for the published image, Unraid template (),
-    (tests, then builds amd64 + arm64 and pushes to
-    on a  tag only),  checklist,    committed and the image built with Unknown command: "ci"
-
-
-Did you mean this?
-  npm ci # Clean install a project
-To see a list of supported npm commands, run:
-  npm help. The TMDB logo comes from the image build (Dockerfile).
+5. **Release:** README rewritten for the published image; Unraid template (`docker/unraid-frametxt.xml`);
+   `.github/workflows/release.yml` (tests, then builds amd64 + arm64 and pushes to `ghcr.io/dxtrlws/frametxt`,
+   only on a `v*.*.*` tag or when run by hand); `docs/RELEASE.md` checklist; `package-lock.json` committed and
+   the image built with `npm ci`. The TMDB logo comes from the image build (Dockerfile).
 
 ## Not verified yet
 
