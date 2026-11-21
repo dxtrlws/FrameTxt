@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, worker
 from .api import router
+from .api_cards import router as cards_router
 from .api_layout import router as layout_router
 from .api_settings import router as settings_router
 from .api_style import router as style_router
@@ -53,6 +54,7 @@ app.include_router(router)
 app.include_router(settings_router)
 app.include_router(layout_router)
 app.include_router(style_router)
+app.include_router(cards_router)
 
 
 @app.exception_handler(PlexError)
