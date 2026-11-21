@@ -12,7 +12,8 @@
   `phase-3-editor-review` merged to `main` on Nov 21.
 - **Phase 4 (Plex apply and log):** done. Gate passed on Dexter's server (Nov 21): a locked FrameTxt thumbnail
   survived "Refresh All Metadata". `phase-4-plex-apply` merged to `main` on Nov 21.
-- **Phase 5 (polish and release):** built on `phase-5-release`, waiting for Dexter's test. Nothing published yet.
+- **Phase 5 (polish and release):** done. Dexter tested it and approved it; `phase-5-release` merged to `main` on
+  Nov 21. The first release isn't tagged or published yet.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -191,8 +192,8 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Next steps
 
-1. Dexter tests Phase 5 (`phase-5-release`), then merge to `main`, set the version and tag the first release
-   (`docs/RELEASE.md`), and make the GHCR package public.
+1. First release (`docs/RELEASE.md`): set the version, tag `v1.0.0` (publishes the image), make the GHCR package
+   public, write the release notes. Each step needs Dexter's go-ahead.
 2. Decide: should a thumbnail changed in Plex be re-sent automatically? The Decisions table says the check
    "re-applies changes"; the build flags it and offers "Send again" instead (the plan text's "offers to re-apply").
 3. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
