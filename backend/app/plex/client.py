@@ -9,7 +9,15 @@ from typing import Any
 import requests
 
 from . import base_headers
-from .parse import EpisodeInfo, SectionInfo, ShowInfo, container, parse_episode, parse_sections, parse_show
+from .parse import (
+    EpisodeInfo,
+    SectionInfo,
+    ShowInfo,
+    container,
+    parse_episode,
+    parse_sections,
+    parse_show,
+)
 
 PAGE_SIZE = 500
 SHOW_TYPE = 2
@@ -114,6 +122,16 @@ class PlexClient:
             ep = parse_episode(item)
             if ep is not None:
                 yield ep
+
+    def season_posters(self, show_rating_key: str) -> dict[int, str]:
+        """Season number -> poster path, for seasons that have their own poster."""
+        data = self._json(f"/library/metadata/{show_rating_key}/children")
+        out = {}
+        for item in (data.get("MediaContainer") or data).get("Metadata") or []:
+            idx, thumb = item.get("index"), item.get("thumb")
+            if item.get("type") == "season" and idx is not None and thumb:
+                out[int(idx)] = thumb
+        return out
 
     def image(self, path: str, width: int | None = None, height: int | None = None) -> requests.Response:
         """Fetch an image from Plex, resized by Plex's photo transcoder when a size is given."""

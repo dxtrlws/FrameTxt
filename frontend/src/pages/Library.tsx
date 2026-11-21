@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, ApiError, epLabel, fmt, plexImage, timeAgo, type ShowRow, type ShowsResponse, type Status } from "../api";
+import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type ShowRow, type ShowsResponse, type Status } from "../api";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Icons, PageHeader, Progress, Spinner } from "../ui";
 
@@ -14,7 +14,8 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   const running = job?.status === "running" || job?.status === "queued";
 
   // Reload the list on first view and whenever a sync finishes.
-  const syncKey = `${job?.id ?? 0}:${job?.status ?? ""}`;
+  const q = status?.queue;
+  const syncKey = `${job?.id ?? 0}:${job?.status ?? ""}:${q ? q.running + q.queued : 0}:${q?.failed ?? 0}`;
   useEffect(() => {
     api
       .get<ShowsResponse>("/api/shows")
@@ -75,6 +76,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
         }
       />
 
+      {status && <Capabilities status={status} />}
       <SyncBanner status={status} onRetry={syncNow} />
       {error && <Banner tone="error" title="Something went wrong" children={error} />}
 
@@ -109,6 +111,28 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
           {shows.length === 0 && <p className="py-10 text-sm text-muted">No shows match “{query}”.</p>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** What FrameTxt will use for new cards, so it's clear whether the AI model is involved. */
+function Capabilities({ status }: { status: Status }) {
+  const c = status.capabilities;
+  const item = (on: boolean, text: string, title?: string) => (
+    <span title={title} className={cx("flex items-center gap-1.5", on ? "text-text" : "text-muted")}>
+      <span className={cx("h-1.5 w-1.5 rounded-full", on ? "bg-approved" : "bg-queued")} />
+      {text}
+    </span>
+  );
+  return (
+    <div className="-mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+      {item(!!c.ai_model, c.ai_model ? `Placement by ${c.ai_model}` : "Placement by built-in rules", c.ai_model_problem ?? undefined)}
+      {item(c.face_detection, c.face_detection ? "Face detection on" : "Face detection off")}
+      {item(c.tmdb, c.tmdb ? "TMDB stills" : "No TMDB key")}
+      {item(c.media_folder, c.media_folder ? "Frame grabs" : "No media folder")}
+      <Link href="/settings" className="text-muted underline-offset-4 hover:text-text hover:underline">
+        Change
+      </Link>
     </div>
   );
 }
@@ -195,27 +219,64 @@ function ShowRowView({ show }: { show: ShowRow }) {
           {show.specials > 0 && ` · ${show.specials} specials`}
         </span>
         <div className="flex flex-wrap gap-1.5 pt-0.5">
-          <Pill tone="muted">Not started</Pill>
+          <StatusPills counts={show.status_counts} />
           {show.waiting_titles > 0 && <Pill tone="muted">{show.waiting_titles} waiting for title</Pill>}
           {show.kometa_overlays > 0 && <Pill tone="stale">{show.kometa_overlays} Kometa overlay</Pill>}
         </div>
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        {show.strip.map((ep) => (
-          <Thumb key={ep.id} path={ep.thumb} title={`${epLabel(ep.season, ep.number)} · ${ep.title}`} dim={ep.waiting_title} />
-        ))}
+        {show.strip.map((ep) =>
+          ep.card_id && ep.version_id ? (
+            <img
+              key={ep.id}
+              src={cardImage(ep.card_id, ep.version_id, 112)}
+              title={`${epLabel(ep.season, ep.number)} · ${ep.title}`}
+              alt=""
+              loading="lazy"
+              className="h-[63px] w-[112px] shrink-0 rounded bg-raised object-cover"
+            />
+          ) : (
+            <Thumb key={ep.id} path={ep.thumb} title={`${epLabel(ep.season, ep.number)} · ${ep.title}`} dim={ep.waiting_title} />
+          ),
+        )}
         {more > 0 && <span className="pl-2 font-mono text-[11px] whitespace-nowrap text-muted">+{fmt(more)}</span>}
       </div>
     </Link>
   );
 }
 
-export function Pill({ tone, children }: { tone: "muted" | "stale" | "review" | "approved"; children: ReactNode }) {
+function StatusPills({ counts }: { counts: Record<string, number> }) {
+  const n = (k: string) => counts[k] ?? 0;
+  const laidOut = n("needs_review") + n("approved") + n("applied");
+  const busy = n("queued") + n("generating");
+  if (!laidOut && !busy && !n("failed")) return <Pill tone="muted">Not started</Pill>;
+  return (
+    <>
+      {laidOut > 0 && <Pill tone="review">{laidOut} laid out</Pill>}
+      {busy > 0 && <Pill tone="stale">{busy} in the queue</Pill>}
+      {n("failed") > 0 && <Pill tone="stale">{n("failed")} failed</Pill>}
+    </>
+  );
+}
+
+/** `onImage`: a solid dark backing so the pill stays readable over a busy still. */
+export function Pill({
+  tone,
+  onImage = false,
+  children,
+}: {
+  tone: "muted" | "stale" | "review" | "approved";
+  onImage?: boolean;
+  children: ReactNode;
+}) {
   const color = { muted: "var(--color-queued)", stale: "var(--color-stale)", review: "var(--color-review)", approved: "var(--color-approved)" }[tone];
   return (
     <span
-      className="rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap"
-      style={{ color, border: `1px solid color-mix(in srgb, ${color} 45%, transparent)` }}
+      className={cx(
+        "rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap",
+        onImage && "bg-ground/85 font-medium shadow-sm backdrop-blur-sm",
+      )}
+      style={{ color, border: `1px solid color-mix(in srgb, ${color} ${onImage ? 70 : 45}%, transparent)` }}
     >
       {children}
     </span>

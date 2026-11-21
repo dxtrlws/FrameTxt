@@ -1,0 +1,213 @@
+"""End-to-end layout: sync from the fake Plex, queue a show, run the worker, read the cards."""
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("sqlalchemy")
+pytest.importorskip("httpx")
+
+from fakehttp import FakeHTTP  # noqa: E402
+from fakeplex import TOKEN  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+@pytest.fixture
+def client(monkeypatch):
+    import app.main as main
+    from app import sync
+
+    real_start = sync.start_sync
+    monkeypatch.setattr(sync, "start_sync", lambda reason="manual": real_start(reason, background=False))
+    with TestClient(main.app) as c:
+        yield c
+
+
+def _setup(client, fake_plex):
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
+    assert client.post("/api/sync").json()["job"]["status"] == "succeeded"
+    return client.get("/api/shows").json()["shows"]
+
+
+def _drain():
+    from app import worker
+
+    while worker.process_one():
+        pass
+
+
+def test_layout_a_show_with_rules(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+
+    res = client.post(f"/api/shows/{harbor['id']}/layout", json={}).json()
+    assert res["queued"] == 2 and res["skipped_waiting_title"] == 1  # "Episode 3" waits for a real title
+    assert client.get("/api/queue").json()["summary"]["queued"] == 2
+
+    _drain()
+    detail = client.get(f"/api/shows/{harbor['id']}").json()
+    eps = detail["seasons"][0]["episodes"]
+    done = [e for e in eps if e["status"] == "needs_review"]
+    assert len(done) == 2 and all(e["version_id"] for e in done)
+
+    card = client.get(f"/api/cards/{done[0]['card_id']}").json()
+    v = card["version"]
+    assert v["layout_source"] == "rules"
+    assert "no_face_detection" in v["flags"]
+    assert v["layers"]["zone"] in ("bottom_left", "bottom_right", "middle_left", "middle_right")
+    assert v["analysis"]["still_source"] == "plex"
+    assert card["stills"] and card["stills"][0]["chosen"] in (True, False)
+
+    img = client.get(f"/api/cards/{done[0]['card_id']}/render", params={"w": 480})
+    assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+
+    # Every card of a show uses the same colour and font, and the same size unless a
+    # title is too wide to fit (one long word can't wrap, so it shrinks and is flagged).
+    versions = [client.get(f"/api/cards/{e['card_id']}").json()["version"] for e in done]
+    titles = [ver["layers"]["layers"][3] for ver in versions]
+    assert len({(t["color"], t["font"]) for t in titles}) == 1
+    full = {t["size"] for t, ver in zip(titles, versions, strict=True) if "title_shrunk" not in ver["flags"]}
+    assert len(full) <= 1
+    for t, ver in zip(titles, versions, strict=True):
+        if "title_shrunk" in ver["flags"]:
+            assert all(t["size"] < s for s in full)
+    assert all(e["layout_source"] == "rules" for e in done)
+
+    # Pick a still by hand.
+    still_id = card["stills"][0]["id"]
+    assert client.post(f"/api/episodes/{done[0]['id']}/layout", json={"still_id": still_id}).json()["queued"] == 1
+    _drain()
+    assert client.get(f"/api/cards/{done[0]['card_id']}").json()["version"]["still_id"] == still_id
+
+    # Laying out again without force skips finished cards; with force makes a new version.
+    assert client.post(f"/api/shows/{harbor['id']}/layout", json={}).json()["skipped_done"] == 2
+    client.post(f"/api/episodes/{done[0]['id']}/layout", json={})
+    _drain()
+    card = client.get(f"/api/cards/{done[0]['card_id']}").json()
+    assert card["version"]["version_no"] == 3 and len(card["versions"]) == 3
+
+
+def test_layout_uses_ai_model_when_set(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+
+    def reply(r):
+        text = r["body"]["messages"][1]["content"][0]["text"]
+        if "left_half_color" in text:  # the Test button
+            return 200, {"choices": [{"message": {"content": '{"left_half_color": "red", "zone": "bottom_left"}'}}]}
+        return 200, {"choices": [{"message": {"content": '{"zone": "middle_right", "title_scale": 0.14, "avoid": [], "reason": "calm water"}'}}]}
+
+    with FakeHTTP({("POST", "/v1/chat/completions"): reply}) as llm:
+        saved = client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": llm.url}).json()
+        assert saved["test"]["ok"] and saved["model"]["is_default"]
+        client.post(f"/api/shows/{harbor['id']}/layout", json={})
+        _drain()
+
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()
+    assert card["version"]["layout_source"] == "vision_model"
+    assert card["version"]["reason"].startswith("calm water")
+    # Laying out never reads the poster: only the Title style window does that.
+    assert client.get(f"/api/shows/{harbor['id']}/style").json()["style"]["source"] == "auto"
+    asks = [r["body"]["messages"][1]["content"][0]["text"] for r in llm.requests]
+    assert asks and not any("lettering" in t.lower() for t in asks)
+    # The model's spot is kept unless the title wasn't readable there.
+    assert card["version"]["layers"]["zone"] == "middle_right" or "moved_for_readability" in card["version"]["flags"]
+
+
+def test_ai_failure_falls_back_to_rules(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    quiet = next(s for s in shows if s["title"] == "The Quiet Year")
+    with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (500, {"error": "boom"})}) as llm:
+        client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": llm.url})
+        client.post("/api/ai-models/1/default")
+        from app.db import session_scope
+        from app.models import AIModel
+
+        with session_scope() as db:  # pretend the test passed earlier
+            db.get(AIModel, 1).supports_vision = True
+        client.post(f"/api/shows/{quiet['id']}/layout", json={"season": 1})
+        _drain()
+    eps = client.get(f"/api/shows/{quiet['id']}").json()["seasons"][0]["episodes"]
+    card = client.get(f"/api/cards/{eps[0]['card_id']}").json()
+    assert card["version"]["layout_source"] == "rules"
+    assert any(f.startswith("ai_failed") for f in card["version"]["flags"])
+
+
+def test_queue_pause_retry(client, fake_plex):
+    from app import worker
+
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    client.post("/api/queue/pause")
+    client.post(f"/api/shows/{harbor['id']}/layout", json={})
+    assert worker.process_one() is False  # paused
+    client.post("/api/queue/resume")
+    fake_plex.server.shutdown()  # Plex gone: no stills -> failures
+    fake_plex.server.server_close()
+    _drain()
+    q = client.get("/api/queue").json()
+    assert q["summary"]["failed"] == 2 and "No usable still" in q["failed"][0]["error"]
+    assert client.post("/api/queue/retry", json={}).json()["retried"] == 2
+
+
+def test_plex_thumbnails_can_be_switched_off(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    assert client.put("/api/settings/stills", json={"prefer": "tmdb", "use_plex": False}).json()["use_plex"] is False
+    client.post(f"/api/shows/{harbor['id']}/layout", json={})
+    _drain()
+    q = client.get("/api/queue").json()
+    # No TMDB key and no /media in the test, so with Plex switched off there's nothing to use.
+    assert q["summary"]["failed"] == 2 and "No usable still" in q["failed"][0]["error"]
+
+
+def test_status_explains_unusable_ai_model(client, fake_plex):
+    _setup(client, fake_plex)
+    with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (200, {"choices": [{"message": {"content": '{"zone": "x"}'}}]})}) as llm:
+        saved = client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "text-only", "base_url": llm.url}).json()
+    assert saved["model"]["used_for_layout"] is False
+    caps = client.get("/api/status").json()["capabilities"]
+    assert caps["ai_model"] is None and "couldn't read the test image" in caps["ai_model_problem"]
+
+
+def test_title_style_design_preview_and_apply(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    url = f"/api/shows/{harbor['id']}/style"
+    base = client.get(url).json()["style"]
+    assert base["source"] == "auto" and base["label_format"] == "S{season2} · E{episode2}"
+
+    # Hand-made preview: free, nothing saved.
+    r = client.post(url + "/preview", json={"style": {"title_case": "upper", "title_color": "#C8102E"}}).json()
+    assert r["previews"] and r["style"]["source"] == "user" and r["style"]["title_color"] == "#C8102E"
+    assert client.get(r["previews"][0]["url"]).headers["content-type"] == "image/jpeg"
+    assert client.get(url).json()["style"]["source"] == "auto"
+
+    def reply(r):
+        text = r["body"]["messages"][1]["content"][0]["text"]
+        if "left_half_color" in text:
+            return 200, {"choices": [{"message": {"content": '{"left_half_color": "red"}'}}]}
+        return 200, {"choices": [{"message": {"content": (
+            '{"title_font": "Anton", "title_case": "upper", "title_color": "#B5121B", "effect": "glow",'
+            ' "label_format": "SEASON {season_word}", "reason": "red brush logo"}'
+        )}}]}
+
+    with FakeHTTP({("POST", "/v1/chat/completions"): reply}) as llm:
+        client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": llm.url})
+        d = client.post(url + "/preview", json={"design": True}).json()
+    s = d["style"]
+    assert s["source"] == "ai" and s["title_font"] == "Anton" and s["effect"] == "glow"
+    assert s["label_format"] == base["label_format"]  # the AI styles it; the wording stays
+
+    saved = client.put(url, json={"style": s, "apply": True}).json()
+    assert saved["queued"]["queued"] > 0
+    _drain()
+    assert client.get(url).json()["style"]["title_color"] == "#B5121B"
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()
+    title = card["version"]["layers"]["layers"][3]
+    assert title["color"] == "#B5121B" and title["lines"][0].isupper()
+
+    assert client.delete(url).json()["style"]["source"] == "auto"

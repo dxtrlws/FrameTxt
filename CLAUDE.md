@@ -1,0 +1,50 @@
+# FrameTxt: notes for Claude Code
+
+Self-hosted Docker app that adds designed episode-title text to Plex per-episode thumbnails.
+Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Plan.md`
+(architecture and the locked decisions table) before changing behaviour.
+
+## Layout
+
+- `backend/app/`: FastAPI + SQLAlchemy 2 + Alembic, SQLite (WAL, `busy_timeout` 30 s).
+  - `pipeline.py` lays out one card (`run_card`): stills, show theme/title style, faces/zones,
+    readability per spot, AI zone pick, render, save `CardVersion`.
+  - `worker.py`: DB-polled job threads (`FRAMETXT_WORKERS`, default 2); options in `job.message` as `opts:{json}`.
+  - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames.
+  - `style.py`, `style_auto.py`, `ai/style_ai.py`, `gfonts.py`: per-show title style. The AI reads the
+    lettering off the show's own poster (not season posters) only when asked in the Title style window (never during layout), and Google Fonts are fetched on demand to `/config/fonts/google`.
+  - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`.
+  - `imaging/layout.py` (text block, scrim, contrast), `imaging/render.py` (Pillow renderer), `imaging/zones.py`, `imaging/faces.py` (YuNet).
+  - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py`, `ai/default.py`.
+  - `title_art.py` + `ai/image_gen.py`: optional title art drawn by an image model (OpenAI / Google with the poster as a
+    reference; Ollama or an OpenAI-style local server from a text description of the logo) in the style of the
+    show's logo, cut out to a transparent PNG and drawn as an `art` layer. Only triggered from the Title style window
+    (`draw_art` job option); layout reuses existing art and never calls the image model itself.
+  - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`.
+- `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).
+  Pages are in `pages/`; the API client and types are in `api.ts`.
+
+## Commands
+
+- Tests (full, in Docker): `docker compose run --rm --no-deps frametxt sh -c "pip install -q pytest httpx && pytest -q"`
+- Backend tests without FastAPI installed skip the API/pipeline tests (`test_api.py`, `test_pipeline.py`, `test_imports.py`).
+  Run the full suite before saying something works.
+- Lint: `ruff check --select F,E9,B,UP,I001 --ignore B008,UP017 --target-version py312 backend/app backend/tests`
+- Frontend: `cd frontend && npm run typecheck && npm run build`
+- Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.
+
+## Conventions
+
+- Keep write transactions short: commit before any network call (TMDB, Plex, AI), or SQLite locks.
+- Layer docs use fractions of a 1920×1080 canvas; layers are `bg` / `scrim` / `label` / `title`.
+- Text only goes in four spots: `bottom_left`, `bottom_right`, `middle_left`, `middle_right`. Never the top.
+- The scrim never escalates into a band or big shadow. It is the lightest that reaches ~5:1 contrast;
+  otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow.
+- The title colour, font and size are the same on every episode of a show.
+- The AI styles the lettering only; the label wording stays `S02 · E01` unless the user changes it.
+- The still is never AI-generated. Title art is the only AI-drawn part, it's opt-in per show, and the typed title stays
+  in the layer doc (hidden) as the fallback.
+- Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
+- UI copy: short, plain English, no jargon.
+- Git: work on a feature branch; Dexter tests before merging to `main`. End commit messages with a
+  `Co-Authored-By:` line for the model you are.

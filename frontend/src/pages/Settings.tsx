@@ -1,7 +1,17 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
 import { navigate } from "../router";
+import { AiModelList, ImageModelForm, MediaForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { Banner, Button, PageHeader, Spinner, Toggle } from "../ui";
+
+function TmdbLogo() {
+  const [failed, setFailed] = useState(false);
+  return (
+    <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" className="shrink-0 text-sm font-semibold text-review">
+      {failed ? "The Movie Database (TMDB)" : <img src="/tmdb-logo.svg" alt="The Movie Database (TMDB)" className="h-5 w-auto" onError={() => setFailed(true)} />}
+    </a>
+  );
+}
 
 export function Settings({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
   const [libs, setLibs] = useState<LibraryInfo[] | null>(null);
@@ -24,7 +34,7 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
     setSaving(true);
     try {
       const r = await api.put<{ libraries: LibraryInfo[] }>("/api/libraries", {
-        libraries: libs.map((l) => ({ id: l.id, enabled: l.enabled })),
+        libraries: libs.map((l) => ({ id: l.id, enabled: l.enabled, spoiler_safe: l.spoiler_safe })),
       });
       setLibs(r.libraries);
       setDirty(false);
@@ -81,21 +91,78 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
                 <span className="text-sm font-medium">{lib.title}</span>
                 <span className="text-xs text-muted">{lib.enabled ? `${lib.show_count} ${lib.show_count === 1 ? "show" : "shows"}` : "Not included"}</span>
               </div>
-              <Toggle
-                label={`Include ${lib.title}`}
-                checked={lib.enabled}
-                onChange={(on) => {
-                  setLibs(libs.map((l) => (l.id === lib.id ? { ...l, enabled: on } : l)));
-                  setDirty(true);
-                }}
-              />
+              <label className="flex items-center gap-2.5 text-xs text-muted">
+                Spoiler-safe stills
+                <Toggle
+                  label={`Spoiler-safe stills for ${lib.title}`}
+                  checked={lib.spoiler_safe}
+                  onChange={(on) => {
+                    setLibs(libs.map((l) => (l.id === lib.id ? { ...l, spoiler_safe: on } : l)));
+                    setDirty(true);
+                  }}
+                />
+              </label>
+              <label className="flex items-center gap-2.5 text-xs text-muted">
+                Included
+                <Toggle
+                  label={`Include ${lib.title}`}
+                  checked={lib.enabled}
+                  onChange={(on) => {
+                    setLibs(libs.map((l) => (l.id === lib.id ? { ...l, enabled: on } : l)));
+                    setDirty(true);
+                  }}
+                />
+              </label>
             </div>
           ))
         )}
         <p className="text-xs text-muted">
-          FrameTxt syncs on its own every 6 hours (change it with FRAMETXT_SYNC_HOURS). Per-library auto-apply and
-          spoiler-safe stills arrive with card layout.
+          FrameTxt syncs on its own every 6 hours (change it with FRAMETXT_SYNC_HOURS). Spoiler-safe stills use only TMDB
+          stills and frames from the first third of each episode. Auto-apply arrives with the review screens.
         </p>
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">TMDB</span>
+        <TmdbForm onSaved={onChanged} />
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">Still sources</span>
+        <StillsForm />
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">AI model</span>
+        <p className="text-xs text-muted">
+          Used to <span className="text-text">look at</span> images, not to draw them: it picks where the text goes on each
+          card, reads the title lettering off a show's poster, and checks the spelling of title art. Claude, GPT, Gemini and
+          Ollama vision models all work here. To draw title art, add an image model below.
+        </p>
+        <AiModelList />
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">Image model (title art)</span>
+        <ImageModelForm onSaved={onChanged} />
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">Media folder</span>
+        <MediaForm onSaved={onChanged} />
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">Placement</span>
+        <div className="flex flex-col gap-1.5 text-sm">
+          <span className={status?.capabilities.face_detection ? "text-approved" : "text-stale"}>
+            {status?.capabilities.face_detection ? "✓ Face detection is on" : "Face detection is off: the model file is missing from the image"}
+          </span>
+          <span className="text-xs text-muted">
+            {status?.capabilities.fonts} title fonts available. Add your own .ttf or .otf files to the fonts folder inside
+            /config and restart.
+          </span>
+        </div>
       </section>
 
       <section className={section}>
@@ -103,6 +170,10 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
         <div className="flex flex-col gap-1">
           <span className="text-sm">FrameTxt {status?.version}</span>
           <span className="text-xs text-muted">Designed episode thumbnails for Plex. FrameTxt is not affiliated with Plex Inc.</span>
+        </div>
+        <div className="flex items-center gap-5 border-t border-line pt-4">
+          <TmdbLogo />
+          <span className="text-xs text-muted">This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
         </div>
       </section>
     </div>

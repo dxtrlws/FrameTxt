@@ -9,10 +9,13 @@ services:
       - TZ=America/New_York
       # Hours between automatic syncs with Plex (0 turns them off).
       - FRAMETXT_SYNC_HOURS=6
+      # Cards laid out at the same time.
+      - FRAMETXT_WORKERS=2
     volumes:
       - ./data/config:/config   # database + secret.key (back these up together)
       - ./data/assets:/assets   # stills, renders, backed-up original thumbnails
-      # Your TV folders, read-only. Not used until frame grabs arrive; uncomment and
-      # point it at the same folders Plex uses, e.g. "D:/Media/TV:/media:ro".
+      # Your TV folders, read-only, for frame grabs when Plex/TMDB have no good still.
+      # Uncomment and point it at the folders Plex uses, e.g. "D:/Media/TV:/media:ro",
+      # then use Settings -> Media folder -> Detect.
       # - /path/to/tv:/media:ro
     restart: unless-stopped

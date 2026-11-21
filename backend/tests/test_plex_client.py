@@ -1,11 +1,11 @@
 from datetime import date
 
 import pytest
+from fakeplex import MACHINE_ID, TOKEN
 
 from app.plex import client as client_mod
 from app.plex.client import PlexClient, PlexError
 from app.plex.parse import parse_guids
-from fakeplex import MACHINE_ID, TOKEN
 
 
 def test_guids_new_and_legacy():

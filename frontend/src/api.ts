@@ -34,6 +34,7 @@ export const api = {
   get: <T>(url: string) => request<T>("GET", url),
   post: <T>(url: string, body?: unknown) => request<T>("POST", url, body ?? {}),
   put: <T>(url: string, body: unknown) => request<T>("PUT", url, body),
+  del: <T>(url: string) => request<T>("DELETE", url),
 };
 
 // -- shapes returned by the backend ---------------------------------------------
@@ -49,6 +50,20 @@ export type Job = {
   finished_at: string | null;
 };
 
+export type Capabilities = {
+  tmdb: boolean;
+  ai_model: string | null;
+  ai_model_problem: string | null;
+  face_detection: boolean;
+  media_folder: boolean;
+  media_prefix: string | null;
+  ffmpeg: boolean;
+  fonts: number;
+  image_model: string | null;
+};
+
+export type QueueSummary = { running: number; queued: number; failed: number; paused: boolean };
+
 export type Status = {
   version: string;
   server: { name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
@@ -56,6 +71,8 @@ export type Status = {
   libraries_enabled: number;
   setup_complete: boolean;
   sync: Job | null;
+  queue: QueueSummary;
+  capabilities: Capabilities;
 };
 
 export type LibraryInfo = {
@@ -85,6 +102,9 @@ export type EpisodeRow = {
   waiting_title: boolean;
   kometa_overlay: boolean;
   status: string;
+  card_id: number | null;
+  version_id: number | null;
+  layout_source: "vision_model" | "rules" | "user" | null;
 };
 
 export type ShowRow = {
@@ -133,7 +153,113 @@ export type EventRow = {
   details: Record<string, unknown>;
 };
 
+export type AIModel = {
+  id: number;
+  name: string;
+  provider: "openai_compatible" | "anthropic" | "google";
+  model: string;
+  base_url: string | null;
+  api_key: string | null;
+  supports_vision: boolean;
+  is_default: boolean;
+  used_for_layout: boolean;
+};
+
+export type StillSettings = { prefer: "tmdb" | "plex"; use_plex: boolean; tmdb_configured: boolean };
+
+export type ModelTest = {
+  ok: boolean;
+  reads_images: boolean;
+  valid_json: boolean;
+  seconds: number | null;
+  error: string | null;
+  kind: string | null;
+  reply: string | null;
+};
+
+export type MediaSettings = {
+  media_root: string;
+  mounted: boolean;
+  plex_prefix: string | null;
+  frames: boolean;
+  ffmpeg: boolean;
+  sample: { plex_path: string | null; container_path: string | null; found: boolean };
+};
+
+export type Box = { x: number; y: number; w: number; h: number; score?: number };
+export type ZoneScore = { zone: string; eligible: boolean; face_overlap: number; busy: number; salient: number; brightness: number; score: number };
+
+export type CardDetail = {
+  card: { id: number; status: string; current_version_id: number | null };
+  episode: { id: number; title: string; season: number; number: number | null; thumb: string | null; show_id: number; show_title: string };
+  version: {
+    id: number;
+    version_no: number;
+    layout_source: "vision_model" | "rules" | "user";
+    model_used: string | null;
+    reason: string | null;
+    flags: string[];
+    still_id: number | null;
+    layers: { zone: string };
+    analysis: {
+      zones: Record<string, ZoneScore>;
+      faces: Box[];
+      text_box: Box | null;
+      contrast: number;
+      still_source: string;
+    };
+    created_at: string;
+  } | null;
+  versions: { id: number; version_no: number; created_at: string; layout_source: string }[];
+  stills: { id: number; source: string; width: number; height: number; quality: number; chosen: boolean }[];
+  last_error: string | null;
+};
+
+export type QueueJob = {
+  id: number;
+  status: string;
+  message: string | null;
+  error: string | null;
+  attempts: number;
+  started_at: string | null;
+  finished_at: string | null;
+  card_id: number | null;
+  version_id: number | null;
+  episode: { id: number; title: string; season: number; number: number | null; thumb: string | null } | null;
+  show: { id: number; title: string } | null;
+  needs_fix: boolean;
+};
+
+export type QueueResponse = { summary: QueueSummary; running: QueueJob[]; failed: QueueJob[]; waiting: QueueJob[] };
+
 // -- helpers -----------------------------------------------------------------------
+
+/** A card's rendered thumbnail (the version id makes the URL change when it's redone). */
+export function cardImage(cardId: number, versionId: number | null, w: number): string {
+  const dpr = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
+  return `/api/cards/${cardId}/render?${new URLSearchParams({ ...(versionId ? { v: String(versionId) } : {}), w: String(Math.min(1920, w * dpr)) })}`;
+}
+
+export const FLAG_TEXT: Record<string, string> = {
+  no_face_detection: "Face detection is off",
+  ai_model_cannot_read_images: "AI model can't read images, used rules",
+  faces_everywhere: "Faces in every spot",
+  ai_choice_overridden: "AI picked a spot with a face",
+  title_shrunk: "Title made smaller to fit",
+  title_three_lines: "Title needed three lines",
+  title_too_long: "Title too long",
+  scrim_strengthened: "Stronger shadow for contrast",
+  low_contrast: "Low contrast",
+  covers_face: "Text may touch a face",
+  title_art_failed: "Title art failed, typed title used",
+  title_art_missing: "No title art yet",
+  title_art_unchecked: "Title art spelling not checked",
+};
+
+export function flagText(flag: string): string {
+  if (flag.startsWith("ai_failed")) return "AI model failed, used rules";
+  return FLAG_TEXT[flag] ?? flag.replace(/_/g, " ");
+}
 
 /** Plex artwork through FrameTxt's proxy (the Plex token never reaches the browser). */
 export function plexImage(path: string | null, w: number, h: number): string | undefined {
@@ -161,3 +287,65 @@ export function timeAgo(iso: string | null): string {
 }
 
 export const fmt = (n: number) => n.toLocaleString();
+
+// -- title styles -------------------------------------------------------------------
+
+export type TitleStyle = {
+  title_font: string;
+  title_weight: number;
+  title_case: "upper" | "title" | "as_is";
+  title_color: string;
+  title_tracking: number;
+  title_scale: number;
+  label_format: string;
+  label_font: string;
+  label_weight: number;
+  label_case: "upper" | "title" | "as_is";
+  label_color: string;
+  label_tracking: number;
+  label_position: "above" | "below";
+  effect: "auto" | "shadow" | "glow" | "outline" | "none";
+  effect_color: string;
+  source: "auto" | "ai" | "user";
+  reason: string | null;
+};
+
+export type TitleArt = {
+  on: boolean;
+  sample_url: string | null;
+  pending: { asset_id: number; text: string; episode_id: number; url: string } | null;
+  image_model: string | null;
+  missing: number;
+  local: boolean;
+  description: string | null;
+};
+
+export type ArtSample = {
+  art: TitleArt;
+  preview: { episode_id: number; season: number; number: number | null; title: string; url: string; flags: string[] } | null;
+  flags: string[];
+  tries: number;
+  checked: boolean;
+};
+
+export type ImageProvider = "openai" | "google" | "ollama" | "openai_local";
+
+export type ImageModelSettings = {
+  configured: boolean;
+  provider?: ImageProvider;
+  model?: string | null;
+  base_url?: string | null;
+  quality?: "low" | "medium" | "high";
+  api_key?: string | null;
+  key_from_ai_model?: boolean;
+  local?: boolean;
+  name?: string | null;
+  defaults: Record<string, string>;
+  test?: { ok: boolean; message: string };
+};
+
+export type StylePreview = {
+  style: TitleStyle;
+  previews: { episode_id: number; season: number; number: number | null; title: string; url: string; flags: string[] }[];
+  notes: string[];
+};

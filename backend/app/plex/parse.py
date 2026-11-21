@@ -38,6 +38,8 @@ class EpisodeInfo:
     air_date: date | None
     thumb_path: str | None
     labels: list[str] = field(default_factory=list)
+    file_path: str | None = None
+    duration_ms: int | None = None
 
     @property
     def has_kometa_overlay(self) -> bool:
@@ -129,4 +131,14 @@ def parse_episode(item: dict[str, Any]) -> EpisodeInfo | None:
         air_date=_date(item.get("originallyAvailableAt")),
         thumb_path=item.get("thumb"),
         labels=_tags(item, "Label"),
+        file_path=_first_file(item),
+        duration_ms=_int(item.get("duration")),
     )
+
+
+def _first_file(item: dict[str, Any]) -> str | None:
+    for media in item.get("Media") or []:
+        for part in media.get("Part") or []:
+            if part.get("file"):
+                return str(part["file"])
+    return None
