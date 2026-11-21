@@ -129,7 +129,7 @@ class Asset(Base):
     __tablename__ = "asset"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # original_thumb / still / render
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # original_thumb / still / render / title_art (PNG)
     path: Mapped[str] = mapped_column(String(500), nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     width: Mapped[int | None] = mapped_column(Integer)

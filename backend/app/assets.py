@@ -53,6 +53,29 @@ def save_image(db: Session, kind: str, data: bytes, *, subdir: str | None = None
     return asset
 
 
+def save_png(db: Session, kind: str, data: bytes) -> Asset:
+    """Store PNG bytes as they are (keeps transparency; used for title art)."""
+    sha = hashlib.sha256(data).hexdigest()
+    existing = db.scalars(select(Asset).where(Asset.sha256 == sha, Asset.kind == kind)).first()
+    if existing is not None and abs_path(existing).exists():
+        return existing
+    img = Image.open(io.BytesIO(data))
+    rel = Path(kind) / sha[:2] / f"{sha}.png"
+    dest = root() / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    asset = Asset(kind=kind, path=rel.as_posix(), sha256=sha, width=img.width, height=img.height, bytes=len(data))
+    db.add(asset)
+    db.flush()
+    return asset
+
+
+def open_rgba(asset: Asset) -> Image.Image:
+    img = Image.open(abs_path(asset))
+    img.load()
+    return img.convert("RGBA")
+
+
 def open_image(asset: Asset) -> Image.Image:
     img = Image.open(abs_path(asset))
     img.load()

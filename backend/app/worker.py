@@ -36,8 +36,10 @@ _claim_lock = threading.Lock()
 # -- queue helpers -----------------------------------------------------------------
 
 
-def _options(refresh_stills: bool | list[str], still_id: int | None) -> str | None:
+def _options(refresh_stills: bool | list[str], still_id: int | None, draw_art: bool = False) -> str | None:
     opts: dict = {}
+    if draw_art:
+        opts["draw_art"] = True
     if refresh_stills:
         opts["refresh"] = True if refresh_stills is True else sorted(refresh_stills)
     if still_id is not None:
@@ -61,6 +63,7 @@ def enqueue_layout(
     force: bool = False,
     refresh_stills: bool | list[str] = False,
     still_id: int | None = None,
+    draw_art: bool = False,
 ) -> dict:
     """Queue layout for these episodes. Skips placeholder titles, cards already
     queued/running, and (unless force) cards that already have a layout."""
@@ -81,7 +84,7 @@ def enqueue_layout(
             skipped_done += 1
             continue
         card.status = "queued"
-        db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id)))
+        db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id, draw_art)))
         queued += 1
     db.flush()
     if queued:
@@ -230,6 +233,7 @@ def process_one() -> bool:
             card_id,
             refresh_stills=set(refresh) if isinstance(refresh, list) else bool(refresh),
             still_id=options.get("still_id"),
+            draw_art=bool(options.get("draw_art")),
             progress=progress,
         )
         _finish(job_id, card_id)

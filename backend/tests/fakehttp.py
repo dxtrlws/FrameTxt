@@ -32,7 +32,7 @@ class FakeHTTP:
                 except ValueError:
                     body = None
                 req = {"method": method, "path": url.path, "query": {k: v[0] for k, v in parse_qs(url.query).items()},
-                       "headers": dict(self.headers), "body": body}
+                       "headers": dict(self.headers), "body": body, "raw": raw}
                 state.requests.append(req)
                 handler = state.routes.get((method, url.path))
                 if handler is None:
@@ -43,7 +43,8 @@ class FakeHTTP:
                 status, payload = handler(req) if handler else (404, {"error": "no route"})
                 data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
                 self.send_response(status)
-                self.send_header("Content-Type", "image/jpeg" if isinstance(payload, bytes) else "application/json")
+                kind = "image/png" if data.startswith(bytes([0x89]) + b"PNG") else "image/jpeg"
+                self.send_header("Content-Type", kind if isinstance(payload, bytes) else "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
