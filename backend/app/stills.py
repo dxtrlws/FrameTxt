@@ -7,6 +7,11 @@ Sources, in the order they're tried:
    spoiler-safe (Plex may have picked any frame of the episode).
 3. Frames grabbed from the video file with ffmpeg (needs /media mapped), only when
    1-2 gave nothing good, since it's the slowest.
+Last resort, when all of that gave no still at all (e.g. an episode TMDB doesn't
+list, such as one only released on DVD): frames are grabbed even if frame grabs are
+switched off, then Plex's thumbnail is used even if "Use Plex's current thumbnails"
+is off (never for a spoiler-safe show). Stills found this way are listed in
+Gathered.fallback so the card can say so.
 You can also fetch fresh TMDB stills for a card, or pick a still by hand.
 """
 
@@ -56,11 +61,18 @@ class StillSources:
             return self.use_plex and not self.spoiler_safe
         return True
 
+    def last_resort(self, source: str) -> bool:
+        """May this source be used when nothing else gave a still, even though Settings skip it?"""
+        if source == "plex":
+            return not self.spoiler_safe  # a Plex thumbnail may show any moment of the episode
+        return True
+
 
 @dataclass
 class Gathered:
     stills: list[Still]
     notes: list[str] = field(default_factory=list)  # why a source gave nothing
+    fallback: set[str] = field(default_factory=set)  # sources used only because nothing else gave a still
 
 
 def _store(db: Session, episode: Episode, source: str, data: bytes, prefer: str = "tmdb") -> Still | None:
@@ -107,6 +119,7 @@ def gather(
 
     out: list[Still] = [s for s in have if s.source not in refresh_set]
     notes: list[str] = []
+    fallback: set[str] = set()
 
     def fetch_tmdb() -> None:
         if src.tmdb is None:
@@ -134,8 +147,15 @@ def gather(
             if exc.kind == "unauthorized":
                 raise
 
-    def fetch_plex() -> None:
-        if src.plex is None or not episode.plex_thumb_url or not src.allowed("plex"):
+    def fetch_plex(last_resort: bool = False) -> None:
+        if src.plex is None:
+            notes.append("plex_not_connected")
+            return
+        if not episode.plex_thumb_url:
+            notes.append("plex_no_thumb")
+            return
+        if not src.allowed("plex") and not last_resort:
+            notes.append("plex_spoiler_safe" if src.spoiler_safe else "plex_off")
             return
         try:
             # Once FrameTxt has sent a card to Plex, Plex's thumbnail is that card: use the backed-up original.
@@ -147,14 +167,20 @@ def gather(
             s = _store(db, episode, "plex", data, src.prefer)
             if s and s not in out:
                 out.append(s)
+                if last_resort:
+                    fallback.add("plex")
             elif not s:
                 notes.append("plex_thumb_unusable")
         except PlexError as exc:
             notes.append(f"plex: {exc}")
 
-    def fetch_frames() -> None:
-        if not src.frames_enabled:
+    def fetch_frames(last_resort: bool = False) -> None:
+        if not src.frames_enabled and not last_resort:
+            notes.append("frames_off")
             return
+        if last_resort and "frames_off" in notes:
+            notes.remove("frames_off")  # tried anyway; the reason it gave nothing follows
+        before = len(out)
         path = media.map_path(episode.file_path, src.plex_prefix, src.media_root)
         if path is None or not path.is_file():
             notes.append("video_file_not_in_media")
@@ -170,6 +196,8 @@ def gather(
                     out.append(s)
         except media.MediaError as exc:
             notes.append(f"frames: {exc}")
+        if last_resort and len(out) > before and not src.frames_enabled:
+            fallback.add("frame")
 
     fetchers = {"tmdb": fetch_tmdb, "plex": fetch_plex}
     for source in ("tmdb", "plex") if src.prefer == "tmdb" else ("plex", "tmdb"):
@@ -179,4 +207,11 @@ def gather(
     if "frame" in refresh_set or (_best(out) < GOOD_ENOUGH and not has_frames):
         fetch_frames()
 
-    return Gathered(out, notes)
+    # Last resort: nothing at all yet (e.g. TMDB doesn't list the episode). Frames first,
+    # since a Plex thumbnail may already carry another app's text.
+    if not out and not src.frames_enabled:
+        fetch_frames(last_resort=True)
+    if not out and not src.allowed("plex") and src.last_resort("plex"):
+        fetch_plex(last_resort=True)
+
+    return Gathered(out, notes, fallback)

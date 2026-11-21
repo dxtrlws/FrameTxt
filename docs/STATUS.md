@@ -180,7 +180,20 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
    (`custom_style`); no badge in the UI yet.
 5. Title art isn't changed by these settings (the editor says so when the art is shown).
 
+### Still fallback for episodes TMDB doesn't list (Nov 21, branch `fix-still-fallback`)
+
+Dexter's Firefly S01 E12–E14 (aired only on DVD) failed with "No usable still found · TMDB has no still yet":
+Plex thumbnails and frame grabs were skipped by Settings without saying so.
+
+1. When nothing gave a still, `stills.gather` now grabs frames even if frame grabs are off, then uses Plex's
+   thumbnail even if Plex thumbnails are off (never for a spoiler-safe show: Plex may show any moment).
+2. Such a card is flagged `plex_still_fallback` / `frame_still_fallback` ("Not on TMDB: …"), and the reason says so.
+3. A card that still fails lists every source that was skipped: no TMDB key, TMDB has no still for this episode,
+   Plex thumbnails off, spoiler-safe, frame grabs off, video file not under /media, and so on.
+
 ## Not verified yet
+
+- The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
 
 - Per-episode style in a browser: built and type-checked, tested through the API, not clicked through (no Plex on
   the dev PC).

@@ -51,10 +51,22 @@ class _Candidate:
 
 _NOTES = {
     "video_file_not_in_media": "video file not found under /media",
-    "tmdb_no_stills": "TMDB has no still yet",
+    "tmdb_no_stills": "TMDB has no still for this episode",
     "tmdb_show_not_found": "show not found on TMDB",
+    "no_tmdb_key": "no TMDB key in Settings",
     "plex_thumb_unusable": "Plex thumbnail is a placeholder or too small",
+    "plex_off": "Plex thumbnails are off in Settings",
+    "plex_spoiler_safe": "spoiler-safe show, so Plex's thumbnail isn't used",
+    "plex_no_thumb": "Plex has no thumbnail for this episode",
+    "plex_not_connected": "Plex isn't connected",
+    "frames_off": "frame grabs are off in Settings",
     "ffmpeg_missing": "ffmpeg isn't installed",
+}
+
+# Said on the card when its still came from a source Settings normally skip.
+_FALLBACK_NOTES = {
+    "plex": "TMDB had no still, so Plex's thumbnail was used (it may already carry another app's text).",
+    "frame": "TMDB had no still, so a frame was grabbed from the video file.",
 }
 
 
@@ -286,6 +298,9 @@ def run_card(
     flags.extend(art_flags)
     if art_note:
         reason = f"{reason} {art_note}"
+    if cand.source in gathered.fallback:
+        flags.append(f"{cand.source}_still_fallback")
+        reason = f"{reason} {_FALLBACK_NOTES[cand.source]}"
     result.doc["layers"][0]["still_id"] = cand.still_id
     for layer in result.doc["layers"]:
         if layer.get("type") == "art":
