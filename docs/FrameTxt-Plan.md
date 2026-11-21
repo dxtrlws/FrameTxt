@@ -172,7 +172,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 ## Build roadmap
 
 1. **Foundations** — Docker skeleton, SQLite + migrations, Plex sign-in and sync, read-only Library. Gate: Library matches Plex. ✓ Done, tested by Dexter.
-2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face. Built on branch `phase-2-stills-layout`; check the gate with the show page's face/text overlay.
+2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face. Built on branch `phase-2-stills-layout` (not merged yet; see `docs/STATUS.md`); check the gate with the show page's face/text overlay.
 3. **Editor and review** — Konva editor, Review, versions, preview-vs-render test. Gate: preview and JPG match.
 4. **Plex apply and log** — apply with backup/restore, Plex thumbnail locks, Series review, History, About + TMDB credit. Gate: locked thumbnails survive a full Plex metadata refresh.
 5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release.
