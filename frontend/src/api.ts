@@ -1,5 +1,7 @@
 // Typed wrapper around the FrameTxt API (/api/*).
 
+import type { CardDoc } from "./card/doc";
+
 export class ApiError extends Error {
   status: number;
   kind?: string;
@@ -200,7 +202,7 @@ export type CardDetail = {
     reason: string | null;
     flags: string[];
     still_id: number | null;
-    layers: { zone: string };
+    layers: CardDoc;
     analysis: {
       zones: Record<string, ZoneScore>;
       faces: Box[];
@@ -213,6 +215,29 @@ export type CardDetail = {
   versions: { id: number; version_no: number; created_at: string; layout_source: string }[];
   stills: { id: number; source: string; width: number; height: number; quality: number; chosen: boolean }[];
   last_error: string | null;
+};
+
+/** POST /api/cards/{id}/check and the "check" part of a draft. */
+export type CardCheck = {
+  problems: string[];
+  contrast: number | null;
+  readable: boolean;
+  zone: string | null;
+  block: Box | null;
+  faces: Box[];
+  art_missing: boolean;
+};
+
+export type CardDraft = { doc: CardDoc; still_id: number; flags: string[]; check: CardCheck };
+
+export type ReviewItem = {
+  card_id: number;
+  version_id: number;
+  status: string;
+  episode: { id: number; title: string; season: number; number: number | null; thumb: string | null };
+  show: { id: number; title: string };
+  flags: string[];
+  layout_source: string | null;
 };
 
 export type QueueJob = {

@@ -11,8 +11,10 @@
     "test:pixels": "node scripts/pixel-test.mjs"
   },
   "dependencies": {
+    "konva": "^9.3.18",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "react-konva": "^19.0.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

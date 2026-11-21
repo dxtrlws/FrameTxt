@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, cardImage, epLabel, type EpisodeRow, type ShowDetailResponse, type Status } from "../api";
-import { Link } from "../router";
+import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
-import { CardPreview } from "./CardPreview";
 import { TitleStyleDialog } from "./TitleStyle";
 import { Pill, Poster, Thumb } from "./Library";
 
@@ -76,7 +75,6 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [data, setData] = useState<ShowDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [season, setSeason] = useState<number | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [styling, setStyling] = useState(false);
@@ -87,7 +85,9 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         .get<ShowDetailResponse>(`/api/shows/${id}`)
         .then((d) => {
           setData(d);
-          setSeason((cur) => cur ?? d.seasons[0]?.season ?? null);
+          const asked = Number(new URLSearchParams(window.location.search).get("season"));
+          const fromUrl = d.seasons.some((s) => s.season === asked) && window.location.search.includes("season=") ? asked : null;
+          setSeason((cur) => cur ?? fromUrl ?? d.seasons[0]?.season ?? null);
         })
         .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load this show.")),
     [id],
@@ -228,7 +228,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       {current && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-5">
           {current.episodes.map((ep) => (
-            <EpisodeTile key={ep.id} ep={ep} onOpen={() => ep.card_id && setOpen(ep.card_id)} />
+            <EpisodeTile key={ep.id} ep={ep} onOpen={() => ep.card_id && navigate(`/cards/${ep.card_id}`)} />
           ))}
         </div>
       )}
@@ -245,7 +245,6 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           }}
         />
       )}
-      {open != null && <CardPreview cardId={open} onClose={() => setOpen(null)} onChanged={load} />}
     </div>
   );
 }

@@ -6,14 +6,14 @@ type NavItem = { href: string; label: string; icon: keyof typeof Icons; soon?: b
 
 const NAV: NavItem[] = [
   { href: "/", label: "Library", icon: "library" },
-  { href: "/review", label: "Review", icon: "review", soon: true },
+  { href: "/review", label: "Review", icon: "review" },
   { href: "/queue", label: "Queue", icon: "queue" },
   { href: "/history", label: "History", icon: "history" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 
 function isActive(path: string, href: string) {
-  if (href === "/") return path === "/" || path.startsWith("/shows/");
+  if (href === "/") return path === "/" || path.startsWith("/shows/") || path.startsWith("/cards/");
   return path.startsWith(href);
 }
 
