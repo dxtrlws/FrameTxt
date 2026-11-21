@@ -138,7 +138,13 @@ def gather(
         if src.plex is None or not episode.plex_thumb_url or not src.allowed("plex"):
             return
         try:
-            s = _store(db, episode, "plex", src.plex.image(episode.plex_thumb_url).content, src.prefer)
+            # Once FrameTxt has sent a card to Plex, Plex's thumbnail is that card: use the backed-up original.
+            backup = db.get(assets.Asset, episode.original_thumb_asset_id) if episode.original_thumb_asset_id else None
+            if backup is not None and assets.abs_path(backup).exists():
+                data = assets.abs_path(backup).read_bytes()
+            else:
+                data = src.plex.image(episode.plex_thumb_url).content
+            s = _store(db, episode, "plex", data, src.prefer)
             if s and s not in out:
                 out.append(s)
             elif not s:

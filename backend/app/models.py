@@ -119,6 +119,8 @@ class Episode(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     thumb_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     kometa_overlay: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The Plex thumbnail as it was before FrameTxt's first upload (Restore puts it back).
+    original_thumb_asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     show: Mapped[Show] = relationship(back_populates="episodes")
@@ -180,6 +182,8 @@ class Card(Base):
     current_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The thumbnail path Plex gave the upload; if Plex later shows another one, something changed it.
+    applied_thumb_url: Mapped[str | None] = mapped_column(String(500))
 
     episode: Mapped[Episode] = relationship(back_populates="card")
 

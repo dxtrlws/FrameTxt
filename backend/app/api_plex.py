@@ -1,0 +1,86 @@
+"""Sending cards to Plex and putting the originals back (Phase 4)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import assets, worker
+from .db import get_db
+from .models import Asset, Card, Episode, Show
+
+router = APIRouter(prefix="/api")
+
+
+def _card(db: Session, card_id: int) -> Card:
+    card = db.get(Card, card_id)
+    if card is None:
+        raise HTTPException(404, "Card not found")
+    return card
+
+
+@router.post("/cards/{card_id}/apply")
+def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Send one approved card to Plex (backs up the original first, then locks the thumbnail)."""
+    card = _card(db, card_id)
+    res = worker.enqueue_apply(db, [card])
+    if not res["queued"]:
+        raise HTTPException(409, "Approve the card first" if card.status in ("needs_review", "stale") else "This card can't be sent right now")
+    db.commit()
+    return {**res, "card": {"id": card.id, "status": card.status}}
+
+
+@router.post("/cards/{card_id}/restore")
+def restore_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Put the original Plex thumbnail back and unlock it."""
+    card = _card(db, card_id)
+    res = worker.enqueue_apply(db, [card], restore=True)
+    if not res["queued"]:
+        raise HTTPException(409, "This card isn't on Plex")
+    db.commit()
+    return {**res, "card": {"id": card.id, "status": card.status}}
+
+
+class ShowScope(BaseModel):
+    season: int | None = None
+
+
+def _show_cards(db: Session, show_id: int, season: int | None) -> list[Card]:
+    if db.get(Show, show_id) is None:
+        raise HTTPException(404, "Show not found")
+    stmt = select(Card).join(Episode, Episode.id == Card.episode_id).where(Episode.show_id == show_id)
+    if season is not None:
+        stmt = stmt.where(Episode.season == season)
+    return list(db.scalars(stmt.order_by(Episode.season, Episode.number)))
+
+
+@router.post("/shows/{show_id}/apply")
+def apply_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Send every approved card of the show (or one season) to Plex."""
+    res = worker.enqueue_apply(db, _show_cards(db, show_id, body.season))
+    db.commit()
+    return res
+
+
+@router.post("/shows/{show_id}/restore")
+def restore_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Put the original Plex thumbnails back for every card of the show (or season) on Plex."""
+    res = worker.enqueue_apply(db, _show_cards(db, show_id, body.season), restore=True)
+    db.commit()
+    return res
+
+
+@router.get("/episodes/{episode_id}/original")
+def original_thumb(episode_id: int, w: int | None = None, db: Session = Depends(get_db)):
+    """The Plex thumbnail as it was before FrameTxt's first upload."""
+    ep = db.get(Episode, episode_id)
+    row = db.get(Asset, ep.original_thumb_asset_id) if ep and ep.original_thumb_asset_id else None
+    if row is None or not assets.abs_path(row).exists():
+        raise HTTPException(404, "No backed-up original for this episode")
+    path = assets.thumbnail_path(row, min(max(w, 64), 1920)) if w else assets.abs_path(row)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
