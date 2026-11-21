@@ -149,6 +149,8 @@ class Still(Base):
     height: Mapped[int | None] = mapped_column(Integer)
     quality_score: Mapped[float | None] = mapped_column(Float)
     chosen: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Deleted by the user: never offered or downloaded again (kept so TMDB doesn't bring it back).
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 

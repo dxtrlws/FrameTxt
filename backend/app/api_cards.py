@@ -1,0 +1,468 @@
+"""Card editor and review API: drafts, rule checks, saved versions, approval, the review list,
+and the files the browser preview needs (fonts, stills at card size, title art)."""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+from functools import lru_cache
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
+from PIL import Image
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import assets, events, pipeline, settings_store, stills
+from .api_layout import card_detail
+from .db import get_db
+from .fonts import get_registry
+from .imaging import check, layout, render, zones
+from .imaging.faces import Box, get_detector
+from .models import Asset, Card, CardVersion, Episode, Show, Still
+from .theme import ensure_theme, episode_label, title_scale, to_layout_theme
+from .titles import is_placeholder_title
+from .tmdb import TMDBError
+
+router = APIRouter(prefix="/api")
+
+BUSY = ("queued", "generating")
+# Flags that describe where the text sits; they're worked out again for an edited card.
+PLACEMENT_FLAGS = {"low_contrast", "covers_face", "moved_for_readability", "ai_choice_overridden", "faces_everywhere"}
+
+
+# -- files for the browser preview -------------------------------------------------
+
+
+@router.get("/fonts/faces")
+def font_faces() -> dict[str, Any]:
+    return {"faces": get_registry().faces()}
+
+
+@router.get("/fonts/file")
+def font_file(family: str = Query(max_length=200), key: str = Query(max_length=20)):
+    path = get_registry().face_path(family, key)
+    if path is None or not path.exists():
+        raise HTTPException(404, "Font not found")
+    media = "font/otf" if path.suffix.lower() == ".otf" else "font/ttf"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=86400"})
+
+
+def _still_asset(db: Session, still_id: int) -> Asset:
+    still = db.get(Still, still_id)
+    asset = db.get(Asset, still.asset_id) if still and still.asset_id else None
+    if asset is None or not assets.abs_path(asset).exists():
+        raise HTTPException(404, "Still file is missing")
+    return asset
+
+
+@router.get("/stills/{still_id}/canvas")
+def still_canvas(still_id: int, db: Session = Depends(get_db)):
+    """The still cropped and scaled to the 1920×1080 card exactly as the server renderer does it."""
+    asset = _still_asset(db, still_id)
+    dest = assets.root() / "thumbs" / f"{asset.sha256}_canvas.jpg"
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        render.cover(assets.open_image(asset)).save(dest, "JPEG", quality=95)
+    return FileResponse(dest, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/art/{asset_id}")
+def art_file(asset_id: int, w: int | None = Query(default=None, ge=1, le=1920), h: int | None = Query(default=None, ge=1, le=1080), db: Session = Depends(get_db)):
+    """Title art, optionally resized by Pillow to the exact pixel size it's drawn at on the card."""
+    asset = db.get(Asset, asset_id)
+    if asset is None or asset.kind != "title_art" or not assets.abs_path(asset).exists():
+        raise HTTPException(404, "Title art not found")
+    if not (w and h):
+        return FileResponse(assets.abs_path(asset), media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    dest = assets.root() / "thumbs" / f"{asset.sha256}_art_{w}x{h}.png"
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        assets.open_rgba(asset).resize((w, h), Image.Resampling.LANCZOS).save(dest, "PNG")
+    return FileResponse(dest, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+# -- helpers -----------------------------------------------------------------------
+
+
+def _card(db: Session, card_id: int) -> Card:
+    card = db.get(Card, card_id)
+    if card is None:
+        raise HTTPException(404, "Card not found")
+    return card
+
+
+def _current(db: Session, card: Card) -> CardVersion | None:
+    return db.get(CardVersion, card.current_version_id) if card.current_version_id else None
+
+
+def _art_loader(db: Session):
+    def load(asset_id: int) -> Image.Image:
+        row = db.get(Asset, asset_id) if asset_id else None
+        if row is None or row.kind != "title_art" or not assets.abs_path(row).exists():
+            raise LookupError("no title art")
+        return assets.open_rgba(row)
+
+    return load
+
+
+def _art_ok(db: Session, doc: dict) -> bool:
+    art = next((ly for ly in doc.get("layers", []) if ly.get("type") == "art" and not ly.get("hidden")), None)
+    if art is None:
+        return True
+    row = db.get(Asset, art.get("asset_id")) if art.get("asset_id") else None
+    return row is not None and row.kind == "title_art" and assets.abs_path(row).exists()
+
+
+@lru_cache(maxsize=64)
+def _faces_for(sha256: str, path: str) -> tuple[Box, ...]:
+    detector = get_detector()
+    if detector is None:
+        return ()
+    img = Image.open(path)
+    img.load()
+    return tuple(detector.detect(img.convert("RGB")))
+
+
+def _still_of(db: Session, card: Card, doc: dict) -> tuple[int, Asset]:
+    bg = next((ly for ly in doc.get("layers", []) if ly.get("type") == "image"), None)
+    still_id = (bg or {}).get("still_id")
+    still = db.get(Still, still_id) if still_id else None
+    if still is None or still.episode_id != card.episode_id:
+        raise HTTPException(422, "The card's still doesn't belong to this episode")
+    return still.id, _still_asset(db, still.id)
+
+
+def _check(db: Session, card: Card, doc: dict) -> dict[str, Any]:
+    if not isinstance(doc, dict) or not isinstance(doc.get("layers"), list):
+        raise HTTPException(422, "Not a card layer document")
+    fonts = get_registry()
+    _, asset = _still_of(db, card, doc)
+    art_ok = _art_ok(db, doc)
+    try:
+        block = check.text_block(doc, fonts, art_ok)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(422, f"The card's layers are incomplete ({exc})") from exc
+    faces = list(_faces_for(asset.sha256, str(assets.abs_path(asset))))
+    probs = check.problems(block, faces)
+    ratio = None
+    if block is not None:
+        ratio = check.readability(doc, assets.open_image(asset), block, _art_loader(db) if art_ok else None)
+    return {
+        "problems": probs,
+        "contrast": ratio,
+        "readable": ratio is not None and check.is_readable(ratio),
+        "zone": check.zone_of(block) if block else None,
+        "block": block.as_dict() if block else None,
+        "faces": [f.as_dict() for f in faces],
+        "art_missing": not art_ok,
+    }
+
+
+# -- drafts and checks -------------------------------------------------------------
+
+
+class DraftBody(BaseModel):
+    still_id: int | None = None  # default: the current version's still
+    zone: str | None = None  # default: the current spot; "auto" lets the rules choose
+    title: str | None = Field(default=None, max_length=300)  # default: the episode title
+    label: str | None = Field(default=None, max_length=60)  # default: the show's "S01 · E01" format
+    use_art: bool | None = None  # default: title art if the current version shows it
+    scrim: str | None = None  # vignette / gradient / soft / none; default: automatic
+
+
+@router.post("/cards/{card_id}/draft")
+def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Lay the card out again with the built-in rules (no AI call, nothing saved), for the
+    editor's placement buttons, still strip and text fields."""
+    if body.zone not in (None, "auto", *zones.ZONES):
+        raise HTTPException(422, "Text only goes bottom left, bottom right, middle left or middle right")
+    if body.scrim not in (None, "auto", "vignette", "gradient", "soft", "none"):
+        raise HTTPException(422, "Unknown shadow style")
+    card = _card(db, card_id)
+    ep = card.episode
+    current = _current(db, card)
+    cur_doc = (current.layers if current else None) or {}
+    still_id = body.still_id or (current.still_id if current else None)
+    if still_id is None:
+        raise HTTPException(409, "This card has no still yet: lay it out first")
+    still = db.get(Still, still_id)
+    if still is None or still.episode_id != ep.id or (still.hidden and still_id == body.still_id):
+        raise HTTPException(404, "That still doesn't belong to this episode")
+    asset = _still_asset(db, still.id)
+
+    fonts = get_registry()
+    theme_row = ensure_theme(db, ep.show, None)
+    theme = to_layout_theme(theme_row, fonts)
+    scale = title_scale(theme_row)
+    label = body.label if body.label is not None else episode_label(theme_row, fonts, ep.season, ep.number)
+    title = (body.title if body.title is not None else ep.title or "").strip()
+    if not title:
+        raise HTTPException(422, "The title can't be empty")
+
+    # Title art only fits the episode's own title (and S/E line, when the art has one).
+    art_img = art_id = None
+    art_label = False
+    cur_art = next((ly for ly in cur_doc.get("layers", []) if ly.get("type") == "art"), None)
+    want_art = body.use_art if body.use_art is not None else bool(cur_art and not cur_art.get("hidden"))
+    if want_art and cur_art and title == (cur_art.get("text") or ep.title):
+        row = db.get(Asset, cur_art.get("asset_id"))
+        if row is not None and assets.abs_path(row).exists() and (not cur_art.get("label") or cur_art["label"] == label):
+            art_img, art_id, art_label = assets.open_rgba(row), row.id, bool(cur_art.get("label"))
+
+    img = assets.open_image(asset)
+    faces = list(_faces_for(asset.sha256, str(assets.abs_path(asset))))
+    zone = body.zone or cur_doc.get("zone") or "auto"
+    common = {
+        "title": title, "label": label, "theme": theme, "fonts": fonts, "title_scale": scale, "faces": faces,
+        "art": art_img, "art_asset_id": art_id, "art_label": art_label, "scrim_style": body.scrim or "auto",
+    }
+    if zone == "auto":
+        block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
+        scores = zones.analyse(img, faces, block=block)
+        top = zones.best_zone(scores)
+        trial = {z: layout.build(img, zone=z, **common) for z, sc in scores.items() if sc.eligible or not top.eligible}
+        zone = sorted(trial, key=lambda z: (not scores[z].eligible, trial[z].contrast < layout.TARGET_CONTRAST, -scores[z].score))[0]
+        result = trial[zone]
+    else:
+        result = layout.build(img, zone=zone, **common)
+    doc = result.doc
+    doc["layers"][0]["still_id"] = still.id
+    if cur_art and art_id is not None:
+        for ly in doc["layers"]:
+            if ly.get("type") == "art":
+                ly["sample_asset_id"] = cur_art.get("sample_asset_id")
+    if cur_art and art_id is None and cur_art.get("asset_id"):
+        # Keep the art in the document (hidden) so switching back doesn't need a redraw.
+        kept = copy.deepcopy(cur_art)
+        kept["hidden"] = True
+        doc["layers"].append(kept)
+    return {"doc": doc, "still_id": still.id, "flags": result.flags, "check": _check(db, card, doc)}
+
+
+class DocBody(BaseModel):
+    doc: dict[str, Any]
+
+
+@router.post("/cards/{card_id}/check")
+def check_doc(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _check(db, _card(db, card_id), body.doc)
+
+
+# -- versions ----------------------------------------------------------------------
+
+
+@router.post("/cards/{card_id}/versions")
+def save_version(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Save an edited layer document as a new version and render its JPG (nothing goes to Plex)."""
+    card = _card(db, card_id)
+    if card.status in BUSY:
+        raise HTTPException(409, "This card is being laid out again; wait for it to finish")
+    doc = copy.deepcopy(body.doc)
+    result = _check(db, card, doc)
+    if result["problems"]:
+        raise HTTPException(422, " ".join(result["problems"]))
+    still_id, asset = _still_of(db, card, doc)
+    doc["zone"] = result["zone"]
+    doc["layout_source"] = "user"
+    fonts = get_registry()
+    jpeg = render.to_jpeg(render.render(doc, assets.open_image(asset), fonts, load_art=_art_loader(db)))
+
+    base = _current(db, card)
+    flags = [f for f in (base.flags if base else []) if f not in PLACEMENT_FLAGS]
+    if not result["readable"]:
+        flags.append("low_contrast")
+    if result["art_missing"]:
+        flags.append("title_art_missing")
+    render_asset = assets.save_image(db, "render", jpeg)
+    version_no = (db.scalar(select(func.max(CardVersion.version_no)).where(CardVersion.card_id == card.id)) or 0) + 1
+    analysis = dict(base.safe_zones or {}) if base and base.still_id == still_id else {}
+    analysis.update({"faces": result["faces"], "text_box": result["block"], "contrast": result["contrast"]})
+    version = CardVersion(
+        card_id=card.id,
+        version_no=version_no,
+        still_id=still_id,
+        layers=doc,
+        safe_zones=analysis,
+        layout_source="user",
+        model_used=None,
+        reason="Edited by hand.",
+        flags=sorted(set(flags)),
+        render_asset_id=render_asset.id,
+    )
+    db.add(version)
+    db.flush()
+    for s in db.scalars(select(Still).where(Still.episode_id == card.episode_id)):
+        s.chosen = s.id == still_id
+    card.current_version_id = version.id
+    card.status = "needs_review"
+    events.log(db, "card", "card_edited", card.id, episode_id=card.episode_id, version=version_no, zone=doc["zone"], flags=version.flags)
+    db.commit()
+    return card_detail(card.id, db)
+
+
+class VersionBody(BaseModel):
+    version_id: int
+
+
+@router.post("/cards/{card_id}/current")
+def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Go back to an earlier version (it becomes the current one and needs review again)."""
+    card = _card(db, card_id)
+    if card.status in BUSY:
+        raise HTTPException(409, "This card is being laid out again; wait for it to finish")
+    version = db.get(CardVersion, body.version_id)
+    if version is None or version.card_id != card.id:
+        raise HTTPException(404, "Version not found")
+    card.current_version_id = version.id
+    card.status = "needs_review"
+    events.log(db, "card", "card_version_restored", card.id, episode_id=card.episode_id, version=version.version_no)
+    db.commit()
+    return card_detail(card.id, db)
+
+
+@router.post("/cards/{card_id}/approve")
+def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Mark the current version approved. Uploading to Plex is a separate step."""
+    card = _card(db, card_id)
+    if card.status in BUSY:
+        raise HTTPException(409, "This card is being laid out again; wait for it to finish")
+    version = _current(db, card)
+    if version is None:
+        raise HTTPException(409, "This card has nothing to approve yet")
+    if card.status != "applied":
+        card.status = "approved"
+    events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, version=version.version_no)
+    db.commit()
+    return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}
+
+
+@router.post("/cards/{card_id}/unapprove")
+def unapprove(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    card = _card(db, card_id)
+    if card.status == "approved":
+        card.status = "needs_review"
+        events.log(db, "card", "card_unapproved", card.id, episode_id=card.episode_id)
+        db.commit()
+    return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}
+
+
+# -- stills ------------------------------------------------------------------------
+
+
+def _stills_out(db: Session, episode_id: int) -> list[dict[str, Any]]:
+    rows = db.scalars(select(Still).where(Still.episode_id == episode_id, Still.hidden.is_(False)).order_by(Still.quality_score.desc()))
+    return [
+        {"id": s.id, "source": s.source, "width": s.width, "height": s.height, "quality": s.quality_score, "chosen": s.chosen}
+        for s in rows
+    ]
+
+
+@router.post("/episodes/{episode_id}/stills/tmdb")
+def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Download the episode's stills from TMDB again (no layout, no AI). Returns the new ones;
+    stills you deleted aren't brought back."""
+    ep = db.get(Episode, episode_id)
+    if ep is None:
+        raise HTTPException(404, "Episode not found")
+    key = settings_store.get(db, settings_store.TMDB_KEY)
+    if not key:
+        raise HTTPException(409, "Add a TMDB key in Settings first")
+    before = {s["id"] for s in _stills_out(db, ep.id)}
+    src = dataclasses.replace(pipeline.still_sources(db, ep.show, None, key), frames_enabled=False)
+    db.commit()  # short write transactions: downloads follow
+    try:
+        got = stills.gather(db, ep, ep.show, src, refresh={"tmdb"})
+    except TMDBError as exc:
+        raise HTTPException(502, f"TMDB: {exc}") from exc
+    added = [s.id for s in got.stills if s.id not in before and s.source == "tmdb"]
+    events.log(db, "episode", "stills_fetched", ep.id, source="tmdb", added=len(added))
+    db.commit()
+    return {"added": added, "stills": _stills_out(db, ep.id)}
+
+
+@router.delete("/stills/{still_id}")
+def delete_still(still_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Hide a still from this episode for good (it isn't downloaded or offered again)."""
+    still = db.get(Still, still_id)
+    if still is None or still.hidden:
+        raise HTTPException(404, "Still not found")
+    card = db.scalars(select(Card).where(Card.episode_id == still.episode_id)).first()
+    current = _current(db, card) if card else None
+    if current is not None and current.still_id == still.id:
+        raise HTTPException(409, "This still is on the card now. Pick another still first.")
+    still.hidden = True
+    still.chosen = False
+    events.log(db, "episode", "still_deleted", still.episode_id, still_id=still.id, source=still.source)
+    db.commit()
+    return {"stills": _stills_out(db, still.episode_id)}
+
+
+# -- approve a whole show ----------------------------------------------------------
+
+
+class ApproveShowBody(BaseModel):
+    season: int | None = None
+
+
+@router.post("/shows/{show_id}/approve")
+def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Approve every card of the show (or one season) that's waiting for review. Nothing goes to Plex."""
+    show = db.get(Show, show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    stmt = (
+        select(Card, Episode)
+        .join(Episode, Episode.id == Card.episode_id)
+        .where(Episode.show_id == show.id, Card.status.in_(("needs_review", "stale")), Card.current_version_id.is_not(None))
+    )
+    if body.season is not None:
+        stmt = stmt.where(Episode.season == body.season)
+    approved = 0
+    for card, ep in db.execute(stmt):
+        if is_placeholder_title(ep.title):
+            continue
+        card.status = "approved"
+        approved += 1
+        events.log(db, "card", "card_approved", card.id, episode_id=ep.id, bulk=True)
+    events.log(db, "show", "show_approved", show.id, season=body.season, cards=approved)
+    db.commit()
+    return {"approved": approved}
+
+
+# -- review list -------------------------------------------------------------------
+
+
+@router.get("/review")
+def review_list(show_id: int | None = None, season: int | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Cards waiting for review, show by show, in episode order."""
+    stmt = (
+        select(Card, Episode, Show, CardVersion)
+        .join(Episode, Episode.id == Card.episode_id)
+        .join(Show, Show.id == Episode.show_id)
+        .outerjoin(CardVersion, CardVersion.id == Card.current_version_id)
+        .where(Card.status.in_(("needs_review", "stale")), Card.current_version_id.is_not(None))
+    )
+    if show_id is not None:
+        stmt = stmt.where(Show.id == show_id)
+    if season is not None:
+        stmt = stmt.where(Episode.season == season)
+    rows = list(db.execute(stmt))
+    rows.sort(key=lambda r: ((r[2].sort_title or r[2].title).casefold(), r[2].id, r[1].season == 0, r[1].season, r[1].number or 0))
+    items = [
+        {
+            "card_id": card.id,
+            "version_id": card.current_version_id,
+            "status": card.status,
+            "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.plex_thumb_url},
+            "show": {"id": show.id, "title": show.title},
+            "flags": v.flags if v else [],
+            "layout_source": v.layout_source if v else None,
+        }
+        for card, ep, show, v in rows
+        if not is_placeholder_title(ep.title)
+    ]
+    return {"items": items, "count": len(items)}
+

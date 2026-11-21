@@ -1,0 +1,966 @@
+// Card editor, layout "C · Season flow": the Plex thumbnail and the new card side by side, one
+// settings bar, and a strip of the season's episodes (← → to move, A to approve and go on).
+// "More settings" opens layers, text, stills, versions and the reasons for the layout.
+// The Review page uses the same workspace with the review list as its strip.
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  api,
+  ApiError,
+  cardImage,
+  epLabel,
+  flagText,
+  plexImage,
+  type CardCheck,
+  type CardDetail,
+  type CardDraft,
+  type ShowDetailResponse,
+} from "../api";
+import { CardStage, type StageSources } from "../card/CardStage";
+import type { CardDoc, ScrimLayer, TextLayer } from "../card/doc";
+import { clone, sameDoc, scrimOf, textLayer, ZONE_NAMES, ZONES } from "../card/edit";
+import { loadDocFonts } from "../card/render";
+import { fontBook, loadArt, loadImage, stillCanvasUrl, stillOf } from "../card/sources";
+import { Link, navigate } from "../router";
+import { Banner, Button, cx, Spinner } from "../ui";
+
+export type StripItem = {
+  card_id: number;
+  version_id: number | null;
+  title: string;
+  season: number;
+  number: number | null;
+  status: string;
+  show_title?: string;
+};
+
+const SCRIMS: { value: string; label: string }[] = [
+  { value: "vignette", label: "Soft oval" },
+  { value: "gradient", label: "Corner gradient" },
+  { value: "soft", label: "Soft side" },
+  { value: "none", label: "None" },
+];
+
+const GENTLE_SHADOW = { dx: 0.0, dy: 0.002, blur: 0.004, opacity: 0.4 };
+
+const STATUS_TEXT: Record<string, string> = {
+  needs_review: "Ready to review",
+  approved: "Approved",
+  applied: "On Plex",
+  queued: "Queued",
+  generating: "Laying out",
+  failed: "Failed",
+  stale: "Out of date",
+};
+
+function isTyping(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null;
+  return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+}
+
+function sourceLabel(source: string | undefined | null): string {
+  return source === "vision_model" ? "AI" : source === "user" ? "Edited" : "Rules";
+}
+
+function Key({ children }: { children: ReactNode }) {
+  return <kbd className="rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-[10px] text-text">{children}</kbd>;
+}
+
+type Props = {
+  cardId: number;
+  strip: StripItem[];
+  stripTitle: string;
+  /** Review: the original is a small inset on the card instead of a second picture. */
+  review?: boolean;
+  onGo: (cardId: number) => void;
+  /** Called after A (approve); the page decides what comes next. */
+  onApproved: (cardId: number) => void;
+  onChanged?: () => void;
+  backHref: string;
+  backLabel: string;
+};
+
+export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo, onApproved, onChanged, backHref, backLabel }: Props) {
+  const [detail, setDetail] = useState<CardDetail | null>(null);
+  const [saved, setSaved] = useState<CardDoc | null>(null);
+  const [doc, setDoc] = useState<CardDoc | null>(null);
+  const [past, setPast] = useState<CardDoc[]>([]);
+  const [future, setFuture] = useState<CardDoc[]>([]);
+  const [sources, setSources] = useState<StageSources | null>(null);
+  const [check, setCheck] = useState<CardCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const [showFaces, setShowFaces] = useState(false);
+  const [inset, setInset] = useState(true);
+  const [titleText, setTitleText] = useState("");
+  const [labelText, setLabelText] = useState("");
+  // What the card started with, so a draft only overrides what was actually changed.
+  const initial = useRef({ title: "", label: "" });
+  const [scrimChoice, setScrimChoice] = useState<string | undefined>(undefined);
+
+  const dirty = !!doc && !!saved && !sameDoc(doc, saved);
+  const working = detail && (detail.card.status === "queued" || detail.card.status === "generating");
+
+  // -- loading ---------------------------------------------------------------------------
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api.get<CardDetail>(`/api/cards/${cardId}`);
+      setDetail(d);
+      const layers = d.version?.layers ?? null;
+      setSaved(layers);
+      setDoc(layers);
+      setPast([]);
+      setFuture([]);
+      setError(null);
+      const t = (layers && textLayer(layers, "title")?.text) ?? d.episode.title;
+      const l = (layers && textLayer(layers, "label")?.text) ?? "";
+      initial.current = { title: t, label: l };
+      setTitleText(t);
+      setLabelText(l);
+      setScrimChoice(undefined);
+      return d;
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't load the card.");
+      return null;
+    }
+  }, [cardId]);
+
+  useEffect(() => {
+    setDetail(null);
+    setDoc(null);
+    setSaved(null);
+    setCheck(null);
+    setSources(null);
+    load();
+  }, [load]);
+
+  // Poll while the card is being laid out again (L, fresh stills).
+  useEffect(() => {
+    if (!working) return;
+    const t = window.setTimeout(load, 2000);
+    return () => window.clearTimeout(t);
+  }, [working, detail, load]);
+
+  // Fonts, the still at card size and the title art for the browser renderer.
+  const stillId = doc ? stillOf(doc) : null;
+  const artKey = doc ? JSON.stringify(doc.layers.filter((l) => l.type === "art" && !l.hidden).map((l) => (l.type === "art" ? [l.asset_id, l.w, l.h] : 0))) : "";
+  const fontKey = doc ? JSON.stringify(doc.layers.map((l) => (l.type === "text" ? [l.font, l.weight] : 0))) : "";
+  useEffect(() => {
+    if (!doc || stillId == null) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const fonts = await fontBook();
+        await loadDocFonts(doc, fonts);
+        const [background, art] = await Promise.all([loadImage(stillCanvasUrl(stillId)), loadArt(doc)]);
+        if (!cancelled) setSources({ fonts, background, art });
+      } catch {
+        if (!cancelled) setError("Couldn't load the still or fonts for the preview.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stillId, artKey, fontKey]);
+
+  // Readability, faces and the rules, worked out by the server a moment after each change.
+  useEffect(() => {
+    if (!doc) return;
+    const t = window.setTimeout(() => {
+      api
+        .post<CardCheck>(`/api/cards/${cardId}/check`, { doc })
+        .then(setCheck)
+        .catch(() => undefined);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [doc, cardId]);
+
+  // -- editing ---------------------------------------------------------------------------
+
+  const commit = useCallback(
+    (next: CardDoc) => {
+      if (doc) setPast((p) => [...p.slice(-49), doc]);
+      setFuture([]);
+      setDoc(next);
+    },
+    [doc],
+  );
+
+  // While dragging the document changes on every frame; history gets one entry per drag.
+  const dragBase = useRef<CardDoc | null>(null);
+  const onStageChange = (next: CardDoc, done: boolean) => {
+    if (!dragBase.current) dragBase.current = doc;
+    if (done) {
+      const base = dragBase.current;
+      dragBase.current = null;
+      if (base) setPast((p) => [...p.slice(-49), base]);
+      setFuture([]);
+    }
+    setDoc(next);
+  };
+
+  const undo = useCallback(() => {
+    if (!past.length || !doc) return;
+    setFuture((f) => [doc, ...f]);
+    setDoc(past[past.length - 1]);
+    setPast((p) => p.slice(0, -1));
+  }, [past, doc]);
+
+  const redo = useCallback(() => {
+    if (!future.length || !doc) return;
+    setPast((p) => [...p, doc]);
+    setDoc(future[0]);
+    setFuture((f) => f.slice(1));
+  }, [future, doc]);
+
+  const run = async <T,>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
+    setBusy(what);
+    setError(null);
+    setNotice(null);
+    try {
+      return await fn();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Something went wrong.");
+      return undefined;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const scrim = doc ? scrimOf(doc) : undefined;
+  const title = doc ? textLayer(doc, "title") : undefined;
+  const artLayer = doc?.layers.find((l) => l.type === "art");
+  const artShown = !!artLayer && !artLayer.hidden;
+
+  /** Lay the card out again with the built-in rules (no AI call), keeping the other choices. */
+  const draft = async (opts: { zone?: string; still_id?: number; use_art?: boolean; scrim?: string }) => {
+    if (!doc) return;
+    if (opts.scrim) setScrimChoice(opts.scrim);
+    const t = titleText.trim();
+    const l = labelText.trim();
+    const body = {
+      zone: opts.zone ?? doc.zone ?? "auto",
+      still_id: opts.still_id ?? stillOf(doc) ?? undefined,
+      use_art: opts.use_art ?? artShown,
+      scrim: opts.scrim ?? scrimChoice,
+      title: t && t !== initial.current.title ? t : undefined,
+      label: l && l !== initial.current.label ? l : undefined,
+    };
+    const d = await run("draft", () => api.post<CardDraft>(`/api/cards/${cardId}/draft`, body));
+    if (d) {
+      commit(d.doc);
+      setCheck(d.check);
+    }
+  };
+
+  const setScrimOpacity = (opacity: number) => {
+    if (!doc) return;
+    const next = clone(doc);
+    const s = next.layers.find((l): l is ScrimLayer => l.type === "scrim");
+    if (s) s.opacity = Math.round(opacity * 100) / 100;
+    commit(next);
+  };
+
+  const setLetterShadow = (on: boolean) => {
+    if (!doc) return;
+    const next = clone(doc);
+    for (const l of next.layers) if (l.type === "text" && (l.id === "title" || l.id === "label")) (l as TextLayer).shadow = on ? { ...GENTLE_SHADOW } : null;
+    commit(next);
+  };
+
+  const save = async (): Promise<boolean> => {
+    if (!doc) return false;
+    if (!dirty) return true;
+    const d = await run("save", () => api.post<CardDetail>(`/api/cards/${cardId}/versions`, { doc }));
+    if (!d) return false;
+    setDetail(d);
+    setSaved(d.version?.layers ?? doc);
+    setDoc(d.version?.layers ?? doc);
+    setPast([]);
+    setFuture([]);
+    onChanged?.();
+    return true;
+  };
+
+  const approve = async () => {
+    if (!detail?.version || working) return;
+    if (check?.problems.length) {
+      setError(check.problems.join(" "));
+      return;
+    }
+    if (!(await save())) return;
+    const ok = await run("approve", () => api.post(`/api/cards/${cardId}/approve`));
+    if (ok) {
+      onChanged?.();
+      onApproved(cardId);
+    }
+  };
+
+  const confirmLeave = () => !dirty || window.confirm("You have changes that aren't saved. Leave without saving?");
+
+  const go = (id: number | undefined) => {
+    if (id == null || id === cardId || !confirmLeave()) return;
+    onGo(id);
+  };
+
+  const relayout = async (opts: { refresh_tmdb?: boolean } = {}) => {
+    if (!detail || !confirmLeave()) return;
+    const ok = await run("relayout", () => api.post(`/api/episodes/${detail.episode.id}/layout`, opts));
+    if (ok !== undefined) {
+      await load();
+      onChanged?.();
+    }
+  };
+
+  /** Download the episode's stills from TMDB again and put the first new one on the card. */
+  const freshTmdb = async () => {
+    if (!detail) return;
+    const r = await run("tmdb", () => api.post<{ added: number[]; stills: CardDetail["stills"] }>(`/api/episodes/${detail.episode.id}/stills/tmdb`));
+    if (!r) return;
+    setDetail((d) => (d ? { ...d, stills: r.stills } : d));
+    if (r.added.length) await draft({ still_id: r.added[0], zone: "auto" });
+    else setNotice("TMDB has no other stills for this episode.");
+  };
+
+  const deleteStill = async (id: number) => {
+    if (!window.confirm("Delete this still? FrameTxt won't offer or download it again for this episode.")) return;
+    const r = await run("delete", () => api.del<{ stills: CardDetail["stills"] }>(`/api/stills/${id}`));
+    if (r) setDetail((d) => (d ? { ...d, stills: r.stills } : d));
+  };
+
+  const nextStill = () => {
+    if (!detail || !doc || detail.stills.length < 2) return;
+    const i = detail.stills.findIndex((s) => s.id === stillOf(doc));
+    draft({ still_id: detail.stills[(i + 1) % detail.stills.length].id, zone: "auto" });
+  };
+
+  const useVersion = async (versionId: number) => {
+    if (!confirmLeave()) return;
+    const d = await run("version", () => api.post<CardDetail>(`/api/cards/${cardId}/current`, { version_id: versionId }));
+    if (d) {
+      await load();
+      onChanged?.();
+    }
+  };
+
+  // -- strip and keys --------------------------------------------------------------------
+
+  const index = strip.findIndex((s) => s.card_id === cardId);
+  const prevId = index > 0 ? strip[index - 1].card_id : undefined;
+  const nextId = index >= 0 && index < strip.length - 1 ? strip[index + 1].card_id : undefined;
+
+  const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keys.current = (e: KeyboardEvent) => {
+    if (isTyping(e) || e.altKey) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === "z") {
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    } else if (mod && k === "y") {
+      e.preventDefault();
+      redo();
+    } else if (mod && k === "s") {
+      e.preventDefault();
+      save();
+    } else if (mod) {
+      return;
+    } else if (busy) {
+      return;
+    } else if (k === "a") approve();
+    else if (k === "l") relayout();
+    else if (k === "s") nextStill();
+    else if (k === "t") freshTmdb();
+    else if (k === "e") setMore((m) => !m);
+    else if (k === "f") setShowFaces((f) => !f);
+    else if (e.key === "ArrowRight") go(nextId);
+    else if (e.key === "ArrowLeft") go(prevId);
+    else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  useEffect(() => {
+    const h = (e: BeforeUnloadEvent) => {
+      if (dirty) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+
+  // -- view ------------------------------------------------------------------------------
+
+  const ep = detail?.episode;
+  const v = detail?.version;
+  const contrast = check?.contrast;
+  const letterShadow = !!title?.shadow;
+
+  if (!detail) {
+    return (
+      <div className="flex flex-col gap-4 p-10">
+        {error ? <Banner tone="error" title={error} /> : <span className="flex items-center gap-3 text-sm text-muted"><Spinner /> Loading…</span>}
+      </div>
+    );
+  }
+
+  const original = ep?.thumb ? plexImage(ep.thumb, 960, 540) : undefined;
+
+  return (
+    <div className="flex flex-col gap-5 px-10 py-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Link href={backHref} onClick={(e) => !confirmLeave() && e.preventDefault()} className="text-xs text-muted hover:text-text">
+            ← {backLabel}
+          </Link>
+          <span className="font-mono text-xs text-muted">
+            {ep?.show_title} · {ep && epLabel(ep.season, ep.number)}
+          </span>
+          <h1 className="font-display truncate text-[32px] leading-9 font-extrabold tracking-[-0.03em]">{ep?.title}</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          {v && (
+            <span
+              title={v.layout_source === "vision_model" ? `Placed by ${v.model_used ?? "your AI model"}` : v.layout_source === "user" ? "Edited by hand" : "Placed by built-in rules"}
+              className={cx(
+                "rounded px-2 py-1 font-mono text-[10px] tracking-wider uppercase",
+                v.layout_source === "vision_model" ? "bg-accent text-on-accent" : "border border-line text-muted",
+              )}
+            >
+              {sourceLabel(v.layout_source)}
+            </span>
+          )}
+          <span className="rounded-full border border-line px-3 py-1 text-xs">{STATUS_TEXT[detail.card.status] ?? detail.card.status}</span>
+          <Button variant="ghost" onClick={undo} disabled={!past.length} title="Undo (Ctrl+Z)" className="px-2.5">
+            Undo
+          </Button>
+          <Button variant="ghost" onClick={redo} disabled={!future.length} title="Redo (Ctrl+Shift+Z)" className="px-2.5">
+            Redo
+          </Button>
+          <Button onClick={save} disabled={!dirty || !!check?.problems.length} busy={busy === "save"} title="Save as a new version (Ctrl+S)">
+            Save
+          </Button>
+          <Button variant="primary" onClick={approve} disabled={!v || !!working || !!check?.problems.length} busy={busy === "approve"} title="Approve and go to the next episode (A)">
+            Approve and next
+          </Button>
+        </div>
+      </div>
+
+      {/* Original and new */}
+      <div className={cx("grid gap-4", review ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]")}>
+        {!review && (
+          <div className="flex flex-col gap-2">
+            <span className="label-caps">Plex now</span>
+            <div className="aspect-video w-full overflow-hidden rounded-lg bg-raised">
+              {original ? <img src={original} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-muted">No thumbnail in Plex</div>}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="label-caps">{dirty ? "New card · not saved" : "New card"}</span>
+            {review && original && (
+              <button className="text-xs text-muted hover:text-text" onClick={() => setInset((i) => !i)}>
+                {inset ? "Hide Plex now" : "Show Plex now"}
+              </button>
+            )}
+          </div>
+          <div className="relative">
+            {doc ? (
+              <CardStage doc={doc} sources={sources} faces={check?.faces ?? v?.analysis?.faces ?? []} showFaces={showFaces} onChange={onStageChange} editable={!working} />
+            ) : (
+              <div className="flex aspect-video w-full items-center justify-center rounded-lg bg-raised text-sm text-muted">
+                {working ? <span className="flex items-center gap-3"><Spinner /> Laying out…</span> : "No layout yet"}
+              </div>
+            )}
+            {review && inset && original && (
+              <div className="pointer-events-none absolute top-3 right-3 w-[24%] overflow-hidden rounded-md border border-line shadow-lg">
+                <img src={original} alt="" className="aspect-video w-full object-cover" />
+                <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 text-[10px]">Plex now</span>
+              </div>
+            )}
+            {working && doc && (
+              <span className="absolute top-3 left-3 flex items-center gap-2 rounded-full bg-ground/80 px-3 py-1.5 text-xs">
+                <Spinner /> Laying out again…
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* One settings bar */}
+      {doc && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-line bg-surface px-4 py-3">
+          <div className="flex items-center gap-1" role="group" aria-label="Where the text goes">
+            {ZONES.map((z) => (
+              <button
+                key={z}
+                onClick={() => draft({ zone: z })}
+                disabled={!!busy || !!working}
+                title={ZONE_NAMES[z]}
+                className={cx("rounded-md px-2.5 py-1.5 text-xs", doc.zone === z ? "bg-text font-semibold text-ground" : "border border-line text-text hover:bg-raised")}
+              >
+                {ZONE_NAMES[z]}
+              </button>
+            ))}
+            <button
+              onClick={() => draft({ zone: "auto" })}
+              disabled={!!busy || !!working}
+              title="Let the built-in rules pick the spot"
+              className="rounded-md px-2.5 py-1.5 text-xs text-muted hover:text-text"
+            >
+              Best spot
+            </button>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            Shadow
+            <select
+              value={scrim?.style ?? "vignette"}
+              onChange={(e) => draft({ scrim: e.target.value })}
+              disabled={!!busy || !!working}
+              className="rounded-md border border-line bg-raised px-2 py-1.5 text-xs text-text"
+            >
+              {SCRIMS.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+              {scrim?.style && !SCRIMS.some((s) => s.value === scrim.style) && <option value={scrim.style}>{scrim.style}</option>}
+            </select>
+          </label>
+          {scrim && scrim.style !== "none" && (
+            <label className="flex items-center gap-2 text-xs text-muted">
+              Strength
+              <input
+                type="range"
+                min={0.15}
+                max={0.9}
+                step={0.01}
+                value={scrim.opacity ?? 0.6}
+                onChange={(e) => setScrimOpacity(Number(e.target.value))}
+                className="w-28 accent-[var(--color-accent)]"
+              />
+            </label>
+          )}
+          {!artShown && (
+            <label className="flex items-center gap-2 text-xs text-muted">
+              <input type="checkbox" checked={letterShadow} onChange={(e) => setLetterShadow(e.target.checked)} className="accent-[var(--color-accent)]" />
+              Letter shadow
+            </label>
+          )}
+          {artLayer && (
+            <div className="flex items-center gap-1" role="group" aria-label="Title">
+              {[
+                { art: false, label: "Typed" },
+                { art: true, label: "Title art" },
+              ].map((o) => (
+                <button
+                  key={o.label}
+                  onClick={() => draft({ use_art: o.art })}
+                  disabled={!!busy || artShown === o.art}
+                  className={cx("rounded-md px-2.5 py-1.5 text-xs", artShown === o.art ? "bg-text font-semibold text-ground" : "border border-line text-text hover:bg-raised")}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <span
+            className={cx(
+              "rounded-full px-2.5 py-1 font-mono text-[11px]",
+              contrast == null ? "border border-line text-muted" : check?.readable ? "bg-approved/15 text-approved" : "bg-stale/15 text-stale",
+            )}
+            title="How well the title stands out from the picture behind it (4.5:1 or more reads well)"
+          >
+            {contrast == null ? "Contrast …" : `${check?.readable ? "Contrast" : "Low contrast"} ${contrast.toFixed(1)}:1`}
+          </span>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <input type="checkbox" checked={showFaces} onChange={(e) => setShowFaces(e.target.checked)} className="accent-[var(--color-accent)]" />
+            Faces
+          </label>
+          {busy === "draft" && <Spinner className="text-muted" />}
+          <Button variant="ghost" onClick={() => setMore((m) => !m)} className="ml-auto px-2.5 py-1.5 text-xs">
+            {more ? "Fewer settings" : "More settings"}
+          </Button>
+        </div>
+      )}
+
+      {doc && (
+        <StillStrip
+          stills={detail.stills}
+          inUse={stillOf(doc)}
+          savedStill={v?.still_id ?? null}
+          disabled={!!busy || !!working}
+          busy={busy}
+          onPick={(id) => draft({ still_id: id, zone: "auto" })}
+          onDelete={deleteStill}
+          onFresh={freshTmdb}
+          onRelayout={() => relayout()}
+        />
+      )}
+
+      {notice && <Banner tone="info" title={notice} />}
+      {error && <Banner tone="error" title={error} />}
+      {check && check.problems.length > 0 && <Banner tone="error" title="This card can't be saved yet">{check.problems.join(" ")}</Banner>}
+      {detail.card.status === "failed" && detail.last_error && <Banner tone="error" title="The last layout failed">{detail.last_error}</Banner>}
+
+      {more && doc && (
+        <MoreSettings
+          detail={detail}
+          doc={doc}
+          busy={busy}
+          working={!!working}
+          titleText={titleText}
+          labelText={labelText}
+          setTitleText={setTitleText}
+          setLabelText={setLabelText}
+          onApplyText={() => draft({})}
+          onVersion={useVersion}
+        />
+      )}
+
+      {/* Season strip (or the review list) */}
+      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="label-caps">
+            {stripTitle} {index >= 0 && <span className="text-muted">· {index + 1} of {strip.length}</span>}
+          </span>
+          <span className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+            <Key>A</Key> approve and next <Key>←</Key>
+            <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings
+          </span>
+        </div>
+        <Strip items={strip} current={cardId} onPick={(id) => go(id)} />
+      </div>
+    </div>
+  );
+}
+
+function StillStrip({
+  stills,
+  inUse,
+  savedStill,
+  disabled,
+  busy,
+  onPick,
+  onDelete,
+  onFresh,
+  onRelayout,
+}: {
+  stills: CardDetail["stills"];
+  inUse: number | null;
+  savedStill: number | null;
+  disabled: boolean;
+  busy: string | null;
+  onPick: (id: number) => void;
+  onDelete: (id: number) => void;
+  onFresh: () => void;
+  onRelayout: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="label-caps">
+          Stills <span className="text-muted">· click one to use it</span>
+        </span>
+        <div className="flex gap-1">
+          <Button onClick={onFresh} busy={busy === "tmdb"} disabled={disabled} className="px-3 py-1.5 text-xs" title="Download this episode's stills from TMDB again (T)">
+            Fresh TMDB still
+          </Button>
+          <Button variant="ghost" onClick={onRelayout} disabled={disabled} className="px-2.5 py-1.5 text-xs" title="Lay out again with your AI model (L)">
+            Lay out again
+          </Button>
+        </div>
+      </div>
+      <div className="flex gap-2.5 overflow-x-auto pb-1">
+        {stills.map((st) => {
+          const on = inUse === st.id;
+          const locked = on || savedStill === st.id;
+          return (
+            <div key={st.id} className="group relative shrink-0">
+              <button
+                disabled={on || disabled}
+                onClick={() => onPick(st.id)}
+                title={on ? "On the card" : "Use this still"}
+                className={cx("block overflow-hidden rounded", on ? "outline-2 outline-accent" : "opacity-80 hover:opacity-100 hover:outline-2 hover:outline-text")}
+              >
+                <img src={`/api/stills/${st.id}/image?w=320`} alt="" className="h-[90px] w-[160px] object-cover" />
+                <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 font-mono text-[10px] uppercase">
+                  {st.source === "frame" ? "video" : st.source} · {st.width}px
+                </span>
+                {on && <span className="absolute top-1 left-1 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-on-accent">On the card</span>}
+              </button>
+              {!locked && (
+                <button
+                  onClick={() => onDelete(st.id)}
+                  disabled={disabled}
+                  aria-label="Delete this still"
+                  title="Delete this still"
+                  className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-ground/85 text-sm leading-none text-text opacity-70 group-hover:opacity-100 hover:bg-failed hover:text-ground"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {!stills.length && <span className="text-xs text-muted">No stills yet.</span>}
+      </div>
+    </div>
+  );
+}
+
+function Strip({ items, current, onPick }: { items: StripItem[]; current: number; onPick: (id: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Scroll the strip sideways only (scrollIntoView would also scroll the page).
+    const box = ref.current;
+    const el = box?.querySelector<HTMLElement>(`[data-card="${current}"]`);
+    if (box && el) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: "smooth" });
+  }, [current]);
+  return (
+    <div ref={ref} className="flex gap-2.5 overflow-x-auto pb-2">
+      {items.map((it) => {
+        const on = it.card_id === current;
+        return (
+          <button
+            key={it.card_id}
+            data-card={it.card_id}
+            onClick={() => onPick(it.card_id)}
+            title={`${it.show_title ? `${it.show_title} · ` : ""}${epLabel(it.season, it.number)} ${it.title}`}
+            className={cx("flex w-[168px] shrink-0 flex-col gap-1.5 text-left", on ? "" : "opacity-70 hover:opacity-100")}
+          >
+            <div className={cx("relative overflow-hidden rounded", on && "outline-2 outline-offset-2 outline-accent")}>
+              {it.version_id ? (
+                <img src={cardImage(it.card_id, it.version_id, 168)} alt="" loading="lazy" className="aspect-video w-full bg-raised object-cover" />
+              ) : (
+                <div className="aspect-video w-full bg-raised" />
+              )}
+              <span
+                className={cx(
+                  "absolute top-1 left-1 h-2 w-2 rounded-full",
+                  it.status === "approved" || it.status === "applied" ? "bg-approved" : it.status === "needs_review" ? "bg-review" : "bg-queued",
+                )}
+              />
+            </div>
+            <span className="truncate font-mono text-[10px] text-muted">
+              {it.show_title ? `${it.show_title} · ` : ""}
+              {epLabel(it.season, it.number)}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function MoreSettings({
+  detail,
+  doc,
+  busy,
+  working,
+  titleText,
+  labelText,
+  setTitleText,
+  setLabelText,
+  onApplyText,
+  onVersion,
+}: {
+  detail: CardDetail;
+  doc: CardDoc;
+  busy: string | null;
+  working: boolean;
+  titleText: string;
+  labelText: string;
+  setTitleText: (s: string) => void;
+  setLabelText: (s: string) => void;
+  onApplyText: () => void;
+  onVersion: (id: number) => void;
+}) {
+  const v = detail.version;
+  const stillId = stillOf(doc);
+  const layers = useMemo(() => {
+    const art = doc.layers.find((l) => l.type === "art");
+    const artOn = !!art && !art.hidden;
+    return doc.layers.map((l) => {
+      let name = l.id;
+      let note = "";
+      if (l.type === "image") {
+        const st = detail.stills.find((s) => s.id === stillId);
+        name = "Still";
+        note = st ? (st.source === "frame" ? "from the video file" : `from ${st.source === "tmdb" ? "TMDB" : "Plex"}`) : "";
+      } else if (l.type === "scrim") {
+        name = "Shadow behind the text";
+        note = l.style === "none" ? "off" : `${SCRIMS.find((s) => s.value === l.style)?.label ?? l.style}, ${Math.round((l.opacity ?? 0) * 100)}%`;
+      } else if (l.type === "text" && l.id === "title") {
+        name = "Title";
+        note = l.hidden ? (artOn ? "kept behind the title art" : "hidden") : `${l.font} ${l.weight ?? ""}`;
+      } else if (l.type === "text" && l.id === "label") {
+        name = "Season and episode";
+        note = l.hidden ? (artOn ? "drawn into the title art" : "hidden") : l.text;
+      } else if (l.type === "art") {
+        name = "Title art";
+        note = l.hidden ? "not used (typed title shown)" : "drawn like the show's logo";
+      }
+      return { id: l.id, name, note, hidden: !!l.hidden };
+    });
+  }, [doc, detail.stills, stillId]);
+
+  return (
+    <div className="grid grid-cols-1 gap-6 rounded-xl border border-line bg-surface p-5 lg:grid-cols-3">
+      <div className="flex flex-col gap-2.5">
+        <span className="label-caps">Layers</span>
+        {layers
+          .slice()
+          .reverse()
+          .map((l) => (
+            <div key={l.id} className={cx("flex flex-col rounded-md border border-line px-3 py-2", l.hidden && "opacity-60")}>
+              <span className="text-sm">{l.name}</span>
+              {l.note && <span className="text-[11px] text-muted">{l.note}</span>}
+            </div>
+          ))}
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <span className="label-caps">Text</span>
+        <label className="flex flex-col gap-1 text-xs text-muted">
+          Title
+          <input
+            value={titleText}
+            onChange={(e) => setTitleText(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && onApplyText()}
+            className="rounded-md border border-line bg-raised px-3 py-2 text-sm text-text"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted">
+          Season and episode
+          <input
+            value={labelText}
+            onChange={(e) => setLabelText(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && onApplyText()}
+            className="rounded-md border border-line bg-raised px-3 py-2 font-mono text-sm text-text"
+          />
+        </label>
+        <div className="flex items-center gap-2">
+          <Button onClick={onApplyText} busy={busy === "draft"} className="px-3 py-1.5 text-xs">
+            Use this text
+          </Button>
+          <span className="text-[11px] text-muted">A changed title uses the typed font, not the title art.</span>
+        </div>
+        <p className="text-[11px] leading-5 text-muted">
+          Font, colour and size are the same on every episode. Change them in{" "}
+          <Link href={`/shows/${detail.episode.show_id}`} className="text-text underline">
+            Title style
+          </Link>{" "}
+          on the show page.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <span className="label-caps">Versions</span>
+        <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+          {detail.versions.map((ver) => {
+            const on = ver.id === detail.card.current_version_id;
+            return (
+              <div key={ver.id} className="flex items-center gap-2.5 rounded-md border border-line px-2.5 py-1.5">
+                <img src={cardImage(detail.card.id, ver.id, 96)} alt="" className="aspect-video w-16 rounded-sm object-cover" />
+                <div className="flex flex-1 flex-col">
+                  <span className="text-xs">
+                    Version {ver.version_no} · {sourceLabel(ver.layout_source)}
+                  </span>
+                  <span className="text-[10px] text-muted">{new Date(ver.created_at).toLocaleString()}</span>
+                </div>
+                {on ? (
+                  <span className="text-[11px] text-accent">In use</span>
+                ) : (
+                  <Button variant="ghost" onClick={() => onVersion(ver.id)} disabled={!!busy || working} className="px-2 py-1 text-xs">
+                    Use
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {v?.reason && (
+          <>
+            <span className="label-caps mt-2">Why here</span>
+            <p className="text-xs leading-5 text-text">{v.reason}</p>
+          </>
+        )}
+        {v && v.flags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {v.flags.map((f) => (
+              <span key={f} className="rounded-full border border-stale/50 px-2 py-0.5 text-[11px] text-stale">
+                {flagText(f)}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+    </div>
+  );
+}
+
+/** /cards/:id — the editor with the episode's season as the strip. */
+export function EditorPage({ cardId }: { cardId: number }) {
+  const [detail, setDetail] = useState<CardDetail | null>(null);
+  const [show, setShow] = useState<ShowDetailResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadStrip = useCallback(async () => {
+    try {
+      const d = await api.get<CardDetail>(`/api/cards/${cardId}`);
+      setDetail(d);
+      if (!show || show.show.id !== d.episode.show_id) setShow(await api.get<ShowDetailResponse>(`/api/shows/${d.episode.show_id}`));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't load the card.");
+    }
+  }, [cardId, show]);
+
+  useEffect(() => {
+    loadStrip();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardId]);
+
+  const refreshShow = useCallback(async () => {
+    if (detail) setShow(await api.get<ShowDetailResponse>(`/api/shows/${detail.episode.show_id}`).catch(() => show));
+  }, [detail, show]);
+
+  const strip: StripItem[] = useMemo(() => {
+    const season = show?.seasons.find((s) => s.season === detail?.episode.season);
+    return (season?.episodes ?? [])
+      .filter((e) => e.card_id)
+      .map((e) => ({ card_id: e.card_id!, version_id: e.version_id, title: e.title, season: e.season, number: e.number, status: e.status }));
+  }, [show, detail]);
+
+  if (error) return <div className="p-10"><Banner tone="error" title={error} /></div>;
+  const seasonName = detail ? (detail.episode.season === 0 ? "Specials" : `Season ${detail.episode.season}`) : "Season";
+
+  return (
+    <CardWorkspace
+      cardId={cardId}
+      strip={strip}
+      stripTitle={seasonName}
+      onGo={(id) => navigate(`/cards/${id}`)}
+      onApproved={() => {
+        refreshShow();
+        const i = strip.findIndex((s) => s.card_id === cardId);
+        const next = strip.slice(i + 1).find((s) => s.status !== "approved" && s.status !== "applied") ?? strip[i + 1];
+        if (next) navigate(`/cards/${next.card_id}`);
+      }}
+      onChanged={refreshShow}
+      backHref={detail ? `/shows/${detail.episode.show_id}?season=${detail.episode.season}` : "/"}
+      backLabel={detail?.episode.show_title ?? "Library"}
+    />
+  );
+}

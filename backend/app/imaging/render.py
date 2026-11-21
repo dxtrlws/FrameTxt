@@ -7,11 +7,12 @@ fractions of the canvas and this module turns it into pixels.
 from __future__ import annotations
 
 import io
+import math
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from ..fonts import FontRegistry
+from ..fonts import FontRegistry, advance, ascent
 from .color import hex_to_rgb
 
 CANVAS = (1920, 1080)
@@ -121,55 +122,93 @@ def apply_scrim(img: Image.Image, layer: dict) -> Image.Image:
 
 
 def line_width(font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0) -> float:
-    if not tracking_px:
-        return font.getlength(text)
-    return sum(font.getlength(ch) for ch in text) + tracking_px * max(0, len(text) - 1)
+    return sum(advance(font, ch) for ch in text) + tracking_px * max(0, len(text) - 1)
 
 
-def _draw_line(
-    draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font, fill, tracking_px: float, align: str,
-    stroke_width: int = 0, stroke_fill=None,
-) -> None:
-    width = line_width(font, text, tracking_px)
-    start = x - width if align == "right" else x
-    kw = {"stroke_width": stroke_width, "stroke_fill": stroke_fill} if stroke_width else {}
-    if not tracking_px:
-        draw.text((start, y), text, font=font, fill=fill, anchor="la", **kw)
-        return
-    cursor = start
-    for ch in text:
-        draw.text((cursor, y), ch, font=font, fill=fill, anchor="la", **kw)
-        cursor += font.getlength(ch) + tracking_px
+# Letters are drawn SUPERSAMPLE times larger and box-averaged down. Font hinting (FreeType)
+# and the browser's anti-aliasing differ by a fraction of a pixel at the real size; at 4x
+# both are negligible, so the editor preview (which does exactly the same) matches.
+SUPERSAMPLE = 4
+
+
+def snap(v: float) -> int:
+    return math.floor(v + 0.5)
+
+
+def text_px(size: float, height: int) -> int:
+    return max(1, round(float(size) * height))
+
+
+def letter_positions(font, lines: list[str], x: float, baseline: float, step: float, tracking_px: float, align: str):
+    """(char, x, y) on the supersampled grid: design advances, snapped to 1/SUPERSAMPLE px."""
+    K = SUPERSAMPLE
+    out = []
+    for i, line in enumerate(lines):
+        cursor = x - line_width(font, line, tracking_px) if align == "right" else x
+        for ch in line:
+            if not ch.isspace():
+                out.append((ch, snap(cursor * K), snap((baseline + i * step) * K)))
+            cursor += advance(font, ch) + tracking_px
+    return out
+
+
+def glyph_mask(fonts: FontRegistry, layer: dict, size: int, places, stroke_w: int = 0) -> tuple[Image.Image, int, int] | None:
+    """Coverage of the letters (with their outline when stroke_w > 0) at 1x, and its top-left
+    corner on the card. Drawn SUPERSAMPLE times larger, then box-averaged down."""
+    if not places:
+        return None
+    K = SUPERSAMPLE
+    big = fonts.font(layer.get("font"), size * K, layer.get("weight"))
+    pad = (stroke_w + 2) * K + size * K // 2
+    x0 = (min(p[1] for p in places) - pad - size * K) // K * K
+    x1 = -(-(max(p[1] for p in places) + pad + size * K * 2) // K) * K
+    y0 = (min(p[2] for p in places) - pad - size * K * 2) // K * K
+    y1 = -(-(max(p[2] for p in places) + pad + size * K) // K) * K
+    mask = Image.new("L", (x1 - x0, y1 - y0), 0)
+    draw = ImageDraw.Draw(mask)
+    kw = {"stroke_width": stroke_w * K, "stroke_fill": 255} if stroke_w else {}
+    for ch, px, py in places:
+        draw.text((px - x0, py - y0), ch, font=big, fill=255, anchor="ls", **kw)
+    return mask.reduce(K), x0 // K, y0 // K
+
+
+def _paste_color(img: Image.Image, color, mask: Image.Image, x: int, y: int) -> None:
+    img.paste(Image.new("RGB", mask.size, color), (x, y), mask)
 
 
 def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
     W, H = img.size
-    size = max(1, round(float(layer["size"]) * H))
+    size = text_px(layer["size"], H)
     font = fonts.font(layer.get("font"), size, layer.get("weight"))
     tracking_px = float(layer.get("tracking", 0.0)) * size
     step = size * float(layer.get("line_height", 1.05))
     x = float(layer["x"]) * W
-    y = float(layer["y"]) * H
+    y = float(layer["y"]) * H + ascent(font)  # first baseline
     align = layer.get("align", "left")
     lines = layer.get("lines") or [layer.get("text", "")]
     fill = hex_to_rgb(layer.get("color", "#FFFFFF"))
 
     shadow = layer.get("shadow")
     if shadow:
-        mask = Image.new("L", img.size, 0)
-        md = ImageDraw.Draw(mask)
-        for i, line in enumerate(lines):
-            _draw_line(md, x + shadow.get("dx", 0.0) * H, y + i * step + shadow.get("dy", 0.002) * H, line, font, 255, tracking_px, align)
-        mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, shadow.get("blur", 0.004) * H)))
-        mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
-        img.paste(Image.new("RGB", img.size, hex_to_rgb(shadow.get("color", "#000000"))), (0, 0), mask)
+        sx, sy = x + shadow.get("dx", 0.0) * H, y + shadow.get("dy", 0.002) * H
+        found = glyph_mask(fonts, layer, size, letter_positions(font, lines, sx, sy, step, tracking_px, align))
+        if found:
+            mask = Image.new("L", img.size, 0)
+            mask.paste(found[0], (found[1], found[2]))
+            mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, shadow.get("blur", 0.004) * H)))
+            mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
+            img.paste(Image.new("RGB", img.size, hex_to_rgb(shadow.get("color", "#000000"))), (0, 0), mask)
 
+    places = letter_positions(font, lines, x, y, step, tracking_px, align)
     stroke = layer.get("stroke")
-    stroke_w = max(1, round(float(stroke.get("width", 0.03)) * size)) if stroke else 0
-    stroke_fill = hex_to_rgb(stroke.get("color", "#000000")) if stroke else None
-    draw = ImageDraw.Draw(img)
-    for i, line in enumerate(lines):
-        _draw_line(draw, x, y + i * step, line, font, fill, tracking_px, align, stroke_w, stroke_fill)
+    if stroke:
+        stroke_w = max(1, round(float(stroke.get("width", 0.03)) * size))
+        found = glyph_mask(fonts, layer, size, places, stroke_w)
+        if found:
+            _paste_color(img, hex_to_rgb(stroke.get("color", "#000000")), *found)
+    found = glyph_mask(fonts, layer, size, places)
+    if found:
+        _paste_color(img, fill, *found)
 
 
 def draw_art_layer(img: Image.Image, layer: dict, art: Image.Image) -> Image.Image:

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image
 
-from ..fonts import FontRegistry
+from ..fonts import FontRegistry, ascent
 from .color import contrast, hex_to_rgb, luminance, mix, rgb_to_hex
 from .faces import Box
 from .render import CANVAS, apply_scrim, cover, line_width
@@ -266,8 +266,8 @@ def build(
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
 
     # 2. Block size and position (baselines; text is drawn from the ascender line).
-    t_ascent, t_descent = font.getmetrics()
-    l_ascent, _ = label_font.getmetrics()
+    t_ascent, t_descent = ascent(font), font.getmetrics()[1]
+    l_ascent = ascent(label_font)
     gap = label_px * 0.55
     block_w = max(line_width(label_font, label_text, label_track), *(line_width(font, ln, title_track) for ln in lines))
     cap = cap_height(font)

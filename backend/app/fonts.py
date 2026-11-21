@@ -129,9 +129,76 @@ class FontRegistry:
         return _load_font(str(path), max(1, int(size)), weight or fam.title_weight if variable else 0)
 
 
+    def faces(self) -> list[dict]:
+        """Every font file, for the browser editor: which family/weight it is, and the
+        baseline offset both renderers use (so the preview and the JPG line up)."""
+        out = []
+        for fam in self.families.values():
+            for key, path in fam.files.items():
+                variable = key == "var"
+                out.append({
+                    "family": fam.name,
+                    "key": key,
+                    "variable": variable,
+                    "weight": None if variable else int(key),
+                    "ascent": ascent_ratio(str(path), fam.title_weight if variable else 0),
+                    "title_weight": fam.title_weight,
+                    "uppercase": fam.uppercase,
+                    "line_height": fam.line_height,
+                })
+        return out
+
+    def face_path(self, family: str, key: str) -> Path | None:
+        fam = self.families.get(family)
+        return fam.files.get(key) if fam else None
+
+
+# -- metrics shared with the browser renderer --------------------------------------
+#
+# Pillow rounds each letter's advance to whole pixels through font hinting, which a
+# browser can't reproduce. Both renderers therefore place letters one by one using the
+# font's design (unhinted) advances, measured once at a large reference size, and put
+# the first baseline `ascent_ratio * size` below the layer's y.
+
+REF_SIZE = 4096
+_ADVANCES: dict[tuple[str, int], dict[str, float]] = {}
+
+
+@lru_cache(maxsize=128)
+def _reference(path: str, weight: int) -> ImageFont.FreeTypeFont:
+    return _load_font(path, REF_SIZE, weight)
+
+
+@lru_cache(maxsize=128)
+def ascent_ratio(path: str, weight: int) -> float:
+    return round(_reference(path, weight).font.ascent / REF_SIZE, 6)
+
+
+def advance(font: ImageFont.FreeTypeFont, ch: str) -> float:
+    """Unhinted advance of one character, in pixels at the font's size."""
+    key = getattr(font, "ft_key", None)
+    if key is None:
+        return float(font.getlength(ch))
+    table = _ADVANCES.setdefault(key, {})
+    units = table.get(ch)
+    if units is None:
+        units = table[ch] = _reference(*key).getlength(ch) / REF_SIZE
+    return units * font.size
+
+
+def ascent(font: ImageFont.FreeTypeFont) -> float:
+    """Distance from a text layer's y to its first baseline, in pixels."""
+    key = getattr(font, "ft_key", None)
+    if key is None:
+        return float(font.getmetrics()[0])
+    return ascent_ratio(*key) * font.size
+
+
 @lru_cache(maxsize=256)
 def _load_font(path: str, size: int, weight: int) -> ImageFont.FreeTypeFont:
-    font = ImageFont.truetype(path, size)
+    # Basic layout everywhere: the Windows dev setup and the Linux image may differ in Raqm support.
+    font = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.BASIC)
+    font.ft_key = (path, weight)  # type: ignore[attr-defined]
     if weight:
         try:
             axes = font.get_variation_axes()

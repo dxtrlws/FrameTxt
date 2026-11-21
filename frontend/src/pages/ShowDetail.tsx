@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, cardImage, epLabel, type EpisodeRow, type ShowDetailResponse, type Status } from "../api";
-import { Link } from "../router";
+import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
-import { CardPreview } from "./CardPreview";
 import { TitleStyleDialog } from "./TitleStyle";
 import { Pill, Poster, Thumb } from "./Library";
 
@@ -76,10 +75,10 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [data, setData] = useState<ShowDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [season, setSeason] = useState<number | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [styling, setStyling] = useState(false);
+  const [approving, setApproving] = useState(false);
 
   const load = useCallback(
     () =>
@@ -87,7 +86,9 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         .get<ShowDetailResponse>(`/api/shows/${id}`)
         .then((d) => {
           setData(d);
-          setSeason((cur) => cur ?? d.seasons[0]?.season ?? null);
+          const asked = Number(new URLSearchParams(window.location.search).get("season"));
+          const fromUrl = d.seasons.some((s) => s.season === asked) && window.location.search.includes("season=") ? asked : null;
+          setSeason((cur) => cur ?? fromUrl ?? d.seasons[0]?.season ?? null);
         })
         .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load this show.")),
     [id],
@@ -120,6 +121,20 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const waiting = all.filter((e) => e.waiting_title).length;
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
   const todo = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
+  const ready = all.filter((e) => !e.waiting_title && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
+
+  const approveAll = async () => {
+    if (!window.confirm(`Approve all ${ready} cards that are ready to review in ${show.title}? Nothing is sent to Plex yet.`)) return;
+    setApproving(true);
+    try {
+      const r = await api.post<{ approved: number }>(`/api/shows/${show.id}/approve`, {});
+      setNotice(`${r.approved} cards approved.`);
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't approve the cards.");
+    }
+    setApproving(false);
+  };
 
   const byAi = all.filter((e) => e.layout_source === "vision_model").length;
   const byRules = all.filter((e) => e.layout_source === "rules").length;
@@ -201,6 +216,17 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               Redo all
             </Button>
           )}
+          {ready > 0 && (
+            <Button
+              onClick={approveAll}
+              busy={approving}
+              disabled={!!working}
+              title="Mark every card that's ready to review as approved (nothing is sent to Plex yet)"
+              className="border-approved/60 text-approved hover:bg-approved/10"
+            >
+              Approve all {ready}
+            </Button>
+          )}
           <Button variant="primary" onClick={() => layout(false)} busy={busy} disabled={!todo}>
             {todo ? `Lay out ${todo} episodes` : "All laid out"}
           </Button>
@@ -228,7 +254,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       {current && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-5">
           {current.episodes.map((ep) => (
-            <EpisodeTile key={ep.id} ep={ep} onOpen={() => ep.card_id && setOpen(ep.card_id)} />
+            <EpisodeTile key={ep.id} ep={ep} onOpen={() => ep.card_id && navigate(`/cards/${ep.card_id}`)} />
           ))}
         </div>
       )}
@@ -245,7 +271,6 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           }}
         />
       )}
-      {open != null && <CardPreview cardId={open} onClose={() => setOpen(null)} onChanged={load} />}
     </div>
   );
 }

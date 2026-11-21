@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Status } from "./api";
+import { EditorPage } from "./pages/CardEditor";
 import { History } from "./pages/History";
 import { Library } from "./pages/Library";
 import { Queue } from "./pages/Queue";
+import { ReviewPage } from "./pages/Review";
 import { Settings } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
 import { ShowDetail } from "./pages/ShowDetail";
@@ -65,8 +67,11 @@ export function App() {
   if (path === "/setup") return <Setup status={status} onChanged={refresh} />;
 
   const showMatch = path.match(/^\/shows\/(\d+)/);
+  const cardMatch = path.match(/^\/cards\/(\d+)/);
   let page;
   if (showMatch) page = <ShowDetail id={Number(showMatch[1])} status={status} />;
+  else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
+  else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;
   else if (path.startsWith("/history")) page = <History />;
   else if (path.startsWith("/queue")) page = <Queue onChanged={refresh} />;
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;
