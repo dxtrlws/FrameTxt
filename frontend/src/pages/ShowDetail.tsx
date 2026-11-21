@@ -180,20 +180,24 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           <Button onClick={() => setStyling(true)} title="Font, colour and label for this show's titles, designed by your AI model or by hand">
             Title style
           </Button>
+          <Button
+            onClick={() => layout(true, true)}
+            busy={busy}
+            disabled={!!working || !caps?.tmdb}
+            title={
+              !caps?.tmdb
+                ? "Add a TMDB key in Settings first"
+                : done > 0
+                  ? "Download new stills from TMDB, then lay out every episode again"
+                  : "Download new stills from TMDB, then lay out every episode"
+            }
+          >
+            {done > 0 ? "Redo with fresh TMDB stills" : "Lay out with fresh TMDB stills"}
+          </Button>
           {done > 0 && (
-            <>
-              <Button
-                onClick={() => layout(true, true)}
-                busy={busy}
-                disabled={!!working || !caps?.tmdb}
-                title={caps?.tmdb ? "Download new stills from TMDB, then lay out every episode again" : "Add a TMDB key in Settings first"}
-              >
-                Redo with fresh TMDB stills
-              </Button>
-              <Button onClick={() => layout(true)} busy={busy} disabled={!!working}>
-                Redo all
-              </Button>
-            </>
+            <Button onClick={() => layout(true)} busy={busy} disabled={!!working}>
+              Redo all
+            </Button>
           )}
           <Button variant="primary" onClick={() => layout(false)} busy={busy} disabled={!todo}>
             {todo ? `Lay out ${todo} episodes` : "All laid out"}
