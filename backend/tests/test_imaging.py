@@ -4,7 +4,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from app.fonts import FONTS_DIR, FontRegistry
-from app.imaging import color, layout, quality, render, zones
+from app.imaging import check, color, layout, quality, render, zones
 from app.imaging.faces import Box
 
 
@@ -100,6 +100,62 @@ def test_long_title_wraps_to_two_lines(fonts):
     res = layout.build(img, title="The Long Way Home Again", label="S02 · E05", zone="bottom_left", theme=theme, fonts=fonts)
     assert len(res.doc["layers"][3]["lines"]) == 2
     assert "title_too_long" not in res.flags
+
+
+@pytest.mark.parametrize("zone", ["bottom_left", "bottom_right", "middle_left", "middle_right"])
+def test_long_titles_keep_the_show_size_in_a_wider_block(fonts, zone):
+    """In Anton, upper case, at 15%: 'HEARTBREAKER' is ~46% of the width and
+    'SUPERCALIFRAGILISTIC' ~69%. A title that won't fit two lines in 40% gets up to 50%,
+    and one word that can't wrap up to 70%, at the same size as the other episodes."""
+    img, _ = sunset_with_figure()
+    theme = layout.Theme(title_font="Anton", title_color="#E02020", label_font=fonts.label_family(), title_case="upper")
+    short = layout.build(img, title="Point of Origin", label="S01 · E05", zone=zone, theme=theme, fonts=fonts)
+    two = layout.build(img, title="Heartbreaker Again", label="S01 · E07", zone=zone, theme=theme, fonts=fonts)
+    word = layout.build(img, title="Heartbreaker", label="S01 · E06", zone=zone, theme=theme, fonts=fonts)
+    huge = layout.build(img, title="Supercalifragilistic", label="S01 · E08", zone=zone, theme=theme, fonts=fonts)
+    for res in (short, two, word, huge):
+        assert res.doc["layers"][3]["size"] == layout.TITLE_SCALE
+        assert "title_shrunk" not in res.flags
+        assert res.block is not None and res.block.w <= layout.WORD_MAX_WIDTH + 0.01
+        assert res.block.x >= 0.05 - 1e-3 and res.block.x1 <= 0.95 + 1e-3  # still inside the margins
+        assert check.problems(check.text_block(res.doc, fonts)) == []  # and the save check accepts it untouched
+    assert short.doc["layers"][3]["max_width"] == layout.MAX_WIDTH
+    assert word.doc["layers"][3]["max_width"] == layout.WIDE_MAX_WIDTH
+    assert huge.doc["layers"][3]["max_width"] == layout.WORD_MAX_WIDTH
+    assert len(word.doc["layers"][3]["lines"]) == len(huge.doc["layers"][3]["lines"]) == 1
+    assert huge.block.w > 0.6
+
+
+def test_a_title_too_long_even_for_the_wide_block_still_shrinks(fonts):
+    img, _ = sunset_with_figure()
+    theme = layout.Theme(title_font="Anton", title_color="#E02020", label_font=fonts.label_family(), title_case="upper")
+    res = layout.build(
+        img, title="Supercalifragilisticexpialidocious", label="S01 · E07", zone="bottom_left", theme=theme, fonts=fonts
+    )
+    assert res.doc["layers"][3]["size"] < layout.TITLE_SCALE and "title_shrunk" in res.flags
+
+
+def test_a_wide_word_shrinks_only_enough_to_clear_a_face(fonts):
+    from app import pipeline
+
+    img, _ = sunset_with_figure()
+    theme = layout.Theme(title_font="Anton", title_color="#E02020", label_font=fonts.label_family(), title_case="upper")
+    person = [Box(0.6, 0.35, 0.06, 0.6)]  # someone standing just right of centre
+    kw = {"title": "Supercalifragilistic", "label": "S01 · E08", "theme": theme, "fonts": fonts, "scale": layout.TITLE_SCALE}
+    # At the show's size the 70% block covers the person in every spot.
+    assert not any(z.eligible for z in zones.analyse(img, person, block=layout.measure(
+        kw["title"], kw["label"], theme, fonts, layout.TITLE_SCALE)).values())
+    _, scores, top, cap = pipeline.spots_for(img, person, **kw)
+    assert top.eligible and cap is not None and layout.MIN_TITLE_SCALE <= cap < layout.TITLE_SCALE
+    res = layout.build(img, zone=top.zone, faces=person, title=kw["title"], label=kw["label"], theme=theme, fonts=fonts, cap_scale=cap)
+    assert "title_shrunk" in res.flags and "covers_face" not in res.flags
+    assert abs(res.doc["layers"][3]["size"] - cap) < 1e-6
+    # One step bigger would still have covered the person: it shrank no further than needed.
+    bigger = layout.measure(kw["title"], kw["label"], theme, fonts, layout.TITLE_SCALE, cap_scale=round(cap + 0.005, 4))
+    assert not zones.best_zone(zones.analyse(img, person, block=bigger)).eligible
+
+    # Without a face in the way the same title keeps the show's size.
+    assert pipeline.spots_for(img, [], **kw)[3] is None
 
 
 def test_bright_frame_gets_corner_gradient_not_a_big_shadow(fonts):
