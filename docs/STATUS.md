@@ -69,6 +69,14 @@ Dexter: OpenAI title art works well, but each episode's art differed slightly fr
   OpenAI-style local servers now also get the sample as an input image when they accept one (Ollama `images`,
   local `/v1/images/edits`), falling back to text only with the same description and per-show seed.
 
+### S/E line in the title art (Nov 21)
+
+Dexter: with title art, the "S01 · E01" line was still typed in the label font and didn't match.
+- The image request now asks for the S/E line too, in the same style family as the logo, above (or below, per the
+  style's label position) the title. Same wording; the spelling check reads both; the typed label is hidden.
+- Applies to every provider (cloud prompt, sample edit prompt, local prompt). Existing art without the line is
+  kept until "Redraw every episode from this sample" or a new sample.
+
 ## Not verified yet
 
 - Title art with a real image model (only tested against a fake server). Things to look at: how close the
