@@ -299,7 +299,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 ) : useArt ? (
                   <>
                     <p className="text-xs text-muted">
-                      {art.image_model} draws each episode title to match the logo on the poster. Each episode costs one image
+                      {art.image_model} draws each episode title, and its season and episode line, to match the logo on the show poster. Each episode costs one image
                       request (two if the spelling needs a second try).
                     </p>
                     {art.local && art.description && (

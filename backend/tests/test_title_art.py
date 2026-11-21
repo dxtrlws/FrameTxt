@@ -164,9 +164,11 @@ def test_title_art_from_the_title_style_window(client, fake_plex):
     url = f"/api/shows/{harbor['id']}/style"
 
     drawn: list[str] = []
+    labels: list[str] = []
 
     def edits(r):
         drawn.append(re.search(rb'episode title "([^"]+)"', r["raw"]).group(1).decode())
+        labels.append(re.search(rb'season/episode line "([^"]+)"', r["raw"]).group(1).decode("utf-8"))
         return 200, {"data": [{"b64_json": base64.b64encode(_art_png(transparent=True)).decode()}]}
 
     def chat(r):
@@ -174,7 +176,7 @@ def test_title_art_from_the_title_style_window(client, fake_plex):
         if "left_half_color" in text:  # the AI model's image test
             return 200, {"choices": [{"message": {"content": '{"left_half_color": "red"}'}}]}
         if "What words are written" in text:
-            return 200, {"choices": [{"message": {"content": json.dumps({"text": drawn[-1]})}}]}
+            return 200, {"choices": [{"message": {"content": json.dumps({"text": f"{labels[-1]} {drawn[-1]}"})}}]}
         return 200, {"choices": [{"message": {"content": '{"zone": "bottom_left", "avoid": [], "reason": "calm"}'}}]}
 
     routes = {
@@ -214,6 +216,8 @@ def test_title_art_from_the_title_style_window(client, fake_plex):
     art_layer = next(ly for ly in card["layers"]["layers"] if ly["type"] == "art")
     assert r["art"]["sample_url"] == f"/api/title-art/{art_layer['sample_asset_id']}"
     assert card["layers"]["layers"][3]["hidden"] is True
+    # The S/E line is drawn into the art in the same style; the typed one is hidden.
+    assert art_layer["label"] in ("S01 · E01", "S01 · E02") and card["layers"]["layers"][2]["hidden"] is True
     assert not any(f.startswith("title_art_") for f in card["flags"])
     assert client.get(url).json()["art"]["missing"] == 0
 
@@ -327,7 +331,8 @@ def test_local_title_art_end_to_end(client, fake_plex):
             return 200, {"choices": [{"message": {"content": description}}]}
         if "What words are written" in text:
             word = re.search(r'the words "([^"]+)"', prompts[-1]).group(1)
-            return 200, {"choices": [{"message": {"content": json.dumps({"text": word})}}]}
+            small = re.search(r'small line "([^"]+)"', prompts[-1]).group(1)
+            return 200, {"choices": [{"message": {"content": json.dumps({"text": f"{word} {small}"})}}]}
         return 200, {"choices": [{"message": {"content": '{"zone": "bottom_right", "avoid": [], "reason": "calm"}'}}]}
 
     routes = {
@@ -439,3 +444,45 @@ def test_local_servers_get_the_sample_too_and_fall_back_to_text():
         cfg = ImageModelConfig(provider="openai_local", model="flux", base_url=srv.url)
         title_art.draw(cfg, text="Driftwood", show_title="Harbor", posters=[], sample=sample, description="Gold caps.")
         assert b'name="image"; filename="ref0.png"' in srv.requests[0]["raw"]
+
+
+
+# -- the S/E line drawn into the art ----------------------------------------------------
+
+
+def test_prompts_ask_for_the_season_episode_line_in_the_same_style():
+    p = title_art.build_prompt("Pilot", "Ahsoka", False, True, "#00FF00", label="S01 · E01", label_position="below")
+    assert '"S01 · E01" below the title' in p and "same style family" in p and "S 0 1" in p
+    e = title_art.build_prompt("Part Two", "Ahsoka", True, True, "#00FF00", sample_text="Pilot", label="S01 · E02", sample_label="S01 · E01")
+    assert 'it reads "S01 · E01 / Pilot"' in e and 'season/episode line "S01 · E02"' in e and "small season/episode line" in e
+    plain = title_art.build_prompt("Part Two", "Ahsoka", True, True, "#00FF00", sample_text="Pilot")
+    assert "season/episode" not in plain
+    local = title_art.build_local_prompt("Pilot", "Gold caps.", "#00FF00", label="S01 · E01")
+    assert 'small line "S01 · E01" above it' in local
+
+
+def test_spelling_check_needs_the_season_episode_line_too():
+    assert title_art.spelled_right("S01 · E01 PART ONE: MASTER AND APPRENTICE", "Part One: Master and Apprentice", "S01 · E01")
+    assert title_art.spelled_right("Pilot S01 E01", "Pilot", "S01 · E01")  # read below the title
+    assert not title_art.spelled_right("Pilot", "Pilot", "S01 · E01")  # the S/E line is missing
+    assert not title_art.spelled_right("S01 E02 Pilot", "Pilot", "S01 · E01")
+
+
+def test_art_with_the_season_episode_line_fills_the_text_block():
+    fonts = FontRegistry()
+    still = Image.new("RGB", (1920, 1080), (40, 60, 80))
+    art = title_art.cut_out(_art_png(transparent=True))
+    theme = layout.Theme(title_font="Gelasio", title_color="#F5F1E8", label_font="Inter")
+    res = layout.build(still, title="Pilot", label="S01 · E01", zone="bottom_right", theme=theme, fonts=fonts, art=art, art_label=True)
+    by_id = {ly["id"]: ly for ly in res.doc["layers"]}
+    a = by_id["title_art"]
+    assert by_id["label"]["hidden"] is True and by_id["title"]["hidden"] is True and a["label"] == "S01 · E01"
+    assert a["x"] + a["w"] == pytest.approx(0.95, abs=1e-3) and a["y"] + a["h"] == pytest.approx(0.95, abs=2e-3)
+    assert res.block.h == pytest.approx(a["h"], abs=1e-3)  # no room kept for a typed S/E line
+    plain = layout.build(still, title="Pilot", label="S01 · E01", zone="bottom_right", theme=theme, fonts=fonts, art=art)
+    assert plain.doc["layers"][2].get("hidden") is not True
+
+    # If the art file is missing, the typed S/E line and title both come back.
+    base = render.render(res.doc, still, fonts, load_art=None)
+    no_label = dict(res.doc, layers=[ly for ly in res.doc["layers"] if ly["id"] != "label"])
+    assert base.tobytes() != render.render(no_label, still, fonts, load_art=None).tobytes()

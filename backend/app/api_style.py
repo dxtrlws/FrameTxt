@@ -135,7 +135,8 @@ def _art_out(db: Session, show: Show, row) -> dict[str, Any]:
         for ep in show.episodes:
             if is_placeholder_title(ep.title) or not ep.card or not ep.card.current_version_id:
                 continue
-            if existing_art(db, ep.card, ep.title, sample_id) is None:
+            label = style_mod.format_label(effective_style(row, get_registry())["label_format"], ep.season, ep.number)
+            if existing_art(db, ep.card, ep.title, sample_id, label) is None:
                 missing += 1
     return {
         "on": bool(art.get("on")),
@@ -177,6 +178,7 @@ def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, An
     check, _, _ = default_model_config(db)
     posters = style_auto.posters(show, plex)
     db.commit()  # nothing pending while the image model works
+    label = style_mod.format_label(style["label_format"], ep.season, ep.number)
     description = None
     if not cfg.takes_references:  # local models can't see the poster: describe it in words first
         description = title_art.describe_logo(check, posters, style)
@@ -184,7 +186,7 @@ def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, An
     try:
         drawn = title_art.draw(
             cfg, text=ep.title, show_title=show.title, posters=posters, check=check, title_color=style["title_color"],
-            description=description, seed=seed,
+            description=description, seed=seed, label=label, label_position=style["label_position"],
         )
     except title_art.TitleArtError as exc:
         events.log(db, "show", "title_art_failed", show.id, model=cfg.name, error=str(exc)[:200])
@@ -195,14 +197,18 @@ def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, An
         db.commit()
         raise HTTPException(502, f"The image model failed: {exc}") from exc
     asset = assets.save_png(db, "title_art", title_art.to_png(drawn.art))
-    pending = {"asset_id": asset.id, "text": ep.title, "episode_id": ep.id, "description": description, "seed": seed}
+    pending = {
+        "asset_id": asset.id, "text": ep.title, "label": label, "episode_id": ep.id, "description": description, "seed": seed,
+    }
     row.label_style = {**(row.label_style or {}), "art_pending": pending}
     events.log(db, "show", "title_art_sample", show.id, model=cfg.name, tries=drawn.tries, flags=drawn.flags)
     preview = None
     if img is not None:
         theme = style_mod.to_theme(style)
-        label = style_mod.format_label(style["label_format"], ep.season, ep.number)
-        res = rules_layout(img, title=ep.title, label=label, theme=theme, fonts=fonts, scale=style["title_scale"], zone=zone, art=drawn.art)
+        res = rules_layout(
+            img, title=ep.title, label=label, theme=theme, fonts=fonts, scale=style["title_scale"], zone=zone, art=drawn.art,
+            art_label=drawn.label is not None,
+        )
         name = f"{uuid.uuid4().hex}.jpg"
         jpeg = render.to_jpeg(render.render(res.doc, img, fonts, load_art=lambda _id: drawn.art), quality=85)
         (_preview_dir() / name).write_bytes(jpeg)
@@ -228,10 +234,15 @@ def draw_missing_art(show_id: int, body: DrawBody | None = None, db: Session = D
     if body is not None and body.all:
         events.log(db, "show", "title_art_redraw_all", show.id)
         return worker.enqueue_layout(db, list(show.episodes), force=True, draw_art="redraw")
+    fmt = effective_style(row, get_registry())["label_format"]
     eps = [
         e
         for e in show.episodes
-        if not (e.card and e.card.current_version_id and existing_art(db, e.card, e.title, sample_id) is not None)
+        if not (
+            e.card
+            and e.card.current_version_id
+            and existing_art(db, e.card, e.title, sample_id, style_mod.format_label(fmt, e.season, e.number)) is not None
+        )
     ]
     return worker.enqueue_layout(db, eps, force=True, draw_art=True)
 
@@ -327,6 +338,7 @@ def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> di
             "description": pending.get("description") if pending else old.get("description"),
             "seed": pending.get("seed") if pending else old.get("seed"),
             "sample_text": pending.get("text") if pending else old.get("sample_text"),
+            "sample_label": pending.get("label") if pending else old.get("sample_label"),
         }
         events.log(db, "show", "title_art_on", show.id, sample_asset_id=sample_id)
     elif body.art is False:
