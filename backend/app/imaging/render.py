@@ -11,7 +11,7 @@ import io
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from ..fonts import FontRegistry
+from ..fonts import FontRegistry, advance, ascent
 from .color import hex_to_rgb
 
 CANVAS = (1920, 1080)
@@ -121,35 +121,35 @@ def apply_scrim(img: Image.Image, layer: dict) -> Image.Image:
 
 
 def line_width(font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0) -> float:
-    if not tracking_px:
-        return font.getlength(text)
-    return sum(font.getlength(ch) for ch in text) + tracking_px * max(0, len(text) - 1)
+    return sum(advance(font, ch) for ch in text) + tracking_px * max(0, len(text) - 1)
 
 
 def _draw_line(
-    draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font, fill, tracking_px: float, align: str,
+    draw: ImageDraw.ImageDraw, x: float, baseline: float, text: str, font, fill, tracking_px: float, align: str,
     stroke_width: int = 0, stroke_fill=None,
 ) -> None:
+    """Letters one by one at their design advances (the browser editor does the same)."""
     width = line_width(font, text, tracking_px)
-    start = x - width if align == "right" else x
+    cursor = x - width if align == "right" else x
     kw = {"stroke_width": stroke_width, "stroke_fill": stroke_fill} if stroke_width else {}
-    if not tracking_px:
-        draw.text((start, y), text, font=font, fill=fill, anchor="la", **kw)
-        return
-    cursor = start
     for ch in text:
-        draw.text((cursor, y), ch, font=font, fill=fill, anchor="la", **kw)
-        cursor += font.getlength(ch) + tracking_px
+        if not ch.isspace():
+            draw.text((cursor, baseline), ch, font=font, fill=fill, anchor="ls", **kw)
+        cursor += advance(font, ch) + tracking_px
+
+
+def text_px(size: float, height: int) -> int:
+    return max(1, round(float(size) * height))
 
 
 def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
     W, H = img.size
-    size = max(1, round(float(layer["size"]) * H))
+    size = text_px(layer["size"], H)
     font = fonts.font(layer.get("font"), size, layer.get("weight"))
     tracking_px = float(layer.get("tracking", 0.0)) * size
     step = size * float(layer.get("line_height", 1.05))
     x = float(layer["x"]) * W
-    y = float(layer["y"]) * H
+    y = float(layer["y"]) * H + ascent(font)  # first baseline
     align = layer.get("align", "left")
     lines = layer.get("lines") or [layer.get("text", "")]
     fill = hex_to_rgb(layer.get("color", "#FFFFFF"))
