@@ -1,0 +1,3 @@
+# Lets ruff know `app` is this project's own package, so import order is the same
+# whether ruff runs from the repo root or from backend/.
+src = ["backend"]
