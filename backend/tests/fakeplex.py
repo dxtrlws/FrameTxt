@@ -81,10 +81,17 @@ def _episodes() -> list[dict]:
 
 
 class FakePlex:
+    """Also keeps uploaded thumbnails and field locks, and can simulate "Refresh all metadata"
+    (resets every unlocked thumbnail to the agent's) and another app changing a thumbnail."""
+
     def __init__(self) -> None:
         self.shows = list(SHOWS)
         self.episodes = _episodes()
         self.requests: list[str] = []
+        self.uploads: dict[str, bytes] = {}  # thumb path -> uploaded bytes
+        self.locked: set[str] = set()  # episode rating keys with thumb.locked
+        self.agent_thumbs = {e["ratingKey"]: e["thumb"] for e in self.episodes}
+        self._n = 0
         state = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -101,15 +108,57 @@ class FakePlex:
             def _json(self, payload: dict) -> None:
                 self._send(200, json.dumps(payload).encode())
 
+            def _authed(self, qs) -> bool:
+                token = self.headers.get("X-Plex-Token") or qs.get("X-Plex-Token")
+                if token != TOKEN:
+                    self._send(401, b"Unauthorized", "text/plain")
+                    return False
+                return True
+
+            def do_POST(self):  # noqa: N802
+                url = urlparse(self.path)
+                qs = {k: v[0] for k, v in parse_qs(url.query).items()}
+                state.requests.append(f"POST {self.path}")
+                if not self._authed(qs):
+                    return None
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                parts = url.path.strip("/").split("/")
+                if len(parts) == 4 and parts[:2] == ["library", "metadata"] and parts[3] == "posters":
+                    ep = state.episode(parts[2])
+                    if ep is None:
+                        return self._send(404, b"not found", "text/plain")
+                    state._n += 1
+                    path = f"/library/metadata/{parts[2]}/thumb/{1800000000 + state._n}"
+                    state.uploads[path] = body
+                    ep["thumb"] = path
+                    return self._send(200, b"", "text/plain")
+                return self._send(404, b"not found", "text/plain")
+
+            def do_PUT(self):  # noqa: N802
+                url = urlparse(self.path)
+                qs = {k: v[0] for k, v in parse_qs(url.query).items()}
+                state.requests.append(f"PUT {self.path}")
+                if not self._authed(qs):
+                    return None
+                if url.path == "/library/sections/1/all" and qs.get("type") == "4" and "thumb.locked" in qs:
+                    if qs["thumb.locked"] == "1":
+                        state.locked.add(qs["id"])
+                    else:
+                        state.locked.discard(qs["id"])
+                    return self._send(200, b"", "text/plain")
+                if url.path == "/library/sections/1/refresh":
+                    state.refresh_all_metadata()
+                    return self._send(200, b"", "text/plain")
+                return self._send(404, b"not found", "text/plain")
+
             def do_GET(self):  # noqa: N802
                 url = urlparse(self.path)
                 qs = {k: v[0] for k, v in parse_qs(url.query).items()}
                 state.requests.append(self.path)
                 if url.path == "/identity":
                     return self._json({"MediaContainer": {"machineIdentifier": MACHINE_ID, "version": "1.41.0"}})
-                token = self.headers.get("X-Plex-Token") or qs.get("X-Plex-Token")
-                if token != TOKEN:
-                    return self._send(401, b"Unauthorized", "text/plain")
+                if not self._authed(qs):
+                    return None
                 if url.path == "/":
                     return self._json({"MediaContainer": {"friendlyName": "Fake Plex", "machineIdentifier": MACHINE_ID}})
                 if url.path == "/library/sections":
@@ -129,6 +178,15 @@ class FakePlex:
                     size = int(qs.get("X-Plex-Container-Size", 50))
                     page = items[start : start + size]
                     return self._json({"MediaContainer": {"size": len(page), "totalSize": len(items), "Metadata": page}})
+                parts = url.path.strip("/").split("/")
+                if len(parts) == 3 and parts[:2] == ["library", "metadata"]:
+                    ep = state.episode(parts[2])
+                    if ep is None:
+                        return self._send(404, b"not found", "text/plain")
+                    return self._json({"MediaContainer": {"size": 1, "Metadata": [ep]}})
+                src = qs.get("url") if url.path == "/photo/:/transcode" else url.path
+                if src in state.uploads:
+                    return self._send(200, state.uploads[src], "image/jpeg")
                 if url.path == "/photo/:/transcode" or url.path.startswith("/library/metadata/"):
                     seed = sum(map(ord, url.path + str(qs.get("url", ""))))
                     return self._send(200, jpeg(seed), "image/jpeg")
@@ -137,6 +195,22 @@ class FakePlex:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def episode(self, rating_key: str) -> dict | None:
+        return next((e for e in self.episodes if e["ratingKey"] == rating_key), None)
+
+    def refresh_all_metadata(self) -> None:
+        """Like Plex's "Refresh all metadata": unlocked thumbnails go back to the agent's."""
+        for e in self.episodes:
+            if e["ratingKey"] not in self.locked:
+                e["thumb"] = self.agent_thumbs[e["ratingKey"]]
+
+    def change_thumb(self, rating_key: str, image: bytes) -> None:
+        """Another app (or a person in Plex) replaces the thumbnail."""
+        self._n += 1
+        path = f"/library/metadata/{rating_key}/thumb/{1900000000 + self._n}"
+        self.uploads[path] = image
+        self.episode(rating_key)["thumb"] = path
 
     def __enter__(self) -> FakePlex:
         self.thread.start()

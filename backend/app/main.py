@@ -15,6 +15,7 @@ from . import __version__, worker
 from .api import router
 from .api_cards import router as cards_router
 from .api_layout import router as layout_router
+from .api_plex import router as plex_router
 from .api_settings import router as settings_router
 from .api_style import router as style_router
 from .config import get_settings
@@ -55,6 +56,7 @@ app.include_router(settings_router)
 app.include_router(layout_router)
 app.include_router(style_router)
 app.include_router(cards_router)
+app.include_router(plex_router)
 
 
 @app.exception_handler(PlexError)

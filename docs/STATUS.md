@@ -10,7 +10,9 @@
 - **Phase 3 (editor and review):** done. Gate (browser preview and server JPG match) passes: `npm run test:pixels`,
   14 cases, mean difference 0.01–0.11 of 255. Dexter tested it on his library (Nov 21) and approved it;
   `phase-3-editor-review` merged to `main` on Nov 21.
-- **Phase 4 (Plex apply and log):** next, on `phase-4-plex-apply`.
+- **Phase 4 (Plex apply and log):** done. Gate passed on Dexter's server (Nov 21): a locked FrameTxt thumbnail
+  survived "Refresh All Metadata". `phase-4-plex-apply` merged to `main` on Nov 21.
+- **Phase 5 (polish and release):** next.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -119,6 +121,37 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 3. **Approve all** on the show page approves every card of the show that's ready to review (asks first; nothing goes
    to Plex).
 
+### Phase 4: Plex apply and log (Nov 21, branch `phase-4-plex-apply`)
+
+1. **Send to Plex** (editor, show page "Send N to Plex", Series review per season or show). Only approved cards
+   go, unless the library has auto-apply on. Each send is a background job:
+   back up the Plex thumbnail (`original_thumb`, saved before anything is uploaded; no readable backup, no
+   upload) → upload the card (`POST /library/metadata/{id}/posters`) → lock the thumbnail field
+   (`PUT /library/sections/{lib}/all?type=4&id=…&thumb.locked=1`) → card "On Plex", `card_applied` logged.
+2. **Restore original** (editor, show page): re-uploads the backup and unlocks; the card goes back to approved.
+3. **Change check after every sync** (every 6 h by default, rather than nightly): if Plex's thumbnail path for a
+   card on Plex changed and the picture is different, the card goes back to review as "Changed in Plex"
+   (`plex_changed`) and "Send again" puts it back. It doesn't re-send by itself.
+4. **Auto-apply** libraries approve and send new cards right after layout (`card_auto_approved`).
+5. Plex sign-in errors (401) on send/restore aren't retried until Plex is reconnected; a failed send leaves the
+   card approved. Once a card is on Plex, the "Plex" still and the editor's left picture use the backed-up original.
+6. **Series review** (`/shows/:id/series`): contact sheet per season, size slider, new cards or originals,
+   "only cards with something to check", approve or send per season or for the whole show.
+7. **History**: filter by show and type, show/episode and card thumbnail on each row, Export CSV.
+8. **About** (link at the bottom of the sidebar): TMDB notice; the official logo needs adding as
+   `frontend/public/tmdb-logo.svg` (TMDB's site refused the automated download; a text badge shows until then).
+9. Kometa: sending an episode with Kometa's "Overlay" label asks first.
+
+### Gate checklist for Dexter (real Plex)
+
+1. Send one approved card to Plex. In Plex, the episode shows the new thumbnail and its poster field is locked
+   (Edit → Poster shows the lock).
+2. In Plex: the library's "…" → **Refresh All Metadata**. Wait for it to finish. The thumbnail is still FrameTxt's.
+3. **Scan Library Files** (or add a new episode). The thumbnail is still FrameTxt's.
+4. In FrameTxt, **Restore original**: Plex shows the old thumbnail again and the field is unlocked.
+5. Change a sent thumbnail by hand in Plex, then run a sync in FrameTxt: the card shows "Changed in Plex" and
+   **Send again** fixes it.
+
 ## Not verified yet
 
 - Editor speed on a slow machine: dragging redraws the whole card (the shadow maths and letters are cached
@@ -142,11 +175,12 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Next steps
 
-1. Phase 4 on `phase-4-plex-apply`: apply to Plex with backup/restore and locks, nightly check, Series review,
-   History, About. Gate: locked thumbnails survive a full Plex metadata refresh (Dexter checks on his server).
-2. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
+1. Phase 5: polish and release (settings polish, fonts, PSD/ZIP export, docs, Docker release).
+2. Decide: should a thumbnail changed in Plex be re-sent automatically? The Decisions table says the check
+   "re-applies changes"; the build flags it and offers "Send again" instead (the plan text's "offers to re-apply").
+3. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
    (`UNIQUE constraint failed: theme.show_id`); Retry fixes the card. Not fixed in Phase 3.
-3. Still open from Phase 2 (see "Not verified yet"): Ollama image generation against a real server, and a
+4. Still open from Phase 2 (see "Not verified yet"): Ollama image generation against a real server, and a
    recorded face check on ~50 episodes.
 
 ## Dexter's preferences (from feedback)
