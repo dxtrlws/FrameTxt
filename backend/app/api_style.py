@@ -1,9 +1,9 @@
-"""Title style API: see a show's style, have your AI model design one, preview it on a
-few episodes (free: no AI calls), then use it for every episode."""
+"""Title style API. The AI model reads the lettering off the show's poster automatically on
+the first layout; here you can see it, read the poster again, adjust it by hand, preview it
+on a few episodes (free: no AI calls) and use it for every episode."""
 
 from __future__ import annotations
 
-import io
 import logging
 import time
 import uuid
@@ -16,17 +16,15 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, events, gfonts, plex_service, settings_store, stills, worker
+from . import assets, events, plex_service, settings_store, stills, style_auto, worker
 from . import style as style_mod
 from .ai.providers import AIError
-from .ai.style_ai import design_style
 from .config import get_settings
 from .db import get_db
 from .fonts import get_registry
 from .imaging import render
 from .models import Asset, CardVersion, Episode, Show, Still
 from .pipeline import default_model_config, rules_layout
-from .plex.client import PlexError
 from .theme import effective_style, ensure_theme, reset_style, save_style, title_scale
 from .titles import is_placeholder_title
 from .tmdb import TMDB
@@ -50,21 +48,6 @@ def _show_or_404(db: Session, show_id: int) -> Show:
     if show is None:
         raise HTTPException(404, "Show not found")
     return show
-
-
-def _install_fonts(raw: dict[str, Any]) -> list[str]:
-    """Fetch any Google fonts the style names; returns notes for ones that failed."""
-    notes = []
-    for key in ("title_font", "label_font"):
-        name = raw.get(key)
-        if not isinstance(name, str) or not name.strip():
-            continue
-        try:
-            raw[key] = gfonts.fetch(name)
-        except gfonts.FontFetchError as exc:
-            notes.append(f"{name}: {exc}")
-            raw.pop(key, None)
-    return notes
 
 
 def _samples(db: Session, show: Show, count: int = 3) -> list[Episode]:
@@ -107,18 +90,6 @@ def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None
     return None, None
 
 
-def _poster(db: Session, show: Show) -> Image.Image | None:
-    server = plex_service.current_server(db)
-    if server is None or not show.poster_path:
-        return None
-    try:
-        img = Image.open(io.BytesIO(plex_service.client_for(db, server).image(show.poster_path, 400, 600).content))
-        img.load()
-        return img
-    except (PlexError, OSError):
-        return None
-
-
 # -- endpoints ---------------------------------------------------------------------
 
 
@@ -132,7 +103,11 @@ def get_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
     server = plex_service.current_server(db)
     row = ensure_theme(db, show, plex_service.client_for(db, server) if server else None)
-    return {"style": effective_style(row, get_registry()), "presets": style_mod.LABEL_PRESETS}
+    return {
+        "style": effective_style(row, get_registry()),
+        "presets": style_mod.LABEL_PRESETS,
+        "last_attempt": (row.label_style or {}).get("style_attempt"),  # set when reading the poster failed
+    }
 
 
 class PreviewBody(BaseModel):
@@ -155,18 +130,16 @@ def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)
     if body.design:
         cfg, name, problem = default_model_config(db)
         if cfg is None:
-            raise HTTPException(409, problem and f"{name} can't read images, so it can't design a style" or "Add an AI model in Settings first")
-        still = next((img for _, img, _ in sample_imgs if img is not None), None)
+            raise HTTPException(409, f"{name} can't read images, so it can't read the poster" if problem else "Add an AI model in Settings first")
         try:
-            designed = design_style(cfg, show.title, show.genres or [], _poster(db, show), still)
+            designed, notes = style_auto.design(db, show, row, plex_service.client_for(db, server) if server else None, cfg)
         except AIError as exc:
-            raise HTTPException(502, f"The AI model couldn't design a style: {exc}") from exc
-        designed.pop("label_format", None)  # the AI styles the lettering; the wording stays yours
-        raw = {**designed, "source": "ai"}
+            raise HTTPException(502, f"The AI model couldn't read the poster: {exc}") from exc
+        raw = designed
         events.log(db, "show", "style_designed", show.id, model=name)
     elif raw:
         raw.setdefault("source", "user")
-    notes += _install_fonts(raw)
+        notes += style_auto.install_fonts(raw)
 
     fonts = get_registry()
     style = style_mod.normalize(raw, effective_style(row, fonts), fonts)
@@ -207,7 +180,7 @@ def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> di
     server = plex_service.current_server(db)
     row = ensure_theme(db, show, plex_service.client_for(db, server) if server else None)
     raw = dict(body.style)
-    notes = _install_fonts(raw)
+    notes = style_auto.install_fonts(raw)
     fonts = get_registry()
     style = style_mod.normalize(raw, effective_style(row, fonts), fonts)
     save_style(row, style)

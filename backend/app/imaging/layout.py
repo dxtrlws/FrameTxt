@@ -276,13 +276,23 @@ def build(
     if style == "vignette" and region_lum > BRIGHT_P75:
         opacity = 0.74
     box = {"x": round(block.x, 4), "y": round(block.y, 4), "w": round(block.w, 4), "h": round(block.h, 4)}
-    scrim = {"style": style, "anchor": zone, "opacity": opacity, "color": theme.scrim_color, "box": box}
-
     color = theme.title_color
     title_lum = luminance(hex_to_rgb(color))
-    comp = apply_scrim(small, scrim)
-    bg_lum = float(np.percentile(_region(_relative_luminance_map(comp), block), 90))
-    ratio = contrast(title_lum, bg_lum)
+
+    def _measure(op: float) -> tuple[dict, float]:
+        sc = {"style": style, "anchor": zone, "opacity": round(op, 3), "color": theme.scrim_color, "box": box}
+        comp = apply_scrim(small, sc)
+        return sc, contrast(title_lum, float(np.percentile(_region(_relative_luminance_map(comp), block), 90)))
+
+    # Use only as much shadow as the text needs (aim a little above 4.5:1), up to the cap.
+    scrim, ratio = _measure(opacity)
+    for op in (0.25, 0.35, 0.45, 0.55):
+        if op >= opacity:
+            break
+        sc, r = _measure(op)
+        if r >= TARGET_CONTRAST + 0.8:
+            scrim, ratio = sc, r
+            break
     effect = theme.effect
     shadow = None
     stroke = None

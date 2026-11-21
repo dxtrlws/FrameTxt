@@ -15,13 +15,13 @@ The full plan is in [docs/FrameTxt-Plan.md](docs/FrameTxt-Plan.md).
   frames from the first third of an episode.
 - **Show theme:** the title colour comes from the show poster, and the font is picked from
   the show's genres. Colour, font and size are the same on every episode of a show.
-- **Title style:** on a show's page, "Title style" lets your AI model design lettering that
-  matches the show's logo (any Google Font, colour, case, spacing, glow or outline), or you
-  set it by hand. Preview it on a few episodes for free, then use it for all episodes.
+- **Title style:** with an AI model set, the first layout of a show copies the title lettering
+  from its poster (font, colour, capitals, spacing). "Title style" on the show page shows it
+  with free previews, can read the poster again, or lets you adjust it by hand.
 - **Placement:** face detection rules out spots where a face would be covered. The rest are
   ranked by how calm and dark they are, and your own AI model (if you add one) makes the
   final pick. Each card shows an AI or Rules badge. Titles only go bottom-left, bottom-right, middle-left or middle-right.
-- **Cards:** a soft vignette sized to the text (black gradient on bright frames). Spots
+- **Cards:** a soft, gradual shadow around the text (gradient on bright frames), only as dark as the title needs. Spots
   where the title would be hard to read are avoided; the shadow never grows over the
   picture. Long titles wrap onto a second line.
 - **Screens:**

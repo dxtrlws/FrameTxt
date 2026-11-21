@@ -11,8 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
-from . import worker
+from . import __version__, worker
 from .api import router
 from .api_layout import router as layout_router
 from .api_settings import router as settings_router

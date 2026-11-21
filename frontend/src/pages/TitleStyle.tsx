@@ -77,13 +77,20 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const [preview, setPreview] = useState<StylePreview | null>(null);
   const [busy, setBusy] = useState<"" | "preview" | "design" | "apply" | "reset">("");
   const [error, setError] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [attempt, setAttempt] = useState<{ model: string; error: string } | null>(null);
 
   useEffect(() => {
-    api.get<{ style: TitleStyle; presets: Record<string, string> }>(`/api/shows/${showId}/style`).then((r) => {
-      setStyle(r.style);
-      setSaved(r.style);
-      setPresets(r.presets);
-    }, () => setError("Couldn't load this show's style."));
+    api.get<{ style: TitleStyle; presets: Record<string, string>; last_attempt: { model: string; error: string } | null }>(`/api/shows/${showId}/style`).then(
+      (r) => {
+        setStyle(r.style);
+        setSaved(r.style);
+        setPresets(r.presets);
+        setAttempt(r.last_attempt);
+        runPreview(false, null); // show the current style straight away (free)
+      },
+      () => setError("Couldn't load this show's style."),
+    );
     api.get<{ fonts: string[] }>("/api/fonts").then((r) => setFonts(r.fonts), () => undefined);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -91,16 +98,22 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showId]);
 
-  const set = <K extends keyof TitleStyle>(k: K, v: TitleStyle[K]) => setStyle((s) => (s ? { ...s, [k]: v, source: k === "source" ? (v as TitleStyle["source"]) : "user" } : s));
+  const set = <K extends keyof TitleStyle>(k: K, v: TitleStyle[K]) => {
+    setDirty(true);
+    setStyle((s) => (s ? { ...s, [k]: v, source: "user" } : s));
+  };
 
-  const run = async (design: boolean) => {
-    if (!style) return;
+  const runPreview = async (design: boolean, edits: TitleStyle | null) => {
     setBusy(design ? "design" : "preview");
     setError(null);
     try {
-      const r = await api.post<StylePreview>(`/api/shows/${showId}/style/preview`, design ? { design: true } : { style });
+      const r = await api.post<StylePreview>(`/api/shows/${showId}/style/preview`, design ? { design: true } : edits ? { style: edits } : {});
       setPreview(r);
       setStyle(r.style);
+      if (design) {
+        setDirty(true);
+        setAttempt(null);
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Preview failed.");
     }
@@ -148,7 +161,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
           <div className="flex flex-col gap-1">
             <h2 className="font-display text-2xl font-extrabold tracking-[-0.02em]">Title style · {showTitle}</h2>
             <p className="text-sm text-muted">
-              One lettering style for every episode of this show. Previews are free; your cards only change when you choose “Use for all episodes”.
+              Episode titles copy the lettering on the show's poster. Previews are free; your cards only change when you choose “Use for all episodes”.
             </p>
           </div>
           <button onClick={onClose} className="text-muted hover:text-text" aria-label="Close">
@@ -166,18 +179,27 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
           <div className="grid grid-cols-[340px_1fr] gap-7">
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2 rounded-xl border border-line bg-raised/50 p-4">
-                <p className="text-sm font-semibold">Design with AI</p>
+                <p className="text-sm font-semibold">Matched to the poster</p>
                 <p className="text-xs text-muted">
-                  {aiModel
-                    ? `${aiModel} looks at the poster and picks lettering in the style of the show's logo: font, colour, case and effect. One request.`
-                    : "Add an AI model that can read images in Settings to use this."}
+                  {!aiModel
+                    ? "Add an AI model that can read images in Settings, and FrameTxt will copy the title lettering from each show's poster."
+                    : style.source === "ai"
+                      ? `${aiModel} copied the title lettering from the poster.`
+                      : style.source === "user"
+                        ? "You've adjusted this style by hand."
+                        : attempt
+                          ? `${attempt.model} couldn't read the poster: ${attempt.error}`
+                          : "The lettering is read from the poster automatically the first time this show is laid out."}
                 </p>
-                <Button variant="primary" onClick={() => run(true)} busy={busy === "design"} disabled={!!busy || !aiModel}>
-                  Design with AI
-                </Button>
                 {style.source === "ai" && style.reason && <p className="text-xs text-accent">“{style.reason}”</p>}
+                <Button onClick={() => runPreview(true, null)} busy={busy === "design"} disabled={!!busy || !aiModel}>
+                  {style.source === "ai" ? "Read the poster again" : "Read the poster now"}
+                </Button>
               </div>
 
+              <details className="group flex flex-col gap-4" open={dirty && style.source === "user"}>
+                <summary className="cursor-pointer text-sm text-muted select-none hover:text-text">Adjust by hand</summary>
+                <div className="mt-4 flex flex-col gap-4">
               <p className="text-xs font-semibold tracking-wider text-muted uppercase">Title</p>
               <Field label="Font" hint="Any Google Fonts family, e.g. Permanent Marker. It's downloaded when you preview.">
                 <input className={field} list="ft-fonts" value={style.title_font} onChange={(e) => set("title_font", e.target.value)} spellCheck={false} />
@@ -256,22 +278,24 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   <option key={f} value={f} />
                 ))}
               </datalist>
+                </div>
+              </details>
             </div>
 
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm text-muted">
-                  {preview ? "Preview on a few episodes (built-in placement)." : "Preview to see the style on a few episodes before using it."}
+                  {busy === "design" ? "Reading the poster…" : "How it looks on a few episodes (free preview, nothing changes yet)."}
                 </p>
-                <Button onClick={() => run(false)} busy={busy === "preview"} disabled={!!busy}>
+                <Button onClick={() => runPreview(false, dirty ? style : null)} busy={busy === "preview"} disabled={!!busy}>
                   Preview
                 </Button>
               </div>
               {preview?.notes.map((n) => <Banner key={n} tone="info" title={n} />)}
               <div className="grid grid-cols-2 gap-4">
-                {(busy === "preview" || busy === "design") && !preview && (
+                {(busy === "preview" || busy === "design") && !preview?.previews.length && (
                   <div className="col-span-2 flex aspect-video items-center justify-center gap-2 rounded-lg bg-raised text-sm text-muted">
-                    <Spinner /> {busy === "design" ? "Your AI model is designing…" : "Rendering…"}
+                    <Spinner /> {busy === "design" ? "Reading the poster…" : "Rendering…"}
                   </div>
                 )}
                 {preview?.previews.map((p, i) => (
@@ -296,7 +320,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
           </Button>
           <div className="flex gap-2.5">
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" onClick={apply} busy={busy === "apply"} disabled={!!busy || !style}>
+            <Button variant="primary" onClick={apply} busy={busy === "apply"} disabled={!!busy || !style || !dirty}>
               Use for all episodes
             </Button>
           </div>

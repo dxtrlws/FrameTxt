@@ -1,12 +1,12 @@
 """Title styles: label formats, validation, rendering options, Google Fonts fetching."""
 
 import pytest
+from fakehttp import FakeHTTP
 from PIL import Image
 
 from app import gfonts, style
 from app.fonts import FONTS_DIR, FontRegistry
 from app.imaging import layout, render
-from fakehttp import FakeHTTP
 
 
 @pytest.fixture(scope="module")

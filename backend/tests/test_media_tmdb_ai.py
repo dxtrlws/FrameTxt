@@ -5,13 +5,19 @@ import shutil
 import subprocess
 
 import pytest
+from fakehttp import FakeHTTP
 
 from app import media
 from app.ai import layout_ai
-from app.ai.providers import AIError, ModelConfig, ask_vision, list_models, normalize_base_url
+from app.ai.providers import (
+    AIError,
+    ModelConfig,
+    ask_vision,
+    list_models,
+    normalize_base_url,
+)
 from app.imaging.zones import ZONES, ZoneScore
 from app.tmdb import TMDB, TMDBError
-from fakehttp import FakeHTTP
 
 # -- media -------------------------------------------------------------------------
 
