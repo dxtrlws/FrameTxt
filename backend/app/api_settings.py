@@ -37,13 +37,14 @@ def _mask(secret: str | None) -> str | None:
 def capabilities(db: Session) -> dict[str, Any]:
     settings = get_settings()
     default = db.scalars(select(AIModel).where(AIModel.is_default.is_(True))).first()
+    usable = bool(default) and (default.supports_vision or default.provider in VISION_PROVIDERS)
     return {
         "tmdb": bool(settings_store.get(db, settings_store.TMDB_KEY)),
-        # Only a default model that passed the image test is used for layout.
-        "ai_model": default.name if default and default.supports_vision else None,
+        # The default model is used for layout if it passed the image test (Claude and Gemini always).
+        "ai_model": default.name if usable else None,
         "ai_model_problem": (
             f"{default.name} couldn't read the test image, so layouts use the built-in rules"
-            if default and not default.supports_vision
+            if default and not usable
             else None
         ),
         "face_detection": get_detector() is not None,
@@ -121,7 +122,7 @@ def _model_out(m: AIModel) -> dict[str, Any]:
         "api_key": _mask(crypto.decrypt(m.api_key)) if m.api_key else None,
         "supports_vision": m.supports_vision,
         "is_default": m.is_default,
-        "used_for_layout": m.is_default and m.supports_vision,
+        "used_for_layout": m.is_default and (m.supports_vision or m.provider in VISION_PROVIDERS),
     }
 
 
@@ -163,6 +164,17 @@ def test_unsaved(body: ProbeBody, db: Session = Depends(get_db)) -> dict[str, An
     return test_model(_config(db, body))
 
 
+# Every current Claude and Gemini model reads images, so a test that fails before the model
+# answers (timeout, rate limit, billing, a busy server) shouldn't mark it "can't read images".
+VISION_PROVIDERS = ("anthropic", "google")
+
+
+def _reads_images(provider: str, result: dict, previous: bool = False) -> bool:
+    if result.get("reply") is not None:  # the model answered: trust what it saw
+        return bool(result["reads_images"])
+    return True if provider in VISION_PROVIDERS else previous
+
+
 @router.post("/ai-models")
 def save_model(body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     cfg = _config(db, body)
@@ -176,7 +188,7 @@ def save_model(body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]
         model=cfg.model,
         base_url=cfg.base_url,
         api_key=crypto.encrypt(cfg.api_key) if cfg.api_key else None,
-        supports_vision=bool(result["reads_images"]),
+        supports_vision=_reads_images(cfg.provider, result),
         is_default=body.make_default,
     )
     db.add(row)
@@ -192,7 +204,7 @@ def test_saved(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         raise HTTPException(404, "Model not found")
     cfg = ModelConfig(row.provider, row.model, row.base_url, crypto.decrypt(row.api_key) if row.api_key else None, 90)
     result = test_model(cfg)
-    row.supports_vision = bool(result["reads_images"])
+    row.supports_vision = _reads_images(row.provider, result, row.supports_vision)
     return {"model": _model_out(row), "test": result}
 
 
