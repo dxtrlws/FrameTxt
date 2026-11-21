@@ -274,16 +274,19 @@ def _ep_out(ep: Episode, card: Card | None) -> dict[str, Any]:
         "status": card.status if card else "none",
         "card_id": card.id if card else None,
         "version_id": card.current_version_id if card else None,
-        # "vision_model" (your AI model chose the spot), "rules" (built-in), or None
+        # "vision_model" (your AI model chose the spot), "rules" (built-in), "user" (edited), or None
         "layout_source": getattr(card, "_layout_source", None) if card else None,
+        "flags": getattr(card, "_flags", None) or [] if card else [],
+        "has_original": ep.original_thumb_asset_id is not None,
     }
 
 
 def _with_sources(rows) -> list[tuple[Episode, Card | None]]:
     out = []
-    for ep, card, source in rows:
+    for ep, card, source, flags in rows:
         if card is not None:
             card._layout_source = source  # transient, for _ep_out
+            card._flags = flags
         out.append((ep, card))
     return out
 
@@ -313,7 +316,7 @@ def list_shows(
     episodes_by_show: dict[int, list[tuple[Episode, Card | None]]] = defaultdict(list)
     if shows:
         rows = db.execute(
-            select(Episode, Card, CardVersion.layout_source)
+            select(Episode, Card, CardVersion.layout_source, CardVersion.flags)
             .outerjoin(Card, Card.episode_id == Episode.id)
             .outerjoin(CardVersion, CardVersion.id == Card.current_version_id)
             .where(Episode.show_id.in_([s.id for s in shows]))
@@ -368,7 +371,7 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     if show is None:
         raise HTTPException(404, "Show not found")
     rows = db.execute(
-        select(Episode, Card, CardVersion.layout_source)
+        select(Episode, Card, CardVersion.layout_source, CardVersion.flags)
         .outerjoin(Card, Card.episode_id == Episode.id)
         .outerjoin(CardVersion, CardVersion.id == Card.current_version_id)
         .where(Episode.show_id == show.id)
@@ -417,18 +420,50 @@ def plex_image(
 # -- history -----------------------------------------------------------------
 
 
-@router.get("/events")
-def list_events(
-    limit: int = Query(default=100, ge=1, le=500),
-    before_id: int | None = None,
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    stmt = select(Event).order_by(Event.id.desc()).limit(limit)
-    if before_id is not None:
-        stmt = stmt.where(Event.id < before_id)
-    rows = list(db.scalars(stmt))
-    return {
-        "events": [
+# Groups for the History filter.
+EVENT_KINDS: dict[str, tuple[str, ...]] = {
+    "plex": (
+        "card_applied", "card_restored", "plex_changed", "card_apply_failed", "card_restore_failed",
+        "original_backed_up", "card_auto_approved", "plex_check",
+    ),
+    "review": (
+        "card_approved", "card_unapproved", "card_edited", "card_version_restored", "show_approved",
+        "card_laid_out", "card_failed", "still_deleted", "stills_fetched",
+    ),
+    "sync": ("sync_started", "sync_finished", "sync_failed"),
+}
+
+
+def _event_query(db: Session, show_id: int | None, kind: str | None):
+    stmt = select(Event)
+    if kind in EVENT_KINDS:
+        stmt = stmt.where(Event.action.in_(EVENT_KINDS[kind]))
+    if show_id is not None:
+        ep_ids = select(Episode.id).where(Episode.show_id == show_id)
+        card_ids = select(Card.id).join(Episode, Episode.id == Card.episode_id).where(Episode.show_id == show_id)
+        stmt = stmt.where(
+            ((Event.entity_type == "card") & Event.entity_id.in_(card_ids))
+            | ((Event.entity_type == "episode") & Event.entity_id.in_(ep_ids))
+            | ((Event.entity_type == "show") & (Event.entity_id == show_id))
+        )
+    return stmt
+
+
+def _event_rows(db: Session, rows: list[Event]) -> list[dict[str, Any]]:
+    """Events with the show and episode they're about (and the card, for a thumbnail)."""
+    card_ids = {e.entity_id for e in rows if e.entity_type == "card" and e.entity_id}
+    ep_ids = {e.entity_id for e in rows if e.entity_type == "episode" and e.entity_id}
+    cards = {c.id: c for c in db.scalars(select(Card).where(Card.id.in_(card_ids)))} if card_ids else {}
+    ep_ids |= {c.episode_id for c in cards.values()}
+    eps = {e.id: e for e in db.scalars(select(Episode).where(Episode.id.in_(ep_ids)))} if ep_ids else {}
+    show_ids = {e.show_id for e in eps.values()} | {e.entity_id for e in rows if e.entity_type == "show" and e.entity_id}
+    shows = {s.id: s for s in db.scalars(select(Show).where(Show.id.in_(show_ids)))} if show_ids else {}
+    out = []
+    for e in rows:
+        card = cards.get(e.entity_id) if e.entity_type == "card" else None
+        ep = eps.get(card.episode_id) if card else (eps.get(e.entity_id) if e.entity_type == "episode" else None)
+        show = shows.get(ep.show_id) if ep else (shows.get(e.entity_id) if e.entity_type == "show" else None)
+        out.append(
             {
                 "id": e.id,
                 "ts": iso(e.ts),
@@ -436,9 +471,48 @@ def list_events(
                 "entity_id": e.entity_id,
                 "action": e.action,
                 "details": e.details,
+                "show": {"id": show.id, "title": show.title} if show else None,
+                "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number} if ep else None,
+                "card_id": card.id if card else None,
             }
-            for e in rows
-        ],
-        "next_before_id": rows[-1].id if len(rows) == limit else None,
-    }
+        )
+    return out
 
+
+@router.get("/events")
+def list_events(
+    limit: int = Query(default=100, ge=1, le=500),
+    before_id: int | None = None,
+    show_id: int | None = None,
+    kind: str | None = Query(default=None, max_length=20),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    stmt = _event_query(db, show_id, kind).order_by(Event.id.desc()).limit(limit)
+    if before_id is not None:
+        stmt = stmt.where(Event.id < before_id)
+    rows = list(db.scalars(stmt))
+    return {"events": _event_rows(db, rows), "next_before_id": rows[-1].id if len(rows) == limit else None}
+
+
+@router.get("/events.csv")
+def events_csv(show_id: int | None = None, kind: str | None = Query(default=None, max_length=20), db: Session = Depends(get_db)):
+    """The history as a spreadsheet (newest first, up to 20,000 rows)."""
+    import csv
+    import io
+    import json
+
+    rows = _event_rows(db, list(db.scalars(_event_query(db, show_id, kind).order_by(Event.id.desc()).limit(20000))))
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["time", "action", "show", "season", "episode", "episode title", "version", "details"])
+    for r in rows:
+        ep = r["episode"] or {}
+        d = r["details"] or {}
+        w.writerow([
+            r["ts"], r["action"], (r["show"] or {}).get("title", ""), ep.get("season", ""), ep.get("number", ""),
+            ep.get("title", ""), d.get("version", ""), json.dumps(d, ensure_ascii=False),
+        ])
+    return Response(
+        buf.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="frametxt-history.csv"'},
+    )

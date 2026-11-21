@@ -25,7 +25,7 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
   const laying = q && !running && q.running + q.queued > 0;
 
   return (
-    <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col justify-between border-r border-line bg-surface px-4 py-6">
+    <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col justify-between border-r border-line bg-surface px-4 pt-6 pb-10">
       <div className="flex flex-col gap-7">
         <div className="px-2">
           <Logo size={20} />
@@ -58,6 +58,10 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
           )}
         </nav>
       </div>
+
+      <Link href="/about" className="absolute bottom-3 left-6 text-[11px] text-muted/70 hover:text-text">
+        About FrameTxt
+      </Link>
 
       {laying && q && (
         <Link href="/queue" className="flex flex-col gap-2 rounded-xl border border-line bg-ground/60 p-3.5">
