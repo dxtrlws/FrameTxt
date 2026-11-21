@@ -70,3 +70,15 @@ def test_sync_when_plex_is_down(client, fake_plex):
     fake_plex.server.server_close()
     job = client.post("/api/sync").json()["job"]
     assert job["status"] == "failed" and job["message"] == "unreachable"
+
+
+def test_failed_test_doesnt_mark_claude_image_blind():
+    from app.api_settings import _reads_images
+
+    no_answer = {"reply": None, "reads_images": False}
+    answered_wrong = {"reply": "I can't see images", "reads_images": False}
+    assert _reads_images("anthropic", no_answer) is True  # timeout / 429 / billing: not the model's fault
+    assert _reads_images("google", no_answer) is True
+    assert _reads_images("openai_compatible", no_answer) is False
+    assert _reads_images("openai_compatible", no_answer, previous=True) is True
+    assert _reads_images("anthropic", answered_wrong) is False
