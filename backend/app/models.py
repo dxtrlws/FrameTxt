@@ -184,6 +184,9 @@ class Card(Base):
     applied_at: Mapped[datetime | None] = mapped_column(DateTime)
     # The thumbnail path Plex gave the upload; if Plex later shows another one, something changed it.
     applied_thumb_url: Mapped[str | None] = mapped_column(String(500))
+    # Title style settings changed by hand for this episode only (see theme.OVERRIDE_KEYS);
+    # they're kept when the card is laid out again. Empty = the show's style.
+    style_overrides: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
     episode: Mapped[Episode] = relationship(back_populates="card")
 

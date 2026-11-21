@@ -28,7 +28,8 @@ from .fonts import get_registry
 from .imaging import layout, render, zones
 from .imaging.faces import get_detector
 from .models import Card, CardVersion, Still
-from .theme import ensure_theme, episode_label, title_scale, to_layout_theme
+from .style import format_label
+from .theme import card_style, ensure_theme, layout_theme_for
 from .tmdb import TMDB
 
 log = logging.getLogger("frametxt.pipeline")
@@ -149,9 +150,12 @@ def run_card(
         src = still_sources(db, show, plex, tmdb_key)
         theme_row = ensure_theme(db, show, plex)
         db.commit()
-        theme = to_layout_theme(theme_row, fonts)
-        scale = title_scale(theme_row)
-        label = episode_label(theme_row, fonts, season, number)
+        # The show's style, plus anything changed by hand for this one episode (kept on every re-layout).
+        overrides = dict(card.style_overrides or {})
+        style = card_style(theme_row, fonts, overrides)
+        theme = layout_theme_for(style, overrides)
+        scale = style["title_scale"]
+        label = format_label(style["label_format"], season, number)
         if still_id is not None:
             picked = db.get(Still, still_id)
             if picked is None or picked.episode_id != ep.id or not picked.asset_id or picked.hidden:
@@ -247,7 +251,7 @@ def run_card(
     rules_zone = ranked[0]
 
     # 4. Ask the model (if there is one); rules decide otherwise. The model only
-    #    picks the spot: font, colour and size are the show's style.
+    #    picks the spot: font, colour and size are the show's style (plus this episode's own changes).
     zone, source, reason = rules_zone, "rules", None
     if model_problem:
         flags.append(model_problem)

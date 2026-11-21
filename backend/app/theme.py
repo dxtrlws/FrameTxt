@@ -1,11 +1,13 @@
 """A show's look: title colour from its poster, title font from its genres.
 
 Made once per show and kept (locked shows are never recomputed), so every
-episode of a show matches.
+episode of a show matches. One episode can still change its own title style by
+hand in the editor (Card.style_overrides); see card_style().
 """
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import logging
 
@@ -74,6 +76,39 @@ def effective_style(row: ThemeRow, fonts: FontRegistry) -> dict:
     base = style_mod.defaults(row.title_font if fonts.has(row.title_font) else fonts.for_genres([]), row.title_color or OFF_WHITE, fonts)
     saved = (row.label_style or {}).get("style")
     return style_mod.normalize(saved, base, fonts) if saved else base
+
+
+# Style settings one episode may change by hand in the editor (Card.style_overrides).
+# Everything else (label wording format, where the style came from) stays show-wide.
+OVERRIDE_KEYS = (
+    "title_font", "title_weight", "title_case", "title_color", "title_tracking", "title_scale",
+    "label_font", "label_weight", "label_case", "label_color", "label_tracking", "label_position",
+    "effect", "effect_color",
+)
+
+
+def clean_overrides(raw: dict | None, show_style: dict, fonts: FontRegistry) -> dict:
+    """Keep only valid overrides that actually differ from the show's style."""
+    raw = {k: v for k, v in (raw or {}).items() if k in OVERRIDE_KEYS and v is not None}
+    if not raw:
+        return {}
+    merged = style_mod.normalize(raw, show_style, fonts)
+    return {k: merged[k] for k in OVERRIDE_KEYS if k in raw and merged[k] != show_style[k]}
+
+
+def card_style(row: ThemeRow, fonts: FontRegistry, overrides: dict | None = None) -> dict:
+    """One episode's style: the show's style with that episode's own overrides on top."""
+    show_style = effective_style(row, fonts)
+    extra = clean_overrides(overrides, show_style, fonts)
+    return {**show_style, **extra} if extra else show_style
+
+
+def layout_theme_for(style: dict, overrides: dict | None = None) -> Theme:
+    theme = style_mod.to_theme(style)
+    if overrides and "title_color" in overrides:
+        # A colour picked by hand for this episode is used exactly, like a hand-made show style.
+        theme = dataclasses.replace(theme, title_color=style["title_color"])
+    return theme
 
 
 def title_scale(row: ThemeRow) -> float:
