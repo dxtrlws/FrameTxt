@@ -134,6 +134,11 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
 
       <section className={section}>
         <span className="label-caps">AI model</span>
+        <p className="text-xs text-muted">
+          Used to <span className="text-text">look at</span> images, not to draw them: it picks where the text goes on each
+          card, reads the title lettering off a show's poster, and checks the spelling of title art. Claude, GPT, Gemini and
+          Ollama vision models all work here. To draw title art, add an image model below.
+        </p>
         <AiModelList />
       </section>
 

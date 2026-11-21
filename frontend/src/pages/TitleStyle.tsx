@@ -266,6 +266,11 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                       {art.image_model} draws each episode title to match the logo on the poster. Each episode costs one image
                       request (two if the spelling needs a second try).
                     </p>
+                    {art.local && art.description && (
+                      <p className="text-xs text-muted">
+                        Logo described as: <span className="text-text">“{art.description}”</span>
+                      </p>
+                    )}
                     {(art.pending?.url || art.sample_url) && (
                       <div className="rounded-lg bg-[repeating-conic-gradient(#2a2a2a_0_25%,#1c1c1c_0_50%)] bg-[length:16px_16px] p-3">
                         <img src={art.pending?.url ?? art.sample_url ?? ""} alt="Title art sample" className="mx-auto max-h-28 object-contain" />

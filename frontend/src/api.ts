@@ -316,6 +316,8 @@ export type TitleArt = {
   pending: { asset_id: number; text: string; episode_id: number; url: string } | null;
   image_model: string | null;
   missing: number;
+  local: boolean;
+  description: string | null;
 };
 
 export type ArtSample = {
@@ -326,14 +328,17 @@ export type ArtSample = {
   checked: boolean;
 };
 
+export type ImageProvider = "openai" | "google" | "ollama" | "openai_local";
+
 export type ImageModelSettings = {
   configured: boolean;
-  provider?: "openai" | "google";
+  provider?: ImageProvider;
   model?: string | null;
   base_url?: string | null;
   quality?: "low" | "medium" | "high";
   api_key?: string | null;
   key_from_ai_model?: boolean;
+  local?: boolean;
   name?: string | null;
   defaults: Record<string, string>;
   test?: { ok: boolean; message: string };
