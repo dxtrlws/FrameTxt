@@ -20,6 +20,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     reference; Ollama or an OpenAI-style local server from a text description of the logo) in the style of the
     show's logo, cut out to a transparent PNG and drawn as an `art` layer. Only triggered from the Title style window
     (`draw_art` job option); layout reuses existing art and never calls the image model itself.
+  - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
+    `check_applied` after each sync (cards changed in Plex go back to review as stale). Jobs `apply` / `restore` run in
+    `worker.py` next to `layout`. API in `api_plex.py`.
   - `imaging/check.py`: the rules a hand-edited card must follow (margins, top limit, 40% width, faces) and its contrast.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,
     versions, approve, review list, fonts/stills/art for the browser preview).

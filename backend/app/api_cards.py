@@ -28,7 +28,7 @@ from .tmdb import TMDBError
 
 router = APIRouter(prefix="/api")
 
-BUSY = ("queued", "generating")
+BUSY = ("queued", "generating", "applying", "restoring")
 # Flags that describe where the text sits; they're worked out again for an edited card.
 PLACEMENT_FLAGS = {"low_contrast", "covers_face", "moved_for_readability", "ai_choice_overridden", "faces_everywhere"}
 

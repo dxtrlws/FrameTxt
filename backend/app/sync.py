@@ -17,7 +17,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import events, plex_service
+from . import events, plex_apply, plex_service
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
 from .plex.client import PlexError
@@ -225,6 +225,15 @@ def run_sync(job_id: int) -> None:
             job.progress = 1.0
             job.finished_at = utcnow()
             job.message = f"{counts.shows} shows · {counts.episodes} episodes"
+
+        # Cards on Plex: did another app or a person replace any of them since?
+        try:
+            result = plex_apply.check_applied(client)
+            if result["changed"]:
+                with session_scope() as db:
+                    events.log(db, "job", "plex_check", job_id, **result)
+        except Exception:  # noqa: BLE001 - the check never fails a sync
+            log.exception("Checking the cards on Plex failed")
     except PlexError as exc:
         log.warning("Sync %s failed: %s", job_id, exc)
         _fail(job_id, str(exc), exc.kind)

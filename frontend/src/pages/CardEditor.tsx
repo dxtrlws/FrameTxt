@@ -50,7 +50,9 @@ const STATUS_TEXT: Record<string, string> = {
   queued: "Queued",
   generating: "Laying out",
   failed: "Failed",
-  stale: "Out of date",
+  stale: "Changed in Plex",
+  applying: "Sending to Plex",
+  restoring: "Restoring the original",
 };
 
 function isTyping(e: KeyboardEvent): boolean {
@@ -101,7 +103,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const [scrimChoice, setScrimChoice] = useState<string | undefined>(undefined);
 
   const dirty = !!doc && !!saved && !sameDoc(doc, saved);
-  const working = detail && (detail.card.status === "queued" || detail.card.status === "generating");
+  const working = detail && ["queued", "generating", "applying", "restoring"].includes(detail.card.status);
 
   // -- loading ---------------------------------------------------------------------------
 
@@ -300,6 +302,28 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
+  const send = async () => {
+    if (!detail) return;
+    const kometa = detail.episode.kometa_overlay
+      ? `\n\nThis episode carries Kometa's "Overlay" label; Kometa may replace the thumbnail on its next run.`
+      : "";
+    if (!window.confirm(`Send this card to Plex? The current Plex thumbnail is backed up first and the thumbnail is locked.${kometa}`)) return;
+    const ok = await run("send", () => api.post(`/api/cards/${cardId}/apply`));
+    if (ok) {
+      await load();
+      onChanged?.();
+    }
+  };
+
+  const restore = async () => {
+    if (!window.confirm("Put the original Plex thumbnail back? The thumbnail is unlocked again; this card stays approved.")) return;
+    const ok = await run("restore", () => api.post(`/api/cards/${cardId}/restore`));
+    if (ok) {
+      await load();
+      onChanged?.();
+    }
+  };
+
   const confirmLeave = () => !dirty || window.confirm("You have changes that aren't saved. Leave without saving?");
 
   const go = (id: number | undefined) => {
@@ -412,7 +436,11 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     );
   }
 
-  const original = ep?.thumb ? plexImage(ep.thumb, 960, 540) : undefined;
+  // Once a card is on Plex, "Plex now" is that card: show the backed-up original instead.
+  const original = ep?.has_original ? `/api/episodes/${ep.id}/original?w=960` : ep?.thumb ? plexImage(ep.thumb, 960, 540) : undefined;
+  const status = detail.card.status;
+  const onPlex = detail.card.applied_version_id != null;
+  const canSend = status === "approved" || (status === "stale" && onPlex);
 
   return (
     <div className="flex flex-col gap-5 px-10 py-8">
@@ -449,6 +477,16 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <Button onClick={save} disabled={!dirty || !!check?.problems.length} busy={busy === "save"} title="Save as a new version (Ctrl+S)">
             Save
           </Button>
+          {onPlex && status !== "restoring" && (
+            <Button variant="ghost" onClick={restore} busy={busy === "restore"} disabled={!!working} title="Put the original Plex thumbnail back and unlock it">
+              Restore original
+            </Button>
+          )}
+          {(canSend || status === "applying") && (
+            <Button onClick={send} busy={busy === "send" || status === "applying"} disabled={!!working || dirty} title="Back up the Plex thumbnail, upload this card and lock it">
+              {status === "applying" ? "Sending…" : onPlex ? "Send again" : "Send to Plex"}
+            </Button>
+          )}
           <Button variant="primary" onClick={approve} disabled={!v || !!working || !!check?.problems.length} busy={busy === "approve"} title="Approve and go to the next episode (A)">
             Approve and next
           </Button>
@@ -459,7 +497,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       <div className={cx("grid gap-4", review ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]")}>
         {!review && (
           <div className="flex flex-col gap-2">
-            <span className="label-caps">Plex now</span>
+            <span className="label-caps">{ep?.has_original ? "Original (backed up)" : "Plex now"}</span>
             <div className="aspect-video w-full overflow-hidden rounded-lg bg-raised">
               {original ? <img src={original} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-muted">No thumbnail in Plex</div>}
             </div>

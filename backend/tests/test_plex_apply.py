@@ -1,0 +1,213 @@
+"""Phase 4: sending cards to Plex (backup first, then upload and lock), restore, the change check
+after each sync, auto-apply, and the Phase 4 gate against the fake Plex: locked thumbnails
+survive "Refresh all metadata"."""
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fakeplex import TOKEN, jpeg  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+@pytest.fixture
+def client(monkeypatch):
+    import app.main as main
+    from app import sync
+
+    real_start = sync.start_sync
+    monkeypatch.setattr(sync, "start_sync", lambda reason="manual": real_start(reason, background=False))
+    with TestClient(main.app) as c:
+        yield c
+
+
+def _drain():
+    from app import worker
+
+    while worker.process_one():
+        pass
+
+
+def _setup(client, fake_plex, auto_apply=False):
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "auto_apply": auto_apply}]})
+    client.post("/api/sync")
+    show = next(s for s in client.get("/api/shows").json()["shows"] if s["title"] == "Harbor Lights")
+    client.post(f"/api/shows/{show['id']}/layout", json={})
+    _drain()
+    eps = [e for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]]
+    return show, eps
+
+
+def _rating_key(ep):
+    # Fake Plex: episode n of Harbor Lights is rating key 10n.
+    return f"10{ep['number']}"
+
+
+def _actions(client):
+    return [e["action"] for e in client.get("/api/events").json()["events"]]
+
+
+def test_apply_backs_up_uploads_and_locks(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    ep, card_id = eps[0], eps[0]["card_id"]
+    rk = _rating_key(ep)
+    agent_thumb = fake_plex.episode(rk)["thumb"]
+
+    # Nothing goes to Plex without approval.
+    assert client.post(f"/api/cards/{card_id}/apply").status_code == 409
+    assert not fake_plex.uploads
+
+    client.post(f"/api/cards/{card_id}/approve")
+    assert client.post(f"/api/cards/{card_id}/apply").json()["card"]["status"] == "applying"
+    _drain()
+
+    detail = client.get(f"/api/cards/{card_id}").json()
+    assert detail["card"]["status"] == "applied" and detail["card"]["applied_version_id"] == detail["version"]["id"]
+    assert detail["episode"]["thumb_locked"] and detail["episode"]["has_original"]
+    assert rk in fake_plex.locked
+    uploaded = fake_plex.uploads[fake_plex.episode(rk)["thumb"]]
+    assert uploaded == client.get(f"/api/cards/{card_id}/render").content
+    # The backup is the thumbnail Plex had before, saved before the upload.
+    original = client.get(f"/api/episodes/{ep['id']}/original")
+    assert original.status_code == 200
+    from app.plex_apply import same_picture
+
+    assert same_picture(original.content, jpeg(sum(map(ord, agent_thumb))))
+    acts = _actions(client)
+    assert acts.index("card_applied") < acts.index("original_backed_up")  # newest first: backup came first
+    posts = [r for r in fake_plex.requests if r.startswith(("POST", "PUT"))]
+    assert posts[0].startswith(f"POST /library/metadata/{rk}/posters") and "thumb.locked=1" in posts[1]
+
+
+def test_gate_locked_thumbnail_survives_refresh_all_metadata(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    applied, other = eps[0], eps[1]
+    client.post(f"/api/cards/{applied['card_id']}/approve")
+    client.post(f"/api/cards/{applied['card_id']}/apply")
+    _drain()
+    ours = fake_plex.episode(_rating_key(applied))["thumb"]
+
+    # Something else had changed the other (unlocked) episode's thumbnail; a refresh puts it back.
+    fake_plex.change_thumb(_rating_key(other), jpeg(5))
+    fake_plex.refresh_all_metadata()
+    assert fake_plex.episode(_rating_key(applied))["thumb"] == ours  # locked: kept
+    assert fake_plex.episode(_rating_key(other))["thumb"] == fake_plex.agent_thumbs[_rating_key(other)]
+
+    # The next sync sees FrameTxt's card still there: nothing flagged.
+    client.post("/api/sync")
+    assert client.get(f"/api/cards/{applied['card_id']}").json()["card"]["status"] == "applied"
+    assert "plex_changed" not in _actions(client)
+
+
+def test_change_in_plex_is_noticed_and_can_be_applied_again(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    card_id = eps[0]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+
+    fake_plex.change_thumb(_rating_key(eps[0]), jpeg(77))  # another app replaced it
+    client.post("/api/sync")
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "stale"
+    assert "plex_changed" in _actions(client)
+
+    # Stale cards that were on Plex can be sent again straight away.
+    assert client.post(f"/api/cards/{card_id}/apply").status_code == 200
+    _drain()
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "applied"
+
+
+def test_restore_puts_the_original_back_and_unlocks(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    card_id, rk = eps[0]["card_id"], _rating_key(eps[0])
+    assert client.post(f"/api/cards/{card_id}/restore").status_code == 409  # not on Plex
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    original = client.get(f"/api/episodes/{eps[0]['id']}/original").content
+
+    assert client.post(f"/api/cards/{card_id}/restore").json()["card"]["status"] == "restoring"
+    _drain()
+    detail = client.get(f"/api/cards/{card_id}").json()
+    assert detail["card"]["status"] == "approved" and detail["card"]["applied_version_id"] is None
+    assert not detail["episode"]["thumb_locked"] and rk not in fake_plex.locked
+    assert fake_plex.uploads[fake_plex.episode(rk)["thumb"]] == original
+    assert "card_restored" in _actions(client)
+
+
+def test_apply_and_restore_a_whole_show(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    client.post(f"/api/shows/{show['id']}/approve", json={})
+    assert client.post(f"/api/shows/{show['id']}/apply", json={}).json()["queued"] == len(eps)
+    _drain()
+    statuses = {e["status"] for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]}
+    assert statuses == {"applied"}
+    assert client.post(f"/api/shows/{show['id']}/restore", json={"season": 1}).json()["queued"] == len(eps)
+    _drain()
+    assert not fake_plex.locked
+
+
+def test_no_backup_means_no_upload(client, fake_plex, monkeypatch):
+    from app.plex.client import PlexClient
+
+    show, eps = _setup(client, fake_plex)
+    card_id = eps[0]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+
+    class Broken:
+        content = b"not an image"
+
+    monkeypatch.setattr(PlexClient, "image", lambda self, path, width=None, height=None: Broken())
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    assert not fake_plex.uploads and not fake_plex.locked
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "approved"
+    assert "card_apply_failed" in _actions(client)
+
+
+def test_plex_sign_in_error_is_not_retried(client, fake_plex, monkeypatch):
+    from app.plex.client import PlexClient, PlexError
+
+    show, eps = _setup(client, fake_plex)
+    card_id = eps[0]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+
+    def refuse(self, *a, **k):
+        raise PlexError("Plex refused the sign-in token (401)", status=401, kind="unauthorized")
+
+    monkeypatch.setattr(PlexClient, "upload_thumb", refuse)
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    q = client.get("/api/queue").json()
+    failed = [j for j in q["failed"] if j["type"] == "apply"]
+    assert failed and failed[0]["needs_fix"]
+    assert client.post("/api/queue/retry", json={}).json()["retried"] == 0
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "approved"
+
+
+def test_auto_apply_library_skips_review(client, fake_plex):
+    show, eps = _setup(client, fake_plex, auto_apply=True)
+    _drain()  # the apply jobs queued after each layout
+    statuses = {e["status"] for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]}
+    assert statuses == {"applied"}
+    assert "card_auto_approved" in _actions(client)
+
+
+def test_history_filters_and_csv(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    client.post(f"/api/cards/{eps[0]['card_id']}/approve")
+    client.post(f"/api/cards/{eps[0]['card_id']}/apply")
+    _drain()
+    plex = client.get("/api/events", params={"kind": "plex"}).json()["events"]
+    assert {e["action"] for e in plex} >= {"card_applied", "original_backed_up"}
+    applied = next(e for e in plex if e["action"] == "card_applied")
+    assert applied["show"]["title"] == "Harbor Lights" and applied["episode"]["number"] == eps[0]["number"]
+    assert applied["card_id"] == eps[0]["card_id"]
+    mine = client.get("/api/events", params={"show_id": show["id"]}).json()["events"]
+    assert mine and all(e["show"] and e["show"]["id"] == show["id"] for e in mine)
+    csv = client.get("/api/events.csv", params={"kind": "plex"})
+    assert csv.headers["content-type"].startswith("text/csv")
+    assert "card_applied" in csv.text and "Harbor Lights" in csv.text

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Status } from "./api";
+import { About } from "./pages/About";
 import { EditorPage } from "./pages/CardEditor";
 import { History } from "./pages/History";
 import { Library } from "./pages/Library";
 import { Queue } from "./pages/Queue";
 import { ReviewPage } from "./pages/Review";
+import { SeriesReview } from "./pages/SeriesReview";
 import { Settings } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
 import { ShowDetail } from "./pages/ShowDetail";
@@ -69,7 +71,10 @@ export function App() {
   const showMatch = path.match(/^\/shows\/(\d+)/);
   const cardMatch = path.match(/^\/cards\/(\d+)/);
   let page;
-  if (showMatch) page = <ShowDetail id={Number(showMatch[1])} status={status} />;
+  const seriesMatch = path.match(/^\/shows\/(\d+)\/series/);
+  if (seriesMatch) page = <SeriesReview id={Number(seriesMatch[1])} />;
+  else if (showMatch) page = <ShowDetail id={Number(showMatch[1])} status={status} />;
+  else if (path.startsWith("/about")) page = <About status={status} />;
   else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
   else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;
   else if (path.startsWith("/history")) page = <History />;

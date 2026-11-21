@@ -107,6 +107,8 @@ export type EpisodeRow = {
   card_id: number | null;
   version_id: number | null;
   layout_source: "vision_model" | "rules" | "user" | null;
+  flags?: string[];
+  has_original?: boolean;
 };
 
 export type ShowRow = {
@@ -153,6 +155,9 @@ export type EventRow = {
   entity_id: number | null;
   action: string;
   details: Record<string, unknown>;
+  show?: { id: number; title: string } | null;
+  episode?: { id: number; title: string; season: number; number: number | null } | null;
+  card_id?: number | null;
 };
 
 export type AIModel = {
@@ -192,8 +197,19 @@ export type Box = { x: number; y: number; w: number; h: number; score?: number }
 export type ZoneScore = { zone: string; eligible: boolean; face_overlap: number; busy: number; salient: number; brightness: number; score: number };
 
 export type CardDetail = {
-  card: { id: number; status: string; current_version_id: number | null };
-  episode: { id: number; title: string; season: number; number: number | null; thumb: string | null; show_id: number; show_title: string };
+  card: { id: number; status: string; current_version_id: number | null; applied_version_id: number | null; applied_at: string | null };
+  episode: {
+    id: number;
+    title: string;
+    season: number;
+    number: number | null;
+    thumb: string | null;
+    show_id: number;
+    show_title: string;
+    kometa_overlay: boolean;
+    thumb_locked: boolean;
+    has_original: boolean;
+  };
   version: {
     id: number;
     version_no: number;
@@ -242,6 +258,7 @@ export type ReviewItem = {
 
 export type QueueJob = {
   id: number;
+  type: "layout" | "apply" | "restore";
   status: string;
   message: string | null;
   error: string | null;

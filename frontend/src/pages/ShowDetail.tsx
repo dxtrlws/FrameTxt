@@ -11,7 +11,17 @@ const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" 
   needs_review: { text: "Ready to review", tone: "review" },
   approved: { text: "Approved", tone: "approved" },
   applied: { text: "On Plex", tone: "approved" },
+  applying: { text: "Sending to Plex", tone: "muted" },
+  restoring: { text: "Restoring", tone: "muted" },
+  stale: { text: "Changed in Plex", tone: "stale" },
   failed: { text: "Failed", tone: "stale" },
+};
+
+const BUSY_TEXT: Record<string, string> = {
+  queued: "Queued",
+  generating: "Laying out…",
+  applying: "Sending to Plex…",
+  restoring: "Restoring…",
 };
 
 /** Who chose where the text went: your AI model, or FrameTxt's built-in rules. */
@@ -32,7 +42,7 @@ export function SourceChip({ source }: { source: string }) {
 
 function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
   const status = STATUS[ep.status];
-  const busy = ep.status === "queued" || ep.status === "generating";
+  const busy = ep.status in BUSY_TEXT;
   return (
     <button onClick={onOpen} disabled={!ep.card_id} className="group flex flex-col gap-2 text-left disabled:cursor-default">
       <div className="relative">
@@ -48,7 +58,7 @@ function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
         )}
         {busy && (
           <span className="absolute inset-0 flex items-center justify-center gap-2 rounded bg-ground/55 text-xs text-text">
-            <Spinner /> {ep.status === "queued" ? "Queued" : "Laying out…"}
+            <Spinner /> {BUSY_TEXT[ep.status]}
           </span>
         )}
         {status && !busy && (
@@ -79,6 +89,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [notice, setNotice] = useState<string | null>(null);
   const [styling, setStyling] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [sending, setSending] = useState(false);
 
   const load = useCallback(
     () =>
@@ -101,7 +112,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   }, [load]);
 
   const all = data?.seasons.flatMap((s) => s.episodes) ?? [];
-  const working = all.filter((e) => e.status === "queued" || e.status === "generating").length;
+  const working = all.filter((e) => e.status in BUSY_TEXT).length;
   useEffect(() => {
     if (!working) return;
     const t = window.setTimeout(load, 2500);
@@ -122,6 +133,39 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
   const todo = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
   const ready = all.filter((e) => !e.waiting_title && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
+
+  const approved = all.filter((e) => e.status === "approved");
+  const onPlex = all.filter((e) => e.status === "applied" || e.status === "stale").length;
+
+  const sendAll = async () => {
+    const kometa = approved.filter((e) => e.kometa_overlay).length;
+    const warn = kometa
+      ? `\n\n${kometa} of them carry Kometa's "Overlay" label. Kometa may replace them on its next run.`
+      : "";
+    if (!window.confirm(`Send ${approved.length} approved cards to Plex? Each original is backed up first and each thumbnail is locked.${warn}`)) return;
+    setSending(true);
+    try {
+      const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/apply`, {});
+      setNotice(`${r.queued} cards are being sent to Plex.`);
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't send the cards.");
+    }
+    setSending(false);
+  };
+
+  const restoreAll = async () => {
+    if (!window.confirm(`Put the original Plex thumbnails back for ${onPlex} episodes of ${show.title}? Their thumbnails are unlocked again.`)) return;
+    setSending(true);
+    try {
+      const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/restore`, {});
+      setNotice(`${r.queued} originals are being put back.`);
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't restore the originals.");
+    }
+    setSending(false);
+  };
 
   const approveAll = async () => {
     if (!window.confirm(`Approve all ${ready} cards that are ready to review in ${show.title}? Nothing is sent to Plex yet.`)) return;
@@ -232,6 +276,33 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           </Button>
         </div>
       </div>
+
+      {(done > 0 || onPlex > 0) && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-sm">
+          <span className="text-muted">
+            {approved.length} approved · {onPlex} on Plex
+          </span>
+          <Link href={`/shows/${show.id}/series`} className="text-text underline-offset-4 hover:underline">
+            Series review
+          </Link>
+          <span className="flex-1" />
+          {onPlex > 0 && (
+            <Button variant="ghost" onClick={restoreAll} busy={sending} disabled={!!working} className="px-3 py-1.5 text-xs">
+              Restore originals
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            onClick={sendAll}
+            busy={sending}
+            disabled={!approved.length || !!working}
+            title="Back up each Plex thumbnail, upload the card and lock it"
+            className="px-3.5 py-1.5 text-xs"
+          >
+            {approved.length ? `Send ${approved.length} to Plex` : "Nothing approved to send"}
+          </Button>
+        </div>
+      )}
 
       {notice && <Banner tone="info" title={notice} />}
 

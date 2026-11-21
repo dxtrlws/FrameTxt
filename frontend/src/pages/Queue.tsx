@@ -3,6 +3,8 @@ import { api, ApiError, cardImage, epLabel, plexImage, timeAgo, type QueueJob, t
 import { Link, navigate } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 
+const JOB_NAME: Record<string, string> = { layout: "Laying out", apply: "Sending to Plex", restore: "Restoring the original" };
+
 function JobThumb({ job }: { job: QueueJob }) {
   const src = job.card_id && job.version_id ? cardImage(job.card_id, job.version_id, 96) : plexImage(job.episode?.thumb ?? null, 96, 54);
   return src ? (
@@ -123,7 +125,7 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
             <JobThumb job={j} />
             <Who job={j} />
             <span className="flex items-center gap-2 text-sm">
-              <Spinner className="text-accent" /> {j.message || "Laying out"} · started {timeAgo(j.started_at)}
+              <Spinner className="text-accent" /> {j.message || JOB_NAME[j.type]} · started {timeAgo(j.started_at)}
             </span>
           </div>
         ))}
@@ -162,6 +164,7 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
           {q.waiting.map((j) => (
             <div key={j.id} className="flex items-center gap-5 border-t border-line py-2.5 last:border-b">
               <Who job={j} />
+              {j.type !== "layout" && <span className="text-xs text-muted">{JOB_NAME[j.type]}</span>}
             </div>
           ))}
           {s.queued > q.waiting.length && <p className="pt-3 text-xs text-muted">…and {s.queued - q.waiting.length} more</p>}
