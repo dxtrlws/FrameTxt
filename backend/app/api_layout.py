@@ -82,10 +82,15 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     stills = list(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False)).order_by(Still.quality_score.desc())))
     last_job = db.scalars(select(Job).where(Job.card_id == card.id).order_by(Job.id.desc())).first()
     return {
-        "card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id},
+        "card": {
+            "id": card.id, "status": card.status, "current_version_id": card.current_version_id,
+            "applied_version_id": card.applied_version_id, "applied_at": iso(card.applied_at),
+        },
         "episode": {
             "id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number,
             "thumb": ep.plex_thumb_url, "show_id": ep.show_id, "show_title": ep.show.title,
+            "kometa_overlay": ep.kometa_overlay, "thumb_locked": ep.thumb_locked,
+            "has_original": ep.original_thumb_asset_id is not None,
         },
         "version": _version_out(current) if current else None,
         "versions": [{"id": v.id, "version_no": v.version_no, "created_at": iso(v.created_at), "layout_source": v.layout_source} for v in versions],
@@ -139,6 +144,7 @@ def _job_row(db: Session, job: Job) -> dict[str, Any]:
     ep = card.episode if card else None
     return {
         "id": job.id,
+        "type": job.type,
         "status": job.status,
         "message": job.message,
         "error": job.error,
@@ -156,9 +162,9 @@ def _job_row(db: Session, job: Job) -> dict[str, Any]:
 
 @router.get("/queue")
 def queue(db: Session = Depends(get_db)) -> dict[str, Any]:
-    running = list(db.scalars(select(Job).where(Job.type == "layout", Job.status == "running").order_by(Job.started_at)))
-    failed = list(db.scalars(select(Job).where(Job.type == "layout", Job.status == "failed").order_by(Job.finished_at.desc()).limit(200)))
-    waiting = list(db.scalars(select(Job).where(Job.type == "layout", Job.status == "queued").order_by(Job.id).limit(50)))
+    running = list(db.scalars(select(Job).where(Job.type.in_(worker.CARD_JOBS), Job.status == "running").order_by(Job.started_at)))
+    failed = list(db.scalars(select(Job).where(Job.type.in_(worker.CARD_JOBS), Job.status == "failed").order_by(Job.finished_at.desc()).limit(200)))
+    waiting = list(db.scalars(select(Job).where(Job.type.in_(worker.CARD_JOBS), Job.status == "queued").order_by(Job.id).limit(50)))
     return {
         "summary": worker.summary(db),
         "running": [_job_row(db, j) for j in running],

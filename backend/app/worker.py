@@ -1,4 +1,4 @@
-"""Background workers for card layout jobs, plus queue helpers (enqueue, pause, retry).
+"""Background workers for card jobs (layout, apply to Plex, restore), plus queue helpers.
 
 Jobs live in the `job` table, so the queue survives restarts. A small pool of
 threads claims queued jobs one at a time.
@@ -17,9 +17,10 @@ from sqlalchemy.orm import Session
 from . import events, settings_store
 from .ai.providers import AIError
 from .db import session_scope
-from .models import Card, Episode, Job, Show, utcnow
+from .models import Card, Episode, Job, Library, Show, utcnow
 from .pipeline import PipelineError, run_card
 from .plex.client import PlexError
+from .plex_apply import ApplyError, apply_card, restore_card
 from .titles import is_placeholder_title
 from .tmdb import TMDBError
 
@@ -27,7 +28,10 @@ log = logging.getLogger("frametxt.worker")
 
 # Failures that retrying can't fix until a setting changes (e.g. Plex signed out).
 NO_RETRY_KINDS = {"unauthorized", "plex_unauthorized", "tmdb_unauthorized"}
-BUSY_STATUSES = ("queued", "generating")
+BUSY_STATUSES = ("queued", "generating", "applying", "restoring")
+CARD_JOBS = ("layout", "apply", "restore")
+# Card status while each job type waits or runs.
+JOB_STATUS = {"layout": "queued", "apply": "applying", "restore": "restoring"}
 DONE_STATUSES = ("needs_review", "approved", "applied")
 
 _claim_lock = threading.Lock()
@@ -92,6 +96,39 @@ def enqueue_layout(
     return {"queued": queued, "skipped_waiting_title": skipped_title, "skipped_done": skipped_done, "skipped_busy": skipped_busy}
 
 
+def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False) -> dict:
+    """Queue sending cards to Plex (approved ones, or stale ones already on Plex), or putting
+    the originals back (only cards FrameTxt applied)."""
+    queued = skipped = 0
+    kind = "restore" if restore else "apply"
+    for card in cards:
+        if restore:
+            ok = card.applied_version_id is not None and card.status not in BUSY_STATUSES
+        else:
+            ok = card.current_version_id is not None and (
+                card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
+            )
+        if not ok:
+            skipped += 1
+            continue
+        card.status = JOB_STATUS[kind]
+        db.add(Job(type=kind, card_id=card.id, status="queued"))
+        queued += 1
+    db.flush()
+    if queued:
+        wake()
+    return {"queued": queued, "skipped": skipped}
+
+
+def _undo_status(card: Card, kind: str) -> None:
+    """A failed or cancelled apply/restore leaves the card as it was."""
+    if kind == "apply":
+        on_plex = card.applied_version_id is not None and card.applied_version_id == card.current_version_id
+        card.status = "applied" if on_plex else "approved"
+    elif kind == "restore":
+        card.status = "applied"
+
+
 def is_paused(db: Session) -> bool:
     return settings_store.get(db, settings_store.QUEUE_PAUSED_KEY) == "1"
 
@@ -105,7 +142,7 @@ def set_paused(db: Session, paused: bool) -> None:
 
 def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
     """Re-queue failed layout jobs, except ones that need a setting fixed first."""
-    stmt = select(Job).where(Job.type == "layout", Job.status == "failed")
+    stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "failed")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
     retried = skipped = 0
@@ -120,7 +157,7 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
         if job.card_id:
             card = db.get(Card, job.card_id)
             if card is not None:
-                card.status = "queued"
+                card.status = JOB_STATUS.get(job.type, "queued")
         retried += 1
     db.flush()
     if retried:
@@ -129,7 +166,7 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
 
 
 def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
-    stmt = select(Job).where(Job.type == "layout", Job.status == "queued")
+    stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "queued")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
     n = 0
@@ -137,7 +174,9 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
         job.status = "cancelled"
         job.finished_at = utcnow()
         card = db.get(Card, job.card_id) if job.card_id else None
-        if card is not None and card.status == "queued":
+        if card is not None and job.type in ("apply", "restore"):
+            _undo_status(card, job.type)
+        elif card is not None and card.status == "queued":
             card.status = "needs_review" if card.current_version_id else "none"
         n += 1
     return n
@@ -145,7 +184,7 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
 
 def summary(db: Session) -> dict:
     counts = dict(
-        db.execute(select(Job.status, func.count(Job.id)).where(Job.type == "layout").group_by(Job.status)).all()
+        db.execute(select(Job.status, func.count(Job.id)).where(Job.type.in_(CARD_JOBS)).group_by(Job.status)).all()
     )
     return {
         "running": counts.get("running", 0),
@@ -158,7 +197,7 @@ def summary(db: Session) -> dict:
 def recover() -> None:
     """After a restart: put interrupted layout work back in the queue."""
     with session_scope() as db:
-        for job in db.scalars(select(Job).where(Job.type == "layout", Job.status == "running")):
+        for job in db.scalars(select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "running")):
             job.status = "queued"
         for card in db.scalars(select(Card).where(Card.status == "generating")):
             card.status = "queued"
@@ -173,11 +212,11 @@ def wake() -> None:
     _wake.set()
 
 
-def _claim() -> tuple[int, int | None, dict] | None:
+def _claim() -> tuple[int, int | None, dict, str] | None:
     with _claim_lock, session_scope() as db:
         if is_paused(db):
             return None
-        job = db.scalars(select(Job).where(Job.type == "layout", Job.status == "queued").order_by(Job.id)).first()
+        job = db.scalars(select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "queued").order_by(Job.id)).first()
         if job is None:
             return None
         job.status = "running"
@@ -185,10 +224,12 @@ def _claim() -> tuple[int, int | None, dict] | None:
         job.attempts += 1
         options = _parse_options(job.message)
         job.message = "Starting"
-        return job.id, job.card_id, options
+        return job.id, job.card_id, options, job.type
 
 
-def _finish(job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None) -> None:
+def _finish(
+    job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout"
+) -> None:
     with session_scope() as db:
         job = db.get(Job, job_id)
         if job is not None:
@@ -197,6 +238,12 @@ def _finish(job_id: int, card_id: int | None, *, error: str | None = None, kind:
             job.message = kind if error else None
             job.progress = 1.0
             job.finished_at = utcnow()
+        if error and card_id and job_type in ("apply", "restore"):
+            card = db.get(Card, card_id)
+            if card is not None:
+                _undo_status(card, job_type)
+                events.log(db, "card", f"card_{job_type}_failed", card_id, error=error, kind=kind, episode_id=card.episode_id)
+            return
         if error and card_id:
             card = db.get(Card, card_id)
             if card is not None:
@@ -214,7 +261,7 @@ def process_one() -> bool:
     claimed = _claim()
     if claimed is None:
         return False
-    job_id, card_id, options = claimed
+    job_id, card_id, options, job_type = claimed
 
     def progress(msg: str) -> None:
         try:  # cosmetic: never let a busy database fail the layout
@@ -226,29 +273,51 @@ def process_one() -> bool:
             log.debug("Couldn't update progress for job %s", job_id)
 
     refresh = options.get("refresh", False)
+    fin = {"job_type": job_type}
     try:
         if card_id is None:
             raise PipelineError("Job has no card", "error")
-        run_card(
-            card_id,
-            refresh_stills=set(refresh) if isinstance(refresh, list) else bool(refresh),
-            still_id=options.get("still_id"),
-            draw_art=options.get("draw_art") or False,
-            progress=progress,
-        )
-        _finish(job_id, card_id)
-    except PipelineError as exc:
-        _finish(job_id, card_id, error=str(exc), kind=exc.kind)
+        if job_type == "apply":
+            apply_card(card_id, progress)
+        elif job_type == "restore":
+            restore_card(card_id, progress)
+        else:
+            run_card(
+                card_id,
+                refresh_stills=set(refresh) if isinstance(refresh, list) else bool(refresh),
+                still_id=options.get("still_id"),
+                draw_art=options.get("draw_art") or False,
+                progress=progress,
+            )
+            _auto_apply(card_id)
+        _finish(job_id, card_id, **fin)
+    except (PipelineError, ApplyError) as exc:
+        _finish(job_id, card_id, error=str(exc), kind=exc.kind, **fin)
     except TMDBError as exc:
-        _finish(job_id, card_id, error=str(exc), kind=f"tmdb_{exc.kind}")
+        _finish(job_id, card_id, error=str(exc), kind=f"tmdb_{exc.kind}", **fin)
     except PlexError as exc:
-        _finish(job_id, card_id, error=str(exc), kind=f"plex_{exc.kind}")
+        _finish(job_id, card_id, error=str(exc), kind=f"plex_{exc.kind}", **fin)
     except AIError as exc:
-        _finish(job_id, card_id, error=str(exc), kind=f"ai_{exc.kind}")
+        _finish(job_id, card_id, error=str(exc), kind=f"ai_{exc.kind}", **fin)
     except Exception as exc:  # noqa: BLE001
-        log.exception("Layout job %s crashed", job_id)
-        _finish(job_id, card_id, error=f"Unexpected error: {exc.__class__.__name__}: {exc}", kind="error")
+        log.exception("%s job %s crashed", job_type.capitalize(), job_id)
+        _finish(job_id, card_id, error=f"Unexpected error: {exc.__class__.__name__}: {exc}", kind="error", **fin)
     return True
+
+
+def _auto_apply(card_id: int) -> None:
+    """Libraries with auto-apply on skip review: the new card is approved and sent to Plex."""
+    with session_scope() as db:
+        card = db.get(Card, card_id)
+        if card is None or card.status != "needs_review":
+            return
+        show = db.get(Show, card.episode.show_id)
+        library = db.get(Library, show.library_id) if show else None
+        if library is None or not library.auto_apply:
+            return
+        card.status = "approved"
+        events.log(db, "card", "card_auto_approved", card.id, episode_id=card.episode_id, library=library.title)
+        enqueue_apply(db, [card])
 
 
 class WorkerPool:

@@ -1,4 +1,4 @@
-"""Plex Media Server API client (read-only in Phase 1)."""
+"""Plex Media Server API client: reading libraries, and (Phase 4) uploading and locking episode thumbnails."""
 
 from __future__ import annotations
 
@@ -51,9 +51,17 @@ class PlexClient:
     # -- low level ---------------------------------------------------------
 
     def _get(self, path: str, params: dict[str, Any] | None = None, *, stream: bool = False, timeout: float | None = None):
+        return self._request("GET", path, params, stream=stream, timeout=timeout)
+
+    def _request(
+        self, method: str, path: str, params: dict[str, Any] | None = None, *, data: bytes | None = None,
+        headers: dict[str, str] | None = None, stream: bool = False, timeout: float | None = None,
+    ):
         url = f"{self.base_url}{path}"
         try:
-            resp = self.session.get(url, params=params, timeout=timeout or self.timeout, stream=stream)
+            resp = self.session.request(
+                method, url, params=params, data=data, headers=headers, timeout=timeout or self.timeout, stream=stream
+            )
         except requests.RequestException as exc:
             raise PlexError(f"Can't reach Plex at {self.base_url}: {exc.__class__.__name__}", kind="unreachable") from exc
         if resp.status_code == 401:
@@ -147,3 +155,24 @@ class PlexClient:
             }
             return self._get("/photo/:/transcode", params, stream=True)
         return self._get(path, stream=True)
+
+    # -- thumbnails (Phase 4) ---------------------------------------------------
+
+    def episode_thumb(self, rating_key: str) -> str | None:
+        """The episode's current thumbnail path."""
+        items = container(self._json(f"/library/metadata/{rating_key}")).get("Metadata") or []
+        return items[0].get("thumb") if items else None
+
+    def upload_thumb(self, rating_key: str, image: bytes) -> None:
+        """Upload an image as the episode's thumbnail (Plex selects the upload)."""
+        self._request(
+            "POST", f"/library/metadata/{rating_key}/posters", data=image, headers={"Content-Type": "image/jpeg"}, timeout=60
+        )
+
+    def set_thumb_lock(self, section_key: str, rating_key: str, locked: bool) -> None:
+        """Lock the thumbnail field so metadata refreshes and scans leave it alone (or unlock it)."""
+        self._request(
+            "PUT",
+            f"/library/sections/{section_key}/all",
+            {"type": EPISODE_TYPE, "id": rating_key, "thumb.locked": 1 if locked else 0},
+        )
