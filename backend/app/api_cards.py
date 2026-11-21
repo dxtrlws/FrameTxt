@@ -264,10 +264,12 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
         "art": art_img, "art_asset_id": art_id, "art_label": art_label, "scrim_style": body.scrim or "auto",
     }
     if zone == "auto":
-        block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
-        scores = zones.analyse(img, faces, block=block)
-        top = zones.best_zone(scores)
-        trial = {z: layout.build(img, zone=z, **common) for z, sc in scores.items() if sc.eligible or not top.eligible}
+        _, scores, top, cap = pipeline.spots_for(
+            img, faces, title=title, label=label, theme=theme, fonts=fonts, scale=scale, art=art_img, art_label=art_label
+        )
+        trial = {
+            z: layout.build(img, zone=z, cap_scale=cap, **common) for z, sc in scores.items() if sc.eligible or not top.eligible
+        }
         zone = sorted(trial, key=lambda z: (not scores[z].eligible, trial[z].contrast < layout.TARGET_CONTRAST, -scores[z].score))[0]
         result = trial[zone]
     else:
