@@ -10,15 +10,16 @@ from dataclasses import dataclass
 
 from sqlalchemy import func, select
 
-from . import assets, crypto, events, plex_service, settings_store, stills
+from . import assets, events, plex_service, settings_store, stills, style_auto
+from .ai.default import default_model_config
 from .ai.layout_ai import choose_zone
-from .ai.providers import AIError, ModelConfig
+from .ai.providers import AIError
 from .config import get_settings
 from .db import session_scope
 from .fonts import get_registry
 from .imaging import layout, render, zones
 from .imaging.faces import get_detector
-from .models import AIModel, Card, CardVersion, Still
+from .models import Card, CardVersion, Still
 from .theme import ensure_theme, episode_label, title_scale, to_layout_theme
 from .tmdb import TMDB
 
@@ -37,17 +38,6 @@ class _Candidate:
     asset_id: int
     quality: float
     source: str
-
-
-def default_model_config(db) -> tuple[ModelConfig | None, str | None, str | None]:
-    """(config, display name, why-not). Only a default model that passed the image test is used."""
-    row = db.scalars(select(AIModel).where(AIModel.is_default.is_(True))).first()
-    if row is None:
-        return None, None, None
-    if not row.supports_vision:
-        return None, row.name, "ai_model_cannot_read_images"
-    key = crypto.decrypt(row.api_key) if row.api_key else None
-    return ModelConfig(provider=row.provider, model=row.model, base_url=row.base_url, api_key=key), row.name, None
 
 
 _NOTES = {
@@ -122,6 +112,9 @@ def run_card(
         )
         theme_row = ensure_theme(db, show, plex)
         db.commit()
+        if not (theme_row.label_style or {}).get("style"):
+            say("Reading the title style off the poster")
+            style_auto.ensure_style(db, show, theme_row, plex)
         theme = to_layout_theme(theme_row, fonts)
         scale = title_scale(theme_row)
         label = episode_label(theme_row, fonts, season, number)

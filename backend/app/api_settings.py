@@ -11,7 +11,13 @@ from sqlalchemy.orm import Session
 
 from . import crypto, events, media, settings_store
 from .ai.layout_ai import test_model
-from .ai.providers import PROVIDERS, AIError, ModelConfig, list_models, normalize_base_url
+from .ai.providers import (
+    PROVIDERS,
+    AIError,
+    ModelConfig,
+    list_models,
+    normalize_base_url,
+)
 from .config import get_settings
 from .db import get_db
 from .fonts import get_registry

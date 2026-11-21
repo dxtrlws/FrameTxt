@@ -12,9 +12,9 @@ import logging
 from PIL import Image
 from sqlalchemy.orm import Session
 
+from . import style as style_mod
 from .fonts import FontRegistry, get_registry
 from .imaging.color import OFF_WHITE, extract_palette, pick_title_color
-from . import style as style_mod
 from .imaging.layout import Theme
 from .models import Show
 from .models import Theme as ThemeRow
@@ -91,5 +91,6 @@ def save_style(row: ThemeRow, style: dict) -> None:
 def reset_style(row: ThemeRow) -> None:
     ls = dict(row.label_style or {})
     ls.pop("style", None)
+    ls.pop("style_attempt", None)
     row.label_style = ls
     row.locked = False

@@ -1,4 +1,4 @@
-"""Ask the AI model to design a show's title style from its poster (one request per design)."""
+"""Ask the AI model to read the title lettering off a show's poster (one request per show)."""
 
 from __future__ import annotations
 
@@ -6,53 +6,56 @@ import io
 
 from PIL import Image
 
-from ..imaging.render import cover
 from .layout_ai import extract_json
 from .providers import ModelConfig, ask_vision
 
 SYSTEM = (
     "You are the title designer for FrameTxt, which writes each episode's title on its thumbnail. "
-    "You design one lettering style per TV show that echoes the show's own logo and artwork, "
-    "using fonts from Google Fonts. Reply with a single JSON object and nothing else."
+    "Your job is to copy the lettering of the show's title exactly as it appears on its poster, so episode "
+    "titles look like they belong to the show. Reply with a single JSON object and nothing else."
 )
 
-PROMPT = """The image shows the poster of the TV show "{title}" ({genres}) on the left and an episode still on the right.
-Design the episode-title lettering so it feels like it belongs to this show, the way the show's own logo is lettered on the poster.
+PROMPT = """The image shows the poster(s) of the TV show "{title}" ({genres}).{which}
+Look closely at how the show's title is lettered on the poster and copy that lettering for the episode titles.
 
-Choose:
-- title_font: the Google Fonts family closest to the logo lettering. Think broadly: brush and marker
-  (Permanent Marker, Rubik Wet Paint, Rock Salt, Kaushan Script), condensed and bold (Bebas Neue, Anton, Oswald,
-  Fjalla One), elegant serif (Playfair Display, Cinzel, Cormorant Garamond, DM Serif Display), retro (Monoton,
-  Righteous, Bungee), horror (Creepster, Nosifer, Butcherman), typewriter (Special Elite), modern sans (Inter Tight,
-  Montserrat, Space Grotesk). Use the exact family name as on fonts.google.com.
-- title_weight (100-900), title_case ("upper", "title" or "as_is"), title_tracking (letter spacing in em, -0.02 to 0.2).
-- title_color: a hex colour taken from the logo or poster that stays readable on a darkened photo.
-- The small season/episode line (it reads like "S02 · E01"; keep its wording, just style it): label_font (Google Fonts
-  family, usually a clean sans), label_weight, label_color (hex), label_case, label_tracking (0 to 0.3),
-  label_position ("above" or "below" the title).
-- effect: "none", "shadow", "glow" or "outline", and effect_color (hex) — subtle, only if the logo has one.
-- reason: one short sentence on what you matched.
+Report:
+- title_font: the Google Fonts family that looks most like the poster's title lettering. Match its shape:
+  wide geometric sans (Questrial, Lexend, Josefin Sans, Montserrat, Syncopate), condensed (Bebas Neue, Anton,
+  Oswald, Fjalla One), serif (Playfair Display, Cinzel, Cormorant Garamond, DM Serif Display), brush and marker
+  (Permanent Marker, Rubik Wet Paint, Kaushan Script), slab (Roboto Slab, Arvo), retro (Monoton, Righteous),
+  horror (Creepster, Nosifer), typewriter (Special Elite), and so on. Use the exact family name from fonts.google.com.
+- title_weight (100-900): as heavy or light as the poster's lettering.
+- title_case: "upper" if the poster title is all capitals, "title" if Title Case, "as_is" if lower case.
+- title_tracking: letter spacing in em (-0.02 to 0.3); widely spaced capitals are about 0.08-0.15.
+- title_color: the hex colour of the poster's title lettering itself (often white, a metallic, or one bold colour).
+- effect: "none", "shadow", "glow" or "outline" (only what the poster's title has) and effect_color (hex).
+- label_font, label_weight, label_color, label_case, label_tracking: style for a small "S02 · E01" line that goes
+  with the title (usually a clean sans or the same font, lighter and smaller).
+- reason: one short sentence describing the poster lettering you copied.
 
-Reply exactly with keys: title_font, title_weight, title_case, title_tracking, title_color, label_font,
-label_weight, label_color, label_case, label_tracking, label_position, effect, effect_color, reason."""
+Reply exactly with keys: title_font, title_weight, title_case, title_tracking, title_color, effect, effect_color,
+label_font, label_weight, label_color, label_case, label_tracking, reason."""
 
 
-def design_image(poster: Image.Image | None, still: Image.Image | None) -> bytes:
-    """Poster (2:3) and still (16:9) side by side, 1600x600."""
-    canvas = Image.new("RGB", (1600, 600), (16, 16, 16))
-    if poster is not None:
-        p = poster.convert("RGB")
+def design_image(posters: list[Image.Image]) -> bytes:
+    """Up to two posters (2:3) side by side on a dark background, 600 px tall."""
+    posters = posters[:2]
+    canvas = Image.new("RGB", (420 * max(1, len(posters)), 600), (16, 16, 16))
+    for i, p in enumerate(posters):
+        p = p.convert("RGB")
         p.thumbnail((400, 600))
-        canvas.paste(p, ((400 - p.width) // 2, (600 - p.height) // 2))
-    if still is not None:
-        canvas.paste(cover(still, (1160, 600)), (430, 0))
+        canvas.paste(p, (i * 420 + (410 - p.width) // 2, (600 - p.height) // 2))
     buf = io.BytesIO()
-    canvas.save(buf, "JPEG", quality=88)
+    canvas.save(buf, "JPEG", quality=90)
     return buf.getvalue()
 
 
-def design_style(cfg: ModelConfig, title: str, genres: list[str], poster: Image.Image | None, still: Image.Image | None) -> dict:
-    prompt = PROMPT.format(title=title, genres=", ".join(genres) or "TV")
-    reply = ask_vision(cfg, design_image(poster, still), SYSTEM, prompt)
+def design_style(cfg: ModelConfig, title: str, genres: list[str], posters: list[Image.Image]) -> dict:
+    which = (
+        " Left: the show poster. Right: the latest season's poster; if their lettering differs, follow the season poster."
+        if len(posters) > 1
+        else ""
+    )
+    prompt = PROMPT.format(title=title, genres=", ".join(genres) or "TV", which=which)
+    reply = ask_vision(cfg, design_image(posters), SYSTEM, prompt)
     return extract_json(reply)
-

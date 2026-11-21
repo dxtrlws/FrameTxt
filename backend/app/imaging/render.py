@@ -50,9 +50,11 @@ def _text_scrim(style: str, anchor: str, opacity: float, u: np.ndarray, v: np.nd
         # Rises from the bottom edge to just above the text, and fades out sideways
         # a little past the end of the text, so it stays in its corner.
         reach = (1.0 - by) + 0.03
-        vert = np.interp(1.0 - v, [0.0, reach, reach + 0.12], [1.0, 0.85, 0.0])
+        t = np.clip((1.0 - v) / (reach + 0.30), 0.0, 1.0)
+        vert = 1.0 - _smoothstep(0.0, 1.0, t) ** 0.8  # long, even fade upward
         dx = u if left else 1.0 - u
-        side = np.interp(dx, [0.0, bx + bw + 0.06 if left else 1.0 - bx + 0.06, (bx + bw if left else 1.0 - bx) + 0.32], [1.0, 1.0, 0.0])
+        edge = (bx + bw) if left else (1.0 - bx)
+        side = 1.0 - _smoothstep(edge * 0.6, edge + 0.45, dx)
         return opacity * vert * side
     # Soft oval around the text, leaning toward the frame edge it sits on so it
     # reads as light falling off rather than a dark patch, with a long feathered edge.
@@ -61,9 +63,10 @@ def _text_scrim(style: str, anchor: str, opacity: float, u: np.ndarray, v: np.nd
     cy = by + bh / 2
     if anchor.startswith("bottom"):
         cy = cy + (1.0 - cy) * 0.35
-    rx, ry = bw * 0.95 + 0.14, bh * 1.15 + 0.14
+    rx, ry = bw * 1.1 + 0.20, bh * 1.3 + 0.22
     d = np.sqrt(((u - cx) / rx) ** 2 + ((v - cy) / ry) ** 2)
-    return opacity * (1.0 - _smoothstep(0.15, 1.0, d))
+    # Gaussian-like falloff with a long tail: no visible edge, easy on the eyes.
+    return opacity * np.exp(-2.4 * d * d) * (1.0 - _smoothstep(0.9, 1.5, d))
 
 
 def scrim_alpha(

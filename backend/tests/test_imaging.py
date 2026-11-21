@@ -125,11 +125,14 @@ def test_vignette_is_sized_to_the_text(fonts, zone):
     res = layout.build(img, title="Low Tide", label="S01 · E04", zone=zone, theme=theme, fonts=fonts)
     scrim = res.doc["layers"][1]
     alpha = scrim_alpha(scrim["style"], scrim["anchor"], scrim["opacity"], (480, 270), box=scrim["box"])
+    # Wide and gentle: noticeable darkening (>30%) stays near the text, and most of the frame is untouched.
     assert (alpha > 0.3).mean() < 0.22
+    assert (alpha < 0.05).mean() > 0.4
+    assert alpha.max() <= scrim["opacity"] + 1e-6
 
 
 def test_title_colour_never_changes_per_episode(fonts):
-    """The show's colour is used as-is on every card; only the scrim gets stronger."""
+    """The show's colour is used as-is on every card."""
     theme = layout.Theme(title_font="Montserrat", title_color="#E07020", label_font=fonts.label_family())
     colours = set()
     for bg in [(20, 20, 30), (120, 120, 120), (235, 235, 235)]:
