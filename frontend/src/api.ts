@@ -59,6 +59,7 @@ export type Capabilities = {
   media_prefix: string | null;
   ffmpeg: boolean;
   fonts: number;
+  image_model: string | null;
 };
 
 export type QueueSummary = { running: number; queued: number; failed: number; paused: boolean };
@@ -250,6 +251,9 @@ export const FLAG_TEXT: Record<string, string> = {
   scrim_strengthened: "Stronger shadow for contrast",
   low_contrast: "Low contrast",
   covers_face: "Text may touch a face",
+  title_art_failed: "Title art failed, typed title used",
+  title_art_missing: "No title art yet",
+  title_art_unchecked: "Title art spelling not checked",
 };
 
 export function flagText(flag: string): string {
@@ -304,6 +308,35 @@ export type TitleStyle = {
   effect_color: string;
   source: "auto" | "ai" | "user";
   reason: string | null;
+};
+
+export type TitleArt = {
+  on: boolean;
+  sample_url: string | null;
+  pending: { asset_id: number; text: string; episode_id: number; url: string } | null;
+  image_model: string | null;
+  missing: number;
+};
+
+export type ArtSample = {
+  art: TitleArt;
+  preview: { episode_id: number; season: number; number: number | null; title: string; url: string; flags: string[] } | null;
+  flags: string[];
+  tries: number;
+  checked: boolean;
+};
+
+export type ImageModelSettings = {
+  configured: boolean;
+  provider?: "openai" | "google";
+  model?: string | null;
+  base_url?: string | null;
+  quality?: "low" | "medium" | "high";
+  api_key?: string | null;
+  key_from_ai_model?: boolean;
+  name?: string | null;
+  defaults: Record<string, string>;
+  test?: { ok: boolean; message: string };
 };
 
 export type StylePreview = {

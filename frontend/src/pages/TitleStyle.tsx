@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, flagText, type StylePreview, type TitleStyle } from "../api";
+import { api, ApiError, flagText, type ArtSample, type StylePreview, type TitleArt, type TitleStyle } from "../api";
 import { Banner, Button, cx, Spinner } from "../ui";
 
 const field =
@@ -75,14 +75,19 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const [fonts, setFonts] = useState<string[]>([]);
   const [presets, setPresets] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<StylePreview | null>(null);
-  const [busy, setBusy] = useState<"" | "preview" | "design" | "apply" | "reset">("");
+  const [busy, setBusy] = useState<"" | "preview" | "design" | "apply" | "reset" | "art" | "draw">("");
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [attempt, setAttempt] = useState<{ model: string; error: string } | null>(null);
+  const [art, setArt] = useState<TitleArt | null>(null);
+  const [useArt, setUseArt] = useState(false);
+  const [artSample, setArtSample] = useState<ArtSample | null>(null);
 
   useEffect(() => {
-    api.get<{ style: TitleStyle; presets: Record<string, string>; last_attempt: { model: string; error: string } | null }>(`/api/shows/${showId}/style`).then(
+    api.get<{ style: TitleStyle; presets: Record<string, string>; last_attempt: { model: string; error: string } | null; art: TitleArt }>(`/api/shows/${showId}/style`).then(
       (r) => {
+        setArt(r.art);
+        setUseArt(r.art.on);
         setStyle(r.style);
         setSaved(r.style);
         setPresets(r.presets);
@@ -120,13 +125,49 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
     setBusy("");
   };
 
+  const drawSample = async () => {
+    setBusy("art");
+    setError(null);
+    try {
+      const r = await api.post<ArtSample>(`/api/shows/${showId}/style/art/sample`, {});
+      setArtSample(r);
+      setArt(r.art);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't draw the title art.");
+    }
+    setBusy("");
+  };
+
+  const drawMissing = async () => {
+    setBusy("draw");
+    try {
+      const r = await api.post<{ queued: number }>(`/api/shows/${showId}/style/art/draw`, {});
+      onApplied(`${r.queued} episodes queued to get title art.`);
+      onClose();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't queue the title art.");
+      setBusy("");
+    }
+  };
+
+  const artChanged = useArt !== (art?.on ?? false) || (useArt && !!art?.pending);
+  const artReady = !useArt || !!art?.pending || !!art?.sample_url;
+
   const apply = async () => {
     if (!style) return;
     setBusy("apply");
     try {
-      const r = await api.put<{ queued: { queued: number } | number | null; notes: string[] }>(`/api/shows/${showId}/style`, { style, apply: true });
+      const r = await api.put<{ queued: { queued: number } | number | null; notes: string[] }>(`/api/shows/${showId}/style`, {
+        style,
+        apply: true,
+        art: artChanged ? useArt : undefined,
+      });
       const n = typeof r.queued === "number" ? r.queued : r.queued?.queued ?? 0;
-      onApplied(`Title style saved. ${n} episodes queued to be laid out again.`);
+      onApplied(
+        useArt && artChanged
+          ? `Title style saved. ${n} episodes queued; each gets title art drawn by ${art?.image_model}.`
+          : `Title style saved. ${n} episodes queued to be laid out again.`,
+      );
       onClose();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save the style.");
@@ -195,6 +236,56 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 <Button onClick={() => runPreview(true, null)} busy={busy === "design"} disabled={!!busy || !aiModel}>
                   {style.source === "ai" ? "Read the poster again" : "Read the poster now"}
                 </Button>
+              </div>
+
+              <div className="flex flex-col gap-3 rounded-xl border border-line bg-raised/50 p-4">
+                <p className="text-sm font-semibold">Title lettering</p>
+                <div className="grid grid-cols-2 gap-1 rounded-lg border border-line p-1 text-xs">
+                  {([
+                    [false, "Typed in a font"],
+                    [true, "Drawn like the logo"],
+                  ] as const).map(([v, text]) => (
+                    <button
+                      key={text}
+                      onClick={() => setUseArt(v)}
+                      disabled={v && !art?.image_model}
+                      className={cx(
+                        "rounded-md px-2 py-1.5 disabled:opacity-40",
+                        useArt === v ? "bg-accent font-semibold text-on-accent" : "text-muted hover:text-text",
+                      )}
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+                {!art?.image_model ? (
+                  <p className="text-xs text-muted">Add an image model in Settings to draw each title in the style of the show's logo.</p>
+                ) : useArt ? (
+                  <>
+                    <p className="text-xs text-muted">
+                      {art.image_model} draws each episode title to match the logo on the poster. Each episode costs one image
+                      request (two if the spelling needs a second try).
+                    </p>
+                    {(art.pending?.url || art.sample_url) && (
+                      <div className="rounded-lg bg-[repeating-conic-gradient(#2a2a2a_0_25%,#1c1c1c_0_50%)] bg-[length:16px_16px] p-3">
+                        <img src={art.pending?.url ?? art.sample_url ?? ""} alt="Title art sample" className="mx-auto max-h-28 object-contain" />
+                      </div>
+                    )}
+                    {artSample && artSample.flags.length > 0 && (
+                      <p className="text-xs text-stale">{artSample.flags.map(flagText).join(" · ")}</p>
+                    )}
+                    <Button onClick={drawSample} busy={busy === "art"} disabled={!!busy}>
+                      {art.pending || art.sample_url ? "Draw a new sample" : "Draw a sample"}
+                    </Button>
+                    {art.on && art.missing > 0 && !art.pending && (
+                      <Button onClick={drawMissing} busy={busy === "draw"} disabled={!!busy}>
+                        Draw title art for {art.missing} episodes
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted">Titles are typed in the font below. Switch to “Drawn like the logo” to try title art.</p>
+                )}
               </div>
 
               <details className="group flex flex-col gap-4" open={dirty && style.source === "user"}>
@@ -292,6 +383,23 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 </Button>
               </div>
               {preview?.notes.map((n) => <Banner key={n} tone="info" title={n} />)}
+              {busy === "art" && (
+                <div className="flex aspect-video items-center justify-center gap-2 rounded-lg bg-raised text-sm text-muted">
+                  <Spinner /> Drawing the title art… this can take a minute.
+                </div>
+              )}
+              {useArt && artSample?.preview && busy !== "art" && (
+                <figure className="flex flex-col gap-1.5">
+                  <img src={artSample.preview.url} alt="" className="aspect-video w-full rounded-lg bg-raised object-cover" />
+                  <figcaption className="flex justify-between text-xs text-muted">
+                    <span>
+                      Title art sample · S{String(artSample.preview.season).padStart(2, "0")}E{String(artSample.preview.number ?? 0).padStart(2, "0")} ·{" "}
+                      {artSample.preview.title}
+                    </span>
+                    <span>{artSample.checked ? "Spelling checked" : "Spelling not checked (no AI model)"}</span>
+                  </figcaption>
+                </figure>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 {(busy === "preview" || busy === "design") && !preview?.previews.length && (
                   <div className="col-span-2 flex aspect-video items-center justify-center gap-2 rounded-lg bg-raised text-sm text-muted">
@@ -320,8 +428,14 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
           </Button>
           <div className="flex gap-2.5">
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" onClick={apply} busy={busy === "apply"} disabled={!!busy || !style || !dirty}>
-              Use for all episodes
+            <Button
+              variant="primary"
+              onClick={apply}
+              busy={busy === "apply"}
+              disabled={!!busy || !style || (!dirty && !artChanged) || !artReady}
+              title={!artReady ? "Draw a sample first" : undefined}
+            >
+              {useArt && artChanged ? "Use for all episodes (draws title art)" : "Use for all episodes"}
             </Button>
           </div>
         </div>

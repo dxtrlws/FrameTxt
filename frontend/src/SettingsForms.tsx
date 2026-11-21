@@ -1,6 +1,6 @@
 // Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, type AIModel, type MediaSettings, type ModelTest, type StillSettings } from "./api";
+import { api, ApiError, type AIModel, type ImageModelSettings, type MediaSettings, type ModelTest, type StillSettings } from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
 
 const field =
@@ -22,6 +22,119 @@ function ErrorLine({ text }: { text: string | null }) {
     <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text">
       {text}
     </p>
+  );
+}
+
+// -- Image model (title art) -------------------------------------------------------------
+
+/** The model that draws title art in the style of each show's logo. Optional: without it,
+ * titles are typed in a font. Only used from a show's Title style window. */
+export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
+  const [state, setState] = useState<ImageModelSettings | null>(null);
+  const [provider, setProvider] = useState<"openai" | "google">("openai");
+  const [model, setModel] = useState("");
+  const [quality, setQuality] = useState<"low" | "medium" | "high">("medium");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const load = (s: ImageModelSettings) => {
+    setState(s);
+    if (s.configured && s.provider) {
+      setProvider(s.provider);
+      setModel(s.model ?? "");
+      setQuality(s.quality ?? "medium");
+    }
+  };
+
+  useEffect(() => {
+    api.get<ImageModelSettings>("/api/settings/image-model").then(load).catch(() => setState({ configured: false, defaults: {} }));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const r = await api.put<ImageModelSettings>("/api/settings/image-model", { provider, model, quality, api_key: key || null });
+      load(r);
+      setResult(r.test ?? null);
+      setKey("");
+      onSaved?.();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save the image model.");
+    }
+    setBusy(false);
+  };
+
+  const remove = async () => {
+    const r = await fetch("/api/settings/image-model", { method: "DELETE" });
+    if (r.ok) {
+      load(await r.json());
+      setResult(null);
+      onSaved?.();
+    }
+  };
+
+  const fallback = state?.defaults?.[provider] ?? "";
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-xs text-muted">
+        Draws each episode title in the style of the show's logo, like a designer would in Photoshop. Optional: without it,
+        titles are typed in a font. It's only used when you ask for it in a show's Title style, and each episode costs one
+        image request.
+      </p>
+      {state?.configured && (
+        <div className="flex items-center gap-3 rounded-lg border border-approved/30 bg-approved/5 px-3.5 py-2.5 text-sm">
+          <span className="text-approved">✓ {state.name}</span>
+          <span className="font-mono text-xs text-muted">
+            {state.api_key ?? (state.key_from_ai_model ? "using your AI model's key" : "no key")}
+          </span>
+          <button className="ml-auto text-xs text-muted hover:text-text" onClick={remove}>
+            Remove
+          </button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Company">
+          <select className={field} value={provider} onChange={(e) => setProvider(e.target.value as "openai" | "google")}>
+            <option value="openai">OpenAI</option>
+            <option value="google">Google (Gemini)</option>
+          </select>
+        </Field>
+        <Field label="Model" hint={`Blank uses ${fallback}`}>
+          <input className={field} value={model} onChange={(e) => setModel(e.target.value)} placeholder={fallback} spellCheck={false} />
+        </Field>
+        {provider === "openai" && (
+          <Field label="Quality" hint="Higher costs more">
+            <select className={field} value={quality} onChange={(e) => setQuality(e.target.value as "low" | "medium" | "high")}>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </Field>
+        )}
+      </div>
+      <div className="flex items-end gap-3">
+        <Field
+          label={state?.configured ? "Replace API key" : "API key"}
+          hint="Leave blank to use the key of an AI model you saved from the same company."
+        >
+          <input className={field} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="paste it here" />
+        </Field>
+        <Button onClick={save} busy={busy} className="mb-[22px]">
+          Check and save
+        </Button>
+      </div>
+      {result && (
+        <p className={cx("text-sm", result.ok ? "text-approved" : "text-stale")}>
+          {result.ok ? "✓ " : ""}
+          {result.message}
+        </p>
+      )}
+      <ErrorLine text={error} />
+    </div>
   );
 }
 
