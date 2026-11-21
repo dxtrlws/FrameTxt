@@ -7,7 +7,10 @@
   poster-matched styles, gentle shadows, title art with OpenAI including the S/E line) and approved it;
   `phase-2-stills-layout` merged to `main` on Nov 21. The roadmap's 50-episode face gate wasn't recorded as a
   separate check; Dexter accepted the phase from his own testing.
-- **Phase 3 (editor and review):** next. Nothing built yet.
+- **Phase 3 (editor and review):** done. Gate (browser preview and server JPG match) passes: `npm run test:pixels`,
+  14 cases, mean difference 0.01–0.11 of 255. Dexter tested it on his library (Nov 21) and approved it;
+  `phase-3-editor-review` merged to `main` on Nov 21.
+- **Phase 4 (Plex apply and log):** next, on `phase-4-plex-apply`.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -79,7 +82,48 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 - Applies to every provider (cloud prompt, sample edit prompt, local prompt). Existing art without the line is
   kept until "Redraw every episode from this sample" or a new sample.
 
+### Phase 3: editor and review (Nov 21, branch `phase-3-editor-review`)
+
+1. **Card editor** (`/cards/:id`, layout "C · Season flow"). Show page tiles open it.
+   - Plex now and the new card side by side; one settings bar: the four spots plus "Best spot", shadow style and
+     strength, letter shadow, typed title or title art, live contrast badge, face boxes.
+   - Drag the text block; it stays inside the 5% margins and below the top 30% of the card.
+   - Season strip with ← →; **A** saves, approves and goes to the next episode; **S** next still; **L** lay out again
+     (AI); **E** more settings; Ctrl+Z / Ctrl+Shift+Z undo and redo; Ctrl+S saves.
+   - More settings: layers, title and S/E wording, versions (use an older one), why the card looks this way, stills,
+     fresh TMDB stills, lay out again.
+   - Font, colour and size stay show-wide (Title style); the editor never changes them per episode.
+2. **Review** (`/review`): every card waiting for review, show by show, one at a time with the Plex thumbnail as an
+   inset, same keys (→ skips). Approving only marks the card approved; nothing goes to Plex (Phase 4).
+3. **Versions:** every save is a new `card_version` (`layout_source = user`, logged as `card_edited`); going back
+   to one is logged as `card_version_restored`; `card_approved` / `card_unapproved` are logged too.
+4. **Rules on the server:** saving checks margins, the top limit, the 40% width and faces, and refuses with a
+   plain reason. Drafts (spot buttons, stills, wording) are laid out by the same rules code, with no AI call.
+5. **One renderer, two places.** `frontend/src/card/render.ts` copies `imaging/render.py` step for step. To make them
+   match, the server renderer changed slightly:
+   - letters are placed at the font's design (unhinted) advances, from a baseline both sides agree on;
+   - letters are drawn 4× larger and averaged down on both sides, which removes FreeType hinting and browser
+     anti-aliasing differences (server letter edges get a little smoother);
+   - basic text layout everywhere, so Windows and the Linux image draw the same.
+   Existing cards keep their layer documents; their renders only differ by fractions of a pixel when redrawn.
+6. **Pixel test:** `npm run test:pixels` renders 14 fixture cards with Pillow (`backend/tests/pixel_fixtures.py`)
+   and in headless Chromium, and fails on any real difference. In the running app the preview is within 0.5 of
+   255 of the saved JPG on average (checked against the fake Plex).
+
+### After Dexter's first Phase 3 test (Nov 21)
+
+1. **Stills on the card page:** the stills strip is always shown under the settings bar. "Fresh TMDB still" (or **T**)
+   downloads the episode's TMDB stills again (no layout, no AI) and puts the first new one on the card (unsaved).
+2. **Delete a still:** the × on a still hides it for good (`still.hidden`, migration 0003); TMDB doesn't bring it
+   back. The still on the saved card can't be deleted until another one is picked.
+3. **Approve all** on the show page approves every card of the show that's ready to review (asks first; nothing goes
+   to Plex).
+
 ## Not verified yet
+
+- Editor speed on a slow machine: dragging redraws the whole card (the shadow maths and letters are cached
+  where possible).
+- The pixel test inside Docker (Chromium isn't in the image; it runs on the dev PC).
 
 - Title art with a real image model (only tested against a fake server). Things to look at: how close the
   lettering is to the logo, clean edges after the background is removed (Google), cost and speed per episode,
@@ -98,9 +142,11 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Next steps
 
-1. Phase 3 on a new branch from `main`: Konva editor, Review, versions, preview-vs-render pixel-diff test
-   (gate: browser preview and server JPG match). Read the plan's Editor layout decision (C · Season flow) first.
-2. Still open from Phase 2 (see "Not verified yet"): Ollama image generation against a real server, and a
+1. Phase 4 on `phase-4-plex-apply`: apply to Plex with backup/restore and locks, nightly check, Series review,
+   History, About. Gate: locked thumbnails survive a full Plex metadata refresh (Dexter checks on his server).
+2. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
+   (`UNIQUE constraint failed: theme.show_id`); Retry fixes the card. Not fixed in Phase 3.
+3. Still open from Phase 2 (see "Not verified yet"): Ollama image generation against a real server, and a
    recorded face check on ~50 episodes.
 
 ## Dexter's preferences (from feedback)
