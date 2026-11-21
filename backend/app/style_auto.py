@@ -1,37 +1,28 @@
-"""Read a show's title style off its poster with the AI model, automatically, once per show.
+"""Read a show's title style off its poster with the AI model.
 
-Runs the first time a show is laid out (and again if the default model changes after a
-failure). Hand-made styles are never replaced."""
+Only runs when you ask for it in the show's Title style window ("Read the poster now").
+Laying out cards never calls this, so a layout without a saved style uses the poster
+colour and the genre font."""
 
 from __future__ import annotations
 
 import io
 import logging
-import threading
-from datetime import UTC, datetime
 
 from PIL import Image
 from sqlalchemy.orm import Session
 
-from . import events, gfonts
+from . import gfonts
 from . import style as style_mod
-from .ai.default import default_model_config
 from .ai.providers import AIError, ModelConfig
 from .ai.style_ai import design_style
 from .fonts import get_registry
 from .models import Show
 from .models import Theme as ThemeRow
 from .plex.client import PlexClient, PlexError
-from .theme import effective_style, save_style
+from .theme import effective_style
 
 log = logging.getLogger("frametxt.style")
-_locks: dict[int, threading.Lock] = {}
-_locks_guard = threading.Lock()
-
-
-def _lock(show_id: int) -> threading.Lock:
-    with _locks_guard:
-        return _locks.setdefault(show_id, threading.Lock())
 
 
 def posters(show: Show, client: PlexClient | None) -> list[Image.Image]:
@@ -84,30 +75,3 @@ def design(db: Session, show: Show, row: ThemeRow, client: PlexClient | None, cf
     fonts = get_registry()
     return style_mod.normalize(raw, effective_style(row, fonts), fonts), notes
 
-
-def ensure_style(db: Session, show: Show, row: ThemeRow, client: PlexClient | None) -> None:
-    """Give the show a poster-matched style if it has none yet and an AI model can read images."""
-    saved = (row.label_style or {}).get("style")
-    if saved:
-        return
-    cfg, name, _ = default_model_config(db)
-    if cfg is None:
-        return
-    tried = (row.label_style or {}).get("style_attempt") or {}
-    if tried.get("model") == name:
-        return  # already failed with this model; the show page can retry
-    with _lock(show.id):
-        db.refresh(row)
-        if (row.label_style or {}).get("style"):
-            return  # another worker just did it
-        try:
-            style, notes = design(db, show, row, client, cfg)
-        except AIError as exc:
-            log.warning("Couldn't read the title style for %s: %s", show.title, exc)
-            row.label_style = {**(row.label_style or {}), "style_attempt": {"model": name, "error": str(exc)[:200], "at": datetime.now(UTC).isoformat()}}
-            events.log(db, "show", "style_failed", show.id, model=name, error=str(exc)[:200])
-            db.commit()
-            return
-        save_style(row, style)
-        events.log(db, "show", "style_designed", show.id, model=name, font=style["title_font"], color=style["title_color"], notes=notes)
-        db.commit()

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import func, select
 
-from . import assets, events, plex_service, settings_store, stills, style_auto
+from . import assets, events, plex_service, settings_store, stills
 from .ai.default import default_model_config
 from .ai.layout_ai import choose_zone
 from .ai.providers import AIError
@@ -112,9 +112,6 @@ def run_card(
         )
         theme_row = ensure_theme(db, show, plex)
         db.commit()
-        if not (theme_row.label_style or {}).get("style"):
-            say("Reading the title style off the poster")
-            style_auto.ensure_style(db, show, theme_row, plex)
         theme = to_layout_theme(theme_row, fonts)
         scale = title_scale(theme_row)
         label = episode_label(theme_row, fonts, season, number)
