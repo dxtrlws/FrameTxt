@@ -51,6 +51,11 @@ Dexter asked for titles drawn like the show's logo, not typed in a font, and cho
 4. **Lay out** never draws art. It reuses an episode's art if the title and sample are unchanged; otherwise
    the typed title and `title_art_missing`.
 5. Also: the "Ready to review" pill on card thumbnails has a solid dark backing.
+6. **Local image models** (Dexter asked): Ollama (`/api/generate`, experimental, text-to-image only; default
+   model `x/z-image-turbo`) and "Other local server" (OpenAI-style `/v1/images/generations`). Because they can't
+   see the poster, the AI model describes the logo in words once per show (shown in Title style), and episodes
+   use that description plus a fixed per-show seed. Settings now says the AI model looks at images (placement,
+   poster reading, spelling) and only the image model draws.
 
 ## Not verified yet
 
@@ -58,6 +63,9 @@ Dexter asked for titles drawn like the show's logo, not typed in a font, and cho
   lettering is to the logo, clean edges after the background is removed (Google), cost and speed per episode,
   and whether the art looks the same across a season.
 - The new Settings and Title style screens in a browser (built and type-checked, not seen: no Plex on the dev PC).
+- Ollama's image generation against a real server: request fields (`width`, `height`, `options.seed`) and the reply
+  field (`image`) come from community reports, not official docs; the API is marked experimental and may change.
+  How well a local model matches a logo from a description alone is unknown.
 
 - The full test suite inside Docker. It passes outside Docker with FastAPI installed (Windows, Python 3.14),
   including the title-style end-to-end test in `test_pipeline.py`.
