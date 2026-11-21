@@ -1,0 +1,251 @@
+// Draws a card from its layer document onto a 2D canvas. This mirrors render() in
+// backend/app/imaging/render.py step for step (same fonts, same letter placement, same
+// scrim maths, same blur), so the editor preview matches the JPG sent to Plex.
+// tests: `npm run test:pixels` compares the two.
+
+import { hexToRgb } from "./color";
+import { applyScrim } from "./scrim";
+import { canvasSize, drawnLayers, pyRound, textPx, visibleArt, type ArtLayer, type CardDoc, type Shadow, type TextLayer } from "./doc";
+import { fontString, type FontBook, type ResolvedFont } from "./fonts";
+
+export type CardSources = {
+  /** The still, already cropped to the card size (GET /api/stills/{id}/canvas). */
+  background: CanvasImageSource;
+  /** The title art, ideally already resized to its box by the server (GET /api/art/{id}?w=&h=); null if missing. */
+  art?: CanvasImageSource | null;
+  fonts: FontBook;
+};
+
+type Ctx = CanvasRenderingContext2D;
+
+function scratch(W: number, H: number): Ctx {
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  return c.getContext("2d", { willReadFrequently: false })!;
+}
+
+/** Load every font the document could draw with (including the typed title kept behind title art). */
+export async function loadDocFonts(doc: CardDoc, fonts: FontBook): Promise<void> {
+  await Promise.all(
+    doc.layers.filter((l): l is TextLayer => l.type === "text").map((l) => fonts.load(l.font, l.weight)),
+  );
+}
+
+/** Soft shadow: paint a mask, blur it (Gaussian, sigma = blur × height), tint, fade. Same as Pillow's
+ *  GaussianBlur + point(p × opacity) + paste. */
+function drawShadow(ctx: Ctx, W: number, H: number, shadow: Shadow, paint: (m: Ctx) => void): void {
+  const mask = scratch(W, H);
+  paint(mask);
+  const blurred = scratch(W, H);
+  blurred.filter = `blur(${Math.max(1.0, (shadow.blur ?? 0.004) * H)}px)`;
+  blurred.drawImage(mask.canvas, 0, 0);
+  blurred.filter = "none";
+  blurred.globalCompositeOperation = "source-in";
+  blurred.fillStyle = shadow.color ?? "#000000";
+  blurred.fillRect(0, 0, W, H);
+  ctx.save();
+  ctx.globalAlpha = shadow.opacity ?? 0.4;
+  ctx.drawImage(blurred.canvas, 0, 0);
+  ctx.restore();
+}
+
+/** Same rounding as snap() on the server. */
+export const snap = (v: number) => Math.floor(v + 0.5);
+
+/** Letters are drawn SUPERSAMPLE times larger and box-averaged down, exactly as the server does,
+ *  so font hinting and anti-aliasing differences between FreeType and the browser vanish. */
+export const SUPERSAMPLE = 4;
+
+type Place = [string, number, number]; // char, x, y on the supersampled grid
+
+function letterPositions(
+  fonts: FontBook, font: ResolvedFont, px: number, lines: string[], x: number, baseline: number, step: number,
+  tracking: number, align: string,
+): Place[] {
+  const K = SUPERSAMPLE;
+  const out: Place[] = [];
+  lines.forEach((line, i) => {
+    let cursor = align === "right" ? x - fonts.lineWidth(font, line, px, tracking) : x;
+    for (const ch of line) {
+      if (!/s/.test(ch)) out.push([ch, snap(cursor * K), snap((baseline + i * step) * K)]);
+      cursor += fonts.advance(font, ch, px) + tracking;
+    }
+  });
+  return out;
+}
+
+type Mask = { alpha: Uint8ClampedArray; x: number; y: number; w: number; h: number };
+
+const floorTo = (v: number, k: number) => Math.floor(v / k) * k;
+const ceilTo = (v: number, k: number) => Math.ceil(v / k) * k;
+
+/** Coverage of the letters (plus outline when strokeW > 0) at 1x, like glyph_mask() on the server. */
+function glyphMask(font: ResolvedFont, px: number, places: Place[], strokeW = 0): Mask | null {
+  if (!places.length) return null;
+  const K = SUPERSAMPLE;
+  const pad = (strokeW + 2) * K + Math.floor((px * K) / 2);
+  const xs = places.map((p) => p[1]);
+  const ys = places.map((p) => p[2]);
+  const x0 = floorTo(Math.min(...xs) - pad - px * K, K);
+  const x1 = ceilTo(Math.max(...xs) + pad + px * K * 2, K);
+  const y0 = floorTo(Math.min(...ys) - pad - px * K * 2, K);
+  const y1 = ceilTo(Math.max(...ys) + pad + px * K, K);
+  const big = scratch(x1 - x0, y1 - y0);
+  setFont(big, font, px * K);
+  big.fillStyle = "#ffffff";
+  if (strokeW) {
+    big.strokeStyle = "#ffffff";
+    big.lineWidth = strokeW * K * 2;
+    big.lineJoin = "round";
+    big.lineCap = "round";
+  }
+  for (const [ch, gx, gy] of places) {
+    if (strokeW) big.strokeText(ch, gx - x0, gy - y0);
+    big.fillText(ch, gx - x0, gy - y0);
+  }
+  const src = big.getImageData(0, 0, x1 - x0, y1 - y0).data;
+  const bw = x1 - x0;
+  const w = bw / K;
+  const h = (y1 - y0) / K;
+  const alpha = new Uint8ClampedArray(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let dy = 0; dy < K; dy++) {
+        let i = ((y * K + dy) * bw + x * K) * 4 + 3;
+        for (let dx = 0; dx < K; dx++, i += 4) sum += src[i];
+      }
+      alpha[y * w + x] = (sum + (K * K) / 2) / (K * K);
+    }
+  }
+  return { alpha, x: x0 / K, y: y0 / K, w, h };
+}
+
+/** A solid colour with the mask as its alpha, on its own canvas. */
+function maskCanvas(mask: Mask, color: string): HTMLCanvasElement {
+  const c = scratch(mask.w, mask.h);
+  const [r, g, b] = hexToRgb(color);
+  const img = c.createImageData(mask.w, mask.h);
+  for (let i = 0; i < mask.alpha.length; i++) {
+    img.data[i * 4] = r;
+    img.data[i * 4 + 1] = g;
+    img.data[i * 4 + 2] = b;
+    img.data[i * 4 + 3] = mask.alpha[i];
+  }
+  c.putImageData(img, 0, 0);
+  return c.canvas;
+}
+
+function setFont(ctx: Ctx, font: ResolvedFont, px: number): void {
+  ctx.font = fontString(font, px);
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  const c = ctx as Ctx & { fontKerning?: string; letterSpacing?: string };
+  c.fontKerning = "none";
+  if ("letterSpacing" in c) c.letterSpacing = "0px";
+}
+
+export function drawTextLayer(ctx: Ctx, layer: TextLayer, fonts: FontBook, W: number, H: number): void {
+  const px = textPx(layer.size, H);
+  const { resolved: font } = fonts.resolve(layer.font, layer.weight);
+  const tracking = (layer.tracking ?? 0) * px;
+  const step = px * (layer.line_height ?? 1.05);
+  const x = layer.x * W;
+  const y = layer.y * H + font.ascent * px; // first baseline
+  const align = layer.align ?? "left";
+  const lines = layer.lines?.length ? layer.lines : [layer.text ?? ""];
+
+  if (layer.shadow) {
+    const sh = layer.shadow;
+    const places = letterPositions(fonts, font, px, lines, x + (sh.dx ?? 0) * H, y + (sh.dy ?? 0.002) * H, step, tracking, align);
+    const mask = glyphMask(font, px, places);
+    if (mask) drawShadow(ctx, W, H, sh, (m) => m.drawImage(maskCanvas(mask, "#ffffff"), mask.x, mask.y));
+  }
+  const places = letterPositions(fonts, font, px, lines, x, y, step, tracking, align);
+  if (layer.stroke) {
+    const strokeW = Math.max(1, pyRound((layer.stroke.width ?? 0.03) * px));
+    const mask = glyphMask(font, px, places, strokeW);
+    if (mask) ctx.drawImage(maskCanvas(mask, layer.stroke.color ?? "#000000"), mask.x, mask.y);
+  }
+  const mask = glyphMask(font, px, places);
+  if (mask) ctx.drawImage(maskCanvas(mask, layer.color ?? "#FFFFFF"), mask.x, mask.y);
+}
+
+export function artRect(layer: ArtLayer, W: number, H: number): { x: number; y: number; w: number; h: number } {
+  return {
+    x: pyRound(layer.x * W),
+    y: pyRound(layer.y * H),
+    w: Math.max(1, pyRound(layer.w * W)),
+    h: Math.max(1, pyRound(layer.h * H)),
+  };
+}
+
+export function drawArtLayer(ctx: Ctx, layer: ArtLayer, art: CanvasImageSource, W: number, H: number): void {
+  const r = artRect(layer, W, H);
+  if (layer.shadow) {
+    const sh = layer.shadow;
+    drawShadow(ctx, W, H, sh, (m) => m.drawImage(art, r.x + pyRound((sh.dx ?? 0) * H), r.y + pyRound((sh.dy ?? 0.002) * H), r.w, r.h));
+  }
+  ctx.drawImage(art, r.x, r.y, r.w, r.h);
+}
+
+/** Draw the whole card. Fonts must already be loaded (loadDocFonts). */
+export function renderCard(ctx: Ctx, doc: CardDoc, src: CardSources): void {
+  const [W, H] = canvasSize(doc);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.imageSmoothingQuality = "high";
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(src.background, 0, 0, W, H);
+  // Title art that can't be drawn falls back to the typed title, like the server.
+  const artOk = visibleArt(doc) === null || Boolean(src.art);
+  for (const layer of drawnLayers(doc, artOk)) {
+    if (layer.type === "scrim") {
+      const data = ctx.getImageData(0, 0, W, H);
+      applyScrim(data, layer);
+      ctx.putImageData(data, 0, 0);
+    } else if (layer.type === "text") {
+      drawTextLayer(ctx, layer, src.fonts, W, H);
+    } else if (layer.type === "art" && src.art) {
+      drawArtLayer(ctx, layer, src.art, W, H);
+    }
+  }
+  ctx.restore();
+}
+
+// -- block measurement (for dragging; the server checks the rules again on save) ----------
+
+export type Rect = { x: number; y: number; w: number; h: number };
+
+export function layerRect(layer: TextLayer | ArtLayer, fonts: FontBook, W: number, H: number): Rect {
+  if (layer.type === "art") return { x: layer.x, y: layer.y, w: layer.w, h: layer.h };
+  const px = textPx(layer.size, H);
+  const { resolved: font } = fonts.resolve(layer.font, layer.weight);
+  const lines = layer.lines?.length ? layer.lines : [layer.text ?? ""];
+  const tracking = (layer.tracking ?? 0) * px;
+  const width = Math.max(...lines.map((l) => fonts.lineWidth(font, l, px, tracking)));
+  const first = layer.y * H + font.ascent * px;
+  const last = first + (lines.length - 1) * px * (layer.line_height ?? 1.05);
+  const m = scratch(4, 4);
+  setFont(m, font, px);
+  const cap = m.measureText("H").actualBoundingBoxAscent;
+  const x = layer.x * W;
+  const left = layer.align === "right" ? x - width : x;
+  return { x: left / W, y: (first - cap) / H, w: width / W, h: (last - first + cap) / H };
+}
+
+export function textBlock(doc: CardDoc, fonts: FontBook, artOk: boolean): Rect | null {
+  const [W, H] = canvasSize(doc);
+  const rects = drawnLayers(doc, artOk)
+    .filter((l): l is TextLayer | ArtLayer => l.type === "text" || l.type === "art")
+    .map((l) => layerRect(l, fonts, W, H));
+  if (!rects.length) return null;
+  const x0 = Math.min(...rects.map((r) => r.x));
+  const y0 = Math.min(...rects.map((r) => r.y));
+  const x1 = Math.max(...rects.map((r) => r.x + r.w));
+  const y1 = Math.max(...rects.map((r) => r.y + r.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
