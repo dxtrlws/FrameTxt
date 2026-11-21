@@ -19,7 +19,8 @@ from .ai.default import default_model_config
 from .ai.providers import AIError, ModelConfig
 from .ai.style_ai import design_style
 from .fonts import get_registry
-from .models import Show, ThemeRow
+from .models import Show
+from .models import Theme as ThemeRow
 from .plex.client import PlexClient, PlexError
 from .theme import effective_style, save_style
 
