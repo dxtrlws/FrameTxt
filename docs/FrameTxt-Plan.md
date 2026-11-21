@@ -7,7 +7,7 @@ Live version: https://claude.ai/artifact/8nUZ22GGUcevGaXJPpRrxq
 
 FrameTxt is a self-hosted Docker app that redesigns Plex **per-episode thumbnails**: it takes a real still of each episode, uses AI to decide where the episode title and number go and how they should look, and keeps the text off faces and the key parts of the scene. SQLite is the database, and every thumbnail is stored as an editable layer document rather than a flat image.
 
-**Where the image comes from, in order:** the episode still from The Movie Database (TMDB) → the thumbnail Plex already has (optional; other apps may have changed it) → a frame grabbed from the video file. Plex-first can be chosen in Settings. The still itself is never AI-generated. The one exception to "no AI images" is optional **title art** (Nov 20, 2026): an image model draws each episode title in the style of the show's logo, on a transparent background, as its own layer over the real still.
+**Where the image comes from, in order:** the episode still from The Movie Database (TMDB) → the thumbnail Plex already has (optional; other apps may have changed it) → a frame grabbed from the video file. Plex-first can be chosen in Settings. If none of those gives a still (an episode TMDB doesn't list), frames and then Plex's thumbnail are used anyway, as a last resort. The still itself is never AI-generated. The one exception to "no AI images" is optional **title art** (Nov 20, 2026): an image model draws each episode title in the style of the show's logo, on a transparent background, as its own layer over the real still.
 
 Design principles:
 
@@ -184,7 +184,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | --- | --- |
 | Name | FrameTxt |
 | Replaced in Plex | Per-episode thumbnails |
-| Image source | TMDB still → Plex thumbnail (optional) → video frame; fresh TMDB stills and hand-picked stills per card; the still is never AI-generated (title art is the only AI-drawn part, see below) |
+| Image source | TMDB still → Plex thumbnail (optional) → video frame; fresh TMDB stills and hand-picked stills per card; the still is never AI-generated (title art is the only AI-drawn part, see below). Last resort (Nov 21, 2026), for episodes TMDB doesn't list (e.g. released only on DVD): when nothing else gave a still, a frame is grabbed even if frame grabs are off, then Plex's thumbnail is used even if Plex thumbnails are off (never for a spoiler-safe show). The card is flagged (`plex_still_fallback` / `frame_still_fallback`) and says why. A failed card lists every source that was skipped and why |
 | What the AI does | Designs layout: title + S/E label placement, size, font, colour, scrim; avoids faces and key scene parts |
 | AI model | Bring your own: cloud API key or local model |
 | Deployment | Docker; media mounted read-only |

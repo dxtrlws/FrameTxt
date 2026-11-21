@@ -152,15 +152,40 @@ def test_queue_pause_retry(client, fake_plex):
     assert client.post("/api/queue/retry", json={}).json()["retried"] == 2
 
 
-def test_plex_thumbnails_can_be_switched_off(client, fake_plex):
+def test_plex_thumbnail_is_the_last_resort_when_switched_off(client, fake_plex):
+    """An episode TMDB doesn't list (no key here) and no video file: with Plex thumbnails
+    switched off, Plex's thumbnail is still used rather than failing, and the card says so."""
     shows = _setup(client, fake_plex)
     harbor = next(s for s in shows if s["title"] == "Harbor Lights")
     assert client.put("/api/settings/stills", json={"prefer": "tmdb", "use_plex": False}).json()["use_plex"] is False
     client.post(f"/api/shows/{harbor['id']}/layout", json={})
     _drain()
+    assert client.get("/api/queue").json()["summary"]["failed"] == 0
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()
+    assert card["version"]["analysis"]["still_source"] == "plex"
+    assert "plex_still_fallback" in card["version"]["flags"]
+    assert "Plex's thumbnail was used" in card["version"]["reason"]
+
+    # Laid out again: still the same fallback (TMDB is tried first each time).
+    client.post(f"/api/episodes/{card['episode']['id']}/layout", json={})
+    _drain()
+    again = client.get(f"/api/cards/{card['card']['id']}").json()["version"]
+    assert again["version_no"] == 2 and "plex_still_fallback" in again["flags"]
+
+
+def test_spoiler_safe_never_falls_back_to_plex(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "spoiler_safe": True}]})
+    client.post(f"/api/shows/{harbor['id']}/layout", json={})
+    _drain()
     q = client.get("/api/queue").json()
-    # No TMDB key and no /media in the test, so with Plex switched off there's nothing to use.
-    assert q["summary"]["failed"] == 2 and "No usable still" in q["failed"][0]["error"]
+    # No TMDB key and no /media in the test, and a spoiler-safe show never uses Plex's thumbnail.
+    assert q["summary"]["failed"] == 2
+    err = q["failed"][0]["error"]
+    assert "No usable still" in err and "spoiler-safe" in err and "no TMDB key" in err
 
 
 def test_status_explains_unusable_ai_model(client, fake_plex):

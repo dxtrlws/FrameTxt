@@ -324,6 +324,8 @@ export const FLAG_TEXT: Record<string, string> = {
   title_art_failed: "Title art failed, typed title used",
   title_art_missing: "No title art yet",
   title_art_unchecked: "Title art spelling not checked",
+  plex_still_fallback: "Not on TMDB: Plex thumbnail used",
+  frame_still_fallback: "Not on TMDB: frame from the video used",
 };
 
 export function flagText(flag: string): string {
