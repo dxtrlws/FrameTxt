@@ -210,9 +210,13 @@ def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, An
     return {"art": _art_out(db, show, row), "preview": preview, "flags": drawn.flags, "tries": drawn.tries, "checked": check is not None}
 
 
+class DrawBody(BaseModel):
+    all: bool = False  # redraw every episode from the sample, not just the ones without art
+
+
 @router.post("/shows/{show_id}/style/art/draw")
-def draw_missing_art(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Draw title art for the episodes that don't have it yet (one image request each)."""
+def draw_missing_art(show_id: int, body: DrawBody | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Draw title art for the episodes that don't have it yet, or for all of them (one image request each)."""
     show = _show_or_404(db, show_id)
     row = show.theme
     art = ((row.label_style or {}).get("art") or {}) if row else {}
@@ -221,6 +225,9 @@ def draw_missing_art(show_id: int, db: Session = Depends(get_db)) -> dict[str, A
     if title_art.image_model_config(db) is None:
         raise HTTPException(409, "Add an image model in Settings first")
     sample_id = art["sample_asset_id"]
+    if body is not None and body.all:
+        events.log(db, "show", "title_art_redraw_all", show.id)
+        return worker.enqueue_layout(db, list(show.episodes), force=True, draw_art="redraw")
     eps = [
         e
         for e in show.episodes
@@ -319,6 +326,7 @@ def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> di
             "sample_asset_id": sample_id,
             "description": pending.get("description") if pending else old.get("description"),
             "seed": pending.get("seed") if pending else old.get("seed"),
+            "sample_text": pending.get("text") if pending else old.get("sample_text"),
         }
         events.log(db, "show", "title_art_on", show.id, sample_asset_id=sample_id)
     elif body.art is False:

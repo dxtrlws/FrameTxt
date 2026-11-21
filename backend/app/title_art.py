@@ -87,13 +87,46 @@ def _spelled(text: str) -> str:
     return " ".join("[space]" if ch == " " else ch for ch in text)
 
 
-def build_prompt(text: str, show_title: str, has_sample: bool, transparent: bool, key_hex: str) -> str:
-    refs = (
-        "The first image shows the show's poster(s). The second image is the approved title art for another "
-        "episode of this show: match its lettering, materials, colours and effects exactly."
-        if has_sample
-        else "The image shows the show's poster(s)."
+def _posters_line(n_posters: int) -> str:
+    if n_posters >= 2:
+        return (
+            "it shows two posters side by side: on the left the show's poster, on the right the latest season's "
+            "poster. If their title lettering differs, copy the season poster's."
+        )
+    return "it shows the show's poster."
+
+
+def build_prompt(
+    text: str,
+    show_title: str,
+    has_sample: bool,
+    transparent: bool,
+    key_hex: str,
+    sample_text: str | None = None,
+    n_posters: int = 1,
+) -> str:
+    """Cloud image models. Without a sample: copy the logo off the poster. With the show's approved
+    sample: edit the sample, swapping only the words, so every episode looks the same."""
+    two_lines = " Set it on two lines, balanced, centred." if len(text) > 14 else " Set it on one line."
+    background = (
+        "Transparent background: only the lettering is visible."
+        if transparent
+        else f"Flat, solid {key_hex} background everywhere around the lettering (no gradient, no shadow on it, no texture)."
     )
+    if has_sample:
+        was = f' (it reads "{sample_text}")' if sample_text else ""
+        posters = f"\nImage 2 is only for reference if a letter isn't in image 1: {_posters_line(n_posters)}" if n_posters else ""
+        return (
+            f"Image 1 is the approved title art for the TV show \"{show_title}\"{was}. Edit it: replace its words with the "
+            f'episode title "{text}". Keep the design identical to image 1: the same letter shapes, stroke weight, '
+            "letter height, letter spacing, capitalisation, fill, colours, texture, outline, bevel, glow and lighting, "
+            "as if the same designer set both titles in the same Photoshop file with the same layer styles. "
+            f"Change only which letters appear.{posters}\n"
+            f"Spell it exactly, letter by letter: {_spelled(text)}\n"
+            f"Only these words: no other text, no show name, no people, no scenery, no frame, no border.{two_lines} "
+            f"{background}"
+        )
+    refs = f"The image: {_posters_line(n_posters)}"
     two_lines = " Set it on two lines, balanced, centred." if len(text) > 14 else " Set it on one line."
     background = (
         "Transparent background: only the lettering is visible."
@@ -271,6 +304,7 @@ def draw(
     title_color: str | None = None,
     description: str | None = None,
     seed: int | None = None,
+    sample_text: str | None = None,
 ) -> Drawn:
     """Draw `text` as title art. Raises TitleArtError (or AIError from the image model).
 
@@ -281,10 +315,13 @@ def draw(
     if cfg.takes_references:
         if not posters and sample is None:
             raise TitleArtError("No poster to copy the lettering from", "no_poster")
-        refs = [references(posters)] if posters else []
-        if sample is not None:
-            refs.append(to_png(sample))
-        prompt = build_prompt(text, show_title, sample is not None, transparent, key_hex)
+        # With a sample, it goes first: the model edits it rather than redesigning from the poster.
+        refs = [to_png(sample)] if sample is not None else []
+        if posters:
+            refs.append(references(posters))
+        prompt = build_prompt(
+            text, show_title, sample is not None, transparent, key_hex, sample_text=sample_text, n_posters=min(2, len(posters))
+        )
     else:
         if not description:
             raise TitleArtError("No description of the logo for the local image model", "no_description")
