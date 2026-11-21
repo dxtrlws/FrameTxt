@@ -14,7 +14,9 @@ import {
   type CardCheck,
   type CardDetail,
   type CardDraft,
+  type CardStyle,
   type ShowDetailResponse,
+  type StyleOverrides,
 } from "../api";
 import { CardStage, type StageSources } from "../card/CardStage";
 import type { CardDoc, ScrimLayer, TextLayer } from "../card/doc";
@@ -101,8 +103,14 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   // What the card started with, so a draft only overrides what was actually changed.
   const initial = useRef({ title: "", label: "" });
   const [scrimChoice, setScrimChoice] = useState<string | undefined>(undefined);
+  // This episode's own title style changes. Each document remembers the overrides it was drawn with,
+  // so undo/redo bring the matching style back.
+  const [overrides, setOverrides] = useState<StyleOverrides>({});
+  const [savedOverrides, setSavedOverrides] = useState<StyleOverrides>({});
+  const docStyle = useRef(new WeakMap<CardDoc, StyleOverrides>());
+  const styleTimer = useRef<number | undefined>(undefined);
 
-  const dirty = !!doc && !!saved && !sameDoc(doc, saved);
+  const dirty = !!doc && !!saved && (!sameDoc(doc, saved) || !sameOverrides(overrides, savedOverrides));
   const working = detail && ["queued", "generating", "applying", "restoring"].includes(detail.card.status);
 
   // -- loading ---------------------------------------------------------------------------
@@ -123,6 +131,10 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       setTitleText(t);
       setLabelText(l);
       setScrimChoice(undefined);
+      const ov = d.style?.overrides ?? {};
+      setOverrides(ov);
+      setSavedOverrides(ov);
+      if (layers) docStyle.current.set(layers, ov);
       return d;
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't load the card.");
@@ -184,17 +196,26 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   // -- editing ---------------------------------------------------------------------------
 
   const commit = useCallback(
-    (next: CardDoc) => {
+    (next: CardDoc, nextOverrides: StyleOverrides = overrides) => {
       if (doc) setPast((p) => [...p.slice(-49), doc]);
       setFuture([]);
+      docStyle.current.set(next, nextOverrides);
       setDoc(next);
+      setOverrides(nextOverrides);
     },
-    [doc],
+    [doc, overrides],
   );
+
+  /** Show a document from the history, with the style overrides it was drawn with. */
+  const showDoc = (next: CardDoc) => {
+    setDoc(next);
+    setOverrides(docStyle.current.get(next) ?? overrides);
+  };
 
   // While dragging the document changes on every frame; history gets one entry per drag.
   const dragBase = useRef<CardDoc | null>(null);
   const onStageChange = (next: CardDoc, done: boolean) => {
+    docStyle.current.set(next, overrides);
     if (!dragBase.current) dragBase.current = doc;
     if (done) {
       const base = dragBase.current;
@@ -208,16 +229,18 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const undo = useCallback(() => {
     if (!past.length || !doc) return;
     setFuture((f) => [doc, ...f]);
-    setDoc(past[past.length - 1]);
+    showDoc(past[past.length - 1]);
     setPast((p) => p.slice(0, -1));
-  }, [past, doc]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [past, doc, overrides]);
 
   const redo = useCallback(() => {
     if (!future.length || !doc) return;
     setPast((p) => [...p, doc]);
-    setDoc(future[0]);
+    showDoc(future[0]);
     setFuture((f) => f.slice(1));
-  }, [future, doc]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [future, doc, overrides]);
 
   const run = async <T,>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(what);
@@ -239,7 +262,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const artShown = !!artLayer && !artLayer.hidden;
 
   /** Lay the card out again with the built-in rules (no AI call), keeping the other choices. */
-  const draft = async (opts: { zone?: string; still_id?: number; use_art?: boolean; scrim?: string }) => {
+  const draft = async (opts: { zone?: string; still_id?: number; use_art?: boolean; scrim?: string; style?: StyleOverrides }) => {
     if (!doc) return;
     if (opts.scrim) setScrimChoice(opts.scrim);
     const t = titleText.trim();
@@ -251,11 +274,38 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       scrim: opts.scrim ?? scrimChoice,
       title: t && t !== initial.current.title ? t : undefined,
       label: l && l !== initial.current.label ? l : undefined,
+      style: opts.style ?? overrides,
     };
     const d = await run("draft", () => api.post<CardDraft>(`/api/cards/${cardId}/draft`, body));
     if (d) {
-      commit(d.doc);
+      commit(d.doc, d.style_overrides);
       setCheck(d.check);
+    }
+  };
+
+  /** Change this episode's title style: the picker shows it at once, the card is redrawn a moment later. */
+  const changeStyle = (next: StyleOverrides) => {
+    setOverrides(next);
+    window.clearTimeout(styleTimer.current);
+    styleTimer.current = window.setTimeout(() => draft({ style: next }), 350);
+  };
+
+  /** "Use for whole show": save this card, then make its change the show's style (every episode is laid out again). */
+  const promote = async (key: keyof StyleOverrides) => {
+    if (!detail) return;
+    if (
+      !window.confirm(
+        "Use this for every episode of the show? It becomes the show's title style and every episode is laid out again " +
+          "(new spots are picked, so hand-moved text on other episodes is redone). Episodes with their own change to it keep theirs.",
+      )
+    )
+      return;
+    if (!(await save())) return;
+    const r = await run("promote", () => api.post<{ queued: { queued: number } | null }>(`/api/cards/${cardId}/style/promote`, { keys: [key] }));
+    if (r) {
+      await load();
+      onChanged?.();
+      setNotice(`The show's title style is updated. ${r.queued?.queued ?? 0} episodes are being laid out again.`);
     }
   };
 
@@ -277,11 +327,16 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const save = async (): Promise<boolean> => {
     if (!doc) return false;
     if (!dirty) return true;
-    const d = await run("save", () => api.post<CardDetail>(`/api/cards/${cardId}/versions`, { doc }));
+    const d = await run("save", () => api.post<CardDetail>(`/api/cards/${cardId}/versions`, { doc, style_overrides: overrides }));
     if (!d) return false;
     setDetail(d);
-    setSaved(d.version?.layers ?? doc);
-    setDoc(d.version?.layers ?? doc);
+    const layers = d.version?.layers ?? doc;
+    const ov = d.style?.overrides ?? overrides;
+    docStyle.current.set(layers, ov);
+    setSaved(layers);
+    setDoc(layers);
+    setOverrides(ov);
+    setSavedOverrides(ov);
     setPast([]);
     setFuture([]);
     onChanged?.();
@@ -663,6 +718,10 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           setLabelText={setLabelText}
           onApplyText={() => draft({})}
           onVersion={useVersion}
+          overrides={overrides}
+          onStyle={changeStyle}
+          onPromote={promote}
+          artShown={artShown}
         />
       )}
 
@@ -679,6 +738,120 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
         </div>
         <Strip items={strip} current={cardId} onPick={(id) => go(id)} />
       </div>
+    </div>
+  );
+}
+
+function sameOverrides(a: StyleOverrides, b: StyleOverrides): boolean {
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k as keyof StyleOverrides] === b[k as keyof StyleOverrides]);
+}
+
+/** This episode's title style: the show's style unless changed here. Changes stay on this episode
+ * (kept when it's laid out again) until "Show style" drops them or "Use for whole show" moves them to the show. */
+function EpisodeStyle({
+  style,
+  overrides,
+  disabled,
+  artShown,
+  showId,
+  onChange,
+  onPromote,
+}: {
+  style: CardStyle;
+  overrides: StyleOverrides;
+  disabled: boolean;
+  artShown: boolean;
+  showId: number;
+  onChange: (next: StyleOverrides) => void;
+  onPromote: (key: keyof StyleOverrides) => void;
+}) {
+  const value = <K extends keyof StyleOverrides>(k: K) => (overrides[k] ?? style.show[k]) as NonNullable<StyleOverrides[K]>;
+  const set = (k: keyof StyleOverrides, v: string | number) => onChange({ ...overrides, [k]: v });
+  const reset = (k: keyof StyleOverrides) => {
+    const next = { ...overrides };
+    delete next[k];
+    onChange(next);
+  };
+
+  const row = (k: keyof StyleOverrides, name: string, control: ReactNode) => {
+    const own = k in overrides;
+    return (
+      <div key={k} className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-2 text-xs text-muted">
+          <span>
+            {name} {own && <span className="text-accent">· this episode</span>}
+          </span>
+          {own && (
+            <span className="flex gap-1">
+              <Button variant="ghost" onClick={() => reset(k)} disabled={disabled} className="px-2 py-0.5 text-[11px]">
+                Show style
+              </Button>
+              <Button variant="ghost" onClick={() => onPromote(k)} disabled={disabled} className="px-2 py-0.5 text-[11px]">
+                Use for whole show
+              </Button>
+            </span>
+          )}
+        </div>
+        {control}
+      </div>
+    );
+  };
+
+  const color = (k: "title_color" | "label_color") => (
+    <input
+      type="color"
+      value={value(k).toLowerCase()}
+      disabled={disabled}
+      onChange={(e) => set(k, e.target.value.toUpperCase())}
+      className="h-8 w-full cursor-pointer rounded-md border border-line bg-raised"
+    />
+  );
+
+  return (
+    <div className="flex flex-col gap-2.5 border-t border-line pt-3">
+      <span className="label-caps">Style for this episode</span>
+      {row("title_color", "Title colour", color("title_color"))}
+      {row(
+        "title_font",
+        "Title font",
+        <select
+          value={value("title_font")}
+          disabled={disabled}
+          onChange={(e) => set("title_font", e.target.value)}
+          className="rounded-md border border-line bg-raised px-2 py-1.5 text-sm text-text"
+        >
+          {style.fonts.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>,
+      )}
+      {row(
+        "title_scale",
+        `Title size · ${Math.round(value("title_scale") * 1000) / 10}% of the height`,
+        <input
+          type="range"
+          min={10}
+          max={17}
+          step={0.5}
+          value={value("title_scale") * 100}
+          disabled={disabled}
+          onChange={(e) => set("title_scale", Number(e.target.value) / 100)}
+          className="accent-[var(--color-accent)]"
+        />,
+      )}
+      {row("label_color", "Season and episode colour", color("label_color"))}
+      <p className="text-[11px] leading-5 text-muted">
+        {artShown && "Title art isn't changed by these; switch to the typed title to see them. "}
+        Everything else, and the style every new episode gets, is in{" "}
+        <Link href={`/shows/${showId}`} className="text-text underline">
+          Title style
+        </Link>{" "}
+        on the show page.
+      </p>
     </div>
   );
 }
@@ -846,6 +1019,10 @@ function MoreSettings({
   setLabelText,
   onApplyText,
   onVersion,
+  overrides,
+  onStyle,
+  onPromote,
+  artShown,
 }: {
   detail: CardDetail;
   doc: CardDoc;
@@ -857,6 +1034,10 @@ function MoreSettings({
   setLabelText: (s: string) => void;
   onApplyText: () => void;
   onVersion: (id: number) => void;
+  overrides: StyleOverrides;
+  onStyle: (next: StyleOverrides) => void;
+  onPromote: (key: keyof StyleOverrides) => void;
+  artShown: boolean;
 }) {
   const v = detail.version;
   const stillId = stillOf(doc);
@@ -928,13 +1109,25 @@ function MoreSettings({
           </Button>
           <span className="text-[11px] text-muted">A changed title uses the typed font, not the title art.</span>
         </div>
-        <p className="text-[11px] leading-5 text-muted">
-          Font, colour and size are the same on every episode. Change them in{" "}
-          <Link href={`/shows/${detail.episode.show_id}`} className="text-text underline">
-            Title style
-          </Link>{" "}
-          on the show page.
-        </p>
+        {detail.style ? (
+          <EpisodeStyle
+            style={detail.style}
+            overrides={overrides}
+            disabled={!!busy || working}
+            artShown={artShown}
+            showId={detail.episode.show_id}
+            onChange={onStyle}
+            onPromote={onPromote}
+          />
+        ) : (
+          <p className="text-[11px] leading-5 text-muted">
+            Font, colour and size come from{" "}
+            <Link href={`/shows/${detail.episode.show_id}`} className="text-text underline">
+              Title style
+            </Link>{" "}
+            on the show page.
+          </p>
+        )}
       </div>
 
       <div className="flex flex-col gap-3">

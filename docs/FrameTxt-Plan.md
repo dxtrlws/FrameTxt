@@ -97,7 +97,7 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 | Scrim (default): soft vignette | oval shadow from the text corner/edge, black 78% → 0% by 75% | Used automatically |
 | Scrim (auto): black gradient | black 88% → 0% within 48%, along the bottom or text side | Switched in automatically when the area behind the text is too bright for the vignette |
 | Scrim (manual): soft gradient | black 55% → 0% over 60%, from the text side | Pick by hand for dark, moody shows |
-| Title colour | The actual accent colour from the show poster, same on every episode | A chosen Title style colour is used exactly; low contrast is handled by spot choice and a soft letter shadow, never a bigger scrim |
+| Title colour | The actual accent colour from the show poster, same on every episode unless changed for one episode in the editor | A chosen Title style colour is used exactly; low contrast is handled by spot choice and a soft letter shadow, never a bigger scrim |
 | Scrim tint | black or darkest palette colour | Keeps the show's mood |
 | Text effect | 2 px drop shadow, 40% black | Only when contrast is borderline |
 
@@ -200,11 +200,12 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Side per episode | Chosen per episode (left or right); no need to match across a season |
 | Long titles | Wrap onto a second line; if it still doesn't fit, flag for review |
 | Placeholder titles | Skip episodes titled "Episode N", "TBD"/"TBA" or similar; retry on later syncs once the real title is published |
-| Title colour | Actual colour from the show poster, identical on every episode. Only a colour too dark to ever read is lifted, once for the whole show |
+| Title colour | Actual colour from the show poster, identical on every episode by default. Only a colour too dark to ever read is lifted, once for the whole show. One episode can be given its own colour by hand (see "Per-episode style") |
 | Scrim size | Sized to the text block with a long, gentle Gaussian fade (no visible edge), using only as much darkness as the title needs (about 5:1 contrast); never escalated into a band or a large shadow. When a spot is hard to read, layout prefers another spot; if none reads well the card gets a soft letter shadow and a "low contrast" flag |
 | Title style | On request only (changed Nov 20, 2026): laying out cards never reads the poster. In the show page's "Title style" window, "Read the poster now" has the AI model read the title lettering off the show's own poster and copy it (changed Nov 21, 2026: season posters are no longer used, so a show's titles look the same in every season; the latest season poster is only a fallback when the show has no poster): Google Font, colour, case, spacing, effect. One request each time you ask. The window shows it with free previews, can read the poster again, or adjust it by hand ("Adjust by hand", collapsed). The AI styles the lettering only; the "S02 · E01" wording stays. Without an AI model: poster colour + genre font |
 | Database | SQLite (WAL, 30 s busy timeout) with short write transactions; enough for a single-user home app |
-| Title size and font | Same per show (15% of height by default, adjustable in Title style); the AI layout model only picks the spot; only titles too long for two lines shrink |
+| Title size and font | Same per show by default (15% of height, adjustable in Title style); the AI layout model only picks the spot; only titles too long for two lines shrink |
+| Per-episode style (changed Nov 21, 2026) | The show's Title style is what every episode gets, new episodes included. In the card editor ("More settings" → "Style for this episode") one episode can change its title colour, font, size and S/E colour by hand. The change is stored on the card (`card.style_overrides`, migration 0005), kept whenever that card is laid out again, and logged (`card_style_changed`). Next to a changed setting: "Show style" drops it; "Use for whole show" moves it into the show's Title style (`style_promoted`) and lays out every episode again, while episodes with their own change to that setting keep theirs. Title art isn't affected by these changes. Was: "the editor never changes them per episode" |
 | AI visibility | Each card shows an AI or Rules badge; Library and show pages say what places new cards; a default model that fails the image test is reported, not silently skipped |
 | Auto-apply | Optional per library (off by default); when on, cards go straight to Plex without review |
 | Retry failed | Skips Plex sign-in errors (401) and stops retrying them until Plex is reconnected |

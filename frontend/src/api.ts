@@ -231,6 +231,32 @@ export type CardDetail = {
   versions: { id: number; version_no: number; created_at: string; layout_source: string }[];
   stills: { id: number; source: string; width: number; height: number; quality: number; chosen: boolean }[];
   last_error: string | null;
+  /** The show's title style and what this episode changes on top of it. */
+  style: CardStyle | null;
+};
+
+/** Title style settings one episode can change by hand (keys of the show's title style). */
+export type StyleOverrides = Partial<{
+  title_font: string;
+  title_weight: number;
+  title_case: string;
+  title_color: string;
+  title_tracking: number;
+  title_scale: number;
+  label_font: string;
+  label_weight: number;
+  label_case: string;
+  label_color: string;
+  label_tracking: number;
+  label_position: string;
+  effect: string;
+  effect_color: string;
+}>;
+
+export type CardStyle = {
+  show: Required<StyleOverrides> & { label_format: string; source: string };
+  overrides: StyleOverrides;
+  fonts: string[];
 };
 
 /** POST /api/cards/{id}/check and the "check" part of a draft. */
@@ -244,7 +270,7 @@ export type CardCheck = {
   art_missing: boolean;
 };
 
-export type CardDraft = { doc: CardDoc; still_id: number; flags: string[]; check: CardCheck };
+export type CardDraft = { doc: CardDoc; still_id: number; flags: string[]; check: CardCheck; style_overrides: StyleOverrides };
 
 export type ReviewItem = {
   card_id: number;
@@ -254,6 +280,8 @@ export type ReviewItem = {
   show: { id: number; title: string };
   flags: string[];
   layout_source: string | null;
+  /** This episode has its own title style changes. */
+  custom_style: boolean;
 };
 
 export type QueueJob = {
