@@ -138,11 +138,11 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
     setBusy("");
   };
 
-  const drawMissing = async () => {
+  const drawMissing = async (all = false) => {
     setBusy("draw");
     try {
-      const r = await api.post<{ queued: number }>(`/api/shows/${showId}/style/art/draw`, {});
-      onApplied(`${r.queued} episodes queued to get title art.`);
+      const r = await api.post<{ queued: number }>(`/api/shows/${showId}/style/art/draw`, { all });
+      onApplied(all ? `${r.queued} episodes queued to be redrawn from the sample.` : `${r.queued} episodes queued to get title art.`);
       onClose();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't queue the title art.");
@@ -283,8 +283,19 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                       {art.pending || art.sample_url ? "Draw a new sample" : "Draw a sample"}
                     </Button>
                     {art.on && art.missing > 0 && !art.pending && (
-                      <Button onClick={drawMissing} busy={busy === "draw"} disabled={!!busy}>
+                      <Button onClick={() => drawMissing()} busy={busy === "draw"} disabled={!!busy}>
                         Draw title art for {art.missing} episodes
+                      </Button>
+                    )}
+                    {art.on && art.sample_url && !art.pending && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => drawMissing(true)}
+                        busy={busy === "draw"}
+                        disabled={!!busy}
+                        title="Draw every episode again from the approved sample (one image request each)"
+                      >
+                        Redraw every episode from this sample
                       </Button>
                     )}
                   </>

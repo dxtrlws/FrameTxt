@@ -95,7 +95,7 @@ def run_card(
     *,
     refresh_stills: bool | set[str] = False,
     still_id: int | None = None,
-    draw_art: bool = False,
+    draw_art: bool | str = False,
     progress=None,
 ) -> int:
     """Lay out the card and return the new version id. Raises PipelineError.
@@ -104,6 +104,7 @@ def run_card(
     still_id: use exactly this still (picked by hand in the preview).
     draw_art: draw new title art if the show uses title art and this episode has none that
         matches its title and the show's sample (only set from the Title style window).
+        "redraw" draws it again even if it has matching art.
     progress: optional callback(str) for the Queue screen.
     """
     fonts = get_registry()
@@ -165,7 +166,7 @@ def run_card(
         art_img, art_asset_id, art_flags, art_note = None, None, [], None
         to_draw = None
         if sample_id:
-            existing = existing_art(db, card, title, sample_id)
+            existing = None if draw_art == "redraw" else existing_art(db, card, title, sample_id)
             if existing is not None:
                 art_img, art_asset_id = assets.open_rgba(existing), existing.id
             elif draw_art:
@@ -188,6 +189,7 @@ def run_card(
             drawn = title_art.draw(
                 img_cfg, text=title, show_title=show_title, posters=poster_imgs, sample=sample_img, check=model_cfg,
                 title_color=title_color, description=art_state.get("description"), seed=art_state.get("seed"),
+                sample_text=art_state.get("sample_text"),
             )
             with session_scope() as db:
                 row = assets.save_png(db, "title_art", title_art.to_png(drawn.art))

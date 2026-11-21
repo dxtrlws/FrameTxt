@@ -115,8 +115,16 @@ def generate_image(
         }
         if transparent:
             data["background"] = "transparent"
+        if refs:
+            # Copy the input images closely (keeps every episode's art like the sample). Not every
+            # model takes this setting, so it's dropped if the API rejects it.
+            data["input_fidelity"] = "high"
         files = [("image[]", (f"ref{i}.png", ref, "image/png")) for i, ref in enumerate(refs)]
-        reply = _check(_send(requests.post, f"{base}/images/edits", cfg.timeout, headers=headers, data=data, files=files))
+        resp = _send(requests.post, f"{base}/images/edits", cfg.timeout, headers=headers, data=data, files=files)
+        if resp.status_code == 400 and "input_fidelity" in resp.text:
+            data.pop("input_fidelity")
+            resp = _send(requests.post, f"{base}/images/edits", cfg.timeout, headers=headers, data=data, files=files)
+        reply = _check(resp)
         try:
             return base64.b64decode(reply["data"][0]["b64_json"])
         except (KeyError, IndexError, TypeError, ValueError) as exc:

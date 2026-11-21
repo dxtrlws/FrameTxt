@@ -226,6 +226,16 @@ def test_title_art_from_the_title_style_window(client, fake_plex):
     card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()["version"]
     assert any(ly["type"] == "art" for ly in card["layers"]["layers"])
 
+    # "Redraw every episode from this sample" draws them all again, even with matching art.
+    # (A new fake server: the AI model's old address is gone, so placement falls back to rules.)
+    with FakeHTTP(routes) as srv2:
+        client.put("/api/settings/image-model", json={"provider": "openai", "model": "", "base_url": srv2.url, "api_key": "sk-test"})
+        before = len(drawn)
+        assert client.post(url + "/art/draw", json={"all": True}).json()["queued"] == 2
+        while worker.process_one():
+            pass
+    assert len(drawn) == before + 2
+
     # Back to the typed title.
     r = client.put(url, json={"style": style, "apply": True, "art": False}).json()
     assert not r["art"]["on"]
@@ -336,3 +346,39 @@ def test_local_title_art_end_to_end(client, fake_plex):
             pass
     assert len(prompts) == 3 and all(description in p for p in prompts)  # sample + two episodes
     assert client.get(url).json()["art"]["missing"] == 0 and r["art"]["description"] == description
+
+
+# -- keeping a show's art consistent ---------------------------------------------------
+
+
+def test_episodes_edit_the_approved_sample():
+    sent: list[bytes] = []
+
+    def edits(r):
+        sent.append(r["raw"])
+        if b'name="input_fidelity"' in r["raw"] and len(sent) == 1:
+            return 400, {"error": {"message": "Unknown parameter: 'input_fidelity'."}}  # older models
+        return 200, {"data": [{"b64_json": base64.b64encode(_art_png(transparent=True)).decode()}]}
+
+    poster = Image.new("RGB", (400, 600), (30, 30, 60))
+    sample = title_art.cut_out(_art_png(transparent=True))
+    with FakeHTTP({("POST", "/v1/images/edits"): edits}) as srv:
+        cfg = ImageModelConfig(provider="openai", model="gpt-image-1", api_key="sk-test", base_url=srv.url)
+        title_art.draw(cfg, text="Driftwood", show_title="Harbor Lights", posters=[poster, poster], sample=sample, sample_text="Low Tide")
+    assert len(sent) == 2 and b'name="input_fidelity"' not in sent[1]  # retried without the setting
+    raw = sent[1].decode("latin-1")
+    assert 'Image 1 is the approved title art' in raw and 'it reads "Low Tide"' in raw and "Edit it" in raw
+    assert "latest season's poster" in raw
+    assert raw.index('filename="ref0.png"') < raw.index('filename="ref1.png"')
+    # The sample goes first: its PNG is the same size as the cut-out sample, not the 1400 px poster sheet.
+    first = raw.split('filename="ref0.png"', 1)[1]
+    assert "IHDR" in first[:200]
+    w = int.from_bytes(first.encode("latin-1")[first.encode("latin-1").index(b"IHDR") + 4:][:4], "big")
+    assert w == sample.width
+
+
+def test_first_drawing_is_told_which_poster_is_the_season_poster():
+    p = title_art.build_prompt("Pilot", "Cupertino", has_sample=False, transparent=True, key_hex="#00FF00", n_posters=2)
+    assert "on the right the latest season's poster" in p and "copy the season poster's" in p
+    one = title_art.build_prompt("Pilot", "Cupertino", has_sample=False, transparent=True, key_hex="#00FF00", n_posters=1)
+    assert "season" not in one

@@ -36,10 +36,10 @@ _claim_lock = threading.Lock()
 # -- queue helpers -----------------------------------------------------------------
 
 
-def _options(refresh_stills: bool | list[str], still_id: int | None, draw_art: bool = False) -> str | None:
+def _options(refresh_stills: bool | list[str], still_id: int | None, draw_art: bool | str = False) -> str | None:
     opts: dict = {}
     if draw_art:
-        opts["draw_art"] = True
+        opts["draw_art"] = draw_art  # True, or "redraw" to replace existing art
     if refresh_stills:
         opts["refresh"] = True if refresh_stills is True else sorted(refresh_stills)
     if still_id is not None:
@@ -63,7 +63,7 @@ def enqueue_layout(
     force: bool = False,
     refresh_stills: bool | list[str] = False,
     still_id: int | None = None,
-    draw_art: bool = False,
+    draw_art: bool | str = False,
 ) -> dict:
     """Queue layout for these episodes. Skips placeholder titles, cards already
     queued/running, and (unless force) cards that already have a layout."""
@@ -233,7 +233,7 @@ def process_one() -> bool:
             card_id,
             refresh_stills=set(refresh) if isinstance(refresh, list) else bool(refresh),
             still_id=options.get("still_id"),
-            draw_art=bool(options.get("draw_art")),
+            draw_art=options.get("draw_art") or False,
             progress=progress,
         )
         _finish(job_id, card_id)
