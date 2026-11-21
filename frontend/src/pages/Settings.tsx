@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
-import { navigate } from "../router";
+import { Link, navigate } from "../router";
 import { AiModelList, ImageModelForm, MediaForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { Banner, Button, PageHeader, Spinner, Toggle } from "../ui";
 
@@ -18,6 +18,31 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
+  const [plex, setPlex] = useState<{ on_plex: number; locked: number; changed: number } | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const loadPlex = () =>
+    api
+      .get<{ on_plex: number; locked: number; changed: number }>("/api/plex/summary")
+      .then(setPlex)
+      .catch(() => undefined);
+
+  useEffect(() => {
+    loadPlex();
+  }, []);
+
+  const checkPlex = async () => {
+    setChecking(true);
+    try {
+      await api.post("/api/plex/check");
+      await onChanged();
+      setMessage({ tone: "info", text: "Syncing with Plex. Cards changed in Plex go back to review as \"Changed in Plex\"." });
+      window.setTimeout(loadPlex, 4000);
+    } catch (e) {
+      setMessage({ tone: "error", text: e instanceof ApiError ? e.message : "Couldn't start the check." });
+    }
+    setChecking(false);
+  };
 
   useEffect(() => {
     api
@@ -34,7 +59,7 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
     setSaving(true);
     try {
       const r = await api.put<{ libraries: LibraryInfo[] }>("/api/libraries", {
-        libraries: libs.map((l) => ({ id: l.id, enabled: l.enabled, spoiler_safe: l.spoiler_safe })),
+        libraries: libs.map((l) => ({ id: l.id, enabled: l.enabled, spoiler_safe: l.spoiler_safe, auto_apply: l.auto_apply })),
       });
       setLibs(r.libraries);
       setDirty(false);
@@ -71,6 +96,29 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
         ) : (
           <p className="text-sm text-muted">Not connected.</p>
         )}
+        {server && plex && (
+          <div className="flex items-center gap-6 border-t border-line pt-4">
+            <div className="flex flex-1 flex-col gap-1 text-sm">
+              <span>
+                {plex.on_plex} {plex.on_plex === 1 ? "card" : "cards"} on Plex
+                {plex.on_plex > 0 && (
+                  <span className={plex.locked === plex.on_plex ? "text-approved" : "text-stale"}>
+                    {" "}
+                    · {plex.locked === plex.on_plex ? "all locked" : `${plex.locked} locked`}
+                  </span>
+                )}
+                {plex.changed > 0 && <span className="text-stale"> · {plex.changed} changed in Plex</span>}
+              </span>
+              <span className="text-xs text-muted">
+                Every sync checks whether something else replaced a card in Plex. The originals are backed up and can be
+                put back from each show.
+              </span>
+            </div>
+            <Button onClick={checkPlex} busy={checking}>
+              Check Plex now
+            </Button>
+          </div>
+        )}
       </section>
 
       <section className={section}>
@@ -102,6 +150,18 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
                   }}
                 />
               </label>
+              <label className="flex items-center gap-2.5 text-xs text-muted" title="Send new cards to Plex without review">
+                Auto-apply
+                <Toggle
+                  label={`Auto-apply for ${lib.title}`}
+                  checked={lib.auto_apply}
+                  onChange={(on) => {
+                    if (on && !window.confirm(`Send every new card in ${lib.title} straight to Plex, without review? Originals are still backed up.`)) return;
+                    setLibs(libs.map((l) => (l.id === lib.id ? { ...l, auto_apply: on } : l)));
+                    setDirty(true);
+                  }}
+                />
+              </label>
               <label className="flex items-center gap-2.5 text-xs text-muted">
                 Included
                 <Toggle
@@ -118,7 +178,8 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
         )}
         <p className="text-xs text-muted">
           FrameTxt syncs on its own every 6 hours (change it with FRAMETXT_SYNC_HOURS). Spoiler-safe stills use only TMDB
-          stills and frames from the first third of each episode. Auto-apply arrives with the review screens.
+          stills and frames from the first third of each episode. Auto-apply sends each new card to Plex as soon as it's laid
+          out, without review (off by default).
         </p>
       </section>
 
@@ -159,8 +220,11 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
             {status?.capabilities.face_detection ? "✓ Face detection is on" : "Face detection is off: the model file is missing from the image"}
           </span>
           <span className="text-xs text-muted">
-            {status?.capabilities.fonts} title fonts available. Add your own .ttf or .otf files to the fonts folder inside
-            /config and restart.
+            {status?.capabilities.fonts} title fonts available.{" "}
+            <Link href="/fonts" className="text-text underline">
+              See the fonts
+            </Link>{" "}
+            or add your own .ttf or .otf files to the fonts folder inside /config and restart.
           </span>
         </div>
       </section>
