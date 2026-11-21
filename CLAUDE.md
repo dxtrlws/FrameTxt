@@ -52,7 +52,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - Text only goes in four spots: `bottom_left`, `bottom_right`, `middle_left`, `middle_right`. Never the top.
 - The scrim never escalates into a band or big shadow. It is the lightest that reaches ~5:1 contrast;
   otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow.
-- The title colour, font and size are the same on every episode of a show.
+- The title colour, font and size are the same on every episode of a show, unless one episode was changed by hand
+  in the editor (`card.style_overrides`, merged by `theme.card_style`; kept on every re-layout).
 - The AI styles the lettering only; the label wording stays `S02 · E01` unless the user changes it.
 - The still is never AI-generated. Title art is the only AI-drawn part, it's opt-in per show, and the typed title stays
   in the layer doc (hidden) as the fallback.

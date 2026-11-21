@@ -13,7 +13,9 @@ from sqlalchemy.orm import Session
 from . import assets, worker
 from .api import iso
 from .db import get_db
+from .fonts import get_registry
 from .models import Asset, Card, CardVersion, Episode, Job, Show, Still
+from .theme import clean_overrides, effective_style
 from .titles import is_placeholder_title
 
 router = APIRouter(prefix="/api")
@@ -99,6 +101,21 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             for s in stills
         ],
         "last_error": last_job.error if last_job and last_job.status == "failed" else None,
+        "style": _style_out(card),
+    }
+
+
+def _style_out(card: Card) -> dict[str, Any] | None:
+    """The show's title style and what this episode changes on top of it (for the editor)."""
+    row = card.episode.show.theme
+    if row is None:
+        return None
+    fonts = get_registry()
+    show_style = effective_style(row, fonts)
+    return {
+        "show": show_style,
+        "overrides": clean_overrides(card.style_overrides, show_style, fonts),
+        "fonts": fonts.names(),
     }
 
 
