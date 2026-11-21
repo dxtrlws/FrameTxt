@@ -62,10 +62,16 @@ def test_layout_a_show_with_rules(client, fake_plex):
     img = client.get(f"/api/cards/{done[0]['card_id']}/render", params={"w": 480})
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
 
-    # Every card of a show uses the same colour and font.
-    other = client.get(f"/api/cards/{done[1]['card_id']}").json()["version"]["layers"]["layers"][3]
-    first = v["layers"]["layers"][3]
-    assert (first["color"], first["font"], first["size"]) == (other["color"], other["font"], other["size"])
+    # Every card of a show uses the same colour and font, and the same size unless a
+    # title is too wide to fit (one long word can't wrap, so it shrinks and is flagged).
+    versions = [client.get(f"/api/cards/{e['card_id']}").json()["version"] for e in done]
+    titles = [ver["layers"]["layers"][3] for ver in versions]
+    assert len({(t["color"], t["font"]) for t in titles}) == 1
+    full = {t["size"] for t, ver in zip(titles, versions, strict=True) if "title_shrunk" not in ver["flags"]}
+    assert len(full) <= 1
+    for t, ver in zip(titles, versions, strict=True):
+        if "title_shrunk" in ver["flags"]:
+            assert all(t["size"] < s for s in full)
     assert all(e["layout_source"] == "rules" for e in done)
 
     # Pick a still by hand.
