@@ -10,7 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import crypto, events, media, settings_store, title_art
-from .ai.image_gen import DEFAULT_IMAGE_MODELS, IMAGE_PROVIDERS, check_image_model
+from .ai.image_gen import (
+    DEFAULT_IMAGE_MODELS,
+    IMAGE_PROVIDERS,
+    LOCAL_PROVIDERS,
+    check_image_model,
+)
 from .ai.layout_ai import test_model
 from .ai.providers import (
     PROVIDERS,
@@ -256,6 +261,7 @@ def _image_out(db: Session) -> dict[str, Any]:
         "quality": cfg.quality if cfg else "medium",
         "api_key": _mask(own) if own else None,
         "key_from_ai_model": not own and bool(cfg and cfg.api_key),
+        "local": provider in LOCAL_PROVIDERS,
         "name": cfg.name if cfg else None,
         "defaults": DEFAULT_IMAGE_MODELS,
     }
@@ -269,7 +275,12 @@ def get_image_model(db: Session = Depends(get_db)) -> dict[str, Any]:
 @router.put("/settings/image-model")
 def put_image_model(body: ImageModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     if body.provider not in IMAGE_PROVIDERS:
-        raise HTTPException(400, "Choose OpenAI or Google")
+        raise HTTPException(400, "Choose OpenAI, Google, Ollama or a local server")
+    local = body.provider in LOCAL_PROVIDERS
+    if body.provider == "openai_local" and not (body.base_url or "").strip():
+        raise HTTPException(400, "Enter the local server's address, e.g. http://192.168.1.20:8080")
+    if body.provider == "openai_local" and not body.model.strip():
+        raise HTTPException(400, "Enter the model name the local server uses")
     if body.quality not in ("low", "medium", "high"):
         raise HTTPException(400, "Quality must be low, medium or high")
     settings_store.put(db, settings_store.IMAGE_PROVIDER_KEY, body.provider)
@@ -278,8 +289,10 @@ def put_image_model(body: ImageModelBody, db: Session = Depends(get_db)) -> dict
     settings_store.put(db, settings_store.IMAGE_QUALITY_KEY, body.quality)
     if body.api_key:
         settings_store.put(db, settings_store.IMAGE_API_KEY, body.api_key.strip(), secret=True)
+    elif local:
+        settings_store.delete(db, settings_store.IMAGE_API_KEY)  # a cloud key isn't sent to a local server
     cfg = title_art.image_model_config(db)
-    if cfg is None or not cfg.api_key:
+    if cfg is None or (not cfg.api_key and not local):
         raise HTTPException(400, "Enter an API key (or save an AI model from the same company first)")
     events.log(db, "settings", "image_model_saved", None, provider=body.provider, model=cfg.model)
     try:

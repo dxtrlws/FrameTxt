@@ -139,6 +139,8 @@ def _art_out(db: Session, show: Show, row) -> dict[str, Any]:
                 missing += 1
     return {
         "on": bool(art.get("on")),
+        "description": (pending or art).get("description"),
+        "local": bool(cfg and cfg.is_local),
         "sample_url": f"/api/title-art/{sample_id}" if sample_id else None,
         "pending": {**pending, "url": f"/api/title-art/{pending['asset_id']}"} if pending.get("asset_id") else None,
         "image_model": cfg.name if cfg else None,
@@ -175,8 +177,15 @@ def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, An
     check, _, _ = default_model_config(db)
     posters = style_auto.posters(show, plex)
     db.commit()  # nothing pending while the image model works
+    description = None
+    if not cfg.takes_references:  # local models can't see the poster: describe it in words first
+        description = title_art.describe_logo(check, posters, style)
+    seed = show.id * 1009 + 7
     try:
-        drawn = title_art.draw(cfg, text=ep.title, show_title=show.title, posters=posters, check=check, title_color=style["title_color"])
+        drawn = title_art.draw(
+            cfg, text=ep.title, show_title=show.title, posters=posters, check=check, title_color=style["title_color"],
+            description=description, seed=seed,
+        )
     except title_art.TitleArtError as exc:
         events.log(db, "show", "title_art_failed", show.id, model=cfg.name, error=str(exc)[:200])
         db.commit()
@@ -186,7 +195,8 @@ def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, An
         db.commit()
         raise HTTPException(502, f"The image model failed: {exc}") from exc
     asset = assets.save_png(db, "title_art", title_art.to_png(drawn.art))
-    row.label_style = {**(row.label_style or {}), "art_pending": {"asset_id": asset.id, "text": ep.title, "episode_id": ep.id}}
+    pending = {"asset_id": asset.id, "text": ep.title, "episode_id": ep.id, "description": description, "seed": seed}
+    row.label_style = {**(row.label_style or {}), "art_pending": pending}
     events.log(db, "show", "title_art_sample", show.id, model=cfg.name, tries=drawn.tries, flags=drawn.flags)
     preview = None
     if img is not None:
@@ -303,7 +313,13 @@ def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> di
         sample_id = pending.get("asset_id") or (ls.get("art") or {}).get("sample_asset_id")
         if not sample_id:
             raise HTTPException(409, "Make a title art sample first")
-        ls["art"] = {"on": True, "sample_asset_id": sample_id}
+        old = ls.get("art") or {}
+        ls["art"] = {
+            "on": True,
+            "sample_asset_id": sample_id,
+            "description": pending.get("description") if pending else old.get("description"),
+            "seed": pending.get("seed") if pending else old.get("seed"),
+        }
         events.log(db, "show", "title_art_on", show.id, sample_asset_id=sample_id)
     elif body.art is False:
         ls["art"] = {**(ls.get("art") or {}), "on": False}
