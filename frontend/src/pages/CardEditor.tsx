@@ -683,6 +683,40 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   );
 }
 
+function ExportButtons({ cardId }: { cardId: number }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const psd = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { downloadPsd } = await import("../card/psd");
+      await downloadPsd(cardId);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't make the PSD.");
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex gap-2">
+        <Button onClick={psd} busy={busy} className="px-3 py-1.5 text-xs" title="Photoshop file with one layer per part of the card">
+          Layered PSD
+        </Button>
+        <a
+          href={`/api/cards/${cardId}/export.zip`}
+          className="rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-raised"
+          title="card.jpg, one transparent PNG per layer, and the layer document"
+        >
+          ZIP of layers
+        </a>
+      </div>
+      <span className="text-[11px] text-muted">Exports the saved card.</span>
+      {error && <span className="text-[11px] text-failed">{error}</span>}
+    </div>
+  );
+}
+
 function StillStrip({
   stills,
   inUse,
@@ -904,7 +938,9 @@ function MoreSettings({
       </div>
 
       <div className="flex flex-col gap-3">
-        <span className="label-caps">Versions</span>
+        <span className="label-caps">Export</span>
+        <ExportButtons cardId={detail.card.id} />
+        <span className="label-caps mt-2">Versions</span>
         <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
           {detail.versions.map((ver) => {
             const on = ver.id === detail.card.current_version_id;

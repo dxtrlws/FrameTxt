@@ -211,3 +211,15 @@ def test_history_filters_and_csv(client, fake_plex):
     csv = client.get("/api/events.csv", params={"kind": "plex"})
     assert csv.headers["content-type"].startswith("text/csv")
     assert "card_applied" in csv.text and "Harbor Lights" in csv.text
+
+
+def test_plex_summary_and_check(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    assert client.get("/api/plex/summary").json() == {"on_plex": 0, "locked": 0, "changed": 0}
+    client.post(f"/api/cards/{eps[0]['card_id']}/approve")
+    client.post(f"/api/cards/{eps[0]['card_id']}/apply")
+    _drain()
+    assert client.get("/api/plex/summary").json() == {"on_plex": 1, "locked": 1, "changed": 0}
+    fake_plex.change_thumb(_rating_key(eps[0]), jpeg(31))
+    client.post("/api/plex/check")
+    assert client.get("/api/plex/summary").json()["changed"] == 1

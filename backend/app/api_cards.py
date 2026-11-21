@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import io
 from functools import lru_cache
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -19,7 +20,7 @@ from . import assets, events, pipeline, settings_store, stills
 from .api_layout import card_detail
 from .db import get_db
 from .fonts import get_registry
-from .imaging import check, layout, render, zones
+from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
 from .models import Asset, Card, CardVersion, Episode, Show, Still
 from .theme import ensure_theme, episode_label, title_scale, to_layout_theme
@@ -39,6 +40,34 @@ PLACEMENT_FLAGS = {"low_contrast", "covers_face", "moved_for_readability", "ai_c
 @router.get("/fonts/faces")
 def font_faces() -> dict[str, Any]:
     return {"faces": get_registry().faces()}
+
+
+@router.get("/fonts/library")
+def font_library() -> dict[str, Any]:
+    """Every title font FrameTxt can use: bundled, fetched from Google Fonts for a show's style, or your own."""
+    from .fonts import FONTS_DIR
+
+    reg = get_registry()
+    genres: dict[str, list[str]] = {}
+    for genre, names in reg.genres.items():
+        for name in names:
+            genres.setdefault(name, []).append(genre)
+    out = []
+    for fam in reg.families.values():
+        path = str(next(iter(fam.files.values())))
+        source = "bundled" if path.startswith(str(FONTS_DIR)) else ("google" if "google" in path.replace("\\", "/").split("/") else "yours")
+        out.append({
+            "name": fam.name,
+            "source": source,
+            "variable": "var" in fam.files,
+            "weights": sorted(int(k) for k in fam.files if k != "var"),
+            "title_weight": fam.title_weight,
+            "uppercase": fam.uppercase,
+            "genres": genres.get(fam.name, []),
+            "label": fam.name in reg.label_prefs,
+        })
+    out.sort(key=lambda f: ({"bundled": 0, "google": 1, "yours": 2}[f["source"]], f["name"].casefold()))
+    return {"families": out, "folder": "/config/fonts"}
 
 
 @router.get("/fonts/file")
@@ -347,6 +376,61 @@ def unapprove(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         events.log(db, "card", "card_unapproved", card.id, episode_id=card.episode_id)
         db.commit()
     return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}
+
+
+# -- export ------------------------------------------------------------------------
+
+
+def _export_layers(db: Session, card: Card):
+    version = _current(db, card)
+    if version is None:
+        raise HTTPException(409, "This card has no layout yet")
+    doc = version.layers
+    _, asset = _still_of(db, card, doc)
+    layers = export.layer_images(doc, assets.open_image(asset), get_registry(), load_art=_art_loader(db))
+    return version, doc, layers
+
+
+def _export_name(card: Card) -> str:
+    ep = card.episode
+    label = f"S{ep.season:02d}E{(ep.number or 0):02d}"
+    safe = "".join(ch for ch in f"{ep.show.title} {label} {ep.title}" if ch.isalnum() or ch in " -_'").strip()
+    return safe or f"card-{card.id}"
+
+
+@router.get("/cards/{card_id}/export.zip")
+def export_zip(card_id: int, db: Session = Depends(get_db)):
+    """The card as layers: card.jpg, one transparent PNG per layer, and the layer document."""
+    card = _card(db, card_id)
+    version, doc, layers = _export_layers(db, card)
+    render_row = db.get(Asset, version.render_asset_id) if version.render_asset_id else None
+    jpeg = assets.abs_path(render_row).read_bytes() if render_row is not None else render.to_jpeg(export.flatten(layers))
+    name = _export_name(card)
+    data = export.zip_export(doc, layers, jpeg, name)
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+
+
+@router.get("/cards/{card_id}/export/layers")
+def export_layers(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """The layer list for the browser's PSD export (each image from /export/layer/{n}.png)."""
+    card = _card(db, card_id)
+    version, _, layers = _export_layers(db, card)
+    return {
+        "name": _export_name(card),
+        "version_id": version.id,
+        "layers": [{"index": i, "id": ly.id, "name": ly.name, "hidden": ly.hidden} for i, ly in enumerate(layers)],
+    }
+
+
+@router.get("/cards/{card_id}/export/layer/{index}.png")
+def export_layer(card_id: int, index: int, db: Session = Depends(get_db)):
+    card = _card(db, card_id)
+    _, _, layers = _export_layers(db, card)
+    if not 0 <= index < len(layers):
+        raise HTTPException(404, "No such layer")
+    buf = io.BytesIO()
+    layers[index].image.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png")
 
 
 # -- stills ------------------------------------------------------------------------

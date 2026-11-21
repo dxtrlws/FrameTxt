@@ -116,3 +116,22 @@ def test_settings_store_encrypts(database):
         assert settings_store.get(db, "secret.thing") == "hunter2"
         cid = settings_store.client_identifier(db)
         assert cid.startswith("frametxt-") and settings_store.client_identifier(db) == cid
+
+
+def test_two_workers_making_the_same_theme(database):
+    """Two layout workers start on a new show at once: the second reuses the first one's theme."""
+    from app.models import Theme as ThemeRow
+    from app.theme import ensure_theme
+
+    with dbmod.session_scope() as db:
+        lib_id = _seed_library(db)
+        upsert_library(db, lib_id, [_show("1", "A")], [], utcnow(), SyncCounts())
+    with dbmod.session_scope() as first:
+        show = first.scalars(select(Show)).one()
+        assert show.theme is None  # worker 1 looked: no theme yet
+        with dbmod.session_scope() as second:  # worker 2 makes it meanwhile
+            ensure_theme(second, second.get(Show, show.id), None)
+        row = ensure_theme(first, show, None)  # worker 1 must not crash
+        assert row.show_id == show.id
+    with dbmod.session_scope() as db:
+        assert db.scalar(select(func.count(ThemeRow.id))) == 1

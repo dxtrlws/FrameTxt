@@ -10,6 +10,8 @@ import io
 import logging
 
 from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import style as style_mod
@@ -48,7 +50,17 @@ def ensure_theme(db: Session, show: Show, client: PlexClient | None, *, refresh:
     values = theme_from_poster(poster, show.genres or [], get_registry())
     if row is None:
         row = ThemeRow(show_id=show.id, mood_keywords=[], scrim_style="vignette", locked=False, **values)
-        db.add(row)
+        try:
+            with db.begin_nested():  # two workers can lay out a new show at the same moment
+                db.add(row)
+                db.flush()
+        except IntegrityError:
+            # The other worker made it first: use theirs, so every episode still matches.
+            db.expire(show, ["theme"])
+            existing = db.scalars(select(ThemeRow).where(ThemeRow.show_id == show.id)).first()
+            if existing is None:
+                raise
+            return existing
         show.theme = row
     else:
         for k, v in values.items():

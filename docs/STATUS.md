@@ -12,7 +12,8 @@
   `phase-3-editor-review` merged to `main` on Nov 21.
 - **Phase 4 (Plex apply and log):** done. Gate passed on Dexter's server (Nov 21): a locked FrameTxt thumbnail
   survived "Refresh All Metadata". `phase-4-plex-apply` merged to `main` on Nov 21.
-- **Phase 5 (polish and release):** next.
+- **Phase 5 (polish and release):** done. Dexter tested it and approved it; `phase-5-release` merged to `main` on
+  Nov 21. The first release isn't tagged or published yet.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -152,7 +153,23 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 5. Change a sent thumbnail by hand in Plex, then run a sync in FrameTxt: the card shows "Changed in Plex" and
    **Send again** fixes it.
 
+### Phase 5: polish and release (Nov 21, branch `phase-5-release`)
+
+1. **Fix:** two workers laying out a new show no longer fail on its title style (UNIQUE theme.show_id).
+2. **Settings:** auto-apply per library (asks first), cards on Plex / locked / changed in Plex, "Check Plex now"
+   (runs a sync, which ends with the change check), link to Fonts.
+3. **Fonts** (`/fonts`): bundled, Google-fetched and your own fonts with live samples and the genres they're for.
+4. **Export** (editor → More settings): layered PSD (built in the browser with ag-psd 34.1.0) or a ZIP of
+   full-size transparent layer PNGs + card.jpg + layers.json. Hidden layers (typed title behind title art) included.
+5. **Release:** README rewritten for the published image; Unraid template (`docker/unraid-frametxt.xml`);
+   `.github/workflows/release.yml` (tests, then builds amd64 + arm64 and pushes to `ghcr.io/dxtrlws/frametxt`,
+   only on a `v*.*.*` tag or when run by hand); `docs/RELEASE.md` checklist; `package-lock.json` committed and
+   the image built with `npm ci`. The TMDB logo comes from the image build (Dockerfile).
+
 ## Not verified yet
+
+- The release workflow on GitHub (nothing has been tagged) and the arm64 build.
+- The Unraid template on a real Unraid server.
 
 - Editor speed on a slow machine: dragging redraws the whole card (the shadow maths and letters are cached
   where possible).
@@ -175,7 +192,8 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Next steps
 
-1. Phase 5: polish and release (settings polish, fonts, PSD/ZIP export, docs, Docker release).
+1. First release (`docs/RELEASE.md`): set the version, tag `v1.0.0` (publishes the image), make the GHCR package
+   public, write the release notes. Each step needs Dexter's go-ahead.
 2. Decide: should a thumbnail changed in Plex be re-sent automatically? The Decisions table says the check
    "re-applies changes"; the build flags it and offers "Send again" instead (the plan text's "offers to re-apply").
 3. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme

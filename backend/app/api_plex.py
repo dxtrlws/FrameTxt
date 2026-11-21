@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import assets, worker
@@ -84,3 +84,23 @@ def original_thumb(episode_id: int, w: int | None = None, db: Session = Depends(
         raise HTTPException(404, "No backed-up original for this episode")
     path = assets.thumbnail_path(row, min(max(w, 64), 1920)) if w else assets.abs_path(row)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/plex/summary")
+def plex_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """How many cards FrameTxt has on Plex, how many of those are locked, and how many changed since."""
+    on_plex = db.scalar(select(func.count(Card.id)).where(Card.applied_version_id.is_not(None))) or 0
+    locked = db.scalar(
+        select(func.count(Card.id)).join(Episode, Episode.id == Card.episode_id)
+        .where(Card.applied_version_id.is_not(None), Episode.thumb_locked.is_(True))
+    ) or 0
+    changed = db.scalar(select(func.count(Card.id)).where(Card.applied_version_id.is_not(None), Card.status == "stale")) or 0
+    return {"on_plex": on_plex, "locked": locked, "changed": changed}
+
+
+@router.post("/plex/check")
+def plex_check() -> dict[str, Any]:
+    """Sync now; every sync ends by checking the cards on Plex for changes."""
+    from . import sync
+
+    return {"job_id": sync.start_sync("check")}

@@ -608,7 +608,7 @@ export function StillsForm() {
       </div>
       <p className="text-xs text-muted">
         Changes apply to new layouts. To fetch new stills for cards you already have, use "Redo with fresh TMDB stills" on a show,
-        or "Get fresh stills from TMDB" on a card.
+        or "Fresh TMDB still" on a card.
       </p>
     </div>
   );
