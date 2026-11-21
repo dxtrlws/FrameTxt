@@ -127,7 +127,8 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 
 - Positions and sizes are fractions of the canvas (0–1).
 - Text is always a live layer; editing it needs no AI call.
-- One renderer: Pillow on the server, Konva preview in the browser with the same bundled fonts; pixel-diff test between them.
+- One renderer: Pillow on the server, Konva preview in the browser with the same bundled fonts; pixel-diff test between them (`npm run test:pixels`).
+  Both place letters one by one at the font's design advances from a shared baseline (`ascent × size` below `y`), draw them 4× larger and average them down, and use the same scrim maths and Gaussian blur, so the preview matches the JPG (built Phase 3, Nov 21, 2026).
 - Exports: flat JPG/PNG for Plex; layered PSD (ag-psd) or ZIP of PNG layers + JSON.
 - Fonts: curated 15–20 open-licence display fonts mapped to genres, plus a drop-in fonts folder.
 
@@ -173,7 +174,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 
 1. **Foundations** — Docker skeleton, SQLite + migrations, Plex sign-in and sync, read-only Library. Gate: Library matches Plex. ✓ Done, tested by Dexter.
 2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face. ✓ Done, tested by Dexter, merged Nov 21, 2026 (includes optional AI title art; see `docs/STATUS.md`).
-3. **Editor and review** — Konva editor, Review, versions, preview-vs-render test. Gate: preview and JPG match.
+3. **Editor and review** — Konva editor, Review, versions, preview-vs-render test. Gate: preview and JPG match. Built on `phase-3-editor-review` (Nov 21, 2026); the gate test passes; waiting for Dexter's test.
 4. **Plex apply and log** — apply with backup/restore, Plex thumbnail locks, Series review, History, About + TMDB credit. Gate: locked thumbnails survive a full Plex metadata refresh.
 5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release.
 
