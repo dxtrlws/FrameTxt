@@ -259,12 +259,24 @@ function StatusPills({ counts }: { counts: Record<string, number> }) {
   );
 }
 
-export function Pill({ tone, children }: { tone: "muted" | "stale" | "review" | "approved"; children: ReactNode }) {
+/** `onImage`: a solid dark backing so the pill stays readable over a busy still. */
+export function Pill({
+  tone,
+  onImage = false,
+  children,
+}: {
+  tone: "muted" | "stale" | "review" | "approved";
+  onImage?: boolean;
+  children: ReactNode;
+}) {
   const color = { muted: "var(--color-queued)", stale: "var(--color-stale)", review: "var(--color-review)", approved: "var(--color-approved)" }[tone];
   return (
     <span
-      className="rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap"
-      style={{ color, border: `1px solid color-mix(in srgb, ${color} 45%, transparent)` }}
+      className={cx(
+        "rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap",
+        onImage && "bg-ground/85 font-medium shadow-sm backdrop-blur-sm",
+      )}
+      style={{ color, border: `1px solid color-mix(in srgb, ${color} ${onImage ? 70 : 45}%, transparent)` }}
     >
       {children}
     </span>

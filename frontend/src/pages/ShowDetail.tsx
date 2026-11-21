@@ -54,7 +54,9 @@ function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
         )}
         {status && !busy && (
           <span className="absolute top-2 left-2">
-            <Pill tone={status.tone}>{status.text}</Pill>
+            <Pill tone={status.tone} onImage>
+              {status.text}
+            </Pill>
           </span>
         )}
         {ep.layout_source && !busy && <SourceChip source={ep.layout_source} />}
