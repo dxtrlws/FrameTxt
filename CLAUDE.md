@@ -12,7 +12,7 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `worker.py`: DB-polled job threads (`FRAMETXT_WORKERS`, default 2); options in `job.message` as `opts:{json}`.
   - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames.
   - `style.py`, `style_auto.py`, `ai/style_ai.py`, `gfonts.py`: per-show title style. The AI reads the
-    lettering off the show/season poster once per show, and Google Fonts are fetched on demand to `/config/fonts/google`.
+    lettering off the show/season poster only when asked in the Title style window (never during layout), and Google Fonts are fetched on demand to `/config/fonts/google`.
   - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`.
   - `imaging/layout.py` (text block, scrim, contrast), `imaging/render.py` (Pillow renderer), `imaging/zones.py`, `imaging/faces.py` (YuNet).
   - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py`, `ai/default.py`.
