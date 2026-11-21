@@ -16,8 +16,8 @@
    - It uses only as much darkness as the title needs.
    - Hard-to-read spots are avoided; otherwise there's a soft letter shadow and a `low_contrast` flag.
 3. **Title style from the poster.**
-   - The AI model reads the title lettering off the show poster and the latest season poster from
-     Plex, and copies the Google Font, colour, case, spacing and effect. (Since the follow-up below,
+   - The AI model reads the title lettering off the show poster from
+     Plex (season posters dropped Nov 21), and copies the Google Font, colour, case, spacing and effect. (Since the follow-up below,
      this only happens from the Title style window.)
    - The "Title style" window on the show page shows free previews, has "Read the poster again",
      and keeps hand controls under "Adjust by hand".
@@ -62,9 +62,12 @@ Dexter asked for titles drawn like the show's logo, not typed in a font, and cho
 Dexter: OpenAI title art works well, but each episode's art differed slightly from the last.
 - Episodes now **edit the approved sample** (sample sent first, posters only as a fallback reference),
   with `input_fidelity: high` on OpenAI (dropped automatically if the model rejects it).
-- The first drawing is told which image is the season poster and that it wins (matches the locked rule).
 - New "Redraw every episode from this sample" button in Title style (existing art is otherwise reused).
-- Not done (needs Dexter's call): using each episode's own season poster instead of always the latest.
+- **Show poster only** (Dexter, Nov 21): title style and title art come from the show's own poster, never a season
+  poster, so titles look the same in every season (latest season poster only if the show has none).
+- **Same for every image provider:** Google gets the same sample-first edit (it has no fidelity setting). Ollama and
+  OpenAI-style local servers now also get the sample as an input image when they accept one (Ollama `images`,
+  local `/v1/images/edits`), falling back to text only with the same description and per-show seed.
 
 ## Not verified yet
 
@@ -79,7 +82,8 @@ Dexter: OpenAI title art works well, but each episode's art differed slightly fr
 - The full test suite inside Docker. It passes outside Docker with FastAPI installed (Windows, Python 3.14),
   including the title-style end-to-end test in `test_pipeline.py`.
 - Google Fonts download from the container (needs internet).
-- Season posters via Plex `/library/metadata/{show}/children`.
+- Season posters via Plex `/library/metadata/{show}/children` (now only a fallback when a show has no poster).
+- Whether Ollama image models accept an input image (`images`) for editing; FrameTxt retries text-only if not.
 - The face detector may miss defocused or side-on faces. Lowering the YuNet threshold was considered, not done.
 
 ## Next steps
