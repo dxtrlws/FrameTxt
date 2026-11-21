@@ -36,7 +36,28 @@
    TMDB stills" (or "Redo with fresh TMDB stills" once cards exist). "Redo all" still appears once
    cards exist.
 
+### Title art (Nov 20, after Dexter's second test)
+
+Dexter asked for titles drawn like the show's logo, not typed in a font, and chose AI-generated title art
+(this changes the locked "no AI image generation" decision; plan doc updated).
+
+1. **Image model** in Settings: OpenAI (gpt-image-1, transparent background, quality low/medium/high) or
+   Google (Gemini image, background keyed out). A blank key reuses a saved AI model's key from the same company.
+   "Check and save" only checks the key and model name (free).
+2. **Title style window:** "Typed in a font" / "Drawn like the logo". "Draw a sample" draws the first episode's
+   title (shown on its still); "Use for all episodes" turns it on and draws every episode with the poster and
+   the sample as references. "Draw title art for N episodes" covers new episodes.
+3. **Spelling:** the AI model reads the art back; one retry; then the typed title and `title_art_failed`.
+4. **Lay out** never draws art. It reuses an episode's art if the title and sample are unchanged; otherwise
+   the typed title and `title_art_missing`.
+5. Also: the "Ready to review" pill on card thumbnails has a solid dark backing.
+
 ## Not verified yet
+
+- Title art with a real image model (only tested against a fake server). Things to look at: how close the
+  lettering is to the logo, clean edges after the background is removed (Google), cost and speed per episode,
+  and whether the art looks the same across a season.
+- The new Settings and Title style screens in a browser (built and type-checked, not seen: no Plex on the dev PC).
 
 - The full test suite inside Docker. It passes outside Docker with FastAPI installed (Windows, Python 3.14),
   including the title-style end-to-end test in `test_pipeline.py`.
@@ -47,9 +68,9 @@
 ## Next steps
 
 1. Dexter rebuilds, then checks:
-   - a new show's page has three buttons, and "Lay out N episodes" doesn't read the poster
-   - "Read the poster now" in Title style still copies the poster lettering
-   - "Lay out with fresh TMDB stills" downloads new stills
+   - Settings → Image model saves and checks
+   - Title style → "Drawn like the logo" → "Draw a sample" looks like the poster's logo
+   - "Use for all episodes" gives every card title art with the right spelling
 2. Address his feedback, then merge `phase-2-stills-layout` into `main`.
 3. Phase 3: Konva editor and Review (see the plan's roadmap).
 

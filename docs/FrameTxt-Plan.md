@@ -7,7 +7,7 @@ Live version: https://claude.ai/artifact/8nUZ22GGUcevGaXJPpRrxq
 
 FrameTxt is a self-hosted Docker app that redesigns Plex **per-episode thumbnails**: it takes a real still of each episode, uses AI to decide where the episode title and number go and how they should look, and keeps the text off faces and the key parts of the scene. SQLite is the database, and every thumbnail is stored as an editable layer document rather than a flat image.
 
-**Where the image comes from, in order:** the episode still from The Movie Database (TMDB) → the thumbnail Plex already has (optional; other apps may have changed it) → a frame grabbed from the video file. Plex-first can be chosen in Settings. There is no AI image generation in v1; AI's only job is design and placement.
+**Where the image comes from, in order:** the episode still from The Movie Database (TMDB) → the thumbnail Plex already has (optional; other apps may have changed it) → a frame grabbed from the video file. Plex-first can be chosen in Settings. The still itself is never AI-generated. The one exception to "no AI images" is optional **title art** (Nov 20, 2026): an image model draws each episode title in the style of the show's logo, on a transparent background, as its own layer over the real still.
 
 Design principles:
 
@@ -183,7 +183,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | --- | --- |
 | Name | FrameTxt |
 | Replaced in Plex | Per-episode thumbnails |
-| Image source | TMDB still → Plex thumbnail (optional) → video frame; fresh TMDB stills and hand-picked stills per card; no AI image generation in v1 |
+| Image source | TMDB still → Plex thumbnail (optional) → video frame; fresh TMDB stills and hand-picked stills per card; the still is never AI-generated (title art is the only AI-drawn part, see below) |
 | What the AI does | Designs layout: title + S/E label placement, size, font, colour, scrim; avoids faces and key scene parts |
 | AI model | Bring your own: cloud API key or local model |
 | Deployment | Docker; media mounted read-only |
@@ -210,6 +210,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Face detection | OpenCV YuNet model, downloaded at image build; the AI model double-checks for faces it misses (cartoon, turned away) |
 | Fonts | 9 OFL fonts bundled in the repo + 11 fetched from google/fonts at build; genre → font map in `backend/fonts/fonts.json`; drop-in fonts in /config/fonts |
 | Show page buttons | "Title style", "Lay out with fresh TMDB stills" (always shown; "Redo with fresh TMDB stills" once cards exist), "Redo all" once cards exist, and "Lay out N episodes". Lay out uses the AI model only to pick each card's spot (added Nov 20, 2026) |
+| Title art (changed Nov 20, 2026) | Optional, per show. A separate **image model** in Settings (OpenAI gpt-image-1 or Google Gemini image; the API key can be reused from a saved AI model) draws the episode title in the graphic style of the logo on the show/season poster, like a designer in Photoshop. Only from the Title style window: "Drawn like the logo" → "Draw a sample" → "Use for all episodes" (one image request per episode), or "Draw title art for N episodes" for new ones. Lay out never calls the image model: it reuses an episode's art while the title and sample are unchanged, otherwise uses the typed title and flags `title_art_missing`. The AI model reads the art back; a misspelt title is drawn once more, then the card falls back to the typed title with `title_art_failed`. The art is stored as a transparent PNG asset and drawn as an `art` layer; the typed title stays in the document as a hidden layer (still editable, used if the art file is missing). Without an image model everything works as before |
 | Layout decision | Rules rank the four spots (faces rule a spot out; then calm, unremarkable, dark); the AI model picks among them and its choice is overridden if it lands on a detected face |
 
 **Phase 4 checklist**
