@@ -91,6 +91,26 @@ def _posters_line(n_posters: int) -> str:
     return "it shows the show's poster." if n_posters else ""
 
 
+def _lines_hint(text: str) -> str:
+    return " Set the title on two lines, balanced, centred." if len(text) > 14 else " Set the title on one line."
+
+
+def _label_part(label: str | None, position: str) -> str:
+    """The season/episode line ("S01 · E01") is drawn in the same artwork so it matches the title."""
+    if not label:
+        return ""
+    where = "below" if position == "below" else "above"
+    return (
+        f'\nAlso set the small season/episode line "{label}" {where} the title, centred on it, about one third of the '
+        "title's letter height, in the same style family as the logo (the same colours, material and effects, a little "
+        f"simpler, with slightly wider letter spacing). Spell it exactly: {_spelled(label)} (keep the dot)."
+    )
+
+
+def _words(text: str, label: str | None) -> str:
+    return f'"{label}" and "{text}"' if label else f'"{text}"'
+
+
 def build_prompt(
     text: str,
     show_title: str,
@@ -99,61 +119,65 @@ def build_prompt(
     key_hex: str,
     sample_text: str | None = None,
     n_posters: int = 1,
+    label: str | None = None,
+    label_position: str = "above",
+    sample_label: str | None = None,
 ) -> str:
     """Cloud image models. Without a sample: copy the logo off the poster. With the show's approved
     sample: edit the sample, swapping only the words, so every episode looks the same."""
-    two_lines = " Set it on two lines, balanced, centred." if len(text) > 14 else " Set it on one line."
     background = (
         "Transparent background: only the lettering is visible."
         if transparent
         else f"Flat, solid {key_hex} background everywhere around the lettering (no gradient, no shadow on it, no texture)."
     )
+    only = f"Only these words ({_words(text, label)}): no other text, no show name, no people, no scenery, no frame, no border."
     if has_sample:
-        was = f' (it reads "{sample_text}")' if sample_text else ""
+        reads = " / ".join(x for x in (sample_label, sample_text) if x)
+        was = f' (it reads "{reads}")' if reads else ""
         posters = f"\nImage 2 is only for reference if a letter isn't in image 1: {_posters_line(n_posters)}" if n_posters else ""
+        new = f'the season/episode line "{label}" and the episode title "{text}"' if label else f'the episode title "{text}"'
+        small = ", and the same size and position of the small season/episode line" if label else ""
         return (
-            f"Image 1 is the approved title art for the TV show \"{show_title}\"{was}. Edit it: replace its words with the "
-            f'episode title "{text}". Keep the design identical to image 1: the same letter shapes, stroke weight, '
-            "letter height, letter spacing, capitalisation, fill, colours, texture, outline, bevel, glow and lighting, "
-            "as if the same designer set both titles in the same Photoshop file with the same layer styles. "
+            f"Image 1 is the approved title art for the TV show \"{show_title}\"{was}. Edit it: replace its words with "
+            f"{new}. Keep the design identical to image 1: the same letter shapes, stroke weight, letter height, letter "
+            f"spacing, capitalisation, fill, colours, texture, outline, bevel, glow and lighting{small}, as if the same "
+            "designer set both in the same Photoshop file with the same layer styles. "
             f"Change only which letters appear.{posters}\n"
-            f"Spell it exactly, letter by letter: {_spelled(text)}\n"
-            f"Only these words: no other text, no show name, no people, no scenery, no frame, no border.{two_lines} "
-            f"{background}"
+            f"Spell the title exactly, letter by letter: {_spelled(text)}\n"
+            f"{only}{_lines_hint(text)} {background}"
         )
-    refs = f"The image: {_posters_line(n_posters)}"
-    two_lines = " Set it on two lines, balanced, centred." if len(text) > 14 else " Set it on one line."
-    background = (
-        "Transparent background: only the lettering is visible."
-        if transparent
-        else f"Flat, solid {key_hex} background everywhere around the lettering (no gradient, no shadow on it, no texture)."
-    )
     return (
-        f'{refs}\nDesign the episode title "{text}" for the TV show "{show_title}" as a title graphic in exactly the '
-        "same graphic style as the show's title logo on the poster: the same letter shapes and proportions, "
-        "the same material and fill (for example metal, gradient, texture, paint), the same outline, bevel, "
-        "glow, lighting and capitalisation. It must look like a designer made it in Photoshop to match the logo.\n"
-        f"Spell it exactly, letter by letter: {_spelled(text)}\n"
-        f"Only these words: no other text, no show name, no people, no scenery, no frame, no border.{two_lines} "
-        f"The words fill most of the width. {background}"
+        f"The image: {_posters_line(n_posters)}\nDesign the episode title \"{text}\" for the TV show \"{show_title}\" as a "
+        "title graphic in exactly the same graphic style as the show's title logo on the poster: the same letter shapes "
+        "and proportions, the same material and fill (for example metal, gradient, texture, paint), the same outline, "
+        "bevel, glow, lighting and capitalisation. It must look like a designer made it in Photoshop to match the logo."
+        f"{_label_part(label, label_position)}\n"
+        f"Spell the title exactly, letter by letter: {_spelled(text)}\n"
+        f"{only}{_lines_hint(text)} The title fills most of the width. {background}"
     )
 
 
-def build_local_prompt(text: str, description: str, key_hex: str, has_sample: bool = False) -> str:
+def build_local_prompt(
+    text: str, description: str, key_hex: str, has_sample: bool = False, label: str | None = None, label_position: str = "above"
+) -> str:
     """For local models, which can't see the poster: a short, concrete prompt. With the show's
     approved sample attached (servers that take an input image), it asks for an edit of it."""
     lines = "two lines" if len(text) > 14 else "one line"
     keep = (
         "Edit the input image: keep its lettering design identical (letter shapes, weight, height, spacing, "
-        "fill, colours, outline, glow) and change only the words. "
+        "fill, colours, outline, glow, and the small season/episode line) and change only the words. "
         if has_sample
         else ""
     )
+    small = ""
+    if label:
+        where = "below" if label_position == "below" else "above"
+        small = f'With the small line "{label}" {where} it, one third of the height, same style, spelled exactly {_spelled(label)}. '
     return (
         f'{keep}Title graphic of the words "{text}" ({lines}, centred, filling most of the width), '
-        f"lettered like this TV show logo: {description.strip()} "
-        f"Only the words {text!r}, spelled exactly {_spelled(text)}. No other text, no people, no scenery, no frame. "
-        f"Flat solid {key_hex} background, no gradient, no shadow on the background. Sharp, clean, high detail."
+        f"lettered like this TV show logo: {description.strip()} {small}"
+        f"Only the words {_words(text, label)}, title spelled exactly {_spelled(text)}. No other text, no people, no scenery, "
+        f"no frame. Flat solid {key_hex} background, no gradient, no shadow on the background. Sharp, clean, high detail."
     )
 
 
@@ -260,6 +284,15 @@ def _norm(text: str) -> str:
     return re.sub(r"[^0-9a-z]", "", text.lower())
 
 
+def spelled_right(seen: str, text: str, label: str | None) -> bool:
+    """The art reads as the title (and the S/E line, above or below it); punctuation ignored."""
+    n, t = _norm(seen), _norm(text)
+    if not label:
+        return n == t
+    lab = _norm(label)
+    return n in (lab + t, t + lab)
+
+
 def reads_as(check: ModelConfig, art: Image.Image) -> str:
     reply = ask_vision(
         check,
@@ -282,6 +315,7 @@ class Drawn:
     flags: list[str] = field(default_factory=list)
     tries: int = 1
     read_back: str | None = None
+    label: str | None = None  # the S/E line drawn into the art (None: the card types it)
 
 
 def references(posters: list[Image.Image]) -> bytes:
@@ -307,6 +341,9 @@ def draw(
     description: str | None = None,
     seed: int | None = None,
     sample_text: str | None = None,
+    label: str | None = None,
+    label_position: str = "above",
+    sample_label: str | None = None,
 ) -> Drawn:
     """Draw `text` as title art. Raises TitleArtError (or AIError from the image model).
 
@@ -322,7 +359,8 @@ def draw(
         if posters:
             refs.append(references(posters))
         prompt = build_prompt(
-            text, show_title, sample is not None, transparent, key_hex, sample_text=sample_text, n_posters=min(1, len(posters))
+            text, show_title, sample is not None, transparent, key_hex, sample_text=sample_text, n_posters=min(1, len(posters)),
+            label=label, label_position=label_position, sample_label=sample_label,
         )
     else:
         if not description:
@@ -330,21 +368,21 @@ def draw(
         # Same description and seed for every episode; the sample is attached too, for servers
         # that take an input image (others ignore it or are asked again without it).
         refs = [to_png(sample)] if sample is not None else []
-        prompt = build_local_prompt(text, description, key_hex, has_sample=sample is not None)
+        prompt = build_local_prompt(text, description, key_hex, has_sample=sample is not None, label=label, label_position=label_position)
     last: Drawn | None = None
     for attempt in (1, 2):
         try_seed = None if seed is None else seed + attempt - 1
         art = cut_out(generate_image(cfg, prompt, refs, transparent=transparent, seed=try_seed))
         if check is None:
-            return Drawn(art, ["title_art_unchecked"], attempt)
+            return Drawn(art, ["title_art_unchecked"], attempt, label=label)
         try:
             seen = reads_as(check, art)
         except AIError as exc:
             log.info("Couldn't check the title art spelling: %s", exc)
-            return Drawn(art, ["title_art_unchecked"], attempt)
-        if _norm(seen) == _norm(text):
-            return Drawn(art, [], attempt, seen)
+            return Drawn(art, ["title_art_unchecked"], attempt, label=label)
+        if spelled_right(seen, text, label):
+            return Drawn(art, [], attempt, seen, label=label)
         log.info("Title art for %r read as %r (try %d)", text, seen, attempt)
-        last = Drawn(art, ["title_art_misspelt"], attempt, seen)
+        last = Drawn(art, ["title_art_misspelt"], attempt, seen, label=label)
     assert last is not None
     raise TitleArtError(f'The image model spelt it "{last.read_back}" twice', "misspelt")

@@ -164,12 +164,16 @@ def cap_height(font) -> float:
     return float(-font.getbbox("H", anchor="ls")[1])
 
 
-def art_size(art: Image.Image, title_scale: float = TITLE_SCALE) -> tuple[float, float]:
+def art_size(art: Image.Image, title_scale: float = TITLE_SCALE, with_label: bool = False) -> tuple[float, float]:
     """Pixel size of title art on the card: about as tall as the show's title (taller when the
-    art is set on two lines), never wider than the 40% text block."""
+    art is set on two lines, plus room for the S/E line when the art includes it), never wider
+    than the 40% text block."""
     W, H = CANVAS
     aspect = art.width / max(1, art.height)
-    h = title_scale * H * (1.15 if aspect >= 2.6 else 1.9)
+    if with_label:  # the title line(s) plus a small S/E line about a third as tall
+        h = title_scale * H * (1.6 if aspect >= 2.0 else 2.35)
+    else:
+        h = title_scale * H * (1.15 if aspect >= 2.6 else 1.9)
     w = h * aspect
     if w > MAX_WIDTH * W:
         w = MAX_WIDTH * W
@@ -188,10 +192,14 @@ def art_color_of(art: Image.Image) -> tuple[int, int, int]:
 
 
 def measure(
-    title: str, label: str, theme: Theme, fonts: FontRegistry, title_scale: float = TITLE_SCALE, art: Image.Image | None = None
+    title: str, label: str, theme: Theme, fonts: FontRegistry, title_scale: float = TITLE_SCALE, art: Image.Image | None = None,
+    art_label: bool = False,
 ) -> tuple[float, float]:
     """Width and height of the text block, as fractions of the canvas."""
     W, H = CANVAS
+    if art is not None and art_label:
+        aw, ah = art_size(art, title_scale, with_label=True)
+        return min(MAX_WIDTH, aw / W + 0.02), ah / H + 0.02
     if art is not None:
         aw, ah = art_size(art, title_scale)
         label_px = round(LABEL_SCALE * H)
@@ -235,6 +243,7 @@ def build(
     faces: list[Box] | None = None,
     art: Image.Image | None = None,
     art_asset_id: int | None = None,
+    art_label: bool = False,
 ) -> LayoutResult:
     """`art`: the episode's title art (RGBA). When given it replaces the typed title, which
     stays in the document as a hidden layer so the card can switch back to it."""
@@ -267,7 +276,10 @@ def build(
     block_h = label_cap + gap + (len(lines) - 1) * line_step + cap
 
     art_w = art_h = 0.0
-    if art is not None:
+    if art is not None and art_label:  # the art carries the S/E line too
+        art_w, art_h = art_size(art, title_scale, with_label=True)
+        block_w, block_h = art_w, art_h
+    elif art is not None:
         art_w, art_h = art_size(art, title_scale)
         block_w = max(line_width(label_font, label_text, label_track), art_w)
         block_h = label_cap + gap + art_h
@@ -294,7 +306,10 @@ def build(
     block_top = (title_top_baseline - cap) if below else (label_baseline - label_cap)
     block_bottom = (label_baseline + label_px * 0.2) if below else (last_title_baseline + t_descent * 0.3)
     art_top = 0.0
-    if art is not None:
+    if art is not None and art_label:
+        art_top = bottom - art_h
+        block_top, block_bottom = art_top, bottom
+    elif art is not None:
         if below:
             art_top = bottom - label_cap - gap - art_h
             block_top, block_bottom = art_top, label_baseline + label_px * 0.2
@@ -407,12 +422,15 @@ def build(
     }
     if art is not None:
         doc["layers"][3]["hidden"] = True  # kept so the card can go back to the typed title
+        if art_label:
+            doc["layers"][2]["hidden"] = True  # the S/E line is drawn into the art
         doc["layers"].append(
             {
                 "id": "title_art",
                 "type": "art",
                 "asset_id": art_asset_id,
                 "text": title,
+                "label": label if art_label else None,  # the S/E line inside the art, if any
                 "align": "left" if left else "right",
                 "x": round((x_px if left else x_px - art_w) / W, 5),
                 "y": round(art_top / H, 5),

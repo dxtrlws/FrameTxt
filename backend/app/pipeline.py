@@ -57,36 +57,44 @@ _NOTES = {
 }
 
 
-def rules_layout(img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None, art=None):
+def rules_layout(img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None, art=None, art_label=False):
     """Lay out one still with the built-in rules (used for style previews: no AI calls).
     Pass `zone` to reuse a card's existing spot."""
     detector = get_detector()
     faces = detector.detect(img) if detector else []
     if zone is None:
-        block = layout.measure(title, label, theme, fonts, scale, art=art)
+        block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
         scores = zones.analyse(img, faces, block=block)
         top = zones.best_zone(scores)
         trial = {
-            z: layout.build(img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces, art=art)
+            z: layout.build(
+                img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces, art=art,
+                art_label=art_label,
+            )
             for z, sc in scores.items()
             if sc.eligible or not top.eligible
         }
         best = sorted(trial, key=lambda z: (not scores[z].eligible, trial[z].contrast < layout.TARGET_CONTRAST, -scores[z].score))[0]
         return trial[best]
-    return layout.build(img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces, art=art)
+    return layout.build(
+        img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces, art=art, art_label=art_label
+    )
 
 
-def existing_art(db, card: Card, title: str, sample_id: int):
-    """The art asset from this card's current version, if it spells this title and was drawn
-    from the show's current sample (so a new sample or a renamed episode redraws it)."""
+def existing_art(db, card: Card, title: str, sample_id: int, label: str | None = None):
+    """(asset, has S/E line) from this card's current version, if the art spells this title (and this
+    S/E line, when it has one) and was drawn from the show's current sample (so a new sample, a
+    renamed episode or a new label format redraws it)."""
     if not card.current_version_id:
         return None
     v = db.get(CardVersion, card.current_version_id)
     for layer in (v.layers or {}).get("layers", []) if v else []:
         if layer.get("type") == "art" and layer.get("text") == title and layer.get("sample_asset_id") == sample_id:
+            if layer.get("label") and label is not None and layer["label"] != label:
+                continue
             row = db.get(assets.Asset, layer.get("asset_id"))
             if row is not None and assets.abs_path(row).exists():
-                return row
+                return row, bool(layer.get("label"))
     return None
 
 
@@ -163,12 +171,12 @@ def run_card(
         # Title art (see title_art.py): reuse this episode's art, or draw it when asked.
         art_state = (theme_row.label_style or {}).get("art") or {}
         sample_id = art_state.get("sample_asset_id") if art_state.get("on") else None
-        art_img, art_asset_id, art_flags, art_note = None, None, [], None
+        art_img, art_asset_id, art_flags, art_note, art_label = None, None, [], None, False
         to_draw = None
         if sample_id:
-            existing = None if draw_art == "redraw" else existing_art(db, card, title, sample_id)
+            existing = None if draw_art == "redraw" else existing_art(db, card, title, sample_id, label)
             if existing is not None:
-                art_img, art_asset_id = assets.open_rgba(existing), existing.id
+                art_img, art_asset_id, art_label = assets.open_rgba(existing[0]), existing[0].id, existing[1]
             elif draw_art:
                 img_cfg = title_art.image_model_config(db)
                 sample_row = db.get(assets.Asset, sample_id)
@@ -189,11 +197,12 @@ def run_card(
             drawn = title_art.draw(
                 img_cfg, text=title, show_title=show_title, posters=poster_imgs, sample=sample_img, check=model_cfg,
                 title_color=title_color, description=art_state.get("description"), seed=art_state.get("seed"),
-                sample_text=art_state.get("sample_text"),
+                sample_text=art_state.get("sample_text"), label=label, label_position=theme.label_position,
+                sample_label=art_state.get("sample_label"),
             )
             with session_scope() as db:
                 row = assets.save_png(db, "title_art", title_art.to_png(drawn.art))
-                art_img, art_asset_id = drawn.art, row.id
+                art_img, art_asset_id, art_label = drawn.art, row.id, drawn.label is not None
                 art_flags.extend(drawn.flags)
                 events.log(db, "card", "title_art_drawn", card_id, model=img_cfg.name, tries=drawn.tries, flags=drawn.flags)
         except (title_art.TitleArtError, AIError) as exc:
@@ -204,7 +213,7 @@ def run_card(
 
     # 2. Pick the still with the best mix of quality and free space.
     say("Finding faces and open space")
-    block = layout.measure(title, label, theme, fonts, scale, art=art_img)
+    block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
     detector = get_detector()
     flags: list[str] = [] if detector else ["no_face_detection"]
     best = None
@@ -225,7 +234,7 @@ def run_card(
     trial = {
         z: layout.build(
             img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces,
-            art=art_img, art_asset_id=art_asset_id,
+            art=art_img, art_asset_id=art_asset_id, art_label=art_label,
         )
         for z, sc in scores.items()
         if sc.eligible or not top.eligible

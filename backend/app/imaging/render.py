@@ -212,7 +212,8 @@ def render(doc: dict, background: Image.Image, fonts: FontRegistry, load_art=Non
             if art is not None and layer is art_layer:
                 img = draw_art_layer(img, layer, art)
             continue
-        if layer.get("hidden") and not (layer.get("id") == "title" and art_layer is not None and art is None):
+        # Layers hidden behind the art (typed title, S/E line) come back if the art can't be drawn.
+        if layer.get("hidden") and not (layer.get("id") in ("title", "label") and art_layer is not None and art is None):
             continue
         if kind == "scrim":
             img = apply_scrim(img, layer)
