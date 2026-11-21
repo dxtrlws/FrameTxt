@@ -15,7 +15,7 @@ SYSTEM = (
     "titles look like they belong to the show. Reply with a single JSON object and nothing else."
 )
 
-PROMPT = """The image shows the poster(s) of the TV show "{title}" ({genres}).{which}
+PROMPT = """The image shows the poster of the TV show "{title}" ({genres}).{which}
 Look closely at how the show's title is lettered on the poster and copy that lettering for the episode titles.
 
 Report:
@@ -51,11 +51,6 @@ def design_image(posters: list[Image.Image]) -> bytes:
 
 
 def design_style(cfg: ModelConfig, title: str, genres: list[str], posters: list[Image.Image]) -> dict:
-    which = (
-        " Left: the show poster. Right: the latest season's poster; if their lettering differs, follow the season poster."
-        if len(posters) > 1
-        else ""
-    )
-    prompt = PROMPT.format(title=title, genres=", ".join(genres) or "TV", which=which)
+    prompt = PROMPT.format(title=title, genres=", ".join(genres) or "TV", which="")
     reply = ask_vision(cfg, design_image(posters), SYSTEM, prompt)
     return extract_json(reply)

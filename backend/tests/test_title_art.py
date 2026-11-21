@@ -368,7 +368,7 @@ def test_episodes_edit_the_approved_sample():
     assert len(sent) == 2 and b'name="input_fidelity"' not in sent[1]  # retried without the setting
     raw = sent[1].decode("latin-1")
     assert 'Image 1 is the approved title art' in raw and 'it reads "Low Tide"' in raw and "Edit it" in raw
-    assert "latest season's poster" in raw
+    assert "season" not in raw.split("Spell it", 1)[0]
     assert raw.index('filename="ref0.png"') < raw.index('filename="ref1.png"')
     # The sample goes first: its PNG is the same size as the cut-out sample, not the 1400 px poster sheet.
     first = raw.split('filename="ref0.png"', 1)[1]
@@ -377,8 +377,65 @@ def test_episodes_edit_the_approved_sample():
     assert w == sample.width
 
 
-def test_first_drawing_is_told_which_poster_is_the_season_poster():
-    p = title_art.build_prompt("Pilot", "Cupertino", has_sample=False, transparent=True, key_hex="#00FF00", n_posters=2)
-    assert "on the right the latest season's poster" in p and "copy the season poster's" in p
-    one = title_art.build_prompt("Pilot", "Cupertino", has_sample=False, transparent=True, key_hex="#00FF00", n_posters=1)
-    assert "season" not in one
+def test_only_the_show_poster_is_used_so_every_season_matches():
+    from types import SimpleNamespace
+
+    from app import style_auto
+
+    buf = io.BytesIO()
+    Image.new("RGB", (60, 90), (200, 10, 10)).save(buf, "JPEG")
+    calls: list[str] = []
+
+    class Client:
+        def season_posters(self, key):
+            calls.append("seasons")
+            return {1: "/s1.jpg", 3: "/s3.jpg"}
+
+        def image(self, path, w, h):
+            calls.append(path)
+            return SimpleNamespace(content=buf.getvalue())
+
+    with_poster = SimpleNamespace(poster_path="/show.jpg", rating_key="1", title="Show")
+    assert len(style_auto.posters(with_poster, Client())) == 1 and calls == ["/show.jpg"]
+    calls.clear()
+    no_poster = SimpleNamespace(poster_path=None, rating_key="1", title="Show")
+    assert len(style_auto.posters(no_poster, Client())) == 1 and calls == ["seasons", "/s3.jpg"]
+    p = title_art.build_prompt("Pilot", "Cupertino", has_sample=False, transparent=True, key_hex="#00FF00", n_posters=1)
+    assert "the show's poster" in p and "season" not in p
+
+
+def test_local_servers_get_the_sample_too_and_fall_back_to_text():
+    sample = title_art.cut_out(_art_png(transparent=True))
+    seen: list[dict] = []
+
+    def gen(r):
+        seen.append(r["body"])
+        if "images" in r["body"]:
+            return 400, {"error": "this model does not support image input"}
+        return 200, {"image": base64.b64encode(_art_png()).decode()}
+
+    with FakeHTTP({("POST", "/api/generate"): gen}) as srv:
+        cfg = ImageModelConfig(provider="ollama", model="x/flux2-klein", base_url=srv.url)
+        title_art.draw(cfg, text="Driftwood", show_title="Harbor", posters=[], sample=sample, description="Gold caps.", seed=5)
+    assert len(seen) == 2 and seen[0]["images"] and "images" not in seen[1]
+    assert seen[0]["prompt"].startswith("Edit the input image") and seen[0]["options"]["seed"] == seen[1]["options"]["seed"] == 5
+
+    paths: list[str] = []
+
+    def edits(r):
+        paths.append("edits")
+        return 404, {"error": "no route"}
+
+    def generations(r):
+        paths.append("generations")
+        return 200, {"data": [{"b64_json": base64.b64encode(_art_png()).decode()}]}
+
+    with FakeHTTP({("POST", "/v1/images/edits"): edits, ("POST", "/v1/images/generations"): generations}) as srv:
+        cfg = ImageModelConfig(provider="openai_local", model="flux", base_url=srv.url)
+        title_art.draw(cfg, text="Driftwood", show_title="Harbor", posters=[], sample=sample, description="Gold caps.")
+    assert paths == ["edits", "generations"]
+
+    with FakeHTTP({("POST", "/v1/images/edits"): lambda r: (200, {"data": [{"b64_json": base64.b64encode(_art_png()).decode()}]})}) as srv:
+        cfg = ImageModelConfig(provider="openai_local", model="flux", base_url=srv.url)
+        title_art.draw(cfg, text="Driftwood", show_title="Harbor", posters=[], sample=sample, description="Gold caps.")
+        assert b'name="image"; filename="ref0.png"' in srv.requests[0]["raw"]

@@ -26,17 +26,19 @@ log = logging.getLogger("frametxt.style")
 
 
 def posters(show: Show, client: PlexClient | None) -> list[Image.Image]:
-    """The show poster and, if Plex has one, the latest season's poster."""
+    """The show's own poster, so a show's title style and title art are the same in every season.
+    Only if the show has no poster is the latest season's poster used instead."""
     if client is None:
         return []
     paths = [show.poster_path] if show.poster_path else []
-    try:
-        seasons = client.season_posters(show.rating_key)
-        latest = max((n for n in seasons if n > 0), default=None)
-        if latest is not None and seasons[latest] not in paths:
-            paths.append(seasons[latest])
-    except PlexError as exc:
-        log.info("No season posters for %s: %s", show.title, exc)
+    if not paths:
+        try:
+            seasons = client.season_posters(show.rating_key)
+            latest = max((n for n in seasons if n > 0), default=None)
+            if latest is not None:
+                paths.append(seasons[latest])
+        except PlexError as exc:
+            log.info("No season posters for %s: %s", show.title, exc)
     out = []
     for path in paths:
         try:

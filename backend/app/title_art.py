@@ -3,7 +3,7 @@ logo on its poster (like a designer would in Photoshop), cut out onto a transpar
 
 - Only runs when asked from a show's Title style window (a sample, or "Use for all episodes" /
   "Draw title art"). Laying out cards on its own never calls the image model.
-- After the show's sample is approved, every episode is drawn with the poster(s) and the
+- After the show's sample is approved, every episode is drawn with the poster and the
   sample as references, so the lettering stays the same across the show.
 - The AI model (if one reads images) reads the art back; a misspelt title is drawn once more,
   and if it is still wrong the card keeps the font title and is flagged `title_art_failed`.
@@ -88,12 +88,7 @@ def _spelled(text: str) -> str:
 
 
 def _posters_line(n_posters: int) -> str:
-    if n_posters >= 2:
-        return (
-            "it shows two posters side by side: on the left the show's poster, on the right the latest season's "
-            "poster. If their title lettering differs, copy the season poster's."
-        )
-    return "it shows the show's poster."
+    return "it shows the show's poster." if n_posters else ""
 
 
 def build_prompt(
@@ -144,11 +139,18 @@ def build_prompt(
     )
 
 
-def build_local_prompt(text: str, description: str, key_hex: str) -> str:
-    """For local text-to-image models, which can't see the poster: a short, concrete prompt."""
+def build_local_prompt(text: str, description: str, key_hex: str, has_sample: bool = False) -> str:
+    """For local models, which can't see the poster: a short, concrete prompt. With the show's
+    approved sample attached (servers that take an input image), it asks for an edit of it."""
     lines = "two lines" if len(text) > 14 else "one line"
+    keep = (
+        "Edit the input image: keep its lettering design identical (letter shapes, weight, height, spacing, "
+        "fill, colours, outline, glow) and change only the words. "
+        if has_sample
+        else ""
+    )
     return (
-        f'Title graphic of the words "{text}" ({lines}, centred, filling most of the width), '
+        f'{keep}Title graphic of the words "{text}" ({lines}, centred, filling most of the width), '
         f"lettered like this TV show logo: {description.strip()} "
         f"Only the words {text!r}, spelled exactly {_spelled(text)}. No other text, no people, no scenery, no frame. "
         f"Flat solid {key_hex} background, no gradient, no shadow on the background. Sharp, clean, high detail."
@@ -159,7 +161,7 @@ LOGO_SYSTEM = (
     "You describe lettering for a graphic designer. Reply with plain text only: one paragraph, at most 70 words."
 )
 LOGO_PROMPT = (
-    "The image shows a TV show's poster(s). Describe only how the show's TITLE LOGO is lettered, so an image "
+    "The image shows a TV show's poster. Describe only how the show's TITLE LOGO is lettered, so an image "
     "model that can't see the poster can draw other words in the same style: letter shapes (serif, sans, "
     "condensed, script, hand-drawn), weight, capitals or not, letter spacing, fill (flat colour, gradient, metal, "
     "texture) with colours as names and hex codes, outline, bevel, glow, shadow, and any distinctive details. "
@@ -320,13 +322,15 @@ def draw(
         if posters:
             refs.append(references(posters))
         prompt = build_prompt(
-            text, show_title, sample is not None, transparent, key_hex, sample_text=sample_text, n_posters=min(2, len(posters))
+            text, show_title, sample is not None, transparent, key_hex, sample_text=sample_text, n_posters=min(1, len(posters))
         )
     else:
         if not description:
             raise TitleArtError("No description of the logo for the local image model", "no_description")
-        refs = []
-        prompt = build_local_prompt(text, description, key_hex)
+        # Same description and seed for every episode; the sample is attached too, for servers
+        # that take an input image (others ignore it or are asked again without it).
+        refs = [to_png(sample)] if sample is not None else []
+        prompt = build_local_prompt(text, description, key_hex, has_sample=sample is not None)
     last: Drawn | None = None
     for attempt in (1, 2):
         try_seed = None if seed is None else seed + attempt - 1
