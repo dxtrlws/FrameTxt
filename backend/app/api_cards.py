@@ -41,6 +41,34 @@ def font_faces() -> dict[str, Any]:
     return {"faces": get_registry().faces()}
 
 
+@router.get("/fonts/library")
+def font_library() -> dict[str, Any]:
+    """Every title font FrameTxt can use: bundled, fetched from Google Fonts for a show's style, or your own."""
+    from .fonts import FONTS_DIR
+
+    reg = get_registry()
+    genres: dict[str, list[str]] = {}
+    for genre, names in reg.genres.items():
+        for name in names:
+            genres.setdefault(name, []).append(genre)
+    out = []
+    for fam in reg.families.values():
+        path = str(next(iter(fam.files.values())))
+        source = "bundled" if path.startswith(str(FONTS_DIR)) else ("google" if "google" in path.replace("\\", "/").split("/") else "yours")
+        out.append({
+            "name": fam.name,
+            "source": source,
+            "variable": "var" in fam.files,
+            "weights": sorted(int(k) for k in fam.files if k != "var"),
+            "title_weight": fam.title_weight,
+            "uppercase": fam.uppercase,
+            "genres": genres.get(fam.name, []),
+            "label": fam.name in reg.label_prefs,
+        })
+    out.sort(key=lambda f: ({"bundled": 0, "google": 1, "yours": 2}[f["source"]], f["name"].casefold()))
+    return {"families": out, "folder": "/config/fonts"}
+
+
 @router.get("/fonts/file")
 def font_file(family: str = Query(max_length=200), key: str = Query(max_length=20)):
     path = get_registry().face_path(family, key)

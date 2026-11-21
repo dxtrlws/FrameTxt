@@ -198,3 +198,11 @@ def test_approve_whole_show(client, fake_plex):
     assert statuses == {"approved"}
     assert client.get("/api/review", params={"show_id": show["id"]}).json()["count"] == 0
     assert client.post(f"/api/shows/{show['id']}/approve", json={}).json()["approved"] == 0
+
+
+def test_font_library(client):
+    fams = client.get("/api/fonts/library").json()["families"]
+    names = {f["name"] for f in fams}
+    assert "Montserrat" in names and all(f["source"] in ("bundled", "google", "yours") for f in fams)
+    mont = next(f for f in fams if f["name"] == "Montserrat")
+    assert mont["variable"] and "comedy" in mont["genres"]
