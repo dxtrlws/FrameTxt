@@ -10,9 +10,9 @@
 - **Phase 3 (editor and review):** done. Gate (browser preview and server JPG match) passes: `npm run test:pixels`,
   14 cases, mean difference 0.01–0.11 of 255. Dexter tested it on his library (Nov 21) and approved it;
   `phase-3-editor-review` merged to `main` on Nov 21.
-- **Phase 4 (Plex apply and log):** built on `phase-4-plex-apply`, waiting for Dexter's test. The gate (locked
-  thumbnails survive "Refresh all metadata") passes against the fake Plex; it needs checking on Dexter's server
-  (checklist below).
+- **Phase 4 (Plex apply and log):** done. Gate passed on Dexter's server (Nov 21): a locked FrameTxt thumbnail
+  survived "Refresh All Metadata". `phase-4-plex-apply` merged to `main` on Nov 21.
+- **Phase 5 (polish and release):** next.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -175,8 +175,7 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Next steps
 
-1. Dexter tests Phase 4 (`phase-4-plex-apply`) with the gate checklist above, then merge to `main`.
-   Then Phase 5: polish and release.
+1. Phase 5: polish and release (settings polish, fonts, PSD/ZIP export, docs, Docker release).
 2. Decide: should a thumbnail changed in Plex be re-sent automatically? The Decisions table says the check
    "re-applies changes"; the build flags it and offers "Send again" instead (the plan text's "offers to re-apply").
 3. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
