@@ -29,7 +29,7 @@ function Sample({ family, text }: { family: Family; text: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    fontBook()
+    fontBook([family.name])
       .then((book) => book.load(family.name, family.title_weight))
       .then((f) => alive && setFont(f))
       .catch(() => alive && setFailed(true));
