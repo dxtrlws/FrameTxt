@@ -161,3 +161,31 @@ def test_render_size_and_jpeg(fonts):
 def test_episode_label():
     assert layout.episode_label(2, 5) == "S02 · E05"
     assert layout.episode_label(0, 1) == "SPECIAL · E01"
+
+
+def test_export_layers_match_the_render_with_title_art():
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    from app.fonts import FONTS_DIR, FontRegistry
+    from app.imaging import export, layout, render
+
+    fonts = FontRegistry(FONTS_DIR)
+    still = Image.new("RGB", (1920, 1080), (90, 120, 150))
+    ImageDraw.Draw(still).ellipse((200, 200, 900, 800), fill=(230, 220, 200))
+    art = Image.new("RGBA", (800, 260), (0, 0, 0, 0))
+    ImageDraw.Draw(art).text((10, 10), "ART", font=fonts.font(None, 200), fill=(220, 40, 40, 255))
+    th = layout.Theme(title_font=fonts.family(None).name, title_color="#FFEEAA", label_font=fonts.label_family(), effect="shadow")
+    doc = layout.build(still, title="Art Title", label="S01 · E02", zone="bottom_right", theme=th, fonts=fonts, art=art, art_asset_id=7).doc
+    doc["layers"][-1]["shadow"] = {"dx": 0.0, "dy": 0.003, "blur": 0.006, "opacity": 0.6}
+
+    layers = export.layer_images(doc, still, fonts, load_art=lambda _id: art)
+    by_id = {ly.id: ly for ly in layers}
+    assert by_id["title"].hidden and not by_id["title_art"].hidden  # typed title kept behind the art
+    mine = np.asarray(export.flatten(layers), dtype=np.int16)
+    card = np.asarray(render.render(doc, still, fonts, load_art=lambda _id: art), dtype=np.int16)
+    assert np.abs(mine - card).mean() < 0.6
+
+    # Without the art file, the typed title shows instead.
+    fallback = {ly.id: ly for ly in export.layer_images(doc, still, fonts, load_art=None)}
+    assert not fallback["title"].hidden and "title_art" not in fallback
