@@ -17,7 +17,8 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
 - **Placement:** face detection rules out spots that would cover a face; the text only goes bottom
   or middle, left or right. Your own AI model (optional) picks the best spot.
 - **Title style:** colour, font and size come from the show poster and are the same on every
-  episode. Your AI model can copy the lettering off the poster. Optional **title art** draws each
+  episode, new ones included. You can still change one episode by hand in the editor, or use that
+  change for the whole show. Your AI model can copy the lettering off the poster. Optional **title art** draws each
   title like the show's logo with an image model.
 - **Review:** an editor per episode (drag the text, change the still, wording, shadow; undo; versions),
   a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all".

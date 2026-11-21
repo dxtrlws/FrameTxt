@@ -16,14 +16,23 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import assets, events, pipeline, settings_store, stills
+from . import assets, events, pipeline, settings_store, stills, worker
+from . import style as style_mod
 from .api_layout import card_detail
 from .db import get_db
 from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
 from .models import Asset, Card, CardVersion, Episode, Show, Still
-from .theme import ensure_theme, episode_label, title_scale, to_layout_theme
+from .style import format_label
+from .theme import (
+    OVERRIDE_KEYS,
+    clean_overrides,
+    effective_style,
+    ensure_theme,
+    layout_theme_for,
+    save_style,
+)
 from .titles import is_placeholder_title
 from .tmdb import TMDBError
 
@@ -200,6 +209,9 @@ class DraftBody(BaseModel):
     label: str | None = Field(default=None, max_length=60)  # default: the show's "S01 · E01" format
     use_art: bool | None = None  # default: title art if the current version shows it
     scrim: str | None = None  # vignette / gradient / soft / none; default: automatic
+    # This episode's own title style changes (theme.OVERRIDE_KEYS); default: the ones saved on the card.
+    # {} = back to the show's style.
+    style: dict[str, Any] | None = None
 
 
 @router.post("/cards/{card_id}/draft")
@@ -224,9 +236,12 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
 
     fonts = get_registry()
     theme_row = ensure_theme(db, ep.show, None)
-    theme = to_layout_theme(theme_row, fonts)
-    scale = title_scale(theme_row)
-    label = body.label if body.label is not None else episode_label(theme_row, fonts, ep.season, ep.number)
+    show_style = effective_style(theme_row, fonts)
+    overrides = clean_overrides(body.style if body.style is not None else card.style_overrides, show_style, fonts)
+    style = {**show_style, **overrides}
+    theme = layout_theme_for(style, overrides)
+    scale = style["title_scale"]
+    label = body.label if body.label is not None else format_label(style["label_format"], ep.season, ep.number)
     title = (body.title if body.title is not None else ep.title or "").strip()
     if not title:
         raise HTTPException(422, "The title can't be empty")
@@ -268,11 +283,16 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
         kept = copy.deepcopy(cur_art)
         kept["hidden"] = True
         doc["layers"].append(kept)
-    return {"doc": doc, "still_id": still.id, "flags": result.flags, "check": _check(db, card, doc)}
+    return {"doc": doc, "still_id": still.id, "flags": result.flags, "check": _check(db, card, doc), "style_overrides": overrides}
 
 
 class DocBody(BaseModel):
     doc: dict[str, Any]
+
+
+class SaveVersionBody(DocBody):
+    # This episode's own title style changes, kept on the card (None: leave them as they are).
+    style_overrides: dict[str, Any] | None = None
 
 
 @router.post("/cards/{card_id}/check")
@@ -284,7 +304,7 @@ def check_doc(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> dic
 
 
 @router.post("/cards/{card_id}/versions")
-def save_version(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Save an edited layer document as a new version and render its JPG (nothing goes to Plex)."""
     card = _card(db, card_id)
     if card.status in BUSY:
@@ -297,6 +317,12 @@ def save_version(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> 
     doc["zone"] = result["zone"]
     doc["layout_source"] = "user"
     fonts = get_registry()
+    if body.style_overrides is not None:
+        show_style = effective_style(ensure_theme(db, card.episode.show, None), fonts)
+        new = clean_overrides(body.style_overrides, show_style, fonts)
+        if new != (card.style_overrides or {}):
+            card.style_overrides = new
+            events.log(db, "card", "card_style_changed", card.id, episode_id=card.episode_id, overrides=new)
     jpeg = render.to_jpeg(render.render(doc, assets.open_image(asset), fonts, load_art=_art_loader(db)))
 
     base = _current(db, card)
@@ -376,6 +402,39 @@ def unapprove(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         events.log(db, "card", "card_unapproved", card.id, episode_id=card.episode_id)
         db.commit()
     return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}
+
+
+# -- this episode's title style -----------------------------------------------------
+
+
+class PromoteBody(BaseModel):
+    keys: list[str] | None = None  # which of this episode's changes; default: all of them
+    apply: bool = True  # lay out every episode of the show again with the new style
+
+
+@router.post("/cards/{card_id}/style/promote")
+def promote_style(card_id: int, body: PromoteBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """"Use for whole show": move this episode's title style changes into the show's style."""
+    card = _card(db, card_id)
+    show = card.episode.show
+    fonts = get_registry()
+    row = ensure_theme(db, show, None)
+    show_style = effective_style(row, fonts)
+    overrides = clean_overrides(card.style_overrides, show_style, fonts)
+    keys = [k for k in (body.keys if body.keys is not None else OVERRIDE_KEYS) if k in overrides]
+    if not keys:
+        raise HTTPException(409, "This episode has no style changes to use for the whole show")
+    picked = {k: overrides[k] for k in keys}
+    # A colour picked by hand is used exactly, as in the Title style window.
+    source = "user" if "title_color" in picked else show_style.get("source", "auto")
+    new_style = style_mod.normalize({**show_style, **picked, "source": source}, show_style, fonts)
+    save_style(row, new_style)
+    card.style_overrides = {k: v for k, v in overrides.items() if k not in picked}
+    events.log(db, "show", "style_promoted", show.id, card_id=card.id, episode_id=card.episode_id, keys=keys)
+    db.flush()
+    queued = worker.enqueue_layout(db, list(show.episodes), force=True) if body.apply else None
+    db.commit()
+    return {"style": new_style, "style_overrides": card.style_overrides, "queued": queued}
 
 
 # -- export ------------------------------------------------------------------------
@@ -544,6 +603,7 @@ def review_list(show_id: int | None = None, season: int | None = None, db: Sessi
             "show": {"id": show.id, "title": show.title},
             "flags": v.flags if v else [],
             "layout_source": v.layout_source if v else None,
+            "custom_style": bool(card.style_overrides),
         }
         for card, ep, show, v in rows
         if not is_placeholder_title(ep.title)

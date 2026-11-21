@@ -95,7 +95,8 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
      (AI); **E** more settings; Ctrl+Z / Ctrl+Shift+Z undo and redo; Ctrl+S saves.
    - More settings: layers, title and S/E wording, versions (use an older one), why the card looks this way, stills,
      fresh TMDB stills, lay out again.
-   - Font, colour and size stay show-wide (Title style); the editor never changes them per episode.
+   - Font, colour and size stay show-wide (Title style). Changed Nov 21: one episode can now change them by hand
+     (see "Per-episode style" below).
 2. **Review** (`/review`): every card waiting for review, show by show, one at a time with the Plex thumbnail as an
    inset, same keys (→ skips). Approving only marks the card approved; nothing goes to Plex (Phase 4).
 3. **Versions:** every save is a new `card_version` (`layout_source = user`, logged as `card_edited`); going back
@@ -166,7 +167,23 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
    only on a `v*.*.*` tag or when run by hand); `docs/RELEASE.md` checklist; `package-lock.json` committed and
    the image built with `npm ci`. The TMDB logo comes from the image build (Dockerfile).
 
+### Per-episode style (Nov 21, branch `per-episode-style-overrides`)
+
+1. **Editor → More settings → "Style for this episode":** title colour, title font, title size and the S/E colour.
+   The card is redrawn a moment after each change (rules, no AI call). Saving keeps the change on the card
+   (`card.style_overrides`, migration 0005; logged as `card_style_changed`). Undo/redo bring the matching style back.
+2. **Kept on re-layout:** **L**, "Redo all" and a new Title style save all lay the card out again with its own changes.
+3. **"Show style"** next to a changed setting drops it. **"Use for whole show"** saves the card, moves that setting into
+   the show's Title style (`style_promoted`) and lays out every episode again (asks first: hand-moved text on other
+   episodes is redone). Episodes with their own change to that setting keep theirs.
+4. New episodes always get the show's Title style. The review list marks cards with their own changes
+   (`custom_style`); no badge in the UI yet.
+5. Title art isn't changed by these settings (the editor says so when the art is shown).
+
 ## Not verified yet
+
+- Per-episode style in a browser: built and type-checked, tested through the API, not clicked through (no Plex on
+  the dev PC).
 
 - The release workflow on GitHub (nothing has been tagged) and the arm64 build.
 - The Unraid template on a real Unraid server.
@@ -204,7 +221,8 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 ## Dexter's preferences (from feedback)
 
 - Text only bottom/middle, left/right; no top placements; side chosen per episode.
-- Same title colour, font and size on every episode of a show; colour/style copied from the poster.
+- Same title colour, font and size on every episode of a show; colour/style copied from the poster. New episodes
+  must pick up the show's style without restyling. One episode may be changed by hand in the editor (Nov 21).
 - No heavy or harsh shadows; gradual and easy on the eyes.
 - No extra wording (e.g. "Season Two ▸ Episode One"): keep `S02 · E01`.
 - Make AI usage visible (AI / Rules badges) and never fall back silently.
