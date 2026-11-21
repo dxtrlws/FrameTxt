@@ -1,0 +1,61 @@
+// What the browser renderer needs from the server: the fonts, the still at card size and
+// the title art at its drawn size. Everything is cached for the session.
+
+import { api } from "../api";
+import { pyRound, visibleArt, type CardDoc } from "./doc";
+import { FontBook, type FaceInfo } from "./fonts";
+
+let book: Promise<FontBook> | null = null;
+
+export function fontBook(): Promise<FontBook> {
+  if (!book) {
+    book = api.get<{ faces: FaceInfo[] }>("/api/fonts/faces").then(
+      (r) => new FontBook(r.faces, (f) => `/api/fonts/file?${new URLSearchParams({ family: f.family, key: f.key })}`),
+    );
+    book.catch(() => {
+      book = null;
+    });
+  }
+  return book;
+}
+
+const images = new Map<string, Promise<HTMLImageElement>>();
+
+export function loadImage(url: string): Promise<HTMLImageElement> {
+  let p = images.get(url);
+  if (!p) {
+    p = new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`Couldn't load ${url}`));
+      img.src = url;
+    });
+    p.catch(() => images.delete(url));
+    images.set(url, p);
+  }
+  return p;
+}
+
+export function stillOf(doc: CardDoc): number | null {
+  const bg = doc.layers.find((l) => l.type === "image");
+  return bg && bg.type === "image" ? (bg.still_id ?? null) : null;
+}
+
+export function stillCanvasUrl(stillId: number): string {
+  return `/api/stills/${stillId}/canvas`;
+}
+
+/** The title art resized by the server (same Lanczos resize as the JPG), or null if it's missing. */
+export async function loadArt(doc: CardDoc): Promise<HTMLImageElement | null> {
+  const art = visibleArt(doc);
+  if (!art) return null;
+  const W = doc.canvas?.width ?? 1920;
+  const H = doc.canvas?.height ?? 1080;
+  const w = Math.max(1, pyRound(art.w * W));
+  const h = Math.max(1, pyRound(art.h * H));
+  try {
+    return await loadImage(`/api/art/${art.asset_id}?w=${w}&h=${h}`);
+  } catch {
+    return null;
+  }
+}
