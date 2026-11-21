@@ -57,6 +57,15 @@ Dexter asked for titles drawn like the show's logo, not typed in a font, and cho
    use that description plus a fixed per-show seed. Settings now says the AI model looks at images (placement,
    poster reading, spelling) and only the image model draws.
 
+### Consistency fix (Nov 21, after Dexter's OpenAI test)
+
+Dexter: OpenAI title art works well, but each episode's art differed slightly from the last.
+- Episodes now **edit the approved sample** (sample sent first, posters only as a fallback reference),
+  with `input_fidelity: high` on OpenAI (dropped automatically if the model rejects it).
+- The first drawing is told which image is the season poster and that it wins (matches the locked rule).
+- New "Redraw every episode from this sample" button in Title style (existing art is otherwise reused).
+- Not done (needs Dexter's call): using each episode's own season poster instead of always the latest.
+
 ## Not verified yet
 
 - Title art with a real image model (only tested against a fake server). Things to look at: how close the
