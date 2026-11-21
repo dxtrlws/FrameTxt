@@ -191,6 +191,23 @@ Plex thumbnails and frame grabs were skipped by Settings without saying so.
 3. A card that still fails lists every source that was skipped: no TMDB key, TMDB has no still for this episode,
    Plex thumbnails off, spoiler-safe, frame grabs off, video file not under /media, and so on.
 
+### Same title size across a show (Nov 21, branch `wide-title-block`)
+
+Dexter saw different title sizes in one show with "Matched to the poster" (a wide poster font).
+`layout.fit_title` shrank any title that didn't fit two lines in 40% of the width, card by card.
+
+1. A title keeps the show's size: up to 50% wide for one that won't fit two lines in 40%, and up to 70% for
+   one word that can't wrap (e.g. "HEARTBREAKER" in a wide font). The title layer's `max_width` says which.
+2. It still stays off faces. If the wider block would cover a face in every spot, that card's title gets
+   only as much smaller as it takes to clear one (`pipeline.spots_for`, used by lay out, previews and the
+   editor's auto spot), flagged "Title made smaller to fit" with a note. Stills that keep the full size win.
+3. Titles too long even for 70% shrink as before. The save check now allows up to 70%.
+4. Title art is unchanged (still at most 40% wide).
+5. Neither renderer reads `max_width`, so the browser preview and the server JPG still match.
+
+Tests: `test_imaging.py` (40/50/70% at the show's size, too-long title shrinks, face clearing shrinks no further
+than needed), `test_pipeline.py` (one size across a laid-out show). Existing cards change on "Redo all".
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
