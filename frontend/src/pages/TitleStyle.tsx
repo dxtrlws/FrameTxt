@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, flagText, type ArtSample, type StylePreview, type TitleArt, type TitleStyle } from "../api";
 import { Banner, Button, cx, Spinner } from "../ui";
 
@@ -82,6 +82,12 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const [art, setArt] = useState<TitleArt | null>(null);
   const [useArt, setUseArt] = useState(false);
   const [artSample, setArtSample] = useState<ArtSample | null>(null);
+  // Hand edits refresh the preview on their own, shortly after the last change.
+  const [editTick, setEditTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const styleRef = useRef<TitleStyle | null>(null);
+  const previewSeq = useRef(0);
+  styleRef.current = style;
 
   useEffect(() => {
     api.get<{ style: TitleStyle; presets: Record<string, string>; last_attempt: { model: string; error: string } | null; art: TitleArt }>(`/api/shows/${showId}/style`).then(
@@ -106,15 +112,45 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const set = <K extends keyof TitleStyle>(k: K, v: TitleStyle[K]) => {
     setDirty(true);
     setStyle((s) => (s ? { ...s, [k]: v, source: "user" } : s));
+    setEditTick((t) => t + 1);
+  };
+
+  useEffect(() => {
+    if (!editTick) return;
+    const timer = window.setTimeout(() => {
+      if (styleRef.current) void refreshPreview(styleRef.current);
+    }, 700);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editTick]);
+
+  /** Re-render the previews with hand edits, without blocking the window. Only the newest
+   * request counts, and the fields keep what you typed (the answer doesn't overwrite them). */
+  const refreshPreview = async (edits: TitleStyle) => {
+    const seq = ++previewSeq.current;
+    setRefreshing(true);
+    try {
+      const r = await api.post<StylePreview>(`/api/shows/${showId}/style/preview`, { style: edits });
+      if (seq !== previewSeq.current) return;
+      setPreview(r);
+      setError(null);
+    } catch (e) {
+      if (seq === previewSeq.current) setError(e instanceof ApiError ? e.message : "Preview failed.");
+    }
+    if (seq === previewSeq.current) setRefreshing(false);
   };
 
   const runPreview = async (design: boolean, edits: TitleStyle | null) => {
+    const seq = ++previewSeq.current;
     setBusy(design ? "design" : "preview");
     setError(null);
     try {
       const r = await api.post<StylePreview>(`/api/shows/${showId}/style/preview`, design ? { design: true } : edits ? { style: edits } : {});
-      setPreview(r);
-      setStyle(r.style);
+      if (seq === previewSeq.current) {
+        setPreview(r);
+        setStyle(r.style);
+        setRefreshing(false);
+      }
       if (design) {
         setDirty(true);
         setAttempt(null);
@@ -392,11 +428,15 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm text-muted">
-                  {busy === "design" ? "Reading the poster…" : "How it looks on a few episodes (free preview, nothing changes yet)."}
+                  {busy === "design"
+                    ? "Reading the poster…"
+                    : "How it looks on a few episodes. It updates as you adjust the style (free, nothing changes on your cards yet)."}
                 </p>
-                <Button onClick={() => runPreview(false, dirty ? style : null)} busy={busy === "preview"} disabled={!!busy}>
-                  Preview
-                </Button>
+                {refreshing && (
+                  <span className="flex shrink-0 items-center gap-2 text-xs text-muted">
+                    <Spinner /> Updating…
+                  </span>
+                )}
               </div>
               {preview?.notes.map((n) => <Banner key={n} tone="info" title={n} />)}
               {busy === "art" && (
@@ -423,7 +463,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   </div>
                 )}
                 {preview?.previews.map((p, i) => (
-                  <figure key={p.url} className={cx("flex flex-col gap-1.5", i === 0 && "col-span-2", busy && "opacity-60")}>
+                  <figure key={p.url} className={cx("flex flex-col gap-1.5", i === 0 && "col-span-2", (busy || refreshing) && "opacity-60")}>
                     <img src={p.url} alt="" className="aspect-video w-full rounded-lg bg-raised object-cover" />
                     <figcaption className="flex justify-between text-xs text-muted">
                       <span>
@@ -448,7 +488,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
               variant="primary"
               onClick={apply}
               busy={busy === "apply"}
-              disabled={!!busy || !style || (!dirty && !artChanged) || !artReady}
+              disabled={!!busy || !style || !artReady}
               title={!artReady ? "Draw a sample first" : undefined}
             >
               {useArt && artChanged ? "Use for all episodes (draws title art)" : "Use for all episodes"}
