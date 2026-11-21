@@ -39,6 +39,7 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   Run the full suite before saying something works.
 - Lint: `ruff check --select F,E9,B,UP,I001 --ignore B008,UP017 --target-version py312 backend/app backend/tests`
 - Frontend: `cd frontend && npm run typecheck && npm run build`
+- Release: `docs/RELEASE.md`; pushing a `v*.*.*` tag publishes the image (ask Dexter first).
 - Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
   `npx playwright install chromium`; `--images` keeps pictures in `frontend/pixel-diffs/`). Uses `backend/.venv`
   or `FRAMETXT_PYTHON`.

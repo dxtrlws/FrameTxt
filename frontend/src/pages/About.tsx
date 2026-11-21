@@ -6,7 +6,7 @@ import { Logo, PageHeader } from "../ui";
 export const TMDB_NOTICE = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
 
 function TmdbLogo() {
-  // The official logo file goes in frontend/public/tmdb-logo.svg (from themoviedb.org/about/logos-attribution).
+  // The Docker build downloads TMDB's logo to static/tmdb-logo.svg; if that failed (or in development), a text badge shows.
   const [missing, setMissing] = useState(false);
   if (missing) {
     return (

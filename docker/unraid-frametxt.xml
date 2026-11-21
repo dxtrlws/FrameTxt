@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>FrameTxt</Name>
+  <Repository>ghcr.io/dxtrlws/frametxt:latest</Repository>
+  <Registry>https://github.com/dxtrlws/FrameTxt/pkgs/container/frametxt</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/dxtrlws/FrameTxt/issues</Support>
+  <Project>https://github.com/dxtrlws/FrameTxt</Project>
+  <Overview>Designed episode thumbnails for Plex: a real still of each episode with the title and episode number in the show's own style, kept off faces. Nothing is sent to Plex until you approve it; originals are backed up and can be restored.</Overview>
+  <Category>MediaApp:Video Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8789]/</WebUI>
+  <Icon></Icon>
+  <ExtraParams>--restart unless-stopped</ExtraParams>
+  <Config Name="Web UI port" Target="8789" Default="8789" Mode="tcp" Description="FrameTxt web interface" Type="Port" Display="always" Required="true" Mask="false">8789</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/frametxt/config" Mode="rw" Description="Database, secret.key (back up together) and your own fonts (fonts folder)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/frametxt/config</Config>
+  <Config Name="Assets" Target="/assets" Default="/mnt/user/appdata/frametxt/assets" Mode="rw" Description="Stills, rendered cards and the backed-up original Plex thumbnails" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/frametxt/assets</Config>
+  <Config Name="TV folders (read-only)" Target="/media" Default="" Mode="ro" Description="Optional: your TV share, read-only, for frame grabs when TMDB and Plex have no good still. Then use Settings, Media folder, Detect." Type="Path" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Sync every (hours)" Target="FRAMETXT_SYNC_HOURS" Default="6" Mode="" Description="Hours between syncs with Plex (each also checks the cards on Plex); 0 turns them off" Type="Variable" Display="advanced" Required="false" Mask="false">6</Config>
+  <Config Name="Workers" Target="FRAMETXT_WORKERS" Default="2" Mode="" Description="Cards laid out or sent to Plex at the same time" Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+  <Config Name="Time zone" Target="TZ" Default="" Mode="" Description="For times on the History page, e.g. America/New_York" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+</Container>
