@@ -84,7 +84,7 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 4. **Apply the show's theme** (palette, title font, label style), locked per show.
 5. **Map safe zones:** face detection + saliency score bottom-left, bottom-right, middle-left, middle-right.
 6. **AI designs the layout:** your vision model gets the still with face boxes, the zones and scores, title, label (e.g. S02 · E05) and theme; returns JSON (zone, alignment, size, font, colour, scrim). No vision model → best-scoring zone with default styling.
-7. **Check, render, save:** reject overlaps with faces or contrast below 4.5:1 (strengthen scrim or fall back to rules). Render JPG, save `card_version`, set `needs_review`, log `event`. Nothing reaches Plex until approved.
+7. **Check, render, save:** reject overlaps with faces; prefer a spot where the title reaches 4.5:1 contrast, otherwise add a soft letter shadow and flag it (the scrim never grows). Render JPG, save `card_version`, set `needs_review`, log `event`. Nothing reaches Plex until approved.
 
 | Setting | Default | Note |
 | --- | --- | --- |
@@ -92,12 +92,12 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 | Safe margin | 5% from each edge | Clear of overscan and Plex UI |
 | Text block width | ≤ 40% of width | Leaves the scene the other 60% |
 | Episode title size | 13–17% of height | ~150–180 px at 1080p; two lines, shrinking to 9% only if needed; three lines at ≥8% is flagged (raised from 6–8% after Paper round 4) |
-| Episode label | S02 · E05, ~4–5% of height, letter-spaced, above title | Format is a setting |
+| Episode label | S02 · E05, ~4–5% of height, letter-spaced, above or below the title | Format, font and colour set in Title style |
 | Placements | Bottom-left, bottom-right, middle-left, middle-right | Never in the top part of the card |
 | Scrim (default): soft vignette | oval shadow from the text corner/edge, black 78% → 0% by 75% | Used automatically |
 | Scrim (auto): black gradient | black 88% → 0% within 48%, along the bottom or text side | Switched in automatically when the area behind the text is too bright for the vignette |
 | Scrim (manual): soft gradient | black 55% → 0% over 60%, from the text side | Pick by hand for dark, moody shows |
-| Title colour | The actual accent colour from the show poster, same on every episode | If contrast is too low the scrim gets stronger (vignette → black gradient → solid band); the colour never changes per episode |
+| Title colour | The actual accent colour from the show poster, same on every episode | A chosen Title style colour is used exactly; low contrast is handled by spot choice and a soft letter shadow, never a bigger scrim |
 | Scrim tint | black or darkest palette colour | Keeps the show's mood |
 | Text effect | 2 px drop shadow, 40% black | Only when contrast is borderline |
 
