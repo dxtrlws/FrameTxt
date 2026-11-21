@@ -4,10 +4,8 @@ Rules (from the plan and the round 4 decisions):
 - 5% margins; text block at most 40% of the width; never in the top part.
 - Title ~15% of the height (13-17%), wrapped to two lines, at the same size on every
   episode of a show. A title that doesn't fit two lines in 40% may use up to 50% of the
-  width at that size instead of shrinking, and a single word that can't wrap (e.g.
-  "HEARTBREAKER" in a wide poster font) up to 70%. Only if even that fails does it shrink
-  (to 9%, flagged), then go to three lines. The face rules still apply: if a very wide
-  title would cover a face in every spot, the pipeline shrinks it just enough to clear one.
+  width at that size instead of shrinking. Only if even that fails (e.g. one long word in
+  a wide poster font) does it shrink (to 9%, flagged), then go to three lines.
 - Label ("S02 · E05") about 4.5% of the height, letter-spaced, above the title.
 - Scrim: a soft vignette sized to the text block; a corner gradient for bright
   bottom spots. Never a big dark area.
@@ -36,7 +34,6 @@ LABEL_SCALE = 0.045
 LABEL_TRACKING = 0.14
 MAX_WIDTH = 0.40
 WIDE_MAX_WIDTH = 0.50  # only for titles that don't fit two lines in 40% at the show's size
-WORD_MAX_WIDTH = 0.70  # one word that can't wrap (e.g. "HEARTBREAKER" in a wide poster font)
 TARGET_CONTRAST = 4.5
 SHADOW_BELOW = 7.0
 BRIGHT_P75 = 0.60
@@ -132,20 +129,6 @@ def _fits(lines: list[str], font, max_px: float, max_lines: int = 2, tracking_px
     return len(lines) <= max_lines and all(line_width(font, line, tracking_px) <= max_px for line in lines)
 
 
-def _fits_wide(lines: list[str], font, max_lines: int, tracking_px: float) -> bool:
-    """Lines of several words stay within 50%; a line that is one word that can't wrap may run to 70%."""
-    W = CANVAS[0]
-    return len(lines) <= max_lines and all(
-        line_width(font, ln, tracking_px) <= (WORD_MAX_WIDTH if len(ln.split()) == 1 else WIDE_MAX_WIDTH) * W for ln in lines
-    )
-
-
-def _width_used(lines: list[str], font, tracking_px: float) -> float:
-    """The narrowest of the three width limits (40 / 50 / 70%) these lines fit in."""
-    widest = max(line_width(font, ln, tracking_px) for ln in lines) / CANVAS[0]
-    return next((w for w in (MAX_WIDTH, WIDE_MAX_WIDTH) if widest <= w + 1e-9), WORD_MAX_WIDTH)
-
-
 def fit_title(
     text: str,
     family: str,
@@ -153,24 +136,20 @@ def fit_title(
     title_scale: float = TITLE_SCALE,
     weight: int | None = None,
     tracking: float = 0.0,
-    cap_scale: float | None = None,
 ):
     """(lines, scale, font, flags, max_width), keeping the show's size on every episode where it can:
     1. two lines in 40% of the width;
-    2. two lines in 50%, and a single word that can't wrap may run to 70%;
-    3. only then shrink (flagged), to 9%; then three lines down to 8%; never cut short.
-    `cap_scale` starts below the show's size (used to clear faces for a very wide word; flagged)."""
+    2. two lines in 50%;
+    3. only then shrink (flagged), to 9%; then three lines down to 8%; never cut short."""
     H = CANVAS[1]
-    show = min(0.17, max(0.10, title_scale))
-    start = min(show, cap_scale) if cap_scale is not None else show
+    start = min(0.17, max(0.10, title_scale))
+    wide_px = WIDE_MAX_WIDTH * CANVAS[0]
     size = round(start * H)
     font = fonts.font(family, size, weight)
     track = tracking * size
     lines = wrap(text, font, MAX_WIDTH * CANVAS[0], track)
-    if not _fits(lines, font, MAX_WIDTH * CANVAS[0], 2, track):
-        lines = wrap(text, font, WIDE_MAX_WIDTH * CANVAS[0], track)
-    if _fits_wide(lines, font, 2, track):
-        return lines, start, font, ["title_shrunk"] if start < show - 1e-6 else [], _width_used(lines, font, track)
+    if _fits(lines, font, MAX_WIDTH * CANVAS[0], 2, track):
+        return lines, start, font, [], MAX_WIDTH
 
     for max_lines, floor in ((2, MIN_TITLE_SCALE), (3, 0.08)):
         scale = start
@@ -178,18 +157,18 @@ def fit_title(
             size = round(scale * H)
             font = fonts.font(family, size, weight)
             track = tracking * size
-            lines = wrap(text, font, WIDE_MAX_WIDTH * CANVAS[0], track)
-            if _fits_wide(lines, font, max_lines, track):
+            lines = wrap(text, font, wide_px, track)
+            if _fits(lines, font, wide_px, max_lines, track):
                 flags = []
-                if scale < show - 1e-6:
+                if scale < start - 1e-6:
                     flags.append("title_shrunk")
                 if len(lines) > 2:
                     flags.append("title_three_lines")
-                return lines, scale, font, flags, _width_used(lines, font, track)
+                return lines, scale, font, flags, WIDE_MAX_WIDTH
             if scale <= floor:
                 break
             scale = round(max(floor, scale - 0.005), 4)
-    return lines, scale, font, ["title_too_long"], WORD_MAX_WIDTH
+    return lines, scale, font, ["title_too_long"], WIDE_MAX_WIDTH
 
 
 def cap_height(font) -> float:
@@ -226,7 +205,7 @@ def art_color_of(art: Image.Image) -> tuple[int, int, int]:
 
 def measure(
     title: str, label: str, theme: Theme, fonts: FontRegistry, title_scale: float = TITLE_SCALE, art: Image.Image | None = None,
-    art_label: bool = False, cap_scale: float | None = None,
+    art_label: bool = False,
 ) -> tuple[float, float]:
     """Width and height of the text block, as fractions of the canvas."""
     W, H = CANVAS
@@ -239,7 +218,7 @@ def measure(
         return min(MAX_WIDTH, aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
     fam = fonts.family(theme.title_font)
     text, _ = title_text(title, theme, fam)
-    lines, scale, font, _, max_w = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking, cap_scale)
+    lines, scale, font, _, max_w = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking)
     title_px = round(scale * H)
     label_px = round(LABEL_SCALE * H)
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
@@ -277,11 +256,9 @@ def build(
     art: Image.Image | None = None,
     art_asset_id: int | None = None,
     art_label: bool = False,
-    cap_scale: float | None = None,
 ) -> LayoutResult:
     """`art`: the episode's title art (RGBA). When given it replaces the typed title, which
-    stays in the document as a hidden layer so the card can switch back to it.
-    `cap_scale`: start the title below the show's size (see clear_of_faces)."""
+    stays in the document as a hidden layer so the card can switch back to it."""
     W, H = CANVAS
     flags: list[str] = []
     fam = fonts.family(theme.title_font)
@@ -289,7 +266,7 @@ def build(
     weight = theme.title_weight or fam.title_weight
 
     # 1. Fit the title: two lines, shrinking only if needed (then three lines, flagged).
-    lines, scale, font, fit_flags, title_max_w = fit_title(text, fam.name, fonts, title_scale, weight, theme.title_tracking, cap_scale)
+    lines, scale, font, fit_flags, title_max_w = fit_title(text, fam.name, fonts, title_scale, weight, theme.title_tracking)
     flags.extend(fit_flags)
 
     title_px = round(scale * H)

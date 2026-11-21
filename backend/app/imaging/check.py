@@ -4,7 +4,7 @@ The editor in the browser lets you drag the text, so the server checks every sav
 layer document against the same rules the automatic layout follows:
 - 5% margins on the left, right and bottom; never in the top part of the card;
 - the text block at most 40% of the width (50% for a title that doesn't fit two lines in 40%
-  at the show's size, and 70% for one long word that can't wrap, so it keeps that size);
+  at the show's size, so it keeps that size instead of shrinking);
 - no text over a detected face.
 """
 
@@ -20,7 +20,7 @@ from .color import contrast, hex_to_rgb, luminance, rgb_to_hex
 from .faces import Box
 from .layout import (
     TARGET_CONTRAST,
-    WORD_MAX_WIDTH,
+    WIDE_MAX_WIDTH,
     _region,
     _relative_luminance_map,
     art_color_of,
@@ -92,10 +92,10 @@ def problems(block: Box | None, faces: list[Box] | None = None) -> list[str]:
         out.append("The text is too close to the bottom edge.")
     if block.y < TOP_LIMIT - SLACK:
         out.append("Text can't go in the top part of the card.")
-    # The block's width comes from the title fit, not from dragging: 40%, or wider (up to 70%
-    # for one long word) for a title that only fits at the show's size that way.
-    if block.w > WORD_MAX_WIDTH + SLACK:
-        out.append("The text is wider than 70% of the card.")
+    # The block's width comes from the title fit, not from dragging: 40%, or up to 50% for a
+    # title that only fits at the show's size that way.
+    if block.w > WIDE_MAX_WIDTH + SLACK:
+        out.append("The text is wider than half the card.")
     if any(block.overlap(f.padded(0.15)) > 0 for f in faces or []):
         out.append("The text covers a face.")
     return out
