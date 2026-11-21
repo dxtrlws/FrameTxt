@@ -16,6 +16,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`.
   - `imaging/layout.py` (text block, scrim, contrast), `imaging/render.py` (Pillow renderer), `imaging/zones.py`, `imaging/faces.py` (YuNet).
   - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py`, `ai/default.py`.
+  - `title_art.py` + `ai/image_gen.py`: optional title art drawn by an image model (OpenAI / Google) in the style of the
+    show's logo, cut out to a transparent PNG and drawn as an `art` layer. Only triggered from the Title style window
+    (`draw_art` job option); layout reuses existing art and never calls the image model itself.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`.
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).
   Pages are in `pages/`; the API client and types are in `api.ts`.
@@ -38,6 +41,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow.
 - The title colour, font and size are the same on every episode of a show.
 - The AI styles the lettering only; the label wording stays `S02 · E01` unless the user changes it.
+- The still is never AI-generated. Title art is the only AI-drawn part, it's opt-in per show, and the typed title stays
+  in the layer doc (hidden) as the fallback.
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
 - UI copy: short, plain English, no jargon.
 - Git: work on a feature branch; Dexter tests before merging to `main`. End commit messages with a
