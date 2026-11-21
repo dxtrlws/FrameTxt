@@ -7,8 +7,10 @@
   poster-matched styles, gentle shadows, title art with OpenAI including the S/E line) and approved it;
   `phase-2-stills-layout` merged to `main` on Nov 21. The roadmap's 50-episode face gate wasn't recorded as a
   separate check; Dexter accepted the phase from his own testing.
-- **Phase 3 (editor and review):** built on `phase-3-editor-review`, waiting for Dexter's test. Gate (browser
-  preview and server JPG match) passes: `npm run test:pixels`, 14 cases, mean difference 0.01–0.11 of 255.
+- **Phase 3 (editor and review):** done. Gate (browser preview and server JPG match) passes: `npm run test:pixels`,
+  14 cases, mean difference 0.01–0.11 of 255. Dexter tested it on his library (Nov 21) and approved it;
+  `phase-3-editor-review` merged to `main` on Nov 21.
+- **Phase 4 (Plex apply and log):** next, on `phase-4-plex-apply`.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -119,8 +121,6 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Not verified yet
 
-- Phase 3 with a real Plex library and Dexter's shows (only tried against the test suite's fake Plex: editing,
-  dragging, spots, wording, undo, save, approve and next, Review).
 - Editor speed on a slow machine: dragging redraws the whole card (the shadow maths and letters are cached
   where possible).
 - The pixel test inside Docker (Chromium isn't in the image; it runs on the dev PC).
@@ -142,8 +142,8 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Next steps
 
-1. Dexter tests Phase 3 (`phase-3-editor-review`), then merge to `main`. Then Phase 4: apply to Plex with
-   backup/restore and locks, Series review, History, About.
+1. Phase 4 on `phase-4-plex-apply`: apply to Plex with backup/restore and locks, nightly check, Series review,
+   History, About. Gate: locked thumbnails survive a full Plex metadata refresh (Dexter checks on his server).
 2. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
    (`UNIQUE constraint failed: theme.show_id`); Retry fixes the card. Not fixed in Phase 3.
 3. Still open from Phase 2 (see "Not verified yet"): Ollama image generation against a real server, and a
