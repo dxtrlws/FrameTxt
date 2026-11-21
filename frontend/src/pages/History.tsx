@@ -1,12 +1,28 @@
-import { useEffect, useState } from "react";
-import { api, ApiError, fmt, type EventRow } from "../api";
+import { useCallback, useEffect, useState } from "react";
+import { api, ApiError, cardImage, epLabel, fmt, type EventRow, type ShowRow } from "../api";
+import { Link } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 
 const DOT: Record<string, string> = {
   sync_finished: "var(--color-approved)",
   sync_failed: "var(--color-failed)",
   sync_started: "var(--color-accent)",
+  card_applied: "var(--color-approved)",
+  card_restored: "var(--color-review)",
+  plex_changed: "var(--color-stale)",
+  card_apply_failed: "var(--color-failed)",
+  card_restore_failed: "var(--color-failed)",
+  card_failed: "var(--color-failed)",
+  card_approved: "var(--color-approved)",
+  show_approved: "var(--color-approved)",
 };
+
+const KINDS = [
+  { value: "", label: "Everything" },
+  { value: "plex", label: "Sent to Plex and restored" },
+  { value: "review", label: "Layouts, edits and approvals" },
+  { value: "sync", label: "Syncs" },
+];
 
 function describe(e: EventRow): { title: string; note?: string } {
   const d = e.details as Record<string, any>;
@@ -42,6 +58,40 @@ function describe(e: EventRow): { title: string; note?: string } {
       };
     case "library_removed_in_plex":
       return { title: `${d.title} no longer exists in Plex` };
+    case "card_laid_out":
+      return { title: "Card laid out", note: d.source === "vision_model" ? "by your AI model" : "by the built-in rules" };
+    case "card_edited":
+      return { title: `Edited by hand (version ${d.version})` };
+    case "card_version_restored":
+      return { title: `Went back to version ${d.version}` };
+    case "card_approved":
+      return { title: d.bulk ? "Approved (whole show or season)" : "Approved" };
+    case "card_unapproved":
+      return { title: "Approval taken back" };
+    case "card_auto_approved":
+      return { title: "Approved automatically", note: `auto-apply is on for ${d.library}` };
+    case "show_approved":
+      return { title: `Approved ${d.cards} cards`, note: d.season != null ? `season ${d.season}` : "whole show" };
+    case "original_backed_up":
+      return { title: "Original Plex thumbnail backed up" };
+    case "card_applied":
+      return { title: `Sent to Plex (version ${d.version})`, note: "thumbnail locked" };
+    case "card_restored":
+      return { title: "Original put back in Plex", note: d.had_backup ? "thumbnail unlocked" : "no original to put back; thumbnail unlocked" };
+    case "plex_changed":
+      return { title: "Changed in Plex by something else", note: "back in review" };
+    case "card_apply_failed":
+      return { title: "Couldn't send to Plex", note: d.error };
+    case "card_restore_failed":
+      return { title: "Couldn't put the original back", note: d.error };
+    case "card_failed":
+      return { title: "Layout failed", note: d.error };
+    case "stills_fetched":
+      return { title: `Fresh TMDB stills: ${d.added} new` };
+    case "still_deleted":
+      return { title: "Still deleted" };
+    case "plex_check":
+      return { title: `Checked the cards on Plex: ${d.changed} changed` };
     default:
       return { title: e.action.replace(/_/g, " ") };
   }
@@ -51,42 +101,108 @@ export function History() {
   const [events, setEvents] = useState<EventRow[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [shows, setShows] = useState<ShowRow[]>([]);
+  const [show, setShow] = useState("");
+  const [kind, setKind] = useState("");
 
-  const load = (before?: number) =>
-    api
-      .get<{ events: EventRow[]; next_before_id: number | null }>(`/api/events?limit=100${before ? `&before_id=${before}` : ""}`)
-      .then((r) => {
-        setEvents((prev) => (before && prev ? [...prev, ...r.events] : r.events));
-        setNext(r.next_before_id);
-      })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load history."));
+  const query = (extra: Record<string, string> = {}) =>
+    new URLSearchParams({ ...(show ? { show_id: show } : {}), ...(kind ? { kind } : {}), ...extra }).toString();
+
+  const load = useCallback(
+    (before?: number) =>
+      api
+        .get<{ events: EventRow[]; next_before_id: number | null }>(`/api/events?${query({ limit: "100", ...(before ? { before_id: String(before) } : {}) })}`)
+        .then((r) => {
+          setEvents((prev) => (before && prev ? [...prev, ...r.events] : r.events));
+          setNext(r.next_before_id);
+        })
+        .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load history.")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [show, kind],
+  );
 
   useEffect(() => {
+    setEvents(null);
     load();
+  }, [load]);
+
+  useEffect(() => {
+    api
+      .get<{ shows: ShowRow[] }>("/api/shows?strip=0")
+      .then((r) => setShows(r.shows))
+      .catch(() => undefined);
   }, []);
 
   return (
     <div className="flex flex-col gap-7 px-10 py-9">
-      <PageHeader title="History" subtitle="Everything FrameTxt has done, newest first. Thumbnail changes will be listed here too." />
+      <PageHeader
+        title="History"
+        subtitle="Everything FrameTxt has done, newest first."
+        actions={
+          <a href={`/api/events.csv?${query()}`} className="rounded-lg border border-line px-4 py-2.5 text-sm hover:bg-raised">
+            Export CSV
+          </a>
+        }
+      />
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <select value={show} onChange={(e) => setShow(e.target.value)} className="rounded-md border border-line bg-raised px-3 py-2 text-sm">
+          <option value="">All shows</option>
+          {shows.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.title}
+            </option>
+          ))}
+        </select>
+        <select value={kind} onChange={(e) => setKind(e.target.value)} className="rounded-md border border-line bg-raised px-3 py-2 text-sm">
+          {KINDS.map((k) => (
+            <option key={k.value} value={k.value}>
+              {k.label}
+            </option>
+          ))}
+        </select>
+      </div>
       {error && <Banner tone="error" title={error} />}
       {!events ? (
         <div className="flex items-center gap-3 text-sm text-muted">
           <Spinner /> Loading…
         </div>
       ) : events.length === 0 ? (
-        <p className="py-10 text-sm text-muted">Nothing has happened yet.</p>
+        <p className="py-10 text-sm text-muted">Nothing here yet.</p>
       ) : (
         <div className="flex flex-col">
           {events.map((e) => {
             const { title, note } = describe(e);
+            const version = (e.details as Record<string, unknown>)?.version;
             return (
-              <div key={e.id} className="flex items-center gap-5 border-t border-line py-3.5 last:border-b">
-                <span className="w-40 shrink-0 font-mono text-xs text-muted">
+              <div key={e.id} className="flex items-center gap-5 border-t border-line py-3 last:border-b">
+                <span className="w-36 shrink-0 font-mono text-xs text-muted">
                   {new Date(e.ts).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
                 </span>
                 <span className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: DOT[e.action] ?? "var(--color-queued)" }} />
-                <span className="text-sm whitespace-nowrap text-text">{title}</span>
-                {note && <span className="truncate text-xs text-muted">· {note}</span>}
+                {e.card_id ? (
+                  <Link href={`/cards/${e.card_id}`} className="shrink-0">
+                    <img src={cardImage(e.card_id, null, 80)} alt="" loading="lazy" className="h-[45px] w-[80px] rounded bg-raised object-cover" />
+                  </Link>
+                ) : (
+                  <span className="w-[80px] shrink-0" />
+                )}
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-sm text-text">
+                    {title}
+                    {note && <span className="text-xs text-muted"> · {note}</span>}
+                  </span>
+                  {(e.show || e.episode) && (
+                    <span className="truncate font-mono text-[11px] text-muted">
+                      {e.show && (
+                        <Link href={`/shows/${e.show.id}`} className="hover:text-text">
+                          {e.show.title}
+                        </Link>
+                      )}
+                      {e.episode && ` · ${epLabel(e.episode.season, e.episode.number)} ${e.episode.title}`}
+                      {typeof version === "number" && ` · version ${version}`}
+                    </span>
+                  )}
+                </div>
               </div>
             );
           })}

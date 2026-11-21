@@ -194,3 +194,20 @@ def test_auto_apply_library_skips_review(client, fake_plex):
     statuses = {e["status"] for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]}
     assert statuses == {"applied"}
     assert "card_auto_approved" in _actions(client)
+
+
+def test_history_filters_and_csv(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    client.post(f"/api/cards/{eps[0]['card_id']}/approve")
+    client.post(f"/api/cards/{eps[0]['card_id']}/apply")
+    _drain()
+    plex = client.get("/api/events", params={"kind": "plex"}).json()["events"]
+    assert {e["action"] for e in plex} >= {"card_applied", "original_backed_up"}
+    applied = next(e for e in plex if e["action"] == "card_applied")
+    assert applied["show"]["title"] == "Harbor Lights" and applied["episode"]["number"] == eps[0]["number"]
+    assert applied["card_id"] == eps[0]["card_id"]
+    mine = client.get("/api/events", params={"show_id": show["id"]}).json()["events"]
+    assert mine and all(e["show"] and e["show"]["id"] == show["id"] for e in mine)
+    csv = client.get("/api/events.csv", params={"kind": "plex"})
+    assert csv.headers["content-type"].startswith("text/csv")
+    assert "card_applied" in csv.text and "Harbor Lights" in csv.text
