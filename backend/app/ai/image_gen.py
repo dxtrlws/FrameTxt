@@ -152,14 +152,31 @@ def generate_image(
         body: dict = {"model": cfg.model, "prompt": prompt, "stream": False, "width": 1344, "height": 768}
         if seed is not None:
             body["options"] = {"seed": seed}
-        return _ollama_image(_send(requests.post, f"{ollama_base(cfg.base_url)}/api/generate", cfg.timeout, json=body))
+        url = f"{ollama_base(cfg.base_url)}/api/generate"
+        if refs:  # image-editing models (e.g. FLUX.2 klein) can follow the show's sample
+            try:
+                return _ollama_image(_send(requests.post, url, cfg.timeout, json={**body, "images": [base64.b64encode(r).decode() for r in refs]}))
+            except AIError as exc:
+                if exc.kind in ("timeout", "unreachable", "unauthorized"):
+                    raise
+                # This model or Ollama version doesn't take an input image: text only.
+        return _ollama_image(_send(requests.post, url, cfg.timeout, json=body))
     if cfg.provider == "openai_local":
         base = normalize_base_url("openai_compatible", cfg.base_url)
         headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
         body = {"model": cfg.model, "prompt": prompt, "n": 1, "size": "1344x768", "response_format": "b64_json"}
         if seed is not None:
             body["seed"] = seed
-        reply = _check(_send(requests.post, f"{base}/images/generations", cfg.timeout, headers=headers, json=body))
+        resp = None
+        if refs:  # servers with /images/edits can follow the show's sample; others fall back to text only
+            form = {k: str(v) for k, v in body.items()}
+            files = [("image", ("ref0.png", refs[0], "image/png"))]
+            resp = _send(requests.post, f"{base}/images/edits", cfg.timeout, headers=headers, data=form, files=files)
+            if resp.status_code in (400, 404, 405, 415, 422, 501):
+                resp = None
+        if resp is None:
+            resp = _send(requests.post, f"{base}/images/generations", cfg.timeout, headers=headers, json=body)
+        reply = _check(resp)
         try:
             item = reply["data"][0]
         except (KeyError, IndexError, TypeError) as exc:
