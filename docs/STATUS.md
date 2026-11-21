@@ -193,20 +193,18 @@ Plex thumbnails and frame grabs were skipped by Settings without saying so.
 
 ### Same title size across a show (Nov 21, branch `wide-title-block`)
 
-Dexter saw different title sizes in one show with "Matched to the poster" (a wide poster font).
-`layout.fit_title` shrank any title that didn't fit two lines in 40% of the width, card by card.
+Dexter saw different title sizes in one show with "Matched to the poster". `layout.fit_title` shrank any
+title that didn't fit two lines in 40% of the width, card by card.
 
-1. A title keeps the show's size: up to 50% wide for one that won't fit two lines in 40%, and up to 70% for
-   one word that can't wrap (e.g. "HEARTBREAKER" in a wide font). The title layer's `max_width` says which.
-2. It still stays off faces. If the wider block would cover a face in every spot, that card's title gets
-   only as much smaller as it takes to clear one (`pipeline.spots_for`, used by lay out, previews and the
-   editor's auto spot), flagged "Title made smaller to fit" with a note. Stills that keep the full size win.
-3. Titles too long even for 70% shrink as before. The save check now allows up to 70%.
-4. Title art is unchanged (still at most 40% wide).
-5. Neither renderer reads `max_width`, so the browser preview and the server JPG still match.
+1. A title that won't fit two lines in 40% now keeps the show's size in up to 50% of the width. The title
+   layer's `max_width` says which. The save check allows up to 50%.
+2. That fixes condensed fonts (e.g. "HEARTBREAKER" in Anton, ~46%). In a wide poster font one long word
+   can still be too wide for 50% (Montserrat ~75%); that card shrinks and is flagged "Title made smaller
+   to fit", for review. (A 70% limit with face-clearing was tried and dropped at Dexter's call.)
+3. Title art is unchanged (at most 40% wide). Neither renderer reads `max_width`, so preview and JPG still match.
 
-Tests: `test_imaging.py` (40/50/70% at the show's size, too-long title shrinks, face clearing shrinks no further
-than needed), `test_pipeline.py` (one size across a laid-out show). Existing cards change on "Redo all".
+Tests: `test_imaging.py` (40/50% at the show's size; a long word in Montserrat / Archivo Black shrinks with
+the flag), `test_pipeline.py` (one size across a laid-out show). Existing cards change on "Redo all".
 
 ## Not verified yet
 
