@@ -1,5 +1,5 @@
 // What the browser renderer needs from the server: the fonts, the still at card size and
-// the title art at its drawn size. Everything is cached for the session.
+// the title art at its drawn size. Cached for the session (the font list is refetched when a new family turns up).
 
 import { api } from "../api";
 import { pyRound, visibleArt, type CardDoc } from "./doc";
@@ -7,7 +7,15 @@ import { FontBook, type FaceInfo } from "./fonts";
 
 let book: Promise<FontBook> | null = null;
 
-export function fontBook(): Promise<FontBook> {
+/** The server's fonts. Pass the families you're about to draw with: fonts can be added while the
+ *  app is open (a title style matched to the poster installs its font), and a family the cached
+ *  list doesn't know would silently fall back to the first font, so the list is fetched again. */
+export async function fontBook(need: (string | undefined)[] = []): Promise<FontBook> {
+  if (book) {
+    const current = await book.catch(() => null);
+    if (current && need.every((f) => !f || current.has(f))) return current;
+    book = null;
+  }
   if (!book) {
     book = api.get<{ faces: FaceInfo[] }>("/api/fonts/faces").then(
       (r) => new FontBook(r.faces, (f) => `/api/fonts/file?${new URLSearchParams({ family: f.family, key: f.key })}`),

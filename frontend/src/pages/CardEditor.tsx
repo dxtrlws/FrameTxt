@@ -155,7 +155,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     let cancelled = false;
     (async () => {
       try {
-        const fonts = await fontBook();
+        const fonts = await fontBook(doc.layers.map((l) => (l.type === "text" ? l.font : undefined)));
         await loadDocFonts(doc, fonts);
         const [background, art] = await Promise.all([loadImage(stillCanvasUrl(stillId)), loadArt(doc)]);
         if (!cancelled) setSources({ fonts, background, art });

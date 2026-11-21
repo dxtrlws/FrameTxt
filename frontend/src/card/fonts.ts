@@ -35,6 +35,10 @@ export class FontBook {
     return [...new Set(this.faces.map((f) => f.family))];
   }
 
+  has(family: string): boolean {
+    return this.faces.some((f) => f.family === family);
+  }
+
   /** Same choice as FontRegistry.font(): the family (or the first one), then for static
    *  fonts the file with the closest weight (first listed on a tie). */
   resolve(family: string | undefined, weight: number | null | undefined): { face: FaceInfo; resolved: ResolvedFont } {
