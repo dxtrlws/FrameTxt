@@ -102,13 +102,30 @@ def test_long_title_wraps_to_two_lines(fonts):
     assert "title_too_long" not in res.flags
 
 
-def test_bright_frame_switches_to_black_gradient(fonts):
+def test_bright_frame_gets_corner_gradient_not_a_big_shadow(fonts):
+    from app.imaging.render import scrim_alpha
+
     img = Image.new("RGB", (1920, 1080), (235, 230, 210))
     ImageDraw.Draw(img).rectangle([900, 200, 1000, 300], fill=(30, 30, 30))
     theme = layout.Theme(title_font="Montserrat", title_color="#E07020", label_font=fonts.label_family())
     res = layout.build(img, title="Fallow", label="S09 · E11", zone="bottom_left", theme=theme, fonts=fonts)
-    assert res.doc["layers"][1]["style"] in ("gradient", "band")
-    assert res.contrast >= 4.5
+    scrim = res.doc["layers"][1]
+    assert scrim["style"] == "gradient" and scrim["opacity"] <= 0.75
+    assert res.contrast >= 4.5 or "low_contrast" in res.flags
+    alpha = scrim_alpha(scrim["style"], scrim["anchor"], scrim["opacity"], (480, 270), box=scrim["box"])
+    assert (alpha > 0.3).mean() < 0.30  # the shadow stays in the text's corner
+
+
+@pytest.mark.parametrize("zone", zones.ZONES)
+def test_vignette_is_sized_to_the_text(fonts, zone):
+    from app.imaging.render import scrim_alpha
+
+    img, face = sunset_with_figure()
+    theme = layout.Theme(title_font="Anton", title_color="#F0A15E", label_font=fonts.label_family())
+    res = layout.build(img, title="Low Tide", label="S01 · E04", zone=zone, theme=theme, fonts=fonts)
+    scrim = res.doc["layers"][1]
+    alpha = scrim_alpha(scrim["style"], scrim["anchor"], scrim["opacity"], (480, 270), box=scrim["box"])
+    assert (alpha > 0.3).mean() < 0.22
 
 
 def test_title_colour_never_changes_per_episode(fonts):

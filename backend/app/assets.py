@@ -22,15 +22,24 @@ def abs_path(asset: Asset) -> Path:
     return root() / asset.path
 
 
-def save_image(db: Session, kind: str, data: bytes, *, subdir: str | None = None) -> Asset:
-    """Store image bytes (any format Pillow reads); JPEG is kept as-is, others re-encoded."""
+MAX_WIDTH = 1920  # cards are 1920x1080; bigger stills only slow everything down
+
+
+def save_image(db: Session, kind: str, data: bytes, *, subdir: str | None = None, max_width: int = MAX_WIDTH) -> Asset:
+    """Store image bytes (any format Pillow reads). Big images are scaled down to
+    `max_width`; JPEGs that are already small enough are kept byte-for-byte."""
     sha = hashlib.sha256(data).hexdigest()
     existing = db.scalars(select(Asset).where(Asset.sha256 == sha, Asset.kind == kind)).first()
     if existing is not None and abs_path(existing).exists():
         return existing
     img = Image.open(io.BytesIO(data))
     img.load()
-    if img.format != "JPEG":
+    if img.width > max_width:
+        img = img.convert("RGB").resize((max_width, round(img.height * max_width / img.width)), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=92)
+        data = buf.getvalue()
+    elif img.format != "JPEG":
         buf = io.BytesIO()
         img.convert("RGB").save(buf, "JPEG", quality=92)
         data = buf.getvalue()

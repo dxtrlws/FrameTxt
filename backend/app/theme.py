@@ -13,7 +13,8 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from .fonts import FontRegistry, get_registry
-from .imaging.color import OFF_WHITE, extract_palette, pick_title_color, readable_on_dark
+from .imaging.color import OFF_WHITE, extract_palette, pick_title_color
+from . import style as style_mod
 from .imaging.layout import Theme
 from .models import Show
 from .models import Theme as ThemeRow
@@ -56,21 +57,39 @@ def ensure_theme(db: Session, show: Show, client: PlexClient | None, *, refresh:
     return row
 
 
-TITLE_SCALE_DEFAULT = 0.15
+def effective_style(row: ThemeRow, fonts: FontRegistry) -> dict:
+    """The show's full title style: saved style (AI or hand-made) over the automatic one."""
+    base = style_mod.defaults(row.title_font if fonts.has(row.title_font) else fonts.for_genres([]), row.title_color or OFF_WHITE, fonts)
+    saved = (row.label_style or {}).get("style")
+    return style_mod.normalize(saved, base, fonts) if saved else base
 
 
 def title_scale(row: ThemeRow) -> float:
-    """One title size per show, so every episode matches (long titles may still shrink to fit)."""
+    saved = (row.label_style or {}).get("style") or {}
     try:
-        return float((row.label_style or {}).get("title_scale", TITLE_SCALE_DEFAULT))
+        return float(saved.get("title_scale", 0.15))
     except (TypeError, ValueError):
-        return TITLE_SCALE_DEFAULT
+        return 0.15
 
 
 def to_layout_theme(row: ThemeRow, fonts: FontRegistry) -> Theme:
-    label_font = (row.label_style or {}).get("font") or fonts.label_family()
-    return Theme(
-        title_font=row.title_font if fonts.has(row.title_font) else fonts.for_genres([]),
-        title_color=readable_on_dark(row.title_color or OFF_WHITE),
-        label_font=label_font if fonts.has(label_font) else fonts.label_family(),
-    )
+    return style_mod.to_theme(effective_style(row, fonts))
+
+
+def episode_label(row: ThemeRow, fonts: FontRegistry, season: int, number: int | None) -> str:
+    return style_mod.format_label(effective_style(row, fonts)["label_format"], season, number)
+
+
+def save_style(row: ThemeRow, style: dict) -> None:
+    """Keep a style for the show (locks the theme so a refresh won't replace it)."""
+    row.label_style = {**(row.label_style or {}), "style": style}
+    row.title_font = style["title_font"]
+    row.title_color = style["title_color"]
+    row.locked = True
+
+
+def reset_style(row: ThemeRow) -> None:
+    ls = dict(row.label_style or {})
+    ls.pop("style", None)
+    row.label_style = ls
+    row.locked = False
