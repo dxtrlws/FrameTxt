@@ -198,3 +198,47 @@ def test_approve_whole_show(client, fake_plex):
     assert statuses == {"approved"}
     assert client.get("/api/review", params={"show_id": show["id"]}).json()["count"] == 0
     assert client.post(f"/api/shows/{show['id']}/approve", json={}).json()["approved"] == 0
+
+
+def test_font_library(client):
+    fams = client.get("/api/fonts/library").json()["families"]
+    names = {f["name"] for f in fams}
+    assert "Montserrat" in names and all(f["source"] in ("bundled", "google", "yours") for f in fams)
+    mont = next(f for f in fams if f["name"] == "Montserrat")
+    assert mont["variable"] and "comedy" in mont["genres"]
+
+
+def test_export_zip_and_layers(client, fake_plex):
+    import io
+    import zipfile
+
+    import numpy as np
+    from PIL import Image
+
+    _, eps = _laid_out(client, fake_plex)
+    card_id = eps[0]["card_id"]
+    res = client.get(f"/api/cards/{card_id}/export.zip")
+    assert res.status_code == 200 and res.headers["content-type"] == "application/zip"
+    z = zipfile.ZipFile(io.BytesIO(res.content))
+    names = z.namelist()
+    assert "card.jpg" in names and "layers.json" in names and "README.txt" in names
+    pngs = sorted(n for n in names if n.startswith("layers/"))
+    assert [n.split(" ", 1)[1] for n in pngs][:2] == ["Still.png", "Shadow behind the text.png"]
+
+    # Stacking the visible layers gives back the card.
+    stack = None
+    for n in pngs:
+        if "(hidden)" in n:
+            continue
+        im = Image.open(io.BytesIO(z.read(n))).convert("RGBA")
+        assert im.size == (1920, 1080)
+        stack = im if stack is None else Image.alpha_composite(stack, im)
+    card = np.asarray(Image.open(io.BytesIO(z.read("card.jpg"))).convert("RGB"), dtype=np.int16)
+    mine = np.asarray(stack.convert("RGB"), dtype=np.int16)
+    assert np.abs(card - mine).mean() < 2.0  # JPEG compression and 8-bit rounding only
+
+    listing = client.get(f"/api/cards/{card_id}/export/layers").json()
+    assert [ly["id"] for ly in listing["layers"]][:2] == ["bg", "scrim"]
+    png = client.get(f"/api/cards/{card_id}/export/layer/3.png")
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png"
+    assert client.get(f"/api/cards/{card_id}/export/layer/99.png").status_code == 404

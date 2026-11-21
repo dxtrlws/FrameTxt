@@ -11,6 +11,7 @@
     "test:pixels": "node scripts/pixel-test.mjs"
   },
   "dependencies": {
+    "ag-psd": "34.1.0",
     "konva": "^9.3.18",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

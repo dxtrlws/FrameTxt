@@ -1,7 +1,9 @@
 services:
   frametxt:
+    # Published image: `docker compose pull && docker compose up -d` updates it.
+    image: ghcr.io/dxtrlws/frametxt:latest
+    # From source instead: clone the repository and run `docker compose up -d --build`.
     build: .
-    image: frametxt:local
     container_name: frametxt
     ports:
       - "8789:8789"
