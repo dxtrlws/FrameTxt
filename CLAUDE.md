@@ -20,9 +20,14 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     reference; Ollama or an OpenAI-style local server from a text description of the logo) in the style of the
     show's logo, cut out to a transparent PNG and drawn as an `art` layer. Only triggered from the Title style window
     (`draw_art` job option); layout reuses existing art and never calls the image model itself.
-  - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`.
+  - `imaging/check.py`: the rules a hand-edited card must follow (margins, top limit, 40% width, faces) and its contrast.
+  - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,
+    versions, approve, review list, fonts/stills/art for the browser preview).
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).
   Pages are in `pages/`; the API client and types are in `api.ts`.
+  - `card/`: the browser card renderer (`render.ts`, `scrim.ts`, `fonts.ts`), a copy of `imaging/render.py`; keep the two
+    in step and run `npm run test:pixels` after touching either. `CardStage.tsx` is the react-konva canvas.
+  - `pages/CardEditor.tsx` (editor, `/cards/:id`) and `pages/Review.tsx` (`/review`) share one workspace.
 
 ## Commands
 
@@ -31,6 +36,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   Run the full suite before saying something works.
 - Lint: `ruff check --select F,E9,B,UP,I001 --ignore B008,UP017 --target-version py312 backend/app backend/tests`
 - Frontend: `cd frontend && npm run typecheck && npm run build`
+- Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
+  `npx playwright install chromium`; `--images` keeps pictures in `frontend/pixel-diffs/`). Uses `backend/.venv`
+  or `FRAMETXT_PYTHON`.
 - Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.
 
 ## Conventions
