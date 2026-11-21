@@ -189,7 +189,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                         ? "You've adjusted this style by hand."
                         : attempt
                           ? `${attempt.model} couldn't read the poster: ${attempt.error}`
-                          : "The lettering is read from the poster automatically the first time this show is laid out."}
+                          : "Cards use the poster colour and a font for the genre. Read the poster to copy its title lettering."}
                 </p>
                 {style.source === "ai" && style.reason && <p className="text-xs text-accent">“{style.reason}”</p>}
                 <Button onClick={() => runPreview(true, null)} busy={busy === "design"} disabled={!!busy || !aiModel}>

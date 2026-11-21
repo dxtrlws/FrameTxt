@@ -108,8 +108,10 @@ def test_layout_uses_ai_model_when_set(client, fake_plex):
     card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()
     assert card["version"]["layout_source"] == "vision_model"
     assert card["version"]["reason"].startswith("calm water")
-    # The first layout also read the title style off the poster (once for the show).
-    assert client.get(f"/api/shows/{harbor['id']}/style").json()["style"]["source"] == "ai"
+    # Laying out never reads the poster: only the Title style window does that.
+    assert client.get(f"/api/shows/{harbor['id']}/style").json()["style"]["source"] == "auto"
+    asks = [r["body"]["messages"][1]["content"][0]["text"] for r in llm.requests]
+    assert asks and not any("lettering" in t.lower() for t in asks)
     # The model's spot is kept unless the title wasn't readable there.
     assert card["version"]["layers"]["zone"] == "middle_right" or "moved_for_readability" in card["version"]["flags"]
 

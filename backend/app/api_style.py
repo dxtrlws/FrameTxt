@@ -1,6 +1,7 @@
-"""Title style API. The AI model reads the lettering off the show's poster automatically on
-the first layout; here you can see it, read the poster again, adjust it by hand, preview it
-on a few episodes (free: no AI calls) and use it for every episode."""
+"""Title style API. The AI model reads the lettering off the show's poster only when you ask
+here ("Read the poster now"); laying out cards never does. Here you can see the style, read
+the poster again, adjust it by hand, preview it on a few episodes (free: no AI calls) and use
+it for every episode."""
 
 from __future__ import annotations
 
