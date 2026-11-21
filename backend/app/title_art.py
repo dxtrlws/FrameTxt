@@ -25,6 +25,7 @@ from . import crypto, settings_store
 from .ai.image_gen import (
     DEFAULT_IMAGE_MODELS,
     IMAGE_PROVIDERS,
+    LOCAL_PROVIDERS,
     ImageModelConfig,
     generate_image,
 )
@@ -52,6 +53,8 @@ def image_model_config(db: Session) -> ImageModelConfig | None:
     if provider not in IMAGE_PROVIDERS:
         return None
     model = settings_store.get(db, settings_store.IMAGE_MODEL_KEY) or DEFAULT_IMAGE_MODELS[provider]
+    if not model:
+        return None
     key = settings_store.get(db, settings_store.IMAGE_API_KEY) or reuse_key(db, provider)
     return ImageModelConfig(
         provider=provider,
@@ -59,6 +62,7 @@ def image_model_config(db: Session) -> ImageModelConfig | None:
         api_key=key,
         base_url=settings_store.get(db, settings_store.IMAGE_BASE_URL_KEY),
         quality=settings_store.get(db, settings_store.IMAGE_QUALITY_KEY) or "medium",
+        timeout=600.0 if provider in LOCAL_PROVIDERS else 180.0,  # local GPUs can be slow
     )
 
 
@@ -67,6 +71,8 @@ def reuse_key(db: Session, provider: str) -> str | None:
     for m in db.scalars(select(AIModel).order_by(AIModel.is_default.desc(), AIModel.id)):
         if not m.api_key:
             continue
+        if provider in LOCAL_PROVIDERS:
+            return None
         if provider == "google" and m.provider == "google":
             return crypto.decrypt(m.api_key)
         if provider == "openai" and m.provider == "openai_compatible" and (not m.base_url or "api.openai.com" in m.base_url):
@@ -103,6 +109,48 @@ def build_prompt(text: str, show_title: str, has_sample: bool, transparent: bool
         f"Only these words: no other text, no show name, no people, no scenery, no frame, no border.{two_lines} "
         f"The words fill most of the width. {background}"
     )
+
+
+def build_local_prompt(text: str, description: str, key_hex: str) -> str:
+    """For local text-to-image models, which can't see the poster: a short, concrete prompt."""
+    lines = "two lines" if len(text) > 14 else "one line"
+    return (
+        f'Title graphic of the words "{text}" ({lines}, centred, filling most of the width), '
+        f"lettered like this TV show logo: {description.strip()} "
+        f"Only the words {text!r}, spelled exactly {_spelled(text)}. No other text, no people, no scenery, no frame. "
+        f"Flat solid {key_hex} background, no gradient, no shadow on the background. Sharp, clean, high detail."
+    )
+
+
+LOGO_SYSTEM = (
+    "You describe lettering for a graphic designer. Reply with plain text only: one paragraph, at most 70 words."
+)
+LOGO_PROMPT = (
+    "The image shows a TV show's poster(s). Describe only how the show's TITLE LOGO is lettered, so an image "
+    "model that can't see the poster can draw other words in the same style: letter shapes (serif, sans, "
+    "condensed, script, hand-drawn), weight, capitals or not, letter spacing, fill (flat colour, gradient, metal, "
+    "texture) with colours as names and hex codes, outline, bevel, glow, shadow, and any distinctive details. "
+    "Don't mention the words of the title, the people or the background."
+)
+
+
+def describe_logo(check: ModelConfig | None, posters: list[Image.Image], style: dict | None = None) -> str:
+    """Words describing the logo's lettering, for local image models (one AI request per show).
+    Without an AI model that reads images, falls back to the show's saved title style."""
+    if check is not None and posters:
+        buf = io.BytesIO()
+        Image.open(io.BytesIO(references(posters))).convert("RGB").save(buf, "JPEG", quality=90)
+        try:
+            text = ask_vision(check, buf.getvalue(), LOGO_SYSTEM, LOGO_PROMPT).strip()
+            if len(text) > 20:
+                return text[:700]
+        except AIError as exc:
+            log.info("Couldn't describe the logo: %s", exc)
+    s = style or {}
+    case = {"upper": "all capital letters", "title": "title case"}.get(s.get("title_case", ""), "")
+    effect = {"glow": "with a soft glow", "shadow": "with a drop shadow", "outline": "with an outline"}.get(s.get("effect", ""), "")
+    parts = [f"{s.get('title_font', 'bold sans-serif')} style letters", case, f"colour {s.get('title_color', '#FFFFFF')}", effect]
+    return ", ".join(p for p in parts if p) + "."
 
 
 # -- cutting out -------------------------------------------------------------------
@@ -221,19 +269,31 @@ def draw(
     sample: Image.Image | None = None,
     check: ModelConfig | None = None,
     title_color: str | None = None,
+    description: str | None = None,
+    seed: int | None = None,
 ) -> Drawn:
-    """Draw `text` as title art. Raises TitleArtError (or AIError from the image model)."""
-    if not posters and sample is None:
-        raise TitleArtError("No poster to copy the lettering from", "no_poster")
-    refs = [references(posters)] if posters else []
-    if sample is not None:
-        refs.append(to_png(sample))
-    transparent = cfg.provider == "openai"
+    """Draw `text` as title art. Raises TitleArtError (or AIError from the image model).
+
+    Cloud models get the poster (and the show's sample) as references. Local models only take
+    text, so they get `description` (from describe_logo) and a fixed per-show `seed`."""
     key_hex = pick_key_hex(title_color)
-    prompt = build_prompt(text, show_title, sample is not None, transparent, key_hex)
+    transparent = cfg.provider == "openai"
+    if cfg.takes_references:
+        if not posters and sample is None:
+            raise TitleArtError("No poster to copy the lettering from", "no_poster")
+        refs = [references(posters)] if posters else []
+        if sample is not None:
+            refs.append(to_png(sample))
+        prompt = build_prompt(text, show_title, sample is not None, transparent, key_hex)
+    else:
+        if not description:
+            raise TitleArtError("No description of the logo for the local image model", "no_description")
+        refs = []
+        prompt = build_local_prompt(text, description, key_hex)
     last: Drawn | None = None
     for attempt in (1, 2):
-        art = cut_out(generate_image(cfg, prompt, refs, transparent=transparent))
+        try_seed = None if seed is None else seed + attempt - 1
+        art = cut_out(generate_image(cfg, prompt, refs, transparent=transparent, seed=try_seed))
         if check is None:
             return Drawn(art, ["title_art_unchecked"], attempt)
         try:

@@ -229,3 +229,110 @@ def test_title_art_from_the_title_style_window(client, fake_plex):
     # Back to the typed title.
     r = client.put(url, json={"style": style, "apply": True, "art": False}).json()
     assert not r["art"]["on"]
+
+
+# -- local image models (Ollama, OpenAI-style local servers) ----------------------------
+
+
+def test_ollama_draws_from_a_description_with_a_fixed_seed():
+    bodies: list[dict] = []
+
+    def gen(r):
+        bodies.append(r["body"])
+        img = base64.b64encode(_art_png()).decode()
+        # Ollama may stream newline-delimited JSON even when asked not to.
+        return 200, (json.dumps({"done": False}) + "\n" + json.dumps({"image": img, "done": True}) + "\n").encode()
+
+    with FakeHTTP({("POST", "/api/generate"): gen}) as srv:
+        cfg = ImageModelConfig(provider="ollama", model="x/z-image-turbo", base_url=srv.url)
+        assert not cfg.takes_references
+        with pytest.raises(title_art.TitleArtError):  # local models need the logo described in words
+            title_art.draw(cfg, text="Pilot", show_title="Cupertino", posters=[])
+        drawn = title_art.draw(
+            cfg, text="Pilot", show_title="Cupertino", posters=[], description="Wide white capitals, thin serifs.", seed=42
+        )
+    assert drawn.art.getchannel("A").getpixel((0, 0)) == 0
+    body = bodies[0]
+    assert body["model"] == "x/z-image-turbo" and body["stream"] is False and body["options"]["seed"] == 42
+    assert "Wide white capitals" in body["prompt"] and "P i l o t" in body["prompt"] and "images" not in body
+
+
+def test_openai_style_local_server_uses_images_generations():
+    def gen(r):
+        assert r["body"]["response_format"] == "b64_json" and "Gold" in r["body"]["prompt"]
+        return 200, {"data": [{"b64_json": base64.b64encode(_art_png()).decode()}]}
+
+    with FakeHTTP({("POST", "/v1/images/generations"): gen}) as srv:
+        cfg = ImageModelConfig(provider="openai_local", model="flux", base_url=srv.url)
+        drawn = title_art.draw(cfg, text="Pilot", show_title="Cupertino", posters=[], description="Gold metal letters.")
+    assert drawn.art.mode == "RGBA"
+
+
+def test_describe_logo_uses_the_ai_model_or_the_saved_style():
+    poster = Image.new("RGB", (400, 600), (30, 30, 60))
+    reply = "Tall condensed white capitals with wide letter spacing and a faint blue glow, no outline."
+    with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (200, {"choices": [{"message": {"content": reply}}]})}) as srv:
+        check = ModelConfig(provider="openai_compatible", model="llava", base_url=srv.url)
+        assert title_art.describe_logo(check, [poster]) == reply
+    fallback = title_art.describe_logo(None, [poster], {"title_font": "Anton", "title_case": "upper", "title_color": "#B5121B", "effect": "glow"})
+    assert "Anton" in fallback and "#B5121B" in fallback and "capital" in fallback
+
+
+def test_ollama_image_model_settings(client, fake_plex):
+    with FakeHTTP({("GET", "/api/tags"): lambda r: (200, {"models": [{"name": "x/z-image-turbo:latest"}, {"name": "llava:7b"}]})}) as srv:
+        r = client.put("/api/settings/image-model", json={"provider": "ollama", "model": "", "base_url": srv.url})
+        assert r.status_code == 200
+        saved = r.json()
+        assert saved["test"]["ok"] and saved["local"] and saved["model"] == "x/z-image-turbo"
+        assert client.get("/api/settings/capabilities").json()["image_model"] == "x/z-image-turbo (Ollama)"
+        bad = client.put("/api/settings/image-model", json={"provider": "ollama", "model": "nope", "base_url": srv.url}).json()
+        assert not bad["test"]["ok"] and "x/z-image-turbo" in bad["test"]["message"]
+    # An OpenAI-style local server needs an address and a model name.
+    assert client.put("/api/settings/image-model", json={"provider": "openai_local", "model": "flux"}).status_code == 400
+
+
+def test_local_title_art_end_to_end(client, fake_plex):
+    from fakeplex import TOKEN
+
+    from app import worker
+
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
+    client.post("/api/sync")
+    harbor = next(s for s in client.get("/api/shows").json()["shows"] if s["title"] == "Harbor Lights")
+    url = f"/api/shows/{harbor['id']}/style"
+    prompts: list[str] = []
+    description = "Thin elegant teal serif capitals with generous spacing and a soft glow."
+
+    def gen(r):
+        prompts.append(r["body"]["prompt"])
+        return 200, {"image": base64.b64encode(_art_png()).decode(), "done": True}
+
+    def chat(r):
+        text = r["body"]["messages"][1]["content"][0]["text"]
+        if "left_half_color" in text:
+            return 200, {"choices": [{"message": {"content": '{"left_half_color": "red"}'}}]}
+        if "TITLE LOGO" in text:
+            return 200, {"choices": [{"message": {"content": description}}]}
+        if "What words are written" in text:
+            word = re.search(r'the words "([^"]+)"', prompts[-1]).group(1)
+            return 200, {"choices": [{"message": {"content": json.dumps({"text": word})}}]}
+        return 200, {"choices": [{"message": {"content": '{"zone": "bottom_right", "avoid": [], "reason": "calm"}'}}]}
+
+    routes = {
+        ("POST", "/api/generate"): gen,
+        ("GET", "/api/tags"): lambda r: (200, {"models": [{"name": "x/z-image-turbo:latest"}]}),
+        ("POST", "/v1/chat/completions"): chat,
+    }
+    with FakeHTTP(routes) as srv:
+        client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": srv.url})
+        assert client.put("/api/settings/image-model", json={"provider": "ollama", "model": "", "base_url": srv.url}).json()["test"]["ok"]
+        sample = client.post(url + "/art/sample").json()
+        assert sample["art"]["local"] and sample["art"]["description"] == description
+        style = client.get(url).json()["style"]
+        r = client.put(url, json={"style": style, "apply": True, "art": True}).json()
+        while worker.process_one():
+            pass
+    assert len(prompts) == 3 and all(description in p for p in prompts)  # sample + two episodes
+    assert client.get(url).json()["art"]["missing"] == 0 and r["art"]["description"] == description

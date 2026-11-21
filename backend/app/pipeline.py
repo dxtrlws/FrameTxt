@@ -176,7 +176,8 @@ def run_card(
                     art_note = "Title art: no image model in Settings, so the typed title is used."
                 elif sample_row is not None:
                     say("Reading the poster for the title art")
-                    to_draw = (img_cfg, assets.open_rgba(sample_row), style_auto.posters(show, plex), show.title, theme.title_color)
+                    posters = style_auto.posters(show, plex) if img_cfg.takes_references else []
+                    to_draw = (img_cfg, assets.open_rgba(sample_row), posters, show.title, theme.title_color)
             else:
                 art_flags.append("title_art_missing")
 
@@ -185,7 +186,8 @@ def run_card(
         say(f"Drawing the title art with {img_cfg.name}")
         try:
             drawn = title_art.draw(
-                img_cfg, text=title, show_title=show_title, posters=poster_imgs, sample=sample_img, check=model_cfg, title_color=title_color
+                img_cfg, text=title, show_title=show_title, posters=poster_imgs, sample=sample_img, check=model_cfg,
+                title_color=title_color, description=art_state.get("description"), seed=art_state.get("seed"),
             )
             with session_scope() as db:
                 row = assets.save_png(db, "title_art", title_art.to_png(drawn.art))
