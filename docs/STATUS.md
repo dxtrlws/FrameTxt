@@ -1,11 +1,13 @@
-# FrameTxt: status (Nov 20, 2026)
+# FrameTxt: status (Nov 21, 2026)
 
 ## Where things stand
 
 - **Phase 1 (foundations):** done, tested by Dexter, merged to `main`.
-- **Phase 2 (stills + AI layout):** built on branch `phase-2-stills-layout` (pushed, not merged).
-  Dexter tested the round below on Nov 20: AI badges, poster-matched styles and gentle shadows all look right.
-  The follow-up changes under "After Dexter's test" have **not been tested by him yet**.
+- **Phase 2 (stills + AI layout + title art):** done. Dexter tested every round through Nov 21 (AI badges,
+  poster-matched styles, gentle shadows, title art with OpenAI including the S/E line) and approved it;
+  `phase-2-stills-layout` merged to `main` on Nov 21. The roadmap's 50-episode face gate wasn't recorded as a
+  separate check; Dexter accepted the phase from his own testing.
+- **Phase 3 (editor and review):** next. Nothing built yet.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -96,12 +98,10 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
 
 ## Next steps
 
-1. Dexter rebuilds, then checks:
-   - Settings → Image model saves and checks
-   - Title style → "Drawn like the logo" → "Draw a sample" looks like the poster's logo
-   - "Use for all episodes" gives every card title art with the right spelling
-2. Address his feedback, then merge `phase-2-stills-layout` into `main`.
-3. Phase 3: Konva editor and Review (see the plan's roadmap).
+1. Phase 3 on a new branch from `main`: Konva editor, Review, versions, preview-vs-render pixel-diff test
+   (gate: browser preview and server JPG match). Read the plan's Editor layout decision (C · Season flow) first.
+2. Still open from Phase 2 (see "Not verified yet"): Ollama image generation against a real server, and a
+   recorded face check on ~50 episodes.
 
 ## Dexter's preferences (from feedback)
 
