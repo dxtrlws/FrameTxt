@@ -48,7 +48,7 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
         raise HTTPException(409, "This episode doesn't have a real title yet, so it's skipped until it does")
     if body.still_id is not None:
         still = db.get(Still, body.still_id)
-        if still is None or still.episode_id != ep.id:
+        if still is None or still.episode_id != ep.id or still.hidden:
             raise HTTPException(404, "That still doesn't belong to this episode")
     return worker.enqueue_layout(db, [ep], force=True, refresh_stills=body.refresh(), still_id=body.still_id)
 
@@ -79,7 +79,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     ep = card.episode
     versions = list(db.scalars(select(CardVersion).where(CardVersion.card_id == card.id).order_by(CardVersion.version_no.desc())))
     current = next((v for v in versions if v.id == card.current_version_id), versions[0] if versions else None)
-    stills = list(db.scalars(select(Still).where(Still.episode_id == ep.id).order_by(Still.quality_score.desc())))
+    stills = list(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False)).order_by(Still.quality_score.desc())))
     last_job = db.scalars(select(Job).where(Job.card_id == card.id).order_by(Job.id.desc())).first()
     return {
         "card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id},

@@ -4,6 +4,7 @@ and the files the browser preview needs (fonts, stills at card size, title art).
 from __future__ import annotations
 
 import copy
+import dataclasses
 from functools import lru_cache
 from typing import Any
 
@@ -14,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import assets, events
+from . import assets, events, pipeline, settings_store, stills
 from .api_layout import card_detail
 from .db import get_db
 from .fonts import get_registry
@@ -23,6 +24,7 @@ from .imaging.faces import Box, get_detector
 from .models import Asset, Card, CardVersion, Episode, Show, Still
 from .theme import ensure_theme, episode_label, title_scale, to_layout_theme
 from .titles import is_placeholder_title
+from .tmdb import TMDBError
 
 router = APIRouter(prefix="/api")
 
@@ -187,7 +189,7 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
     if still_id is None:
         raise HTTPException(409, "This card has no still yet: lay it out first")
     still = db.get(Still, still_id)
-    if still is None or still.episode_id != ep.id:
+    if still is None or still.episode_id != ep.id or (still.hidden and still_id == body.still_id):
         raise HTTPException(404, "That still doesn't belong to this episode")
     asset = _still_asset(db, still.id)
 
@@ -345,6 +347,89 @@ def unapprove(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         events.log(db, "card", "card_unapproved", card.id, episode_id=card.episode_id)
         db.commit()
     return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}
+
+
+# -- stills ------------------------------------------------------------------------
+
+
+def _stills_out(db: Session, episode_id: int) -> list[dict[str, Any]]:
+    rows = db.scalars(select(Still).where(Still.episode_id == episode_id, Still.hidden.is_(False)).order_by(Still.quality_score.desc()))
+    return [
+        {"id": s.id, "source": s.source, "width": s.width, "height": s.height, "quality": s.quality_score, "chosen": s.chosen}
+        for s in rows
+    ]
+
+
+@router.post("/episodes/{episode_id}/stills/tmdb")
+def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Download the episode's stills from TMDB again (no layout, no AI). Returns the new ones;
+    stills you deleted aren't brought back."""
+    ep = db.get(Episode, episode_id)
+    if ep is None:
+        raise HTTPException(404, "Episode not found")
+    key = settings_store.get(db, settings_store.TMDB_KEY)
+    if not key:
+        raise HTTPException(409, "Add a TMDB key in Settings first")
+    before = {s["id"] for s in _stills_out(db, ep.id)}
+    src = dataclasses.replace(pipeline.still_sources(db, ep.show, None, key), frames_enabled=False)
+    db.commit()  # short write transactions: downloads follow
+    try:
+        got = stills.gather(db, ep, ep.show, src, refresh={"tmdb"})
+    except TMDBError as exc:
+        raise HTTPException(502, f"TMDB: {exc}") from exc
+    added = [s.id for s in got.stills if s.id not in before and s.source == "tmdb"]
+    events.log(db, "episode", "stills_fetched", ep.id, source="tmdb", added=len(added))
+    db.commit()
+    return {"added": added, "stills": _stills_out(db, ep.id)}
+
+
+@router.delete("/stills/{still_id}")
+def delete_still(still_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Hide a still from this episode for good (it isn't downloaded or offered again)."""
+    still = db.get(Still, still_id)
+    if still is None or still.hidden:
+        raise HTTPException(404, "Still not found")
+    card = db.scalars(select(Card).where(Card.episode_id == still.episode_id)).first()
+    current = _current(db, card) if card else None
+    if current is not None and current.still_id == still.id:
+        raise HTTPException(409, "This still is on the card now. Pick another still first.")
+    still.hidden = True
+    still.chosen = False
+    events.log(db, "episode", "still_deleted", still.episode_id, still_id=still.id, source=still.source)
+    db.commit()
+    return {"stills": _stills_out(db, still.episode_id)}
+
+
+# -- approve a whole show ----------------------------------------------------------
+
+
+class ApproveShowBody(BaseModel):
+    season: int | None = None
+
+
+@router.post("/shows/{show_id}/approve")
+def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Approve every card of the show (or one season) that's waiting for review. Nothing goes to Plex."""
+    show = db.get(Show, show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    stmt = (
+        select(Card, Episode)
+        .join(Episode, Episode.id == Card.episode_id)
+        .where(Episode.show_id == show.id, Card.status.in_(("needs_review", "stale")), Card.current_version_id.is_not(None))
+    )
+    if body.season is not None:
+        stmt = stmt.where(Episode.season == body.season)
+    approved = 0
+    for card, ep in db.execute(stmt):
+        if is_placeholder_title(ep.title):
+            continue
+        card.status = "approved"
+        approved += 1
+        events.log(db, "card", "card_approved", card.id, episode_id=ep.id, bulk=True)
+    events.log(db, "show", "show_approved", show.id, season=body.season, cards=approved)
+    db.commit()
+    return {"approved": approved}
 
 
 # -- review list -------------------------------------------------------------------

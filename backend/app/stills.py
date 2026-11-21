@@ -76,7 +76,7 @@ def _store(db: Session, episode: Episode, source: str, data: bytes, prefer: str 
     asset = assets.save_image(db, "still", data)
     existing = db.scalars(select(Still).where(Still.episode_id == episode.id, Still.asset_id == asset.id)).first()
     if existing is not None:
-        return existing
+        return None if existing.hidden else existing  # deleted by the user: don't bring it back
     still = Still(
         episode_id=episode.id,
         source=source,
@@ -101,7 +101,7 @@ def gather(
     """Stills for the episode. `refresh=True` fetches every source again;
     a set like {"tmdb"} re-fetches just those sources and keeps the rest."""
     refresh_set: set[str] = set(SOURCES) if refresh is True else set(refresh or ())
-    have = [s for s in db.scalars(select(Still).where(Still.episode_id == episode.id)) if src.allowed(s.source)]
+    have = [s for s in db.scalars(select(Still).where(Still.episode_id == episode.id, Still.hidden.is_(False))) if src.allowed(s.source)]
     if not refresh_set and have:
         return Gathered(have)
 

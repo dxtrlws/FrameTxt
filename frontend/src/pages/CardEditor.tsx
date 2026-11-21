@@ -89,6 +89,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const [sources, setSources] = useState<StageSources | null>(null);
   const [check, setCheck] = useState<CardCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [showFaces, setShowFaces] = useState(false);
@@ -219,6 +220,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const run = async <T,>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(what);
     setError(null);
+    setNotice(null);
     try {
       return await fn();
     } catch (e) {
@@ -314,6 +316,22 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
+  /** Download the episode's stills from TMDB again and put the first new one on the card. */
+  const freshTmdb = async () => {
+    if (!detail) return;
+    const r = await run("tmdb", () => api.post<{ added: number[]; stills: CardDetail["stills"] }>(`/api/episodes/${detail.episode.id}/stills/tmdb`));
+    if (!r) return;
+    setDetail((d) => (d ? { ...d, stills: r.stills } : d));
+    if (r.added.length) await draft({ still_id: r.added[0], zone: "auto" });
+    else setNotice("TMDB has no other stills for this episode.");
+  };
+
+  const deleteStill = async (id: number) => {
+    if (!window.confirm("Delete this still? FrameTxt won't offer or download it again for this episode.")) return;
+    const r = await run("delete", () => api.del<{ stills: CardDetail["stills"] }>(`/api/stills/${id}`));
+    if (r) setDetail((d) => (d ? { ...d, stills: r.stills } : d));
+  };
+
   const nextStill = () => {
     if (!detail || !doc || detail.stills.length < 2) return;
     const i = detail.stills.findIndex((s) => s.id === stillOf(doc));
@@ -357,6 +375,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     } else if (k === "a") approve();
     else if (k === "l") relayout();
     else if (k === "s") nextStill();
+    else if (k === "t") freshTmdb();
     else if (k === "e") setMore((m) => !m);
     else if (k === "f") setShowFaces((f) => !f);
     else if (e.key === "ArrowRight") go(nextId);
@@ -575,6 +594,21 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
         </div>
       )}
 
+      {doc && (
+        <StillStrip
+          stills={detail.stills}
+          inUse={stillOf(doc)}
+          savedStill={v?.still_id ?? null}
+          disabled={!!busy || !!working}
+          busy={busy}
+          onPick={(id) => draft({ still_id: id, zone: "auto" })}
+          onDelete={deleteStill}
+          onFresh={freshTmdb}
+          onRelayout={() => relayout()}
+        />
+      )}
+
+      {notice && <Banner tone="info" title={notice} />}
       {error && <Banner tone="error" title={error} />}
       {check && check.problems.length > 0 && <Banner tone="error" title="This card can't be saved yet">{check.problems.join(" ")}</Banner>}
       {detail.card.status === "failed" && detail.last_error && <Banner tone="error" title="The last layout failed">{detail.last_error}</Banner>}
@@ -590,9 +624,6 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           setTitleText={setTitleText}
           setLabelText={setLabelText}
           onApplyText={() => draft({})}
-          onStill={(id) => draft({ still_id: id, zone: "auto" })}
-          onFresh={() => relayout({ refresh_tmdb: true })}
-          onRelayout={() => relayout()}
           onVersion={useVersion}
         />
       )}
@@ -605,10 +636,84 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           </span>
           <span className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
             <Key>A</Key> approve and next <Key>←</Key>
-            <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>L</Key> lay out again <Key>E</Key> more settings
+            <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings
           </span>
         </div>
         <Strip items={strip} current={cardId} onPick={(id) => go(id)} />
+      </div>
+    </div>
+  );
+}
+
+function StillStrip({
+  stills,
+  inUse,
+  savedStill,
+  disabled,
+  busy,
+  onPick,
+  onDelete,
+  onFresh,
+  onRelayout,
+}: {
+  stills: CardDetail["stills"];
+  inUse: number | null;
+  savedStill: number | null;
+  disabled: boolean;
+  busy: string | null;
+  onPick: (id: number) => void;
+  onDelete: (id: number) => void;
+  onFresh: () => void;
+  onRelayout: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="label-caps">
+          Stills <span className="text-muted">· click one to use it</span>
+        </span>
+        <div className="flex gap-1">
+          <Button onClick={onFresh} busy={busy === "tmdb"} disabled={disabled} className="px-3 py-1.5 text-xs" title="Download this episode's stills from TMDB again (T)">
+            Fresh TMDB still
+          </Button>
+          <Button variant="ghost" onClick={onRelayout} disabled={disabled} className="px-2.5 py-1.5 text-xs" title="Lay out again with your AI model (L)">
+            Lay out again
+          </Button>
+        </div>
+      </div>
+      <div className="flex gap-2.5 overflow-x-auto pb-1">
+        {stills.map((st) => {
+          const on = inUse === st.id;
+          const locked = on || savedStill === st.id;
+          return (
+            <div key={st.id} className="group relative shrink-0">
+              <button
+                disabled={on || disabled}
+                onClick={() => onPick(st.id)}
+                title={on ? "On the card" : "Use this still"}
+                className={cx("block overflow-hidden rounded", on ? "outline-2 outline-accent" : "opacity-80 hover:opacity-100 hover:outline-2 hover:outline-text")}
+              >
+                <img src={`/api/stills/${st.id}/image?w=320`} alt="" className="h-[90px] w-[160px] object-cover" />
+                <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 font-mono text-[10px] uppercase">
+                  {st.source === "frame" ? "video" : st.source} · {st.width}px
+                </span>
+                {on && <span className="absolute top-1 left-1 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-on-accent">On the card</span>}
+              </button>
+              {!locked && (
+                <button
+                  onClick={() => onDelete(st.id)}
+                  disabled={disabled}
+                  aria-label="Delete this still"
+                  title="Delete this still"
+                  className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-ground/85 text-sm leading-none text-text opacity-70 group-hover:opacity-100 hover:bg-failed hover:text-ground"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {!stills.length && <span className="text-xs text-muted">No stills yet.</span>}
       </div>
     </div>
   );
@@ -668,9 +773,6 @@ function MoreSettings({
   setTitleText,
   setLabelText,
   onApplyText,
-  onStill,
-  onFresh,
-  onRelayout,
   onVersion,
 }: {
   detail: CardDetail;
@@ -682,9 +784,6 @@ function MoreSettings({
   setTitleText: (s: string) => void;
   setLabelText: (s: string) => void;
   onApplyText: () => void;
-  onStill: (id: number) => void;
-  onFresh: () => void;
-  onRelayout: () => void;
   onVersion: (id: number) => void;
 }) {
   const v = detail.version;
@@ -808,38 +907,6 @@ function MoreSettings({
         )}
       </div>
 
-      <div className="flex flex-col gap-2.5 lg:col-span-3">
-        <div className="flex items-center justify-between">
-          <span className="label-caps">Stills · click one to use it</span>
-          <div className="flex gap-1">
-            <Button variant="ghost" onClick={onFresh} disabled={!!busy || working} className="px-2 py-1 text-xs">
-              Get fresh stills from TMDB
-            </Button>
-            <Button variant="ghost" onClick={onRelayout} disabled={!!busy || working} className="px-2 py-1 text-xs" title="Lay out again with your AI model (L)">
-              Lay out again
-            </Button>
-          </div>
-        </div>
-        <div className="flex gap-2.5 overflow-x-auto pb-1">
-          {detail.stills.map((st) => {
-            const inUse = stillId === st.id;
-            return (
-              <button
-                key={st.id}
-                disabled={inUse || !!busy || working}
-                onClick={() => onStill(st.id)}
-                title={inUse ? "In use" : "Use this still"}
-                className={cx("relative shrink-0 overflow-hidden rounded", inUse ? "outline-2 outline-accent" : "opacity-80 hover:opacity-100 hover:outline-2 hover:outline-text")}
-              >
-                <img src={`/api/stills/${st.id}/image?w=320`} alt="" className="h-[90px] w-[160px] object-cover" />
-                <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 font-mono text-[10px] uppercase">
-                  {st.source === "frame" ? "video" : st.source} · {st.width}px
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
     </div>
   );
 }
