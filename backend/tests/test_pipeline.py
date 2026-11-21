@@ -68,7 +68,7 @@ def test_layout_a_show_with_rules(client, fake_plex):
     titles = [ver["layers"]["layers"][3] for ver in versions]
     assert len({(t["color"], t["font"], t["size"]) for t in titles}) == 1
     assert not any("title_shrunk" in ver["flags"] for ver in versions)
-    assert all(t["max_width"] in (0.4, 0.5, 0.7) for t in titles)
+    assert all(t["max_width"] in (0.4, 0.5) for t in titles)
     assert all(e["layout_source"] == "rules" for e in done)
 
     # Pick a still by hand.

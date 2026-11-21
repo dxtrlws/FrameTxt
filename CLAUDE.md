@@ -23,7 +23,7 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
     `check_applied` after each sync (cards changed in Plex go back to review as stale). Jobs `apply` / `restore` run in
     `worker.py` next to `layout`. API in `api_plex.py`.
-  - `imaging/check.py`: the rules a hand-edited card must follow (margins, top limit, width: 40%, up to 70% for one long word, faces) and its contrast.
+  - `imaging/check.py`: the rules a hand-edited card must follow (margins, top limit, width: 40%, up to 50% for a long title, faces) and its contrast.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,
     versions, approve, review list, fonts/stills/art for the browser preview).
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).
@@ -52,8 +52,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - Text only goes in four spots: `bottom_left`, `bottom_right`, `middle_left`, `middle_right`. Never the top.
 - The scrim never escalates into a band or big shadow. It is the lightest that reaches ~5:1 contrast;
   otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow.
-- Text blocks are 40% wide; a long title keeps the show's size in up to 50% (70% for one word that can't wrap)
-  instead of shrinking, and shrinks only to clear a face (`pipeline.spots_for`) or when it can't fit at all.
+- Text blocks are 40% wide; a title that won't fit two lines in 40% keeps the show's size in up to 50% instead of
+  shrinking. Only a title too wide even for 50% (one long word in a wide poster font) shrinks, flagged `title_shrunk`.
 - The title colour, font and size are the same on every episode of a show, unless one episode was changed by hand
   in the editor (`card.style_overrides`, merged by `theme.card_style`; kept on every re-layout).
 - The AI styles the lettering only; the label wording stays `S02 · E01` unless the user changes it.
