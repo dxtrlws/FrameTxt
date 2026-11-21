@@ -15,9 +15,11 @@ The full plan is in [docs/FrameTxt-Plan.md](docs/FrameTxt-Plan.md).
   frames from the first third of an episode.
 - **Show theme:** the title colour comes from the show poster, and the font is picked from
   the show's genres. Colour, font and size are the same on every episode of a show.
-- **Title style:** with an AI model set, the first layout of a show copies the title lettering
-  from its poster (font, colour, capitals, spacing). "Title style" on the show page shows it
-  with free previews, can read the poster again, or lets you adjust it by hand.
+- **Title style:** open "Title style" on the show page and click "Read the poster now" to have
+  your AI model copy the title lettering from the poster (font, colour, capitals, spacing).
+  It shows free previews and lets you adjust it by hand. Laying out cards never reads the poster.
+- **Fresh TMDB stills:** "Lay out with fresh TMDB stills" downloads new stills before laying
+  out (shown as "Redo with fresh TMDB stills" once a show has cards).
 - **Placement:** face detection rules out spots where a face would be covered. The rest are
   ranked by how calm and dark they are, and your own AI model (if you add one) makes the
   final pick. Each card shows an AI or Rules badge. Titles only go bottom-left, bottom-right, middle-left or middle-right.

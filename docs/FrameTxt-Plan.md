@@ -201,7 +201,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Placeholder titles | Skip episodes titled "Episode N", "TBD"/"TBA" or similar; retry on later syncs once the real title is published |
 | Title colour | Actual colour from the show poster, identical on every episode. Only a colour too dark to ever read is lifted, once for the whole show |
 | Scrim size | Sized to the text block with a long, gentle Gaussian fade (no visible edge), using only as much darkness as the title needs (about 5:1 contrast); never escalated into a band or a large shadow. When a spot is hard to read, layout prefers another spot; if none reads well the card gets a soft letter shadow and a "low contrast" flag |
-| Title style | Automatic: the first time a show is laid out, the AI model reads the title lettering off the show poster (and the latest season poster, which wins if they differ) and copies it: Google Font, colour, case, spacing, effect. One request per show; no choices needed. The show page's "Title style" shows it with free previews, can read the poster again, or adjust it by hand ("Adjust by hand", collapsed). The AI styles the lettering only; the "S02 · E01" wording stays. Without an AI model: poster colour + genre font |
+| Title style | On request only (changed Nov 20, 2026): laying out cards never reads the poster. In the show page's "Title style" window, "Read the poster now" has the AI model read the title lettering off the show poster (and the latest season poster, which wins if they differ) and copy it: Google Font, colour, case, spacing, effect. One request each time you ask. The window shows it with free previews, can read the poster again, or adjust it by hand ("Adjust by hand", collapsed). The AI styles the lettering only; the "S02 · E01" wording stays. Without an AI model: poster colour + genre font |
 | Database | SQLite (WAL, 30 s busy timeout) with short write transactions; enough for a single-user home app |
 | Title size and font | Same per show (15% of height by default, adjustable in Title style); the AI layout model only picks the spot; only titles too long for two lines shrink |
 | AI visibility | Each card shows an AI or Rules badge; Library and show pages say what places new cards; a default model that fails the image test is reported, not silently skipped |
@@ -209,6 +209,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Retry failed | Skips Plex sign-in errors (401) and stops retrying them until Plex is reconnected |
 | Face detection | OpenCV YuNet model, downloaded at image build; the AI model double-checks for faces it misses (cartoon, turned away) |
 | Fonts | 9 OFL fonts bundled in the repo + 11 fetched from google/fonts at build; genre → font map in `backend/fonts/fonts.json`; drop-in fonts in /config/fonts |
+| Show page buttons | "Title style", "Lay out with fresh TMDB stills" (always shown; "Redo with fresh TMDB stills" once cards exist), "Redo all" once cards exist, and "Lay out N episodes". Lay out uses the AI model only to pick each card's spot (added Nov 20, 2026) |
 | Layout decision | Rules rank the four spots (faces rule a spot out; then calm, unremarkable, dark); the AI model picks among them and its choice is overridden if it lands on a detected face |
 
 **Phase 4 checklist**
