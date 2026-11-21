@@ -81,6 +81,21 @@ def rules_layout(img, *, title: str, label: str, theme, fonts, scale: float, zon
     )
 
 
+def still_sources(db, show, plex, tmdb_key: str | None) -> stills.StillSources:
+    """Where this show's stills may come from (settings and the spoiler-safe choice)."""
+    spoiler = show.spoiler_safe_override if show.spoiler_safe_override is not None else show.library.spoiler_safe
+    return stills.StillSources(
+        plex=plex,
+        tmdb=TMDB(tmdb_key) if tmdb_key else None,
+        plex_prefix=settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
+        media_root=get_settings().media_dir,
+        spoiler_safe=bool(spoiler),
+        frames_enabled=settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",
+        use_plex=settings_store.get(db, settings_store.STILLS_USE_PLEX_KEY, "1") == "1",
+        prefer=settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
+    )
+
+
 def existing_art(db, card: Card, title: str, sample_id: int, label: str | None = None):
     """(asset, has S/E line) from this card's current version, if the art spells this title (and this
     S/E line, when it has one) and was drawn from the show's current sample (so a new sample, a
@@ -116,7 +131,6 @@ def run_card(
     progress: optional callback(str) for the Queue screen.
     """
     fonts = get_registry()
-    settings = get_settings()
     say = progress or (lambda _msg: None)
 
     # 1. Inputs, theme and stills (DB + network).
@@ -126,24 +140,13 @@ def run_card(
             raise PipelineError("Card no longer exists", "not_found")
         ep = card.episode
         show = ep.show
-        library = show.library
         card.status = "generating"
         db.commit()  # keep write transactions short: network work follows
         title, season, number = ep.title, ep.season, ep.number
         server = plex_service.current_server(db)
         plex = plex_service.client_for(db, server) if server else None
         tmdb_key = settings_store.get(db, settings_store.TMDB_KEY)
-        spoiler = show.spoiler_safe_override if show.spoiler_safe_override is not None else library.spoiler_safe
-        src = stills.StillSources(
-            plex=plex,
-            tmdb=TMDB(tmdb_key) if tmdb_key else None,
-            plex_prefix=settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
-            media_root=settings.media_dir,
-            spoiler_safe=bool(spoiler),
-            frames_enabled=settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",
-            use_plex=settings_store.get(db, settings_store.STILLS_USE_PLEX_KEY, "1") == "1",
-            prefer=settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
-        )
+        src = still_sources(db, show, plex, tmdb_key)
         theme_row = ensure_theme(db, show, plex)
         db.commit()
         theme = to_layout_theme(theme_row, fonts)
@@ -151,7 +154,7 @@ def run_card(
         label = episode_label(theme_row, fonts, season, number)
         if still_id is not None:
             picked = db.get(Still, still_id)
-            if picked is None or picked.episode_id != ep.id or not picked.asset_id:
+            if picked is None or picked.episode_id != ep.id or not picked.asset_id or picked.hidden:
                 raise PipelineError("That still isn't available any more", "not_found")
             gathered = stills.Gathered([picked])
         else:

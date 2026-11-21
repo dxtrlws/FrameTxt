@@ -108,6 +108,15 @@ Dexter: with title art, the "S01 · E01" line was still typed in the label font 
    and in headless Chromium, and fails on any real difference. In the running app the preview is within 0.5 of
    255 of the saved JPG on average (checked against the fake Plex).
 
+### After Dexter's first Phase 3 test (Nov 21)
+
+1. **Stills on the card page:** the stills strip is always shown under the settings bar. "Fresh TMDB still" (or **T**)
+   downloads the episode's TMDB stills again (no layout, no AI) and puts the first new one on the card (unsaved).
+2. **Delete a still:** the × on a still hides it for good (`still.hidden`, migration 0003); TMDB doesn't bring it
+   back. The still on the saved card can't be deleted until another one is picked.
+3. **Approve all** on the show page approves every card of the show that's ready to review (asks first; nothing goes
+   to Plex).
+
 ## Not verified yet
 
 - Phase 3 with a real Plex library and Dexter's shows (only tried against the test suite's fake Plex: editing,

@@ -78,6 +78,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [styling, setStyling] = useState(false);
+  const [approving, setApproving] = useState(false);
 
   const load = useCallback(
     () =>
@@ -120,6 +121,20 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const waiting = all.filter((e) => e.waiting_title).length;
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
   const todo = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
+  const ready = all.filter((e) => !e.waiting_title && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
+
+  const approveAll = async () => {
+    if (!window.confirm(`Approve all ${ready} cards that are ready to review in ${show.title}? Nothing is sent to Plex yet.`)) return;
+    setApproving(true);
+    try {
+      const r = await api.post<{ approved: number }>(`/api/shows/${show.id}/approve`, {});
+      setNotice(`${r.approved} cards approved.`);
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't approve the cards.");
+    }
+    setApproving(false);
+  };
 
   const byAi = all.filter((e) => e.layout_source === "vision_model").length;
   const byRules = all.filter((e) => e.layout_source === "rules").length;
@@ -199,6 +214,17 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           {done > 0 && (
             <Button onClick={() => layout(true)} busy={busy} disabled={!!working}>
               Redo all
+            </Button>
+          )}
+          {ready > 0 && (
+            <Button
+              onClick={approveAll}
+              busy={approving}
+              disabled={!!working}
+              title="Mark every card that's ready to review as approved (nothing is sent to Plex yet)"
+              className="border-approved/60 text-approved hover:bg-approved/10"
+            >
+              Approve all {ready}
             </Button>
           )}
           <Button variant="primary" onClick={() => layout(false)} busy={busy} disabled={!todo}>

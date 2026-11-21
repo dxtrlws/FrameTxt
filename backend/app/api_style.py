@@ -81,7 +81,7 @@ def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None
             st = db.get(Still, v.still_id)
             if st and st.asset_id:
                 return assets.open_image(db.get(Asset, st.asset_id)), (v.layers or {}).get("zone")
-    have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id)), key=lambda s: -(s.quality_score or 0))
+    have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False))), key=lambda s: -(s.quality_score or 0))
     if not have:
         server = plex_service.current_server(db)
         key = settings_store.get(db, settings_store.TMDB_KEY)

@@ -134,3 +134,67 @@ def test_approve_and_review_list(client, fake_plex):
     assert [i["card_id"] for i in left] == [e["card_id"] for e in eps[1:]]
     client.post(f"/api/cards/{eps[0]['card_id']}/unapprove")
     assert client.get("/api/review").json()["count"] == len(eps)
+
+
+class _FakeTMDB:
+    """Two stills per episode, always the same two."""
+
+    def find_show(self, **_):
+        return 5001
+
+    def episode_stills(self, *_):
+        from app.tmdb import TMDBStill
+
+        return [TMDBStill(file_path=f"/{n}.jpg", width=1280, height=720, votes=5.0, language=None) for n in (41, 42)]
+
+    def download(self, file_path, size="original"):
+        from fakeplex import jpeg
+
+        return jpeg(int(file_path.strip("/.jpg")))
+
+
+def test_fresh_tmdb_stills_and_delete(client, fake_plex, monkeypatch):
+    from app import api_cards, pipeline, settings_store
+    from app.db import session_scope
+
+    _, eps = _laid_out(client, fake_plex)
+    ep_id, card_id = eps[0]["id"], eps[0]["card_id"]
+    assert client.post(f"/api/episodes/{ep_id}/stills/tmdb").status_code == 409  # no TMDB key yet
+
+    with session_scope() as db:
+        settings_store.put(db, settings_store.TMDB_KEY, "k" * 32, secret=True)
+    real = pipeline.still_sources
+
+    def fake_sources(db, show, plex, key):
+        src = real(db, show, plex, key)
+        src.tmdb = _FakeTMDB()
+        return src
+
+    monkeypatch.setattr(api_cards.pipeline, "still_sources", fake_sources)
+    res = client.post(f"/api/episodes/{ep_id}/stills/tmdb").json()
+    assert len(res["added"]) == 2
+    assert {s["id"] for s in res["stills"]} >= set(res["added"])
+    # Asking again finds nothing new.
+    assert client.post(f"/api/episodes/{ep_id}/stills/tmdb").json()["added"] == []
+
+    # The still on the card can't be deleted; another one can, and it doesn't come back.
+    current = client.get(f"/api/cards/{card_id}").json()["version"]["still_id"]
+    assert client.delete(f"/api/stills/{current}").status_code == 409
+    gone = res["added"][0]
+    left = client.delete(f"/api/stills/{gone}").json()["stills"]
+    assert gone not in {s["id"] for s in left}
+    assert gone not in {s["id"] for s in client.get(f"/api/cards/{card_id}").json()["stills"]}
+    again = client.post(f"/api/episodes/{ep_id}/stills/tmdb").json()
+    assert again["added"] == [] and gone not in {s["id"] for s in again["stills"]}
+    assert client.post(f"/api/cards/{card_id}/draft", json={"still_id": gone}).status_code == 404
+
+
+def test_approve_whole_show(client, fake_plex):
+    show, eps = _laid_out(client, fake_plex)
+    client.post(f"/api/cards/{eps[0]['card_id']}/approve")
+    res = client.post(f"/api/shows/{show['id']}/approve", json={}).json()
+    assert res["approved"] == len(eps) - 1
+    statuses = {e["status"] for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]}
+    assert statuses == {"approved"}
+    assert client.get("/api/review", params={"show_id": show["id"]}).json()["count"] == 0
+    assert client.post(f"/api/shows/{show['id']}/approve", json={}).json()["approved"] == 0
