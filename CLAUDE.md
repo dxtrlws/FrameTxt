@@ -16,7 +16,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`.
   - `imaging/layout.py` (text block, scrim, contrast), `imaging/render.py` (Pillow renderer), `imaging/zones.py`, `imaging/faces.py` (YuNet).
   - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py`, `ai/default.py`.
-  - `title_art.py` + `ai/image_gen.py`: optional title art drawn by an image model (OpenAI / Google) in the style of the
+  - `title_art.py` + `ai/image_gen.py`: optional title art drawn by an image model (OpenAI / Google with the poster as a
+    reference; Ollama or an OpenAI-style local server from a text description of the logo) in the style of the
     show's logo, cut out to a transparent PNG and drawn as an `art` layer. Only triggered from the Title style window
     (`draw_art` job option); layout reuses existing art and never calls the image model itself.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`.

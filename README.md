@@ -18,7 +18,9 @@ The full plan is in [docs/FrameTxt-Plan.md](docs/FrameTxt-Plan.md).
 - **Title style:** open "Title style" on the show page and click "Read the poster now" to have
   your AI model copy the title lettering from the poster (font, colour, capitals, spacing).
   It shows free previews and lets you adjust it by hand. Laying out cards never reads the poster.
-- **Title art (optional):** add an image model in Settings (OpenAI or Google). In a show's Title style,
+- **Title art (optional):** add an image model in Settings: OpenAI or Google, or a local one (Ollama with an
+  image model such as `x/z-image-turbo`, or another server with an OpenAI-style images endpoint). The AI model
+  you set for placement only looks at images; the image model is the only one that draws. In a show's Title style,
   choose "Drawn like the logo", draw a sample, then "Use for all episodes": each episode title is drawn
   in the style of the show's logo (one image request per episode). Your AI model checks the spelling.
 - **Fresh TMDB stills:** "Lay out with fresh TMDB stills" downloads new stills before laying
