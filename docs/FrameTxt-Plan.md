@@ -176,7 +176,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face. ✓ Done, tested by Dexter, merged Nov 21, 2026 (includes optional AI title art; see `docs/STATUS.md`).
 3. **Editor and review** — Konva editor, Review, versions, preview-vs-render test. Gate: preview and JPG match. ✓ Done, tested by Dexter, merged Nov 21, 2026 (the editor also fetches fresh TMDB stills, deletes stills and approves whole shows).
 4. **Plex apply and log** — apply with backup/restore, Plex thumbnail locks, Series review, History, About + TMDB credit. Gate: locked thumbnails survive a full Plex metadata refresh. ✓ Done, gate checked by Dexter on his Plex server, merged Nov 21, 2026.
-5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release.
+5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release. ✓ Done, tested by Dexter, merged Nov 21, 2026 (the image is published when the first version tag is pushed; see `docs/RELEASE.md`).
 
 ## Decisions (locked Nov 20, 2026; Phase 2 additions the same day)
 
