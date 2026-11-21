@@ -76,6 +76,11 @@ class FontRegistry:
         for path in sorted(folder.glob("**/*")):
             if path.suffix.lower() not in (".ttf", ".otf"):
                 continue
+            named = path.parent / "family.txt"  # fetched from Google Fonts: <slug>-<weight>.ttf
+            if named.exists():
+                weight = path.stem.rsplit("-", 1)[-1]
+                found.setdefault(named.read_text().strip(), {})[weight if weight.isdigit() else "400"] = path
+                continue
             try:
                 family, style = ImageFont.truetype(str(path), 12).getname()
             except OSError:

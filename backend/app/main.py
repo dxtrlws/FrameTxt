@@ -16,6 +16,7 @@ from . import worker
 from .api import router
 from .api_layout import router as layout_router
 from .api_settings import router as settings_router
+from .api_style import router as style_router
 from .config import get_settings
 from .crypto import SecretUnreadable
 from .db import init_engine, run_migrations
@@ -52,6 +53,7 @@ app = FastAPI(title="FrameTxt", version=__version__, lifespan=lifespan, docs_url
 app.include_router(router)
 app.include_router(settings_router)
 app.include_router(layout_router)
+app.include_router(style_router)
 
 
 @app.exception_handler(PlexError)

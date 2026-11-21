@@ -119,6 +119,11 @@ export function TestResult({ test }: { test: ModelTest }) {
       <span className={test.valid_json ? good : bad}>{test.valid_json ? "✓" : "✕"} Returns a valid layout</span>
       {test.seconds != null && <span className="font-mono text-muted">{test.seconds} s</span>}
       {test.error && <span className="w-full text-xs text-muted">{test.error}</span>}
+      {test.reply && !test.ok && (
+        <span className="w-full truncate font-mono text-[11px] text-muted" title={test.reply}>
+          Reply: {test.reply}
+        </span>
+      )}
     </div>
   );
 }

@@ -34,6 +34,7 @@ export const api = {
   get: <T>(url: string) => request<T>("GET", url),
   post: <T>(url: string, body?: unknown) => request<T>("POST", url, body ?? {}),
   put: <T>(url: string, body: unknown) => request<T>("PUT", url, body),
+  del: <T>(url: string) => request<T>("DELETE", url),
 };
 
 // -- shapes returned by the backend ---------------------------------------------
@@ -172,6 +173,7 @@ export type ModelTest = {
   seconds: number | null;
   error: string | null;
   kind: string | null;
+  reply: string | null;
 };
 
 export type MediaSettings = {
@@ -281,3 +283,31 @@ export function timeAgo(iso: string | null): string {
 }
 
 export const fmt = (n: number) => n.toLocaleString();
+
+// -- title styles -------------------------------------------------------------------
+
+export type TitleStyle = {
+  title_font: string;
+  title_weight: number;
+  title_case: "upper" | "title" | "as_is";
+  title_color: string;
+  title_tracking: number;
+  title_scale: number;
+  label_format: string;
+  label_font: string;
+  label_weight: number;
+  label_case: "upper" | "title" | "as_is";
+  label_color: string;
+  label_tracking: number;
+  label_position: "above" | "below";
+  effect: "auto" | "shadow" | "glow" | "outline" | "none";
+  effect_color: string;
+  source: "auto" | "ai" | "user";
+  reason: string | null;
+};
+
+export type StylePreview = {
+  style: TitleStyle;
+  previews: { episode_id: number; season: number; number: number | null; title: string; url: string; flags: string[] }[];
+  notes: string[];
+};

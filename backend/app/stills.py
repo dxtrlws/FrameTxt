@@ -87,7 +87,7 @@ def _store(db: Session, episode: Episode, source: str, data: bytes, prefer: str 
         chosen=False,
     )
     db.add(still)
-    db.flush()
+    db.commit()  # release the write lock before the next download
     return still
 
 
@@ -117,11 +117,12 @@ def gather(
         try:
             if show.tmdb_id is None:
                 show.tmdb_id = src.tmdb.find_show(tvdb_id=show.tvdb_id, imdb_id=show.imdb_id)
+                db.commit()
             if show.tmdb_id is None:
                 notes.append("tmdb_show_not_found")
                 return
             found = 0
-            for st in src.tmdb.episode_stills(show.tmdb_id, episode.season, episode.number)[:5]:
+            for st in src.tmdb.episode_stills(show.tmdb_id, episode.season, episode.number)[:4]:
                 s = _store(db, episode, "tmdb", src.tmdb.download(st.file_path), src.prefer)
                 if s and s not in out:
                     out.append(s)

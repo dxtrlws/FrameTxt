@@ -19,7 +19,7 @@ from .fonts import get_registry
 from .imaging import layout, render, zones
 from .imaging.faces import get_detector
 from .models import AIModel, Card, CardVersion, Still
-from .theme import ensure_theme, title_scale, to_layout_theme
+from .theme import ensure_theme, episode_label, title_scale, to_layout_theme
 from .tmdb import TMDB
 
 log = logging.getLogger("frametxt.pipeline")
@@ -59,6 +59,25 @@ _NOTES = {
 }
 
 
+def rules_layout(img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None):
+    """Lay out one still with the built-in rules (used for style previews: no AI calls).
+    Pass `zone` to reuse a card's existing spot."""
+    detector = get_detector()
+    faces = detector.detect(img) if detector else []
+    if zone is None:
+        block = layout.measure(title, label, theme, fonts, scale)
+        scores = zones.analyse(img, faces, block=block)
+        top = zones.best_zone(scores)
+        trial = {
+            z: layout.build(img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces)
+            for z, sc in scores.items()
+            if sc.eligible or not top.eligible
+        }
+        best = sorted(trial, key=lambda z: (not scores[z].eligible, trial[z].contrast < layout.TARGET_CONTRAST, -scores[z].score))[0]
+        return trial[best]
+    return layout.build(img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces)
+
+
 def run_card(
     card_id: int,
     *,
@@ -85,6 +104,7 @@ def run_card(
         show = ep.show
         library = show.library
         card.status = "generating"
+        db.commit()  # keep write transactions short: network work follows
         title, season, number = ep.title, ep.season, ep.number
         server = plex_service.current_server(db)
         plex = plex_service.client_for(db, server) if server else None
@@ -101,8 +121,10 @@ def run_card(
             prefer=settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
         )
         theme_row = ensure_theme(db, show, plex)
+        db.commit()
         theme = to_layout_theme(theme_row, fonts)
         scale = title_scale(theme_row)
+        label = episode_label(theme_row, fonts, season, number)
         if still_id is not None:
             picked = db.get(Still, still_id)
             if picked is None or picked.episode_id != ep.id or not picked.asset_id:
@@ -124,7 +146,6 @@ def run_card(
 
     # 2. Pick the still with the best mix of quality and free space.
     say("Finding faces and open space")
-    label = layout.episode_label(season, number)
     block = layout.measure(title, label, theme, fonts, scale)
     detector = get_detector()
     flags: list[str] = [] if detector else ["no_face_detection"]
@@ -142,30 +163,48 @@ def run_card(
     if not top.eligible:
         flags.append("faces_everywhere")
 
-    # 3. Ask the model (if there is one); rules decide otherwise.
-    #    The title size stays the show's size: the model only picks the spot.
-    zone, source, reason = top.zone, "rules", None
+    # 3. Readability of each spot with the show's colour and the normal shadow.
+    trial = {
+        z: layout.build(img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces)
+        for z, sc in scores.items()
+        if sc.eligible or not top.eligible
+    }
+    readable = {z: r.contrast >= layout.TARGET_CONTRAST for z, r in trial.items()}
+    ranked = sorted(trial, key=lambda z: (not scores[z].eligible, not readable[z], -scores[z].score))
+    rules_zone = ranked[0]
+
+    # 4. Ask the model (if there is one); rules decide otherwise. The model only
+    #    picks the spot: font, colour and size are the show's style.
+    zone, source, reason = rules_zone, "rules", None
     if model_problem:
         flags.append(model_problem)
     if model_cfg is not None:
         say(f"Asking {model_name}")
         try:
-            choice = choose_zone(model_cfg, img, title, label, scores, faces, block)
-            if scores[choice.zone].eligible or not top.eligible:
-                zone, source, reason = choice.zone, "vision_model", choice.reason
-            else:
-                alt = zones.best_zone(scores, avoid=set(choice.avoid))
-                zone, reason = alt.zone, f"The model picked {choice.zone}, which overlaps a detected face; used {alt.zone} instead."
+            choice = choose_zone(model_cfg, img, title, label, scores, faces, block, readable)
+            if choice.zone not in trial:
+                alt = next((z for z in ranked if z not in choice.avoid), rules_zone)
+                zone, reason = alt, f"The model picked {choice.zone}, which overlaps a detected face; used {alt} instead."
                 flags.append("ai_choice_overridden")
+            elif not readable[choice.zone] and any(readable[z] for z in trial if z not in choice.avoid):
+                alt = next(z for z in ranked if readable[z] and z not in choice.avoid)
+                zone, source = alt, "vision_model"
+                reason = f"{choice.reason} (Moved to {alt.replace('_', ' ')}: the title wasn't readable where the model put it.)"
+                flags.append("moved_for_readability")
+            else:
+                zone, source, reason = choice.zone, "vision_model", choice.reason
         except AIError as exc:
             flags.append(f"ai_failed:{exc.kind}")
             reason = f"AI model failed ({exc}); used the face-detection layout instead."
     if reason is None:
         z = scores[zone]
-        reason = f"Rules: {zone.replace('_', ' ')} is clear of faces with the calmest background (busyness {z.busy:.2f})."
+        why = "clear of faces" if z.eligible else "the spot with the least face overlap"
+        reason = f"Rules: {zone.replace('_', ' ')} is {why}, readable, and the calmest background (busyness {z.busy:.2f})."
+        if not readable[zone]:
+            reason = f"Rules: {zone.replace('_', ' ')} is {why}; no spot gives full contrast on this still, so the letters get a shadow."
 
     say("Rendering")
-    result = layout.build(img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces)
+    result = trial[zone]
     flags.extend(result.flags)
     result.doc["layers"][0]["still_id"] = cand.still_id
     jpeg = render.to_jpeg(render.render(result.doc, img, fonts))

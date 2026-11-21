@@ -102,8 +102,9 @@ def test_layout_uses_ai_model_when_set(client, fake_plex):
     eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
     card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()
     assert card["version"]["layout_source"] == "vision_model"
-    assert card["version"]["layers"]["zone"] == "middle_right"
-    assert card["version"]["reason"] == "calm water"
+    assert card["version"]["reason"].startswith("calm water")
+    # The model's spot is kept unless the title wasn't readable there.
+    assert card["version"]["layers"]["zone"] == "middle_right" or "moved_for_readability" in card["version"]["flags"]
 
 
 def test_ai_failure_falls_back_to_rules(client, fake_plex):
@@ -160,3 +161,44 @@ def test_status_explains_unusable_ai_model(client, fake_plex):
     assert saved["model"]["used_for_layout"] is False
     caps = client.get("/api/status").json()["capabilities"]
     assert caps["ai_model"] is None and "couldn't read the test image" in caps["ai_model_problem"]
+
+
+def test_title_style_design_preview_and_apply(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    url = f"/api/shows/{harbor['id']}/style"
+    base = client.get(url).json()["style"]
+    assert base["source"] == "auto" and base["label_format"] == "S{season2} · E{episode2}"
+
+    # Hand-made preview: free, nothing saved.
+    r = client.post(url + "/preview", json={"style": {"title_case": "upper", "title_color": "#C8102E"}}).json()
+    assert r["previews"] and r["style"]["source"] == "user" and r["style"]["title_color"] == "#C8102E"
+    assert client.get(r["previews"][0]["url"]).headers["content-type"] == "image/jpeg"
+    assert client.get(url).json()["style"]["source"] == "auto"
+
+    def reply(r):
+        text = r["body"]["messages"][1]["content"][0]["text"]
+        if "left_half_color" in text:
+            return 200, {"choices": [{"message": {"content": '{"left_half_color": "red"}'}}]}
+        return 200, {"choices": [{"message": {"content": (
+            '{"title_font": "Anton", "title_case": "upper", "title_color": "#B5121B", "effect": "glow",'
+            ' "label_format": "SEASON {season_word}", "reason": "red brush logo"}'
+        )}}]}
+
+    with FakeHTTP({("POST", "/v1/chat/completions"): reply}) as llm:
+        client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": llm.url})
+        d = client.post(url + "/preview", json={"design": True}).json()
+    s = d["style"]
+    assert s["source"] == "ai" and s["title_font"] == "Anton" and s["effect"] == "glow"
+    assert s["label_format"] == base["label_format"]  # the AI styles it; the wording stays
+
+    saved = client.put(url, json={"style": s, "apply": True}).json()
+    assert saved["queued"]["queued"] > 0
+    _drain()
+    assert client.get(url).json()["style"]["title_color"] == "#B5121B"
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()
+    title = card["version"]["layers"]["layers"][3]
+    assert title["color"] == "#B5121B" and title["lines"][0].isupper()
+
+    assert client.delete(url).json()["style"]["source"] == "auto"

@@ -5,7 +5,8 @@ Rules (from the plan and the round 4 decisions):
 - Title ~15% of the height (13-17%), wrapped to two lines; shrinks to 9% only if
   two lines still don't fit, and gets flagged for review if even that fails.
 - Label ("S02 · E05") about 4.5% of the height, letter-spaced, above the title.
-- Scrim: soft vignette by default; black gradient when the area is bright.
+- Scrim: a soft vignette sized to the text block; a corner gradient for bright
+  bottom spots. Never a big dark area.
 - Title colour and font are the show's, identical on every episode. If the colour
   doesn't reach 4.5:1 contrast on a still, the scrim behind the text gets stronger
   (and a shadow is added); the colour itself never changes per episode.
@@ -13,6 +14,7 @@ Rules (from the plan and the round 4 decisions):
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -33,7 +35,7 @@ TARGET_CONTRAST = 4.5
 SHADOW_BELOW = 7.0
 BRIGHT_P75 = 0.60
 
-BASE_OPACITY = {"vignette": 0.78, "gradient": 0.88, "soft": 0.55}
+BASE_OPACITY = {"vignette": 0.62, "gradient": 0.72, "soft": 0.55}
 
 
 @dataclass
@@ -41,8 +43,54 @@ class Theme:
     title_font: str
     title_color: str
     label_font: str
-    uppercase: bool | None = None  # None: follow the font's default
+    uppercase: bool | None = None  # None: follow the font's default (used when title_case is None)
     scrim_color: str = "#000000"
+    title_case: str | None = None  # "upper" / "title" / "as_is"
+    title_weight: int | None = None  # None: the font's usual title weight
+    title_tracking: float = 0.0  # em
+    label_weight: int = 600
+    label_case: str = "upper"
+    label_color: str | None = None  # None: the title colour, lightened
+    label_tracking: float = LABEL_TRACKING
+    label_position: str = "above"  # or "below"
+    effect: str = "auto"  # auto / shadow / glow / outline / none
+    effect_color: str = "#000000"
+
+
+def apply_case(text: str, case: str | None) -> str:
+    if case == "upper":
+        return text.upper()
+    if case == "title":
+        return re.sub(r"(^|[\s\-])([a-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    return text
+
+
+GLYPH_FALLBACKS = {"▸": "›»>", "▶": "›»>", "›": ">", "»": ">", "·": "•-", "•": "·-", "—": "-", "–": "-", "★": "*"}
+
+
+def _has_glyph(font, ch: str) -> bool:
+    if ch.isspace() or ord(ch) < 128:
+        return True
+    missing = font.getmask("\ue000")  # private-use: drawn as the font's "missing" box
+    mask = font.getmask(ch)
+    return mask.size != missing.size or bytes(mask) != bytes(missing)
+
+
+def with_glyphs(text: str, font) -> str:
+    """Swap characters the font can't draw (e.g. ▸) for close ones it can."""
+    out = []
+    for ch in text:
+        if _has_glyph(font, ch):
+            out.append(ch)
+            continue
+        out.append(next((alt for alt in GLYPH_FALLBACKS.get(ch, "") if _has_glyph(font, alt)), "·" if _has_glyph(font, "·") else "-"))
+    return "".join(out)
+
+
+def title_text(title: str, theme: Theme, fam) -> tuple[str, str]:
+    """(text as drawn, case used)."""
+    case = theme.title_case or ("upper" if (fam.uppercase if theme.uppercase is None else theme.uppercase) else "as_is")
+    return apply_case(title, case), case
 
 
 @dataclass
@@ -74,22 +122,31 @@ def wrap(text: str, font, max_px: float, tracking_px: float = 0.0) -> list[str]:
     return lines or [""]
 
 
-def _fits(lines: list[str], font, max_px: float, max_lines: int = 2) -> bool:
-    return len(lines) <= max_lines and all(line_width(font, line) <= max_px for line in lines)
+def _fits(lines: list[str], font, max_px: float, max_lines: int = 2, tracking_px: float = 0.0) -> bool:
+    return len(lines) <= max_lines and all(line_width(font, line, tracking_px) <= max_px for line in lines)
 
 
-def fit_title(text: str, family: str, fonts: FontRegistry, title_scale: float = TITLE_SCALE):
-    """(lines, scale, font, flags): two lines at 13-17% if possible, shrinking to 9%;
-    then three lines down to 8% (flagged); never cut short."""
+def fit_title(
+    text: str,
+    family: str,
+    fonts: FontRegistry,
+    title_scale: float = TITLE_SCALE,
+    weight: int | None = None,
+    tracking: float = 0.0,
+):
+    """(lines, scale, font, flags): two lines at the show's size if possible, shrinking
+    to 9%; then three lines down to 8% (flagged); never cut short."""
     H = CANVAS[1]
     max_px = MAX_WIDTH * CANVAS[0]
-    start = min(0.17, max(0.13, title_scale))
+    start = min(0.17, max(0.10, title_scale))
     for max_lines, floor in ((2, MIN_TITLE_SCALE), (3, 0.08)):
         scale = start
         while True:
-            font = fonts.font(family, round(scale * H))
-            lines = wrap(text, font, max_px)
-            if _fits(lines, font, max_px, max_lines):
+            size = round(scale * H)
+            font = fonts.font(family, size, weight)
+            track = tracking * size
+            lines = wrap(text, font, max_px, track)
+            if _fits(lines, font, max_px, max_lines, track):
                 flags = []
                 if scale < start - 1e-6:
                     flags.append("title_shrunk")
@@ -111,12 +168,14 @@ def measure(title: str, label: str, theme: Theme, fonts: FontRegistry, title_sca
     """Width and height of the text block, as fractions of the canvas."""
     W, H = CANVAS
     fam = fonts.family(theme.title_font)
-    upper = fam.uppercase if theme.uppercase is None else theme.uppercase
-    lines, scale, font, _ = fit_title(title.upper() if upper else title, fam.name, fonts, title_scale)
+    text, _ = title_text(title, theme, fam)
+    lines, scale, font, _ = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking)
     title_px = round(scale * H)
     label_px = round(LABEL_SCALE * H)
-    label_font = fonts.font(theme.label_font, label_px, 600)
-    w = max(line_width(label_font, label.upper(), LABEL_TRACKING * label_px), *(line_width(font, ln) for ln in lines))
+    label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
+    label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
+    track = theme.title_tracking * title_px
+    w = max(line_width(label_font, label_text, theme.label_tracking * label_px), *(line_width(font, ln, track) for ln in lines))
     h = label_px * 1.3 + label_px * 0.55 + (len(lines) - 1) * title_px * fam.line_height + cap_height(font) * 1.25
     return min(MAX_WIDTH, w / W + 0.02), h / H + 0.02
 
@@ -149,112 +208,113 @@ def build(
     W, H = CANVAS
     flags: list[str] = []
     fam = fonts.family(theme.title_font)
-    upper = fam.uppercase if theme.uppercase is None else theme.uppercase
-    text = title.upper() if upper else title
+    text, case = title_text(title, theme, fam)
+    weight = theme.title_weight or fam.title_weight
 
     # 1. Fit the title: two lines, shrinking only if needed (then three lines, flagged).
-    lines, scale, font, fit_flags = fit_title(text, fam.name, fonts, title_scale)
+    lines, scale, font, fit_flags = fit_title(text, fam.name, fonts, title_scale, weight, theme.title_tracking)
     flags.extend(fit_flags)
 
     title_px = round(scale * H)
+    title_track = theme.title_tracking * title_px
     line_step = title_px * fam.line_height
     label_px = round(LABEL_SCALE * H)
-    label_font = fonts.font(theme.label_font, label_px, 600)
-    label_track = LABEL_TRACKING * label_px
-    label_text = label.upper()
+    label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
+    label_track = theme.label_tracking * label_px
+    label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
 
     # 2. Block size and position (baselines; text is drawn from the ascender line).
     t_ascent, t_descent = font.getmetrics()
     l_ascent, _ = label_font.getmetrics()
     gap = label_px * 0.55
-    block_w = max(line_width(label_font, label_text, label_track), *(line_width(font, ln) for ln in lines))
+    block_w = max(line_width(label_font, label_text, label_track), *(line_width(font, ln, title_track) for ln in lines))
     cap = cap_height(font)
-    block_h = label_px + gap + (len(lines) - 1) * line_step + cap  # label + cap-height title block
+    label_cap = label_px * 0.75
+    below = theme.label_position == "below"
+    block_h = label_cap + gap + (len(lines) - 1) * line_step + cap
 
     left = zone.endswith("left")
     x_px = MARGIN_X * W if left else W - MARGIN_X * W
     if zone.startswith("bottom"):
-        last_baseline = H - MARGIN_Y * H
+        bottom = H - MARGIN_Y * H  # baseline of whatever comes last
     else:
-        last_baseline = H * 0.52 + block_h / 2
+        bottom = H * 0.52 + block_h / 2
         top_limit = H * 0.30  # keep middle placements out of the top of the frame
-        if last_baseline - block_h - label_px * 0.75 < top_limit:
-            last_baseline = top_limit + block_h + label_px * 0.75
-    title_top_baseline = last_baseline - (len(lines) - 1) * line_step
+        if bottom - block_h < top_limit:
+            bottom = top_limit + block_h
+    if below:
+        label_baseline = bottom
+        last_title_baseline = label_baseline - label_cap - gap
+    else:
+        last_title_baseline = bottom
+    title_top_baseline = last_title_baseline - (len(lines) - 1) * line_step
+    if not below:
+        label_baseline = title_top_baseline - cap - gap
     title_y = title_top_baseline - t_ascent
-    label_baseline = title_top_baseline - cap - gap
     label_y = label_baseline - l_ascent
-    block_top = label_baseline - label_px * 0.75
+    block_top = (title_top_baseline - cap) if below else (label_baseline - label_cap)
+    block_bottom = (label_baseline + label_px * 0.2) if below else (last_title_baseline + t_descent * 0.3)
     block_left = x_px if left else x_px - block_w
-    block = Box(block_left / W, block_top / H, block_w / W, (last_baseline + t_descent * 0.3 - block_top) / H)
+    block = Box(block_left / W, block_top / H, block_w / W, (block_bottom - block_top) / H)
 
     for face in faces or []:
         if block.overlap(face.padded(0.15)) > 0:
             flags.append("covers_face")
             break
 
-    # 3. Scrim + colour: strengthen the scrim before touching the poster colour.
+    # 3. Scrim: a soft shadow sized to the text block (never most of the frame).
+    #    Bright bottom spots get a corner gradient instead of the oval. It is never
+    #    escalated: if the text still isn't readable, the pipeline tries another spot
+    #    and otherwise the card gets a letter shadow and a "low contrast" flag.
     small = cover(still, (480, 270))
     region_lum = float(np.percentile(_region(np.asarray(small.convert("L"), dtype=np.float32) / 255.0, block), 75))
-    first = ("gradient" if region_lum > BRIGHT_P75 else "vignette") if scrim_style == "auto" else scrim_style
-    base = BASE_OPACITY.get(first, 0.78)
-    attempts = [(first, base, 1.0)]
-    if first != "none":
-        attempts.append((first, min(0.95, base + 0.12), 1.0))
-    # Last resort: a band that is solid behind the whole text block, then fades.
-    if zone.startswith("bottom"):
-        reach = (1.0 - block.y) + 0.04
+    if scrim_style == "auto":
+        style = "gradient" if region_lum > BRIGHT_P75 and zone.startswith("bottom") else "vignette"
     else:
-        reach = (block.x1 if zone.endswith("left") else 1.0 - block.x) + 0.03
-    attempts += [("gradient", 0.95, 1.0), ("gradient", 0.97, 1.4), ("band", 0.9, round(min(0.7, reach), 3)), ("band", 0.97, round(min(0.7, reach), 3))]
+        style = scrim_style
+    opacity = BASE_OPACITY.get(style, 0.62)
+    if style == "vignette" and region_lum > BRIGHT_P75:
+        opacity = 0.74
+    box = {"x": round(block.x, 4), "y": round(block.y, 4), "w": round(block.w, 4), "h": round(block.h, 4)}
+    scrim = {"style": style, "anchor": zone, "opacity": opacity, "color": theme.scrim_color, "box": box}
 
-    # The title colour is the show's colour on every episode: only the shadow behind
-    # the text changes from card to card, never the colour itself.
     color = theme.title_color
     title_lum = luminance(hex_to_rgb(color))
-    chosen = attempts[0]
-    ratio = 0.0
-    for style, opacity, extent in attempts:
-        comp = apply_scrim(small, {"style": style, "anchor": zone, "opacity": opacity, "extent": extent, "color": theme.scrim_color})
-        bg_lum = float(np.percentile(_region(_relative_luminance_map(comp), block), 90))
-        ratio = contrast(title_lum, bg_lum)
-        chosen = (style, opacity, extent)
-        if ratio >= TARGET_CONTRAST:
-            break
-    if chosen != attempts[0]:
-        flags.append("scrim_strengthened")
+    comp = apply_scrim(small, scrim)
+    bg_lum = float(np.percentile(_region(_relative_luminance_map(comp), block), 90))
+    ratio = contrast(title_lum, bg_lum)
+    effect = theme.effect
+    shadow = None
+    stroke = None
+    if effect == "glow":
+        shadow = {"dx": 0.0, "dy": 0.0, "blur": 0.009, "opacity": 0.75, "color": theme.effect_color}
+    elif effect == "shadow":
+        shadow = {"dx": 0.0, "dy": 0.003, "blur": 0.005, "opacity": 0.6, "color": theme.effect_color}
+    elif effect == "outline":
+        stroke = {"width": 0.035, "color": theme.effect_color}
     if ratio < TARGET_CONTRAST:
         flags.append("low_contrast")
-        shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.006, "opacity": 0.75}
-    elif ratio < SHADOW_BELOW:
+        if shadow is None:
+            shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.007, "opacity": 0.8}
+    elif shadow is None and stroke is None and effect == "auto" and ratio < SHADOW_BELOW:
         shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.004, "opacity": 0.4}
-    else:
-        shadow = None
-    label_color = rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35))
+    label_color = theme.label_color or rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35))
 
     doc = {
         "canvas": {"width": W, "height": H},
         "zone": zone,
         "layers": [
             {"id": "bg", "type": "image", "fit": "cover", "locked": True},
-            {
-                "id": "scrim",
-                "type": "scrim",
-                "style": chosen[0],
-                "anchor": zone,
-                "opacity": round(chosen[1], 3),
-                "extent": chosen[2],
-                "color": theme.scrim_color,
-            },
+            {"id": "scrim", "type": "scrim", **scrim},
             {
                 "id": "label",
                 "type": "text",
                 "text": label_text,
                 "lines": [label_text],
                 "font": fonts.family(theme.label_font).name,
-                "weight": 600,
+                "weight": theme.label_weight,
                 "size": LABEL_SCALE,
-                "tracking": LABEL_TRACKING,
+                "tracking": theme.label_tracking,
                 "line_height": 1.0,
                 "color": label_color,
                 "align": "left" if left else "right",
@@ -266,11 +326,11 @@ def build(
                 "type": "text",
                 "text": title,
                 "lines": lines,
-                "uppercase": upper,
+                "case": case,
                 "font": fam.name,
-                "weight": fam.title_weight,
+                "weight": weight,
                 "size": round(scale, 4),
-                "tracking": 0.0,
+                "tracking": theme.title_tracking,
                 "line_height": fam.line_height,
                 "color": color,
                 "align": "left" if left else "right",
@@ -279,6 +339,7 @@ def build(
                 "max_width": MAX_WIDTH,
                 "max_lines": 2,
                 "shadow": shadow,
+                "stroke": stroke,
             },
         ],
     }

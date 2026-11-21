@@ -214,10 +214,13 @@ def process_one() -> bool:
     job_id, card_id, options = claimed
 
     def progress(msg: str) -> None:
-        with session_scope() as db:
-            job = db.get(Job, job_id)
-            if job is not None:
-                job.message = msg[:500]
+        try:  # cosmetic: never let a busy database fail the layout
+            with session_scope() as db:
+                job = db.get(Job, job_id)
+                if job is not None:
+                    job.message = msg[:500]
+        except Exception:  # noqa: BLE001
+            log.debug("Couldn't update progress for job %s", job_id)
 
     refresh = options.get("refresh", False)
     try:

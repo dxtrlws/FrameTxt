@@ -37,12 +37,45 @@ def _corner(anchor: str) -> tuple[float, float]:
     return x, y
 
 
-def scrim_alpha(style: str, anchor: str, opacity: float, size: tuple[int, int], extent: float = 1.0) -> np.ndarray:
-    """Alpha mask (H×W, 0..1) for a scrim that darkens toward the text's corner/edge.
-    `extent` > 1 reaches further into the frame (used when a bright still needs more)."""
+def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def _text_scrim(style: str, anchor: str, opacity: float, u: np.ndarray, v: np.ndarray, box: dict) -> np.ndarray:
+    """A scrim sized to the text block, so only the area around the words darkens."""
+    bx, by, bw, bh = float(box["x"]), float(box["y"]), float(box["w"]), float(box["h"])
+    left = anchor.endswith("left")
+    if style == "gradient" and anchor.startswith("bottom"):
+        # Rises from the bottom edge to just above the text, and fades out sideways
+        # a little past the end of the text, so it stays in its corner.
+        reach = (1.0 - by) + 0.03
+        vert = np.interp(1.0 - v, [0.0, reach, reach + 0.12], [1.0, 0.85, 0.0])
+        dx = u if left else 1.0 - u
+        side = np.interp(dx, [0.0, bx + bw + 0.06 if left else 1.0 - bx + 0.06, (bx + bw if left else 1.0 - bx) + 0.32], [1.0, 1.0, 0.0])
+        return opacity * vert * side
+    # Soft oval around the text, leaning toward the frame edge it sits on so it
+    # reads as light falling off rather than a dark patch, with a long feathered edge.
+    cx = bx + bw / 2
+    cx = cx - (cx - 0.0) * 0.35 if left else cx + (1.0 - cx) * 0.35
+    cy = by + bh / 2
+    if anchor.startswith("bottom"):
+        cy = cy + (1.0 - cy) * 0.35
+    rx, ry = bw * 0.95 + 0.14, bh * 1.15 + 0.14
+    d = np.sqrt(((u - cx) / rx) ** 2 + ((v - cy) / ry) ** 2)
+    return opacity * (1.0 - _smoothstep(0.15, 1.0, d))
+
+
+def scrim_alpha(
+    style: str, anchor: str, opacity: float, size: tuple[int, int], extent: float = 1.0, box: dict | None = None
+) -> np.ndarray:
+    """Alpha mask (H×W, 0..1). With `box` (the text block) the scrim is sized to the
+    text; without it (cards made before that change) it's sized to the frame."""
     W, H = size
     ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
     u, v = xs / max(1, W - 1), ys / max(1, H - 1)
+    if box and style in ("vignette", "gradient"):
+        return _text_scrim(style, anchor, opacity, u, v, box).astype(np.float32)
     cx, cy = _corner(anchor)
     bottom = anchor.startswith("bottom")
     if style == "vignette":
@@ -73,6 +106,7 @@ def apply_scrim(img: Image.Image, layer: dict) -> Image.Image:
         float(layer.get("opacity", 0.78)),
         img.size,
         float(layer.get("extent", 1.0)),
+        layer.get("box"),
     )
     color = np.array(hex_to_rgb(layer.get("color", "#000000")), dtype=np.float32)
     base = np.asarray(img.convert("RGB"), dtype=np.float32)
@@ -89,15 +123,19 @@ def line_width(font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0
     return sum(font.getlength(ch) for ch in text) + tracking_px * max(0, len(text) - 1)
 
 
-def _draw_line(draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font, fill, tracking_px: float, align: str) -> None:
+def _draw_line(
+    draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font, fill, tracking_px: float, align: str,
+    stroke_width: int = 0, stroke_fill=None,
+) -> None:
     width = line_width(font, text, tracking_px)
     start = x - width if align == "right" else x
+    kw = {"stroke_width": stroke_width, "stroke_fill": stroke_fill} if stroke_width else {}
     if not tracking_px:
-        draw.text((start, y), text, font=font, fill=fill, anchor="la")
+        draw.text((start, y), text, font=font, fill=fill, anchor="la", **kw)
         return
     cursor = start
     for ch in text:
-        draw.text((cursor, y), ch, font=font, fill=fill, anchor="la")
+        draw.text((cursor, y), ch, font=font, fill=fill, anchor="la", **kw)
         cursor += font.getlength(ch) + tracking_px
 
 
@@ -121,11 +159,14 @@ def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
             _draw_line(md, x + shadow.get("dx", 0.0) * H, y + i * step + shadow.get("dy", 0.002) * H, line, font, 255, tracking_px, align)
         mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, shadow.get("blur", 0.004) * H)))
         mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
-        img.paste(Image.new("RGB", img.size, (0, 0, 0)), (0, 0), mask)
+        img.paste(Image.new("RGB", img.size, hex_to_rgb(shadow.get("color", "#000000"))), (0, 0), mask)
 
+    stroke = layer.get("stroke")
+    stroke_w = max(1, round(float(stroke.get("width", 0.03)) * size)) if stroke else 0
+    stroke_fill = hex_to_rgb(stroke.get("color", "#000000")) if stroke else None
     draw = ImageDraw.Draw(img)
     for i, line in enumerate(lines):
-        _draw_line(draw, x, y + i * step, line, font, fill, tracking_px, align)
+        _draw_line(draw, x, y + i * step, line, font, fill, tracking_px, align, stroke_w, stroke_fill)
 
 
 def render(doc: dict, background: Image.Image, fonts: FontRegistry) -> Image.Image:

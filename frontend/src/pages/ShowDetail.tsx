@@ -3,6 +3,7 @@ import { api, ApiError, cardImage, epLabel, type EpisodeRow, type ShowDetailResp
 import { Link } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { CardPreview } from "./CardPreview";
+import { TitleStyleDialog } from "./TitleStyle";
 import { Pill, Poster, Thumb } from "./Library";
 
 const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" | "approved" }> = {
@@ -76,6 +77,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [styling, setStyling] = useState(false);
 
   const load = useCallback(
     () =>
@@ -175,6 +177,9 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           </div>
         </div>
         <div className="flex gap-2.5">
+          <Button onClick={() => setStyling(true)} title="Font, colour and label for this show's titles, designed by your AI model or by hand">
+            Title style
+          </Button>
           {done > 0 && (
             <>
               <Button
@@ -222,6 +227,18 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         </div>
       )}
 
+      {styling && (
+        <TitleStyleDialog
+          showId={show.id}
+          showTitle={show.title}
+          aiModel={caps?.ai_model ?? null}
+          onClose={() => setStyling(false)}
+          onApplied={(m) => {
+            setNotice(m);
+            load();
+          }}
+        />
+      )}
       {open != null && <CardPreview cardId={open} onClose={() => setOpen(null)} onChanged={load} />}
     </div>
   );

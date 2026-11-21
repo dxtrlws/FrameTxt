@@ -1,0 +1,144 @@
+"""A show's title style: everything about how the text looks, the same on every episode.
+
+Stored in theme.label_style. "auto" styles come from the poster colour and the
+genre font map; "ai" styles are designed by your AI model from the poster (it can
+pick any Google Fonts family to echo the show's own logo); "user" styles are
+edited by hand.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .fonts import FontRegistry
+from .imaging.color import OFF_WHITE, hex_to_rgb, mix, readable_on_dark, rgb_to_hex
+from .imaging.layout import Theme, apply_case  # noqa: F401  (apply_case re-exported)
+
+LABEL_PRESETS = {
+    "short": "S{season2} · E{episode2}",
+    "words": "SEASON {season_word} ▸ EPISODE {episode_word}",
+    "episode": "EPISODE {episode}",
+    "season_episode": "Season {season} · Episode {episode}",
+}
+
+_ONES = ["ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE",
+         "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN", "EIGHTEEN", "NINETEEN"]
+_TENS = ["", "", "TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGHTY", "NINETY"]
+_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
+CASES = ("upper", "title", "as_is")
+EFFECTS = ("auto", "shadow", "glow", "outline", "none")
+
+
+def number_word(n: int) -> str:
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        tens, ones = divmod(n, 10)
+        return _TENS[tens] + ("-" + _ONES[ones] if ones else "")
+    return str(n)
+
+
+def format_label(fmt: str, season: int, number: int | None) -> str:
+    """'SEASON {season_word} ▸ EPISODE {episode_word}' -> 'SEASON TWO ▸ EPISODE ONE'."""
+    num = number or 0
+    if season == 0:
+        return f"SPECIAL · E{num:02d}" if number is not None else "SPECIAL"
+    values = {
+        "season": str(season),
+        "season2": f"{season:02d}",
+        "season_word": number_word(season),
+        "episode": str(num),
+        "episode2": f"{num:02d}",
+        "episode_word": number_word(num),
+    }
+    try:
+        return fmt.format(**values)
+    except (KeyError, IndexError, ValueError):
+        return LABEL_PRESETS["short"].format(**values)
+
+
+def _color(value: Any, fallback: str) -> str:
+    return value.upper() if isinstance(value, str) and _HEX.match(value) else fallback
+
+
+def _num(value: Any, lo: float, hi: float, fallback: float) -> float:
+    try:
+        return min(hi, max(lo, float(value)))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str, Any]:
+    fam = fonts.family(title_font)
+    color = title_color or OFF_WHITE
+    return {
+        "title_font": fam.name,
+        "title_weight": fam.title_weight,
+        "title_case": "upper" if fam.uppercase else "as_is",
+        "title_color": color,
+        "title_tracking": 0.0,
+        "title_scale": 0.15,
+        "label_format": LABEL_PRESETS["short"],
+        "label_font": fonts.label_family(),
+        "label_weight": 600,
+        "label_case": "upper",
+        "label_color": rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35)),
+        "label_tracking": 0.14,
+        "label_position": "above",
+        "effect": "auto",
+        "effect_color": "#000000",
+        "source": "auto",
+        "reason": None,
+    }
+
+
+def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegistry) -> dict[str, Any]:
+    """Merge `raw` over `base`, keeping only valid values (fonts must be installed)."""
+    raw = raw or {}
+    out = dict(base)
+    if fonts.has(raw.get("title_font")):
+        out["title_font"] = raw["title_font"]
+    if fonts.has(raw.get("label_font")):
+        out["label_font"] = raw["label_font"]
+    out["title_weight"] = int(_num(raw.get("title_weight"), 100, 900, out["title_weight"]))
+    out["label_weight"] = int(_num(raw.get("label_weight"), 100, 900, out["label_weight"]))
+    if raw.get("title_case") in CASES:
+        out["title_case"] = raw["title_case"]
+    if raw.get("label_case") in CASES:
+        out["label_case"] = raw["label_case"]
+    out["title_color"] = _color(raw.get("title_color"), out["title_color"])
+    out["label_color"] = _color(raw.get("label_color"), out["label_color"])
+    out["effect_color"] = _color(raw.get("effect_color"), out["effect_color"])
+    out["title_tracking"] = _num(raw.get("title_tracking"), -0.05, 0.3, out["title_tracking"])
+    out["label_tracking"] = _num(raw.get("label_tracking"), 0.0, 0.4, out["label_tracking"])
+    out["title_scale"] = _num(raw.get("title_scale"), 0.10, 0.17, out["title_scale"])
+    if isinstance(raw.get("label_format"), str) and 0 < len(raw["label_format"]) <= 60:
+        out["label_format"] = raw["label_format"]
+    if raw.get("label_position") in ("above", "below"):
+        out["label_position"] = raw["label_position"]
+    if raw.get("effect") in EFFECTS:
+        out["effect"] = raw["effect"]
+    if raw.get("source") in ("auto", "ai", "user"):
+        out["source"] = raw["source"]
+    if isinstance(raw.get("reason"), str):
+        out["reason"] = raw["reason"][:400]
+    return out
+
+
+def to_theme(style: dict[str, Any]) -> Theme:
+    return Theme(
+        title_font=style["title_font"],
+        title_color=style["title_color"] if style.get("source") in ("ai", "user") else readable_on_dark(style["title_color"]),
+        label_font=style["label_font"],
+        title_case=style["title_case"],
+        title_weight=style["title_weight"],
+        title_tracking=style["title_tracking"],
+        label_weight=style["label_weight"],
+        label_case=style["label_case"],
+        label_color=style["label_color"],
+        label_tracking=style["label_tracking"],
+        label_position=style["label_position"],
+        effect=style["effect"],
+        effect_color=style["effect_color"],
+    )

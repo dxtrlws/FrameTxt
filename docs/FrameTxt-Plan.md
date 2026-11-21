@@ -199,8 +199,11 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Side per episode | Chosen per episode (left or right); no need to match across a season |
 | Long titles | Wrap onto a second line; if it still doesn't fit, flag for review |
 | Placeholder titles | Skip episodes titled "Episode N", "TBD"/"TBA" or similar; retry on later syncs once the real title is published |
-| Title colour | Actual colour from the show poster, identical on every episode; a stronger scrim (up to a solid band) handles bright stills. Only a colour too dark to ever read is lifted, once for the whole show |
-| Title size and font | Same per show (15% of height); the AI model only picks the spot, not the size; only titles too long for two lines shrink |
+| Title colour | Actual colour from the show poster, identical on every episode. Only a colour too dark to ever read is lifted, once for the whole show |
+| Scrim size | Sized to the text block, never escalated into a band or a large shadow. When a spot is hard to read, layout prefers another spot; if none reads well the card gets a soft letter shadow and a "low contrast" flag |
+| Title style | Per show, under "Title style": the AI model can design lettering from the poster (any Google Font, colour, case, spacing, glow/outline/shadow) in the spirit of the show's logo, or you set it by hand. Free previews on a few episodes (built-in placement, no AI calls) before "Use for all episodes". The AI styles the lettering only; the "S02 · E01" wording stays unless you change it. Hand-picked and AI colours are used exactly |
+| Database | SQLite (WAL, 30 s busy timeout) with short write transactions; enough for a single-user home app |
+| Title size and font | Same per show (15% of height by default, adjustable in Title style); the AI layout model only picks the spot; only titles too long for two lines shrink |
 | AI visibility | Each card shows an AI or Rules badge; Library and show pages say what places new cards; a default model that fails the image test is reported, not silently skipped |
 | Auto-apply | Optional per library (off by default); when on, cards go straight to Plex without review |
 | Retry failed | Skips Plex sign-in errors (401) and stops retrying them until Plex is reconnected |
