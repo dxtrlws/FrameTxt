@@ -1,4 +1,4 @@
-"""Draw a card from its layer document (background still, scrim, label, title).
+"""Draw a card from its layer document (background still, scrim, label, title or title art).
 
 The same document drives the browser editor later, so everything is stored as
 fractions of the canvas and this module turns it into pixels.
@@ -172,14 +172,48 @@ def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
         _draw_line(draw, x, y + i * step, line, font, fill, tracking_px, align, stroke_w, stroke_fill)
 
 
-def render(doc: dict, background: Image.Image, fonts: FontRegistry) -> Image.Image:
+def draw_art_layer(img: Image.Image, layer: dict, art: Image.Image) -> Image.Image:
+    """Title art (RGBA) scaled into its box, with an optional soft shadow from its shape."""
+    W, H = img.size
+    w = max(1, round(float(layer["w"]) * W))
+    h = max(1, round(float(layer["h"]) * H))
+    x = round(float(layer["x"]) * W)
+    y = round(float(layer["y"]) * H)
+    art = art.convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
+    out = img.convert("RGBA")
+    shadow = layer.get("shadow")
+    if shadow:
+        mask = Image.new("L", img.size, 0)
+        mask.paste(art.getchannel("A"), (x + round(shadow.get("dx", 0.0) * H), y + round(shadow.get("dy", 0.002) * H)))
+        mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, shadow.get("blur", 0.004) * H)))
+        mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
+        out.paste(Image.new("RGBA", img.size, (*hex_to_rgb(shadow.get("color", "#000000")), 255)), (0, 0), mask)
+    out.alpha_composite(art, (x, y))
+    return out.convert("RGB")
+
+
+def render(doc: dict, background: Image.Image, fonts: FontRegistry, load_art=None) -> Image.Image:
+    """`load_art(asset_id) -> RGBA image` draws title-art layers; without it (or if the art
+    can't be loaded) the card falls back to its typed title."""
     W = int(doc.get("canvas", {}).get("width", CANVAS[0]))
     H = int(doc.get("canvas", {}).get("height", CANVAS[1]))
     img = cover(background, (W, H))
-    for layer in doc.get("layers", []):
-        if layer.get("hidden"):
-            continue
+    layers = doc.get("layers", [])
+    art_layer = next((ly for ly in layers if ly.get("type") == "art" and not ly.get("hidden")), None)
+    art = None
+    if art_layer is not None and load_art is not None:
+        try:
+            art = load_art(art_layer.get("asset_id"))
+        except (OSError, LookupError, ValueError):
+            art = None
+    for layer in layers:
         kind = layer.get("type")
+        if kind == "art":
+            if art is not None and layer is art_layer:
+                img = draw_art_layer(img, layer, art)
+            continue
+        if layer.get("hidden") and not (layer.get("id") == "title" and art_layer is not None and art is None):
+            continue
         if kind == "scrim":
             img = apply_scrim(img, layer)
         elif kind == "text":

@@ -164,9 +164,38 @@ def cap_height(font) -> float:
     return float(-font.getbbox("H", anchor="ls")[1])
 
 
-def measure(title: str, label: str, theme: Theme, fonts: FontRegistry, title_scale: float = TITLE_SCALE) -> tuple[float, float]:
+def art_size(art: Image.Image, title_scale: float = TITLE_SCALE) -> tuple[float, float]:
+    """Pixel size of title art on the card: about as tall as the show's title (taller when the
+    art is set on two lines), never wider than the 40% text block."""
+    W, H = CANVAS
+    aspect = art.width / max(1, art.height)
+    h = title_scale * H * (1.15 if aspect >= 2.6 else 1.9)
+    w = h * aspect
+    if w > MAX_WIDTH * W:
+        w = MAX_WIDTH * W
+        h = w / aspect
+    return w, h
+
+
+def art_color_of(art: Image.Image) -> tuple[int, int, int]:
+    """The lettering's typical colour (median of its solid pixels), for the contrast check."""
+    arr = np.asarray(art.convert("RGBA"))
+    solid = arr[arr[..., 3] > 200][:, :3]
+    if len(solid) == 0:
+        return (255, 255, 255)
+    r, g, b = (int(v) for v in np.median(solid, axis=0))
+    return (r, g, b)
+
+
+def measure(
+    title: str, label: str, theme: Theme, fonts: FontRegistry, title_scale: float = TITLE_SCALE, art: Image.Image | None = None
+) -> tuple[float, float]:
     """Width and height of the text block, as fractions of the canvas."""
     W, H = CANVAS
+    if art is not None:
+        aw, ah = art_size(art, title_scale)
+        label_px = round(LABEL_SCALE * H)
+        return min(MAX_WIDTH, aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
     fam = fonts.family(theme.title_font)
     text, _ = title_text(title, theme, fam)
     lines, scale, font, _ = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking)
@@ -204,7 +233,11 @@ def build(
     title_scale: float = TITLE_SCALE,
     scrim_style: str = "auto",
     faces: list[Box] | None = None,
+    art: Image.Image | None = None,
+    art_asset_id: int | None = None,
 ) -> LayoutResult:
+    """`art`: the episode's title art (RGBA). When given it replaces the typed title, which
+    stays in the document as a hidden layer so the card can switch back to it."""
     W, H = CANVAS
     flags: list[str] = []
     fam = fonts.family(theme.title_font)
@@ -233,6 +266,12 @@ def build(
     below = theme.label_position == "below"
     block_h = label_cap + gap + (len(lines) - 1) * line_step + cap
 
+    art_w = art_h = 0.0
+    if art is not None:
+        art_w, art_h = art_size(art, title_scale)
+        block_w = max(line_width(label_font, label_text, label_track), art_w)
+        block_h = label_cap + gap + art_h
+
     left = zone.endswith("left")
     x_px = MARGIN_X * W if left else W - MARGIN_X * W
     if zone.startswith("bottom"):
@@ -254,6 +293,16 @@ def build(
     label_y = label_baseline - l_ascent
     block_top = (title_top_baseline - cap) if below else (label_baseline - label_cap)
     block_bottom = (label_baseline + label_px * 0.2) if below else (last_title_baseline + t_descent * 0.3)
+    art_top = 0.0
+    if art is not None:
+        if below:
+            art_top = bottom - label_cap - gap - art_h
+            block_top, block_bottom = art_top, label_baseline + label_px * 0.2
+        else:
+            art_top = bottom - art_h
+            label_baseline = art_top - gap
+            label_y = label_baseline - l_ascent
+            block_top, block_bottom = label_baseline - label_cap, bottom
     block_left = x_px if left else x_px - block_w
     block = Box(block_left / W, block_top / H, block_w / W, (block_bottom - block_top) / H)
 
@@ -277,7 +326,8 @@ def build(
         opacity = 0.74
     box = {"x": round(block.x, 4), "y": round(block.y, 4), "w": round(block.w, 4), "h": round(block.h, 4)}
     color = theme.title_color
-    title_lum = luminance(hex_to_rgb(color))
+    seen_color = rgb_to_hex(art_color_of(art)) if art is not None else color  # what the eye sees: art or text
+    title_lum = luminance(hex_to_rgb(seen_color))
 
     def _measure(op: float) -> tuple[dict, float]:
         sc = {"style": style, "anchor": zone, "opacity": round(op, 3), "color": theme.scrim_color, "box": box}
@@ -302,11 +352,13 @@ def build(
         shadow = {"dx": 0.0, "dy": 0.003, "blur": 0.005, "opacity": 0.6, "color": theme.effect_color}
     elif effect == "outline":
         stroke = {"width": 0.035, "color": theme.effect_color}
+    if art is not None:
+        shadow, stroke = None, None  # the art carries its own effects
     if ratio < TARGET_CONTRAST:
         flags.append("low_contrast")
         if shadow is None:
             shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.007, "opacity": 0.8}
-    elif shadow is None and stroke is None and effect == "auto" and ratio < SHADOW_BELOW:
+    elif shadow is None and stroke is None and effect == "auto" and ratio < SHADOW_BELOW and art is None:
         shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.004, "opacity": 0.4}
     label_color = theme.label_color or rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35))
 
@@ -353,4 +405,20 @@ def build(
             },
         ],
     }
+    if art is not None:
+        doc["layers"][3]["hidden"] = True  # kept so the card can go back to the typed title
+        doc["layers"].append(
+            {
+                "id": "title_art",
+                "type": "art",
+                "asset_id": art_asset_id,
+                "text": title,
+                "align": "left" if left else "right",
+                "x": round((x_px if left else x_px - art_w) / W, 5),
+                "y": round(art_top / H, 5),
+                "w": round(art_w / W, 5),
+                "h": round(art_h / H, 5),
+                "shadow": shadow,
+            },
+        )
     return LayoutResult(doc=doc, flags=flags, contrast=round(ratio, 2), block=block)

@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import crypto, events, media, settings_store
+from . import crypto, events, media, settings_store, title_art
+from .ai.image_gen import DEFAULT_IMAGE_MODELS, IMAGE_PROVIDERS, check_image_model
 from .ai.layout_ai import test_model
 from .ai.providers import (
     PROVIDERS,
@@ -52,6 +53,7 @@ def capabilities(db: Session) -> dict[str, Any]:
         "media_prefix": settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
         "ffmpeg": media.tools_available(),
         "fonts": len(get_registry().names()),
+        "image_model": (cfg.name if (cfg := title_art.image_model_config(db)) else None),
     }
 
 
@@ -227,6 +229,89 @@ def delete_model(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]
     db.delete(row)
     db.flush()
     return {"models": [_model_out(m) for m in db.scalars(select(AIModel).order_by(AIModel.id))]}
+
+
+# -- image model (draws title art) --------------------------------------------------
+
+
+class ImageModelBody(BaseModel):
+    provider: str
+    model: str = Field(default="", max_length=200)
+    api_key: str | None = Field(default=None, max_length=600)  # blank: keep the saved one, or reuse an AI model's key
+    base_url: str | None = Field(default=None, max_length=500)
+    quality: str = "medium"
+
+
+def _image_out(db: Session) -> dict[str, Any]:
+    provider = settings_store.get(db, settings_store.IMAGE_PROVIDER_KEY)
+    if provider not in IMAGE_PROVIDERS:
+        return {"configured": False, "defaults": DEFAULT_IMAGE_MODELS}
+    own = settings_store.get(db, settings_store.IMAGE_API_KEY)
+    cfg = title_art.image_model_config(db)
+    return {
+        "configured": True,
+        "provider": provider,
+        "model": cfg.model if cfg else None,
+        "base_url": settings_store.get(db, settings_store.IMAGE_BASE_URL_KEY),
+        "quality": cfg.quality if cfg else "medium",
+        "api_key": _mask(own) if own else None,
+        "key_from_ai_model": not own and bool(cfg and cfg.api_key),
+        "name": cfg.name if cfg else None,
+        "defaults": DEFAULT_IMAGE_MODELS,
+    }
+
+
+@router.get("/settings/image-model")
+def get_image_model(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _image_out(db)
+
+
+@router.put("/settings/image-model")
+def put_image_model(body: ImageModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    if body.provider not in IMAGE_PROVIDERS:
+        raise HTTPException(400, "Choose OpenAI or Google")
+    if body.quality not in ("low", "medium", "high"):
+        raise HTTPException(400, "Quality must be low, medium or high")
+    settings_store.put(db, settings_store.IMAGE_PROVIDER_KEY, body.provider)
+    settings_store.put(db, settings_store.IMAGE_MODEL_KEY, body.model.strip() or DEFAULT_IMAGE_MODELS[body.provider])
+    settings_store.put(db, settings_store.IMAGE_BASE_URL_KEY, (body.base_url or "").strip() or None)
+    settings_store.put(db, settings_store.IMAGE_QUALITY_KEY, body.quality)
+    if body.api_key:
+        settings_store.put(db, settings_store.IMAGE_API_KEY, body.api_key.strip(), secret=True)
+    cfg = title_art.image_model_config(db)
+    if cfg is None or not cfg.api_key:
+        raise HTTPException(400, "Enter an API key (or save an AI model from the same company first)")
+    events.log(db, "settings", "image_model_saved", None, provider=body.provider, model=cfg.model)
+    try:
+        test = check_image_model(cfg)
+    except AIError as exc:
+        test = {"ok": False, "message": str(exc)}
+    return {**_image_out(db), "test": test}
+
+
+@router.post("/settings/image-model/test")
+def test_image_model(db: Session = Depends(get_db)) -> dict[str, Any]:
+    cfg = title_art.image_model_config(db)
+    if cfg is None:
+        raise HTTPException(409, "No image model saved")
+    try:
+        return check_image_model(cfg)
+    except AIError as exc:
+        return {"ok": False, "message": str(exc)}
+
+
+@router.delete("/settings/image-model")
+def delete_image_model(db: Session = Depends(get_db)) -> dict[str, Any]:
+    for key in (
+        settings_store.IMAGE_PROVIDER_KEY,
+        settings_store.IMAGE_MODEL_KEY,
+        settings_store.IMAGE_BASE_URL_KEY,
+        settings_store.IMAGE_QUALITY_KEY,
+        settings_store.IMAGE_API_KEY,
+    ):
+        settings_store.delete(db, key)
+    events.log(db, "settings", "image_model_removed", None)
+    return _image_out(db)
 
 
 # -- media folder ------------------------------------------------------------------

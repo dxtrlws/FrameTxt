@@ -1,0 +1,231 @@
+"""Title art: cutting out the lettering, the spelling check and retry, the art layer, and the
+Title style flow end to end (sample -> use for all episodes -> drawn in the queue)."""
+
+import base64
+import io
+import json
+import re
+
+import pytest
+from fakehttp import FakeHTTP
+from PIL import Image, ImageDraw
+
+from app import title_art
+from app.ai.image_gen import ImageModelConfig
+from app.ai.providers import ModelConfig
+from app.fonts import FontRegistry
+from app.imaging import layout, render
+
+
+def _art_png(text: str = "Pilot", transparent: bool = False, bg=(0, 255, 0)) -> bytes:
+    """What an image model might send back: big gold letters on green, or on transparency."""
+    img = Image.new("RGBA", (1536, 1024), (0, 0, 0, 0) if transparent else (*bg, 255))
+    d = ImageDraw.Draw(img)
+    d.rectangle((300, 400, 1200, 620), fill=(212, 175, 55, 255))  # stands in for the lettering
+    d.rectangle((310, 410, 400, 610), fill=(120, 90, 20, 255))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_cut_out_keys_out_a_flat_background():
+    art = title_art.cut_out(_art_png())
+    assert art.mode == "RGBA"
+    assert 890 <= art.width <= 925 and 210 <= art.height <= 240  # trimmed to the lettering
+    a = art.getchannel("A")
+    assert a.getpixel((0, 0)) == 0 and a.getpixel((art.width // 2, art.height // 2)) == 255
+    r, g, b, _ = art.getpixel((art.width // 2, art.height // 2))
+    assert (r, g, b) == (212, 175, 55)
+
+
+def test_cut_out_keeps_real_transparency():
+    art = title_art.cut_out(_art_png(transparent=True))
+    assert art.getchannel("A").getpixel((0, 0)) == 0 and art.width < 1000
+
+
+def test_cut_out_rejects_empty_or_unkeyed_images():
+    blank = io.BytesIO()
+    Image.new("RGB", (800, 400), (0, 255, 0)).save(blank, "PNG")
+    with pytest.raises(title_art.TitleArtError) as exc:
+        title_art.cut_out(blank.getvalue())
+    assert exc.value.kind == "art_empty"
+
+
+def test_key_colour_avoids_green_lettering():
+    assert title_art.pick_key_hex("#F5F1E8") == "#00FF00"
+    assert title_art.pick_key_hex("#20C040") == "#FF00FF"
+
+
+def test_prompt_spells_the_title_and_asks_for_the_logo_style():
+    p = title_art.build_prompt("Pilot", "Cupertino", has_sample=True, transparent=False, key_hex="#00FF00")
+    assert "P i l o t" in p and "Photoshop" in p and "#00FF00" in p and "approved title art" in p
+
+
+def _image_routes(texts: list[str], reads: list[str]):
+    """Fake OpenAI: images/edits returns art; chat/completions reads the art back in turn."""
+    seen = iter(reads)
+
+    def edits(r):
+        texts.append(r["raw"].decode("latin-1"))
+        return 200, {"data": [{"b64_json": base64.b64encode(_art_png(transparent=True)).decode()}]}
+
+    def chat(r):
+        return 200, {"choices": [{"message": {"content": json.dumps({"text": next(seen)})}}]}
+
+    return {("POST", "/v1/images/edits"): edits, ("POST", "/v1/chat/completions"): chat}
+
+
+def test_draw_retries_a_misspelt_title_once():
+    sent: list[str] = []
+    poster = Image.new("RGB", (400, 600), (30, 30, 60))
+    with FakeHTTP(_image_routes(sent, ["Pilor", "Pilot"])) as srv:
+        cfg = ImageModelConfig(provider="openai", model="gpt-image-1", api_key="sk-test", base_url=srv.url)
+        check = ModelConfig(provider="openai_compatible", model="llava", base_url=srv.url)
+        drawn = title_art.draw(cfg, text="Pilot", show_title="Cupertino", posters=[poster], check=check)
+    assert drawn.tries == 2 and drawn.flags == [] and drawn.read_back == "Pilot"
+    assert len(sent) == 2 and "P i l o t" in sent[0] and 'name="background"' in sent[0]
+
+
+def test_draw_gives_up_after_two_misspellings():
+    poster = Image.new("RGB", (400, 600), (30, 30, 60))
+    with FakeHTTP(_image_routes([], ["Pilor", "Pliot"])) as srv:
+        cfg = ImageModelConfig(provider="openai", model="gpt-image-1", api_key="sk-test", base_url=srv.url)
+        check = ModelConfig(provider="openai_compatible", model="llava", base_url=srv.url)
+        with pytest.raises(title_art.TitleArtError) as exc:
+            title_art.draw(cfg, text="Pilot", show_title="Cupertino", posters=[poster], check=check)
+    assert exc.value.kind == "misspelt"
+
+
+def test_draw_with_google_keys_out_the_background():
+    def gen(r):
+        assert r["body"]["generationConfig"]["responseModalities"] == ["TEXT", "IMAGE"]
+        data = base64.b64encode(_art_png()).decode()
+        return 200, {"candidates": [{"content": {"parts": [{"text": "here"}, {"inlineData": {"mimeType": "image/png", "data": data}}]}}]}
+
+    poster = Image.new("RGB", (400, 600), (30, 30, 60))
+    with FakeHTTP({("POST", "/v1beta/models/gemini-2.5-flash-image:generateContent"): gen}) as srv:
+        cfg = ImageModelConfig(provider="google", model="gemini-2.5-flash-image", api_key="g-test", base_url=srv.url)
+        drawn = title_art.draw(cfg, text="Pilot", show_title="Cupertino", posters=[poster])
+    assert drawn.flags == ["title_art_unchecked"]
+    assert drawn.art.getchannel("A").getpixel((0, 0)) == 0
+
+
+def test_art_layer_replaces_the_typed_title():
+    fonts = FontRegistry()
+    still = Image.new("RGB", (1920, 1080), (40, 60, 80))
+    art = title_art.cut_out(_art_png(transparent=True))
+    theme = layout.Theme(title_font="Gelasio", title_color="#F5F1E8", label_font="Inter")
+    res = layout.build(still, title="Pilot", label="S01 · E01", zone="bottom_left", theme=theme, fonts=fonts, art=art, art_asset_id=7)
+    by_id = {ly["id"]: ly for ly in res.doc["layers"]}
+    assert res.doc["layers"][3]["id"] == "title" and by_id["title"]["hidden"] is True
+    a = by_id["title_art"]
+    assert a["type"] == "art" and a["asset_id"] == 7 and a["w"] <= layout.MAX_WIDTH + 1e-6
+    assert a["x"] == pytest.approx(0.05, abs=1e-3) and a["y"] + a["h"] <= 0.951  # inside the safe margin
+    assert by_id["label"]["y"] < a["y"]  # the S/E line sits above the art
+
+    out = render.render(res.doc, still, fonts, load_art=lambda _id: art)
+    cx, cy = int((a["x"] + a["w"] / 2) * 1920), int((a["y"] + a["h"] / 2) * 1080)
+    assert out.getpixel((cx, cy)) == (212, 175, 55)
+    # Without the art file the card falls back to the typed title (never blank).
+    fallback = render.render(res.doc, still, fonts, load_art=None)
+    assert fallback.getpixel((cx, cy)) != (212, 175, 55)
+    assert fallback.tobytes() != render.cover(still).tobytes()
+
+
+# -- end to end ----------------------------------------------------------------------
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+
+@pytest.fixture
+def client(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+    from app import sync
+
+    real_start = sync.start_sync
+    monkeypatch.setattr(sync, "start_sync", lambda reason="manual": real_start(reason, background=False))
+    with TestClient(main.app) as c:
+        yield c
+
+
+def test_title_art_from_the_title_style_window(client, fake_plex):
+    from fakeplex import TOKEN
+
+    from app import worker
+
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
+    client.post("/api/sync")
+    harbor = next(s for s in client.get("/api/shows").json()["shows"] if s["title"] == "Harbor Lights")
+    url = f"/api/shows/{harbor['id']}/style"
+
+    drawn: list[str] = []
+
+    def edits(r):
+        drawn.append(re.search(rb'episode title "([^"]+)"', r["raw"]).group(1).decode())
+        return 200, {"data": [{"b64_json": base64.b64encode(_art_png(transparent=True)).decode()}]}
+
+    def chat(r):
+        text = r["body"]["messages"][1]["content"][0]["text"]
+        if "left_half_color" in text:  # the AI model's image test
+            return 200, {"choices": [{"message": {"content": '{"left_half_color": "red"}'}}]}
+        if "What words are written" in text:
+            return 200, {"choices": [{"message": {"content": json.dumps({"text": drawn[-1]})}}]}
+        return 200, {"choices": [{"message": {"content": '{"zone": "bottom_left", "avoid": [], "reason": "calm"}'}}]}
+
+    routes = {
+        ("POST", "/v1/images/edits"): edits,
+        ("POST", "/v1/chat/completions"): chat,
+        ("GET", "/v1/models"): lambda r: (200, {"data": [{"id": "gpt-image-1"}, {"id": "llava"}]}),
+    }
+    with FakeHTTP(routes) as srv:
+        assert client.get(url).json()["art"]["image_model"] is None
+        assert client.post(url + "/art/sample").status_code == 409  # no image model yet
+
+        client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": srv.url})
+        saved = client.put("/api/settings/image-model", json={"provider": "openai", "model": "", "base_url": srv.url, "api_key": "sk-test"}).json()
+        assert saved["test"]["ok"] and saved["model"] == "gpt-image-1"
+        assert client.get("/api/settings/capabilities").json()["image_model"] == "gpt-image-1 (OpenAI)"
+
+        # Laying out never draws art, even with an image model saved.
+        client.post(f"/api/shows/{harbor['id']}/layout", json={})
+        while worker.process_one():
+            pass
+        assert drawn == []
+
+        sample = client.post(url + "/art/sample").json()
+        assert sample["checked"] and sample["tries"] == 1 and sample["preview"]["url"]
+        assert client.get(sample["art"]["pending"]["url"]).headers["content-type"] == "image/png"
+        assert len(drawn) == 1
+
+        style = client.get(url).json()["style"]
+        r = client.put(url, json={"style": style, "apply": True, "art": True}).json()
+        assert r["art"]["on"] and r["queued"]["queued"] == 2
+        while worker.process_one():
+            pass
+
+    assert sorted(drawn[1:]) == ["Driftwood", "Low Tide"]  # one image request per episode
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()["version"]
+    art_layer = next(ly for ly in card["layers"]["layers"] if ly["type"] == "art")
+    assert r["art"]["sample_url"] == f"/api/title-art/{art_layer['sample_asset_id']}"
+    assert card["layers"]["layers"][3]["hidden"] is True
+    assert not any(f.startswith("title_art_") for f in card["flags"])
+    assert client.get(url).json()["art"]["missing"] == 0
+
+    # Laying out again (no image model call) reuses each episode's art.
+    count = len(drawn)
+    client.post(f"/api/shows/{harbor['id']}/layout", json={"force": True})
+    while worker.process_one():
+        pass
+    assert len(drawn) == count
+    card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()["version"]
+    assert any(ly["type"] == "art" for ly in card["layers"]["layers"])
+
+    # Back to the typed title.
+    r = client.put(url, json={"style": style, "apply": True, "art": False}).json()
+    assert not r["art"]["on"]
