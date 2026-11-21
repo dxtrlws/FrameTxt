@@ -1,0 +1,155 @@
+"""Font registry: the bundled/downloaded title fonts plus any you drop in /config/fonts."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import ImageFont
+
+from .config import get_settings
+
+log = logging.getLogger("frametxt.fonts")
+
+FONTS_DIR = Path(os.environ.get("FRAMETXT_FONTS", str(Path(__file__).resolve().parent.parent / "fonts")))
+
+_STYLE_WEIGHTS = [
+    ("thin", 100), ("extralight", 200), ("ultralight", 200), ("light", 300), ("medium", 500),
+    ("semibold", 600), ("demibold", 600), ("extrabold", 800), ("ultrabold", 800), ("black", 900),
+    ("heavy", 900), ("bold", 700), ("regular", 400), ("book", 400),
+]
+
+
+@dataclass
+class FontFamily:
+    name: str
+    files: dict[str, Path]  # "var" -> variable font, or "700" -> static file
+    title_weight: int = 700
+    uppercase: bool = False
+    line_height: float = 1.05
+    user: bool = False
+    weights: list[int] = field(default_factory=list)
+
+    def file_for(self, weight: int) -> tuple[Path, bool]:
+        """(path, is_variable) for the closest available weight."""
+        if "var" in self.files:
+            return self.files["var"], True
+        best = min(self.files, key=lambda w: abs(int(w) - weight))
+        return self.files[best], False
+
+
+def _style_weight(style: str) -> int:
+    s = re.sub(r"[\s_-]", "", style.lower())
+    for key, weight in _STYLE_WEIGHTS:
+        if key in s:
+            return weight
+    return 400
+
+
+class FontRegistry:
+    def __init__(self, fonts_dir: Path = FONTS_DIR, user_dir: Path | None = None) -> None:
+        manifest = json.loads((fonts_dir / "fonts.json").read_text())
+        self.genres: dict[str, list[str]] = manifest["genres"]
+        self.label_prefs: list[str] = manifest["label"]
+        self.families: dict[str, FontFamily] = {}
+        for fam in manifest["families"]:
+            files = {k: fonts_dir / fam["dir"] / v for k, v in fam["files"].items()}
+            if not all(p.exists() for p in files.values()):
+                continue
+            self.families[fam["name"]] = FontFamily(
+                name=fam["name"],
+                files=files,
+                title_weight=fam.get("title_weight", 700),
+                uppercase=fam.get("uppercase", False),
+                line_height=fam.get("line_height", 1.05),
+            )
+        if user_dir and user_dir.is_dir():
+            self._load_user_fonts(user_dir)
+
+    def _load_user_fonts(self, folder: Path) -> None:
+        found: dict[str, dict[str, Path]] = {}
+        for path in sorted(folder.glob("**/*")):
+            if path.suffix.lower() not in (".ttf", ".otf"):
+                continue
+            named = path.parent / "family.txt"  # fetched from Google Fonts: <slug>-<weight>.ttf
+            if named.exists():
+                weight = path.stem.rsplit("-", 1)[-1]
+                found.setdefault(named.read_text().strip(), {})[weight if weight.isdigit() else "400"] = path
+                continue
+            try:
+                family, style = ImageFont.truetype(str(path), 12).getname()
+            except OSError:
+                log.warning("Skipping unreadable font %s", path)
+                continue
+            if not family or "italic" in (style or "").lower():
+                continue
+            found.setdefault(family, {})[str(_style_weight(style or ""))] = path
+        for family, files in found.items():
+            weights = sorted(int(w) for w in files)
+            title_weight = max((w for w in weights if w <= 800), default=weights[-1])
+            self.families[family] = FontFamily(name=family, files=files, title_weight=title_weight, user=True)
+
+    # -- lookups -------------------------------------------------------------
+
+    def names(self) -> list[str]:
+        return sorted(self.families)
+
+    def has(self, name: str | None) -> bool:
+        return bool(name) and name in self.families
+
+    def family(self, name: str | None) -> FontFamily:
+        if name and name in self.families:
+            return self.families[name]
+        for fallback in self.genres["default"] + list(self.families):
+            if fallback in self.families:
+                return self.families[fallback]
+        raise RuntimeError("No fonts available: the fonts folder is empty")
+
+    def for_genres(self, genres: list[str]) -> str:
+        for genre in genres:
+            for name in self.genres.get(genre.strip().lower(), []):
+                if name in self.families:
+                    return name
+        return self.family(None).name
+
+    def label_family(self) -> str:
+        for name in self.label_prefs:
+            if name in self.families:
+                return name
+        return self.family(None).name
+
+    def font(self, name: str | None, size: int, weight: int | None = None) -> ImageFont.FreeTypeFont:
+        fam = self.family(name)
+        path, variable = fam.file_for(weight or fam.title_weight)
+        return _load_font(str(path), max(1, int(size)), weight or fam.title_weight if variable else 0)
+
+
+@lru_cache(maxsize=256)
+def _load_font(path: str, size: int, weight: int) -> ImageFont.FreeTypeFont:
+    font = ImageFont.truetype(path, size)
+    if weight:
+        try:
+            axes = font.get_variation_axes()
+            values = []
+            for axis in axes:
+                name = axis["name"].decode() if isinstance(axis["name"], bytes) else str(axis["name"])
+                if name.lower() == "weight":
+                    values.append(min(axis["maximum"], max(axis["minimum"], weight)))
+                elif name.lower() in ("optical size", "opsz"):
+                    values.append(axis["maximum"])  # display cut for big titles
+                else:
+                    values.append(axis["default"])
+            font.set_variation_by_axes(values)
+        except (OSError, AttributeError):
+            pass  # not a variable font after all
+    return font
+
+
+@lru_cache
+def get_registry() -> FontRegistry:
+    return FontRegistry(FONTS_DIR, get_settings().config_dir / "fonts")

@@ -7,7 +7,7 @@ type NavItem = { href: string; label: string; icon: keyof typeof Icons; soon?: b
 const NAV: NavItem[] = [
   { href: "/", label: "Library", icon: "library" },
   { href: "/review", label: "Review", icon: "review", soon: true },
-  { href: "/queue", label: "Queue", icon: "queue", soon: true },
+  { href: "/queue", label: "Queue", icon: "queue" },
   { href: "/history", label: "History", icon: "history" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
@@ -21,6 +21,8 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
   const job = status?.sync;
   const running = job && (job.status === "running" || job.status === "queued");
   const failed = job?.status === "failed";
+  const q = status?.queue;
+  const laying = q && !running && q.running + q.queued > 0;
 
   return (
     <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col justify-between border-r border-line bg-surface px-4 py-6">
@@ -57,7 +59,20 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
         </nav>
       </div>
 
-      {(running || failed) && job && (
+      {laying && q && (
+        <Link href="/queue" className="flex flex-col gap-2 rounded-xl border border-line bg-ground/60 p-3.5">
+          <div className="flex items-center justify-between">
+            <span className={cx("flex items-center gap-2 text-xs font-medium", q.paused ? "text-stale" : "text-accent")}>
+              <span className={cx("h-1.5 w-1.5 rounded-full", q.paused ? "bg-stale" : "bg-accent")} />
+              {q.paused ? "Queue paused" : "Laying out"}
+            </span>
+            <span className="font-mono text-xs text-text">{q.running + q.queued} left</span>
+          </div>
+          {q.failed > 0 && <span className="text-[11px] text-failed">{q.failed} failed</span>}
+        </Link>
+      )}
+
+      {!laying && (running || failed) && job && (
         <div className="flex flex-col gap-2.5 rounded-xl border border-line bg-ground/60 p-3.5">
           <div className="flex items-center justify-between">
             <span className={cx("flex items-center gap-2 text-xs font-medium", failed ? "text-failed" : "text-accent")}>

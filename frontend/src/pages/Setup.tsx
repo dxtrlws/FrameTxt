@@ -1,31 +1,40 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, type LibraryInfo, type PlexServerResource, type Status } from "../api";
 import { navigate } from "../router";
+import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
 import { Button, cx, Logo, Spinner, Toggle } from "../ui";
 
-type Step = "plex" | "servers" | "manual" | "libraries";
+type Step = "plex" | "servers" | "manual" | "libraries" | "tmdb" | "ai" | "media";
 
-const RAIL: { id: string; label: string; later?: boolean }[] = [
+const ORDER = ["plex", "libraries", "tmdb", "ai", "media"];
+const railIndex = (s: Step) => (s === "servers" || s === "manual" ? 0 : ORDER.indexOf(s));
+
+const RAIL: { id: string; label: string; optional?: boolean }[] = [
   { id: "plex", label: "Connect Plex" },
   { id: "libraries", label: "TV libraries" },
-  { id: "tmdb", label: "TMDB key", later: true },
-  { id: "ai", label: "Your AI model", later: true },
-  { id: "defaults", label: "Defaults & media folder", later: true },
+  { id: "tmdb", label: "TMDB key", optional: true },
+  { id: "ai", label: "Your AI model", optional: true },
+  { id: "media", label: "Media folder", optional: true },
 ];
 
 export function Setup({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
-  const [step, setStep] = useState<Step>(() =>
-    status?.server && new URLSearchParams(window.location.search).get("step") !== "plex" ? "libraries" : "plex",
-  );
+  const [step, setStep] = useState<Step>(() => {
+    const asked = new URLSearchParams(window.location.search).get("step") as Step | null;
+    if (asked && ["plex", "tmdb", "ai", "media", "libraries"].includes(asked)) return status?.server || asked === "plex" ? asked : "plex";
+    return status?.server ? "libraries" : "plex";
+  });
   const [error, setError] = useState<string | null>(null);
   const [libraries, setLibraries] = useState<LibraryInfo[] | null>(null);
   const [servers, setServers] = useState<PlexServerResource[]>([]);
 
-  const plexDone = step === "libraries";
   const railState = (id: string) => {
-    if (id === "plex") return plexDone ? "done" : "current";
-    if (id === "libraries") return plexDone ? "current" : "todo";
-    return "later";
+    const i = ORDER.indexOf(id);
+    const cur = railIndex(step);
+    return i < cur ? "done" : i === cur ? "current" : "todo";
+  };
+  const finish = async () => {
+    await onChanged();
+    navigate("/", true);
   };
 
   const connected = async (libs: LibraryInfo[]) => {
@@ -44,7 +53,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
         <div className="flex flex-col gap-3">
           <Logo size={30} />
           <p className="text-sm leading-[21px] text-muted">
-            Connect your Plex server and pick the TV libraries FrameTxt should look after.
+            Five quick steps. Only the first two are required; the rest make the cards better.
           </p>
         </div>
         <ol className="flex flex-col gap-0.5">
@@ -57,7 +66,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
                     "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full font-mono text-[11px]",
                     state === "done" && "bg-approved text-ground",
                     state === "current" && "border-2 border-accent font-semibold text-accent",
-                    (state === "todo" || state === "later") && "border border-line text-muted",
+                    state === "todo" && "border border-line text-muted",
                   )}
                 >
                   {state === "done" ? "✓" : i + 1}
@@ -65,7 +74,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
                 <span className={cx("text-sm", state === "current" ? "font-semibold text-text" : state === "done" ? "text-text" : "text-muted")}>
                   {item.label}
                 </span>
-                {item.later && <span className="ml-auto font-mono text-[10px] tracking-wider text-muted/60 uppercase">later</span>}
+                {item.optional && state === "todo" && <span className="ml-auto font-mono text-[10px] tracking-wider text-muted/60 uppercase">optional</span>}
               </li>
             );
           })}
@@ -93,10 +102,37 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
             onChangeServer={() => setStep("plex")}
             onDone={async () => {
               await onChanged();
-              navigate("/", true);
+              setStep("tmdb");
             }}
             setError={setError}
           />
+        )}
+        {step === "tmdb" && (
+          <OptionalStep n={3} title="Add a TMDB key" onBack={() => setStep("libraries")} onNext={() => setStep("ai")}>
+            <p className="text-sm leading-[21px] text-muted">
+              The Movie Database has official episode stills, often sharper than Plex's thumbnails. Skip this and FrameTxt
+              uses Plex's thumbnails and frames from your video files.
+            </p>
+            <TmdbForm />
+          </OptionalStep>
+        )}
+        {step === "ai" && (
+          <OptionalStep n={4} title="Bring your own AI model" onBack={() => setStep("tmdb")} onNext={() => setStep("media")}>
+            <p className="text-sm leading-[21px] text-muted">
+              FrameTxt asks it where the text should go on each still. Any model that can read images works. Skip this and
+              placement uses face detection and the busy-area check only.
+            </p>
+            <AiModelForm primary={false} onSaved={() => setStep("media")} />
+          </OptionalStep>
+        )}
+        {step === "media" && (
+          <OptionalStep n={5} title="Your media folder" onBack={() => setStep("ai")} onNext={finish} last>
+            <p className="text-sm leading-[21px] text-muted">
+              With your TV folders mounted read-only, FrameTxt can grab frames from the video files when no good still
+              exists. Your first sync is running in the background, so Detect works once it has read a few episodes.
+            </p>
+            <MediaForm />
+          </OptionalStep>
         )}
         {error && (
           <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-4 py-3 text-sm text-text">
@@ -108,13 +144,49 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
   );
 }
 
-function StepHead({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+function StepHead({ n, title, children }: { n: number; title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2.5">
-      <span className="label-caps text-accent!">Step {n} of 2</span>
+      <span className="label-caps text-accent!">Step {n} of 5</span>
       <h1 className="font-display text-[30px] leading-8 font-extrabold tracking-[-0.03em]">{title}</h1>
-      <p className="text-sm leading-[21px] text-muted">{children}</p>
+      {children && <p className="text-sm leading-[21px] text-muted">{children}</p>}
     </div>
+  );
+}
+
+function OptionalStep({
+  n,
+  title,
+  onBack,
+  onNext,
+  last,
+  children,
+}: {
+  n: number;
+  title: string;
+  onBack: () => void;
+  onNext: () => void;
+  last?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <StepHead n={n} title={title} />
+      {children}
+      <div className="flex items-center justify-between border-t border-line pt-5">
+        <button className="text-sm text-muted hover:text-text" onClick={onBack}>
+          ← Back
+        </button>
+        <div className="flex items-center gap-4">
+          <button className="text-sm text-muted hover:text-text" onClick={onNext}>
+            Skip for now
+          </button>
+          <Button variant="primary" onClick={onNext}>
+            {last ? "Finish" : "Continue"}
+          </Button>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -384,7 +456,7 @@ function LibraryPick({
           ← Use a different server
         </button>
         <Button variant="primary" onClick={start} busy={busy} disabled={!chosen.size}>
-          Start first sync
+          Start sync and continue
         </Button>
       </div>
     </>

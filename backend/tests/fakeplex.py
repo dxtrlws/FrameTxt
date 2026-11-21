@@ -2,12 +2,31 @@
 
 from __future__ import annotations
 
+import io
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 TOKEN = "good-token"
+
+
+def jpeg(seed: int, size=(1280, 720)) -> bytes:
+    """A textured test still (gradient + shapes) that passes the quality checks."""
+    from PIL import Image, ImageDraw
+
+    w, h = size
+    img = Image.new("RGB", size)
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / h
+        d.line([(0, y), (w, y)], fill=(int(200 - 150 * t), int(120 + seed * 7 % 80), int(60 + 120 * t)))
+    for i in range(12):
+        x = (seed * 97 + i * 131) % w
+        d.ellipse([x, h // 3, x + 60, h // 3 + 60], fill=(20, 30, 40))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=85)
+    return buf.getvalue()
 MACHINE_ID = "fake-machine-123"
 
 SHOWS = [
@@ -111,7 +130,8 @@ class FakePlex:
                     page = items[start : start + size]
                     return self._json({"MediaContainer": {"size": len(page), "totalSize": len(items), "Metadata": page}})
                 if url.path == "/photo/:/transcode" or url.path.startswith("/library/metadata/"):
-                    return self._send(200, b"\xff\xd8\xff fake-jpeg", "image/jpeg")
+                    seed = sum(map(ord, url.path + str(qs.get("url", ""))))
+                    return self._send(200, jpeg(seed), "image/jpeg")
                 return self._send(404, b"not found", "text/plain")
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

@@ -98,6 +98,8 @@ def upsert_library(
         row.title = info.title
         row.air_date = info.air_date
         row.plex_thumb_url = info.thumb_path
+        row.file_path = info.file_path
+        row.duration_ms = info.duration_ms
         row.kometa_overlay = info.has_kometa_overlay
         row.last_seen_at = stamp
         counts.episodes += 1
@@ -245,7 +247,7 @@ def _fail(job_id: int, message: str, kind: str) -> None:
 def recover_interrupted_jobs() -> None:
     """A job still 'running' at startup was cut off by a restart."""
     with session_scope() as db:
-        for job in db.scalars(select(Job).where(Job.status.in_(("queued", "running")))):
+        for job in db.scalars(select(Job).where(Job.type == "sync", Job.status.in_(("queued", "running")))):
             job.status = "failed"
             job.error = "FrameTxt restarted while this was running"
             job.message = "interrupted"

@@ -1,0 +1,228 @@
+"""Draw a card from its layer document (background still, scrim, label, title or title art).
+
+The same document drives the browser editor later, so everything is stored as
+fractions of the canvas and this module turns it into pixels.
+"""
+
+from __future__ import annotations
+
+import io
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from ..fonts import FontRegistry
+from .color import hex_to_rgb
+
+CANVAS = (1920, 1080)
+
+
+def cover(img: Image.Image, size: tuple[int, int] = CANVAS) -> Image.Image:
+    """Scale and centre-crop to fill `size` (like CSS object-fit: cover)."""
+    img = img.convert("RGB")
+    W, H = size
+    scale = max(W / img.width, H / img.height)
+    w, h = max(W, round(img.width * scale)), max(H, round(img.height * scale))
+    img = img.resize((w, h), Image.Resampling.LANCZOS)
+    left, top = (w - W) // 2, (h - H) // 2
+    return img.crop((left, top, left + W, top + H))
+
+
+# -- scrims ----------------------------------------------------------------------
+
+
+def _corner(anchor: str) -> tuple[float, float]:
+    x = 0.0 if anchor.endswith("left") else 1.0
+    y = 1.0 if anchor.startswith("bottom") else 0.5
+    return x, y
+
+
+def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def _text_scrim(style: str, anchor: str, opacity: float, u: np.ndarray, v: np.ndarray, box: dict) -> np.ndarray:
+    """A scrim sized to the text block, so only the area around the words darkens."""
+    bx, by, bw, bh = float(box["x"]), float(box["y"]), float(box["w"]), float(box["h"])
+    left = anchor.endswith("left")
+    if style == "gradient" and anchor.startswith("bottom"):
+        # Rises from the bottom edge to just above the text, and fades out sideways
+        # a little past the end of the text, so it stays in its corner.
+        reach = (1.0 - by) + 0.03
+        t = np.clip((1.0 - v) / (reach + 0.30), 0.0, 1.0)
+        vert = 1.0 - _smoothstep(0.0, 1.0, t) ** 0.8  # long, even fade upward
+        dx = u if left else 1.0 - u
+        edge = (bx + bw) if left else (1.0 - bx)
+        side = 1.0 - _smoothstep(edge * 0.6, edge + 0.45, dx)
+        return opacity * vert * side
+    # Soft oval around the text, leaning toward the frame edge it sits on so it
+    # reads as light falling off rather than a dark patch, with a long feathered edge.
+    cx = bx + bw / 2
+    cx = cx - (cx - 0.0) * 0.35 if left else cx + (1.0 - cx) * 0.35
+    cy = by + bh / 2
+    if anchor.startswith("bottom"):
+        cy = cy + (1.0 - cy) * 0.35
+    rx, ry = bw * 1.1 + 0.20, bh * 1.3 + 0.22
+    d = np.sqrt(((u - cx) / rx) ** 2 + ((v - cy) / ry) ** 2)
+    # Gaussian-like falloff with a long tail: no visible edge, easy on the eyes.
+    return opacity * np.exp(-2.4 * d * d) * (1.0 - _smoothstep(0.9, 1.5, d))
+
+
+def scrim_alpha(
+    style: str, anchor: str, opacity: float, size: tuple[int, int], extent: float = 1.0, box: dict | None = None
+) -> np.ndarray:
+    """Alpha mask (H×W, 0..1). With `box` (the text block) the scrim is sized to the
+    text; without it (cards made before that change) it's sized to the frame."""
+    W, H = size
+    ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
+    u, v = xs / max(1, W - 1), ys / max(1, H - 1)
+    if box and style in ("vignette", "gradient"):
+        return _text_scrim(style, anchor, opacity, u, v, box).astype(np.float32)
+    cx, cy = _corner(anchor)
+    bottom = anchor.startswith("bottom")
+    if style == "vignette":
+        rx, ry = (0.75 * extent, 0.95 * extent) if bottom else (0.60 * extent, 0.85 * extent)
+        d = np.sqrt(((u - cx) / rx) ** 2 + ((v - cy) / ry) ** 2)
+        a = np.interp(d, [0.0, 0.45, 0.75], [opacity, opacity * 0.49, 0.0])
+    elif style == "gradient":
+        t = (1.0 - v) if bottom else (u if cx == 0.0 else 1.0 - u)
+        stops = [x * extent for x in ([0.0, 0.20, 0.48] if bottom else [0.0, 0.22, 0.50])]
+        a = np.interp(t, stops, [opacity, opacity * 0.625, 0.0])
+    elif style == "band":
+        # Solid behind the text out to `extent` (a fraction of the frame), then fades.
+        t = (1.0 - v) if bottom else (u if cx == 0.0 else 1.0 - u)
+        a = np.interp(t, [0.0, extent, min(1.0, extent + 0.35)], [opacity, opacity, 0.0])
+    elif style == "soft":
+        dx = u if cx == 0.0 else 1.0 - u
+        t = (dx + (1.0 - v)) / 2 if bottom else dx
+        a = np.interp(t, [0.0, 0.6], [opacity, 0.0])
+    else:  # "none"
+        a = np.zeros_like(u)
+    return a.astype(np.float32)
+
+
+def apply_scrim(img: Image.Image, layer: dict) -> Image.Image:
+    alpha = scrim_alpha(
+        layer.get("style", "vignette"),
+        layer.get("anchor", "bottom_left"),
+        float(layer.get("opacity", 0.78)),
+        img.size,
+        float(layer.get("extent", 1.0)),
+        layer.get("box"),
+    )
+    color = np.array(hex_to_rgb(layer.get("color", "#000000")), dtype=np.float32)
+    base = np.asarray(img.convert("RGB"), dtype=np.float32)
+    out = base * (1.0 - alpha[..., None]) + color * alpha[..., None]
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+# -- text ------------------------------------------------------------------------
+
+
+def line_width(font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0) -> float:
+    if not tracking_px:
+        return font.getlength(text)
+    return sum(font.getlength(ch) for ch in text) + tracking_px * max(0, len(text) - 1)
+
+
+def _draw_line(
+    draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font, fill, tracking_px: float, align: str,
+    stroke_width: int = 0, stroke_fill=None,
+) -> None:
+    width = line_width(font, text, tracking_px)
+    start = x - width if align == "right" else x
+    kw = {"stroke_width": stroke_width, "stroke_fill": stroke_fill} if stroke_width else {}
+    if not tracking_px:
+        draw.text((start, y), text, font=font, fill=fill, anchor="la", **kw)
+        return
+    cursor = start
+    for ch in text:
+        draw.text((cursor, y), ch, font=font, fill=fill, anchor="la", **kw)
+        cursor += font.getlength(ch) + tracking_px
+
+
+def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
+    W, H = img.size
+    size = max(1, round(float(layer["size"]) * H))
+    font = fonts.font(layer.get("font"), size, layer.get("weight"))
+    tracking_px = float(layer.get("tracking", 0.0)) * size
+    step = size * float(layer.get("line_height", 1.05))
+    x = float(layer["x"]) * W
+    y = float(layer["y"]) * H
+    align = layer.get("align", "left")
+    lines = layer.get("lines") or [layer.get("text", "")]
+    fill = hex_to_rgb(layer.get("color", "#FFFFFF"))
+
+    shadow = layer.get("shadow")
+    if shadow:
+        mask = Image.new("L", img.size, 0)
+        md = ImageDraw.Draw(mask)
+        for i, line in enumerate(lines):
+            _draw_line(md, x + shadow.get("dx", 0.0) * H, y + i * step + shadow.get("dy", 0.002) * H, line, font, 255, tracking_px, align)
+        mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, shadow.get("blur", 0.004) * H)))
+        mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
+        img.paste(Image.new("RGB", img.size, hex_to_rgb(shadow.get("color", "#000000"))), (0, 0), mask)
+
+    stroke = layer.get("stroke")
+    stroke_w = max(1, round(float(stroke.get("width", 0.03)) * size)) if stroke else 0
+    stroke_fill = hex_to_rgb(stroke.get("color", "#000000")) if stroke else None
+    draw = ImageDraw.Draw(img)
+    for i, line in enumerate(lines):
+        _draw_line(draw, x, y + i * step, line, font, fill, tracking_px, align, stroke_w, stroke_fill)
+
+
+def draw_art_layer(img: Image.Image, layer: dict, art: Image.Image) -> Image.Image:
+    """Title art (RGBA) scaled into its box, with an optional soft shadow from its shape."""
+    W, H = img.size
+    w = max(1, round(float(layer["w"]) * W))
+    h = max(1, round(float(layer["h"]) * H))
+    x = round(float(layer["x"]) * W)
+    y = round(float(layer["y"]) * H)
+    art = art.convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
+    out = img.convert("RGBA")
+    shadow = layer.get("shadow")
+    if shadow:
+        mask = Image.new("L", img.size, 0)
+        mask.paste(art.getchannel("A"), (x + round(shadow.get("dx", 0.0) * H), y + round(shadow.get("dy", 0.002) * H)))
+        mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, shadow.get("blur", 0.004) * H)))
+        mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
+        out.paste(Image.new("RGBA", img.size, (*hex_to_rgb(shadow.get("color", "#000000")), 255)), (0, 0), mask)
+    out.alpha_composite(art, (x, y))
+    return out.convert("RGB")
+
+
+def render(doc: dict, background: Image.Image, fonts: FontRegistry, load_art=None) -> Image.Image:
+    """`load_art(asset_id) -> RGBA image` draws title-art layers; without it (or if the art
+    can't be loaded) the card falls back to its typed title."""
+    W = int(doc.get("canvas", {}).get("width", CANVAS[0]))
+    H = int(doc.get("canvas", {}).get("height", CANVAS[1]))
+    img = cover(background, (W, H))
+    layers = doc.get("layers", [])
+    art_layer = next((ly for ly in layers if ly.get("type") == "art" and not ly.get("hidden")), None)
+    art = None
+    if art_layer is not None and load_art is not None:
+        try:
+            art = load_art(art_layer.get("asset_id"))
+        except (OSError, LookupError, ValueError):
+            art = None
+    for layer in layers:
+        kind = layer.get("type")
+        if kind == "art":
+            if art is not None and layer is art_layer:
+                img = draw_art_layer(img, layer, art)
+            continue
+        # Layers hidden behind the art (typed title, S/E line) come back if the art can't be drawn.
+        if layer.get("hidden") and not (layer.get("id") in ("title", "label") and art_layer is not None and art is None):
+            continue
+        if kind == "scrim":
+            img = apply_scrim(img, layer)
+        elif kind == "text":
+            draw_text_layer(img, layer, fonts)
+    return img
+
+
+def to_jpeg(img: Image.Image, quality: int = 90) -> bytes:
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=quality, optimize=True, progressive=True)
+    return buf.getvalue()

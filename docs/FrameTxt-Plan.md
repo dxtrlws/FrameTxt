@@ -7,7 +7,7 @@ Live version: https://claude.ai/artifact/8nUZ22GGUcevGaXJPpRrxq
 
 FrameTxt is a self-hosted Docker app that redesigns Plex **per-episode thumbnails**: it takes a real still of each episode, uses AI to decide where the episode title and number go and how they should look, and keeps the text off faces and the key parts of the scene. SQLite is the database, and every thumbnail is stored as an editable layer document rather than a flat image.
 
-**Where the image comes from, in order:** the thumbnail Plex already has → the episode still from The Movie Database (TMDB) → a frame grabbed from the video file. There is no AI image generation in v1; AI's only job is design and placement.
+**Where the image comes from, in order:** the episode still from The Movie Database (TMDB) → the thumbnail Plex already has (optional; other apps may have changed it) → a frame grabbed from the video file. Plex-first can be chosen in Settings. The still itself is never AI-generated. The one exception to "no AI images" is optional **title art** (Nov 20, 2026): an image model draws each episode title in the style of the show's logo, on a transparent background, as its own layer over the real still.
 
 Design principles:
 
@@ -39,13 +39,13 @@ The API answers the UI and talks to Plex; long work (AI calls, rendering, upload
 | Front end | React + Vite + TypeScript, Tailwind + shadcn/ui | Fast to build, good dark-theme components |
 | Card editor canvas | Konva.js (react-konva) | Real layers, drag handles, text editing, export to PNG |
 | Backend API | Python 3.12, FastAPI | Async, typed, auto-generated API docs |
-| Plex access | python-plexapi | Reads shows, seasons, episodes and their current thumbnails; uploads new ones |
+| Plex access | Plex HTTP API via `requests` (python-plexapi dropped in Phase 1) | One paged request per library for all shows or all episodes; uploads new thumbnails |
 | Episode stills | TMDB API (user's own free API key) | Official episode stills, often several per episode |
 | Frame grabs | ffmpeg, media folder mounted read-only | Clean frames from the video file when no good still exists |
 | AI layout model | One adapter over OpenAI-compatible, Anthropic and Google APIs; Ollama / LM Studio for local | You bring the key or the local model; any vision-capable model works |
-| Job queue | Huey with SQLite storage (or a simple DB-polled worker) | Background jobs without running Redis |
+| Job queue | DB-polled worker threads over the `job` table (chosen in Phase 2) | Background jobs without running Redis; survives restarts; pause/retry |
 | Live progress | Server-Sent Events | Push job progress to the Queue and Library screens |
-| Image work | Pillow, OpenCV, MediaPipe face detection | Palette extraction, saliency, face boxes, final render |
+| Image work | Pillow, OpenCV (YuNet face detection), NumPy | Palette extraction, saliency, face boxes, final render |
 | Database | SQLite (WAL mode) via SQLAlchemy + Alembic | One file, zero admin; can move to Postgres later |
 | Packaging | Docker image; volumes for /config and /assets, /media (read-only) | Runs beside Plex on Unraid, a NAS or any Docker host |
 
@@ -79,25 +79,25 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 ## Thumbnail pipeline
 
 1. **Sync the episode.** Title, season, episode number, show IDs from Plex. Back up the current Plex thumbnail as `original_thumb`.
-2. **Collect candidate stills, cheapest first:** Plex's current thumbnail (≥1280 px, not a placeholder) → TMDB episode stills → ffmpeg frames from the read-only media mount.
+2. **Collect candidate stills:** TMDB episode stills → Plex's current thumbnail (can be switched off; ≥640 px, not a placeholder) → ffmpeg frames from the read-only media mount. Any card can fetch fresh TMDB stills or use a still picked by hand.
 3. **Pick the best still** by resolution, sharpness, brightness and open space. **Spoiler-safe stills** (setting per library, overridable per show): only TMDB stills and frames from the first third of the episode.
 4. **Apply the show's theme** (palette, title font, label style), locked per show.
 5. **Map safe zones:** face detection + saliency score bottom-left, bottom-right, middle-left, middle-right.
 6. **AI designs the layout:** your vision model gets the still with face boxes, the zones and scores, title, label (e.g. S02 · E05) and theme; returns JSON (zone, alignment, size, font, colour, scrim). No vision model → best-scoring zone with default styling.
-7. **Check, render, save:** reject overlaps with faces or contrast below 4.5:1 (strengthen scrim or fall back to rules). Render JPG, save `card_version`, set `needs_review`, log `event`. Nothing reaches Plex until approved.
+7. **Check, render, save:** reject overlaps with faces; prefer a spot where the title reaches 4.5:1 contrast, otherwise add a soft letter shadow and flag it (the scrim never grows). Render JPG, save `card_version`, set `needs_review`, log `event`. Nothing reaches Plex until approved.
 
 | Setting | Default | Note |
 | --- | --- | --- |
 | Canvas | 1920×1080 (16:9) | Matches Plex episode thumbnails |
 | Safe margin | 5% from each edge | Clear of overscan and Plex UI |
 | Text block width | ≤ 40% of width | Leaves the scene the other 60% |
-| Episode title size | 14–17% of height | ~150–180 px at 1080p; max 2 lines (raised from 6–8% after Paper round 4) |
-| Episode label | S02 · E05, ~4–5% of height, letter-spaced, above title | Format is a setting |
+| Episode title size | 13–17% of height | ~150–180 px at 1080p; two lines, shrinking to 9% only if needed; three lines at ≥8% is flagged (raised from 6–8% after Paper round 4) |
+| Episode label | S02 · E05, ~4–5% of height, letter-spaced, above or below the title | Format, font and colour set in Title style |
 | Placements | Bottom-left, bottom-right, middle-left, middle-right | Never in the top part of the card |
 | Scrim (default): soft vignette | oval shadow from the text corner/edge, black 78% → 0% by 75% | Used automatically |
 | Scrim (auto): black gradient | black 88% → 0% within 48%, along the bottom or text side | Switched in automatically when the area behind the text is too bright for the vignette |
 | Scrim (manual): soft gradient | black 55% → 0% over 60%, from the text side | Pick by hand for dark, moody shows |
-| Title colour | The actual accent colour from the show poster | If contrast is too low, the vignette is darkened first; a lighter tint of the colour is the last resort; never forced to white |
+| Title colour | The actual accent colour from the show poster, same on every episode | A chosen Title style colour is used exactly; low contrast is handled by spot choice and a soft letter shadow, never a bigger scrim |
 | Scrim tint | black or darkest palette colour | Keeps the show's mood |
 | Text effect | 2 px drop shadow, 40% black | Only when contrast is borderline |
 
@@ -171,19 +171,19 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 
 ## Build roadmap
 
-1. **Foundations** — Docker skeleton, SQLite + migrations, Plex sign-in and sync, read-only Library. Gate: Library matches Plex.
-2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face.
+1. **Foundations** — Docker skeleton, SQLite + migrations, Plex sign-in and sync, read-only Library. Gate: Library matches Plex. ✓ Done, tested by Dexter.
+2. **Stills and AI layout** — Plex + TMDB stills, frame grabs, BYO-model adapter, safe zones, AI layout, renderer. Gate: 50 test episodes keep text off every face. ✓ Done, tested by Dexter, merged Nov 21, 2026 (includes optional AI title art; see `docs/STATUS.md`).
 3. **Editor and review** — Konva editor, Review, versions, preview-vs-render test. Gate: preview and JPG match.
 4. **Plex apply and log** — apply with backup/restore, Plex thumbnail locks, Series review, History, About + TMDB credit. Gate: locked thumbnails survive a full Plex metadata refresh.
 5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release.
 
-## Decisions (locked Nov 20, 2026)
+## Decisions (locked Nov 20, 2026; Phase 2 additions the same day)
 
 | Decision | Choice |
 | --- | --- |
 | Name | FrameTxt |
 | Replaced in Plex | Per-episode thumbnails |
-| Image source | Plex thumbnail → TMDB still → video frame; no AI image generation in v1 |
+| Image source | TMDB still → Plex thumbnail (optional) → video frame; fresh TMDB stills and hand-picked stills per card; the still is never AI-generated (title art is the only AI-drawn part, see below) |
 | What the AI does | Designs layout: title + S/E label placement, size, font, colour, scrim; avoids faces and key scene parts |
 | AI model | Bring your own: cloud API key or local model |
 | Deployment | Docker; media mounted read-only |
@@ -199,9 +199,19 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Side per episode | Chosen per episode (left or right); no need to match across a season |
 | Long titles | Wrap onto a second line; if it still doesn't fit, flag for review |
 | Placeholder titles | Skip episodes titled "Episode N", "TBD"/"TBA" or similar; retry on later syncs once the real title is published |
-| Title colour | Actual colour from the show poster, made to stand out by the vignette; lighter tint only if contrast fails |
+| Title colour | Actual colour from the show poster, identical on every episode. Only a colour too dark to ever read is lifted, once for the whole show |
+| Scrim size | Sized to the text block with a long, gentle Gaussian fade (no visible edge), using only as much darkness as the title needs (about 5:1 contrast); never escalated into a band or a large shadow. When a spot is hard to read, layout prefers another spot; if none reads well the card gets a soft letter shadow and a "low contrast" flag |
+| Title style | On request only (changed Nov 20, 2026): laying out cards never reads the poster. In the show page's "Title style" window, "Read the poster now" has the AI model read the title lettering off the show's own poster and copy it (changed Nov 21, 2026: season posters are no longer used, so a show's titles look the same in every season; the latest season poster is only a fallback when the show has no poster): Google Font, colour, case, spacing, effect. One request each time you ask. The window shows it with free previews, can read the poster again, or adjust it by hand ("Adjust by hand", collapsed). The AI styles the lettering only; the "S02 · E01" wording stays. Without an AI model: poster colour + genre font |
+| Database | SQLite (WAL, 30 s busy timeout) with short write transactions; enough for a single-user home app |
+| Title size and font | Same per show (15% of height by default, adjustable in Title style); the AI layout model only picks the spot; only titles too long for two lines shrink |
+| AI visibility | Each card shows an AI or Rules badge; Library and show pages say what places new cards; a default model that fails the image test is reported, not silently skipped |
 | Auto-apply | Optional per library (off by default); when on, cards go straight to Plex without review |
 | Retry failed | Skips Plex sign-in errors (401) and stops retrying them until Plex is reconnected |
+| Face detection | OpenCV YuNet model, downloaded at image build; the AI model double-checks for faces it misses (cartoon, turned away) |
+| Fonts | 9 OFL fonts bundled in the repo + 11 fetched from google/fonts at build; genre → font map in `backend/fonts/fonts.json`; drop-in fonts in /config/fonts |
+| Show page buttons | "Title style", "Lay out with fresh TMDB stills" (always shown; "Redo with fresh TMDB stills" once cards exist), "Redo all" once cards exist, and "Lay out N episodes". Lay out uses the AI model only to pick each card's spot (added Nov 20, 2026) |
+| Title art (changed Nov 20, 2026) | Optional, per show. A separate **image model** in Settings (OpenAI gpt-image-1 or Google Gemini image, the API key can be reused from a saved AI model; or local: Ollama image models such as x/z-image-turbo, or any server with an OpenAI-style /v1/images/generations). Local models are text-to-image only, so the AI model first describes the logo's lettering in words (once per show, kept with the show's art) and every episode is drawn from that description with a fixed per-show seed. The AI model (vision) is for looking at images: placement, reading the poster, checking spelling; only the image model draws draws the episode title in the graphic style of the logo on the show's own poster (never a season poster, so every season matches), like a designer in Photoshop. Only from the Title style window: "Drawn like the logo" → "Draw a sample" → "Use for all episodes" (one image request per episode). Each episode is an edit of the approved sample (sample first, show poster second, OpenAI `input_fidelity: high` where the model takes it; Google gets the same sample-first edit; Ollama and OpenAI-style local servers get the sample as an input image when they accept one, otherwise the same description and per-show seed), swapping only the words, so the show's art stays consistent; "Redraw every episode from this sample" redoes them all, or "Draw title art for N episodes" for new ones. Lay out never calls the image model: it reuses an episode's art while the title and sample are unchanged, otherwise uses the typed title and flags `title_art_missing`. The AI model reads the art back; a misspelt title is drawn once more, then the card falls back to the typed title with `title_art_failed`. The art includes the season/episode line ("S01 · E01", wording unchanged) drawn in the same style above or below the title (Nov 21, 2026), and the spelling check covers it; the typed label layer is hidden. The art is stored as a transparent PNG asset and drawn as an `art` layer; the typed title stays in the document as a hidden layer (still editable, used if the art file is missing). Without an image model everything works as before |
+| Layout decision | Rules rank the four spots (faces rule a spot out; then calm, unremarkable, dark); the AI model picks among them and its choice is overridden if it lands on a detected face |
 
 **Phase 4 checklist**
 

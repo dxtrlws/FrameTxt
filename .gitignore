@@ -17,3 +17,6 @@ backend/static/
 .env
 *.db
 secret.key
+
+# Downloaded at image build
+backend/models/

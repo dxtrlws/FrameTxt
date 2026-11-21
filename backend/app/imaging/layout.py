@@ -1,0 +1,442 @@
+"""Turn a chosen spot + the show's theme into a layer document.
+
+Rules (from the plan and the round 4 decisions):
+- 5% margins; text block at most 40% of the width; never in the top part.
+- Title ~15% of the height (13-17%), wrapped to two lines; shrinks to 9% only if
+  two lines still don't fit, and gets flagged for review if even that fails.
+- Label ("S02 · E05") about 4.5% of the height, letter-spaced, above the title.
+- Scrim: a soft vignette sized to the text block; a corner gradient for bright
+  bottom spots. Never a big dark area.
+- Title colour and font are the show's, identical on every episode. If the colour
+  doesn't reach 4.5:1 contrast on a still, the scrim behind the text gets stronger
+  (and a shadow is added); the colour itself never changes per episode.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+from PIL import Image
+
+from ..fonts import FontRegistry
+from .color import contrast, hex_to_rgb, luminance, mix, rgb_to_hex
+from .faces import Box
+from .render import CANVAS, apply_scrim, cover, line_width
+from .zones import MARGIN_X, MARGIN_Y
+
+TITLE_SCALE = 0.15
+MIN_TITLE_SCALE = 0.09
+LABEL_SCALE = 0.045
+LABEL_TRACKING = 0.14
+MAX_WIDTH = 0.40
+TARGET_CONTRAST = 4.5
+SHADOW_BELOW = 7.0
+BRIGHT_P75 = 0.60
+
+BASE_OPACITY = {"vignette": 0.62, "gradient": 0.72, "soft": 0.55}
+
+
+@dataclass
+class Theme:
+    title_font: str
+    title_color: str
+    label_font: str
+    uppercase: bool | None = None  # None: follow the font's default (used when title_case is None)
+    scrim_color: str = "#000000"
+    title_case: str | None = None  # "upper" / "title" / "as_is"
+    title_weight: int | None = None  # None: the font's usual title weight
+    title_tracking: float = 0.0  # em
+    label_weight: int = 600
+    label_case: str = "upper"
+    label_color: str | None = None  # None: the title colour, lightened
+    label_tracking: float = LABEL_TRACKING
+    label_position: str = "above"  # or "below"
+    effect: str = "auto"  # auto / shadow / glow / outline / none
+    effect_color: str = "#000000"
+
+
+def apply_case(text: str, case: str | None) -> str:
+    if case == "upper":
+        return text.upper()
+    if case == "title":
+        return re.sub(r"(^|[\s\-])([a-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    return text
+
+
+GLYPH_FALLBACKS = {"▸": "›»>", "▶": "›»>", "›": ">", "»": ">", "·": "•-", "•": "·-", "—": "-", "–": "-", "★": "*"}
+
+
+def _has_glyph(font, ch: str) -> bool:
+    if ch.isspace() or ord(ch) < 128:
+        return True
+    missing = font.getmask("\ue000")  # private-use: drawn as the font's "missing" box
+    mask = font.getmask(ch)
+    return mask.size != missing.size or bytes(mask) != bytes(missing)
+
+
+def with_glyphs(text: str, font) -> str:
+    """Swap characters the font can't draw (e.g. ▸) for close ones it can."""
+    out = []
+    for ch in text:
+        if _has_glyph(font, ch):
+            out.append(ch)
+            continue
+        out.append(next((alt for alt in GLYPH_FALLBACKS.get(ch, "") if _has_glyph(font, alt)), "·" if _has_glyph(font, "·") else "-"))
+    return "".join(out)
+
+
+def title_text(title: str, theme: Theme, fam) -> tuple[str, str]:
+    """(text as drawn, case used)."""
+    case = theme.title_case or ("upper" if (fam.uppercase if theme.uppercase is None else theme.uppercase) else "as_is")
+    return apply_case(title, case), case
+
+
+@dataclass
+class LayoutResult:
+    doc: dict
+    flags: list[str] = field(default_factory=list)
+    contrast: float = 0.0
+    block: Box | None = None
+
+
+def episode_label(season: int, number: int | None) -> str:
+    s = "SPECIAL" if season == 0 else f"S{season:02d}"
+    return s if number is None else f"{s} · E{number:02d}"
+
+
+def wrap(text: str, font, max_px: float, tracking_px: float = 0.0) -> list[str]:
+    words = text.split()
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        trial = f"{current} {word}".strip()
+        if not current or line_width(font, trial, tracking_px) <= max_px:
+            current = trial
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines or [""]
+
+
+def _fits(lines: list[str], font, max_px: float, max_lines: int = 2, tracking_px: float = 0.0) -> bool:
+    return len(lines) <= max_lines and all(line_width(font, line, tracking_px) <= max_px for line in lines)
+
+
+def fit_title(
+    text: str,
+    family: str,
+    fonts: FontRegistry,
+    title_scale: float = TITLE_SCALE,
+    weight: int | None = None,
+    tracking: float = 0.0,
+):
+    """(lines, scale, font, flags): two lines at the show's size if possible, shrinking
+    to 9%; then three lines down to 8% (flagged); never cut short."""
+    H = CANVAS[1]
+    max_px = MAX_WIDTH * CANVAS[0]
+    start = min(0.17, max(0.10, title_scale))
+    for max_lines, floor in ((2, MIN_TITLE_SCALE), (3, 0.08)):
+        scale = start
+        while True:
+            size = round(scale * H)
+            font = fonts.font(family, size, weight)
+            track = tracking * size
+            lines = wrap(text, font, max_px, track)
+            if _fits(lines, font, max_px, max_lines, track):
+                flags = []
+                if scale < start - 1e-6:
+                    flags.append("title_shrunk")
+                if len(lines) > 2:
+                    flags.append("title_three_lines")
+                return lines, scale, font, flags
+            if scale <= floor:
+                break
+            scale = round(max(floor, scale - 0.005), 4)
+    return lines, scale, font, ["title_too_long"]
+
+
+def cap_height(font) -> float:
+    """Height of a capital letter above the baseline, in pixels (fonts differ a lot: Anton vs Gelasio)."""
+    return float(-font.getbbox("H", anchor="ls")[1])
+
+
+def art_size(art: Image.Image, title_scale: float = TITLE_SCALE, with_label: bool = False) -> tuple[float, float]:
+    """Pixel size of title art on the card: about as tall as the show's title (taller when the
+    art is set on two lines, plus room for the S/E line when the art includes it), never wider
+    than the 40% text block."""
+    W, H = CANVAS
+    aspect = art.width / max(1, art.height)
+    if with_label:  # the title line(s) plus a small S/E line about a third as tall
+        h = title_scale * H * (1.6 if aspect >= 2.0 else 2.35)
+    else:
+        h = title_scale * H * (1.15 if aspect >= 2.6 else 1.9)
+    w = h * aspect
+    if w > MAX_WIDTH * W:
+        w = MAX_WIDTH * W
+        h = w / aspect
+    return w, h
+
+
+def art_color_of(art: Image.Image) -> tuple[int, int, int]:
+    """The lettering's typical colour (median of its solid pixels), for the contrast check."""
+    arr = np.asarray(art.convert("RGBA"))
+    solid = arr[arr[..., 3] > 200][:, :3]
+    if len(solid) == 0:
+        return (255, 255, 255)
+    r, g, b = (int(v) for v in np.median(solid, axis=0))
+    return (r, g, b)
+
+
+def measure(
+    title: str, label: str, theme: Theme, fonts: FontRegistry, title_scale: float = TITLE_SCALE, art: Image.Image | None = None,
+    art_label: bool = False,
+) -> tuple[float, float]:
+    """Width and height of the text block, as fractions of the canvas."""
+    W, H = CANVAS
+    if art is not None and art_label:
+        aw, ah = art_size(art, title_scale, with_label=True)
+        return min(MAX_WIDTH, aw / W + 0.02), ah / H + 0.02
+    if art is not None:
+        aw, ah = art_size(art, title_scale)
+        label_px = round(LABEL_SCALE * H)
+        return min(MAX_WIDTH, aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
+    fam = fonts.family(theme.title_font)
+    text, _ = title_text(title, theme, fam)
+    lines, scale, font, _ = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking)
+    title_px = round(scale * H)
+    label_px = round(LABEL_SCALE * H)
+    label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
+    label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
+    track = theme.title_tracking * title_px
+    w = max(line_width(label_font, label_text, theme.label_tracking * label_px), *(line_width(font, ln, track) for ln in lines))
+    h = label_px * 1.3 + label_px * 0.55 + (len(lines) - 1) * title_px * fam.line_height + cap_height(font) * 1.25
+    return min(MAX_WIDTH, w / W + 0.02), h / H + 0.02
+
+
+def _relative_luminance_map(img: Image.Image) -> np.ndarray:
+    a = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
+    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]
+
+
+def _region(arr: np.ndarray, box: Box) -> np.ndarray:
+    H, W = arr.shape[:2]
+    x0, y0 = int(box.x * W), int(box.y * H)
+    x1, y1 = max(x0 + 1, int(box.x1 * W)), max(y0 + 1, int(box.y1 * H))
+    return arr[y0:y1, x0:x1]
+
+
+def build(
+    still: Image.Image,
+    *,
+    title: str,
+    label: str,
+    zone: str,
+    theme: Theme,
+    fonts: FontRegistry,
+    title_scale: float = TITLE_SCALE,
+    scrim_style: str = "auto",
+    faces: list[Box] | None = None,
+    art: Image.Image | None = None,
+    art_asset_id: int | None = None,
+    art_label: bool = False,
+) -> LayoutResult:
+    """`art`: the episode's title art (RGBA). When given it replaces the typed title, which
+    stays in the document as a hidden layer so the card can switch back to it."""
+    W, H = CANVAS
+    flags: list[str] = []
+    fam = fonts.family(theme.title_font)
+    text, case = title_text(title, theme, fam)
+    weight = theme.title_weight or fam.title_weight
+
+    # 1. Fit the title: two lines, shrinking only if needed (then three lines, flagged).
+    lines, scale, font, fit_flags = fit_title(text, fam.name, fonts, title_scale, weight, theme.title_tracking)
+    flags.extend(fit_flags)
+
+    title_px = round(scale * H)
+    title_track = theme.title_tracking * title_px
+    line_step = title_px * fam.line_height
+    label_px = round(LABEL_SCALE * H)
+    label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
+    label_track = theme.label_tracking * label_px
+    label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
+
+    # 2. Block size and position (baselines; text is drawn from the ascender line).
+    t_ascent, t_descent = font.getmetrics()
+    l_ascent, _ = label_font.getmetrics()
+    gap = label_px * 0.55
+    block_w = max(line_width(label_font, label_text, label_track), *(line_width(font, ln, title_track) for ln in lines))
+    cap = cap_height(font)
+    label_cap = label_px * 0.75
+    below = theme.label_position == "below"
+    block_h = label_cap + gap + (len(lines) - 1) * line_step + cap
+
+    art_w = art_h = 0.0
+    if art is not None and art_label:  # the art carries the S/E line too
+        art_w, art_h = art_size(art, title_scale, with_label=True)
+        block_w, block_h = art_w, art_h
+    elif art is not None:
+        art_w, art_h = art_size(art, title_scale)
+        block_w = max(line_width(label_font, label_text, label_track), art_w)
+        block_h = label_cap + gap + art_h
+
+    left = zone.endswith("left")
+    x_px = MARGIN_X * W if left else W - MARGIN_X * W
+    if zone.startswith("bottom"):
+        bottom = H - MARGIN_Y * H  # baseline of whatever comes last
+    else:
+        bottom = H * 0.52 + block_h / 2
+        top_limit = H * 0.30  # keep middle placements out of the top of the frame
+        if bottom - block_h < top_limit:
+            bottom = top_limit + block_h
+    if below:
+        label_baseline = bottom
+        last_title_baseline = label_baseline - label_cap - gap
+    else:
+        last_title_baseline = bottom
+    title_top_baseline = last_title_baseline - (len(lines) - 1) * line_step
+    if not below:
+        label_baseline = title_top_baseline - cap - gap
+    title_y = title_top_baseline - t_ascent
+    label_y = label_baseline - l_ascent
+    block_top = (title_top_baseline - cap) if below else (label_baseline - label_cap)
+    block_bottom = (label_baseline + label_px * 0.2) if below else (last_title_baseline + t_descent * 0.3)
+    art_top = 0.0
+    if art is not None and art_label:
+        art_top = bottom - art_h
+        block_top, block_bottom = art_top, bottom
+    elif art is not None:
+        if below:
+            art_top = bottom - label_cap - gap - art_h
+            block_top, block_bottom = art_top, label_baseline + label_px * 0.2
+        else:
+            art_top = bottom - art_h
+            label_baseline = art_top - gap
+            label_y = label_baseline - l_ascent
+            block_top, block_bottom = label_baseline - label_cap, bottom
+    block_left = x_px if left else x_px - block_w
+    block = Box(block_left / W, block_top / H, block_w / W, (block_bottom - block_top) / H)
+
+    for face in faces or []:
+        if block.overlap(face.padded(0.15)) > 0:
+            flags.append("covers_face")
+            break
+
+    # 3. Scrim: a soft shadow sized to the text block (never most of the frame).
+    #    Bright bottom spots get a corner gradient instead of the oval. It is never
+    #    escalated: if the text still isn't readable, the pipeline tries another spot
+    #    and otherwise the card gets a letter shadow and a "low contrast" flag.
+    small = cover(still, (480, 270))
+    region_lum = float(np.percentile(_region(np.asarray(small.convert("L"), dtype=np.float32) / 255.0, block), 75))
+    if scrim_style == "auto":
+        style = "gradient" if region_lum > BRIGHT_P75 and zone.startswith("bottom") else "vignette"
+    else:
+        style = scrim_style
+    opacity = BASE_OPACITY.get(style, 0.62)
+    if style == "vignette" and region_lum > BRIGHT_P75:
+        opacity = 0.74
+    box = {"x": round(block.x, 4), "y": round(block.y, 4), "w": round(block.w, 4), "h": round(block.h, 4)}
+    color = theme.title_color
+    seen_color = rgb_to_hex(art_color_of(art)) if art is not None else color  # what the eye sees: art or text
+    title_lum = luminance(hex_to_rgb(seen_color))
+
+    def _measure(op: float) -> tuple[dict, float]:
+        sc = {"style": style, "anchor": zone, "opacity": round(op, 3), "color": theme.scrim_color, "box": box}
+        comp = apply_scrim(small, sc)
+        return sc, contrast(title_lum, float(np.percentile(_region(_relative_luminance_map(comp), block), 90)))
+
+    # Use only as much shadow as the text needs (aim a little above 4.5:1), up to the cap.
+    scrim, ratio = _measure(opacity)
+    for op in (0.25, 0.35, 0.45, 0.55):
+        if op >= opacity:
+            break
+        sc, r = _measure(op)
+        if r >= TARGET_CONTRAST + 0.8:
+            scrim, ratio = sc, r
+            break
+    effect = theme.effect
+    shadow = None
+    stroke = None
+    if effect == "glow":
+        shadow = {"dx": 0.0, "dy": 0.0, "blur": 0.009, "opacity": 0.75, "color": theme.effect_color}
+    elif effect == "shadow":
+        shadow = {"dx": 0.0, "dy": 0.003, "blur": 0.005, "opacity": 0.6, "color": theme.effect_color}
+    elif effect == "outline":
+        stroke = {"width": 0.035, "color": theme.effect_color}
+    if art is not None:
+        shadow, stroke = None, None  # the art carries its own effects
+    if ratio < TARGET_CONTRAST:
+        flags.append("low_contrast")
+        if shadow is None:
+            shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.007, "opacity": 0.8}
+    elif shadow is None and stroke is None and effect == "auto" and ratio < SHADOW_BELOW and art is None:
+        shadow = {"dx": 0.0, "dy": 0.002, "blur": 0.004, "opacity": 0.4}
+    label_color = theme.label_color or rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35))
+
+    doc = {
+        "canvas": {"width": W, "height": H},
+        "zone": zone,
+        "layers": [
+            {"id": "bg", "type": "image", "fit": "cover", "locked": True},
+            {"id": "scrim", "type": "scrim", **scrim},
+            {
+                "id": "label",
+                "type": "text",
+                "text": label_text,
+                "lines": [label_text],
+                "font": fonts.family(theme.label_font).name,
+                "weight": theme.label_weight,
+                "size": LABEL_SCALE,
+                "tracking": theme.label_tracking,
+                "line_height": 1.0,
+                "color": label_color,
+                "align": "left" if left else "right",
+                "x": round(x_px / W, 5),
+                "y": round(label_y / H, 5),
+            },
+            {
+                "id": "title",
+                "type": "text",
+                "text": title,
+                "lines": lines,
+                "case": case,
+                "font": fam.name,
+                "weight": weight,
+                "size": round(scale, 4),
+                "tracking": theme.title_tracking,
+                "line_height": fam.line_height,
+                "color": color,
+                "align": "left" if left else "right",
+                "x": round(x_px / W, 5),
+                "y": round(title_y / H, 5),
+                "max_width": MAX_WIDTH,
+                "max_lines": 2,
+                "shadow": shadow,
+                "stroke": stroke,
+            },
+        ],
+    }
+    if art is not None:
+        doc["layers"][3]["hidden"] = True  # kept so the card can go back to the typed title
+        if art_label:
+            doc["layers"][2]["hidden"] = True  # the S/E line is drawn into the art
+        doc["layers"].append(
+            {
+                "id": "title_art",
+                "type": "art",
+                "asset_id": art_asset_id,
+                "text": title,
+                "label": label if art_label else None,  # the S/E line inside the art, if any
+                "align": "left" if left else "right",
+                "x": round((x_px if left else x_px - art_w) / W, 5),
+                "y": round(art_top / H, 5),
+                "w": round(art_w / W, 5),
+                "h": round(art_h / H, 5),
+                "shadow": shadow,
+            },
+        )
+    return LayoutResult(doc=doc, flags=flags, contrast=round(ratio, 2), block=block)

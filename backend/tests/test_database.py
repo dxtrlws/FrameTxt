@@ -12,7 +12,15 @@ from alembic.migration import MigrationContext  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 
 from app import db as dbmod  # noqa: E402
-from app.models import Base, Card, Episode, Library, PlexServer, Show, utcnow  # noqa: E402
+from app.models import (  # noqa: E402
+    Base,
+    Card,
+    Episode,
+    Library,
+    PlexServer,
+    Show,
+    utcnow,
+)
 from app.plex.parse import EpisodeInfo, ShowInfo  # noqa: E402
 from app.sync import SyncCounts, prune, upsert_library  # noqa: E402
 
