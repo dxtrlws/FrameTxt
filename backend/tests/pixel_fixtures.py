@@ -56,6 +56,10 @@ def cases(fonts: FontRegistry, still: Image.Image, art: Image.Image) -> list[dic
         ("bottom_left_glow_long", "Everything That Happened On The Night Before The Storm", "bottom_left",
          T("DM Sans", "#FFE9A8", "Crimson Text", effect="glow", label_weight=700), "auto"),
         ("bottom_right_static_weight", "Cold Open", "bottom_right", T("Fira Sans", "#C9F2C7", "Fira Sans", title_weight=700), "none"),
+        # Every letter, digits and punctuation, in lower and upper case.
+        ("every_letter", "Sphinx of black quartz, judge my vow! (2) & 'Jumps' — 0123456789?", "middle_left",
+         T(title_font, "#FFFFFF", fonts.label_family(), title_tracking=0.01), "vignette"),
+        ("every_capital", "THE FIVE BOXING WIZARDS JUMP QUICKLY", "bottom_right", T("Archivo Black", "#F4D35E", "Fira Sans"), "gradient"),
     ]
     out = []
     for name, title, zone, theme, scrim in specs:

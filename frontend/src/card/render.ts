@@ -4,7 +4,7 @@
 // tests: `npm run test:pixels` compares the two.
 
 import { hexToRgb } from "./color";
-import { applyScrim } from "./scrim";
+import { applyScrim, scrimBounds } from "./scrim";
 import { canvasSize, drawnLayers, pyRound, textPx, visibleArt, type ArtLayer, type CardDoc, type Shadow, type TextLayer } from "./doc";
 import { fontString, type FontBook, type ResolvedFont } from "./fonts";
 
@@ -68,21 +68,45 @@ function letterPositions(
   lines.forEach((line, i) => {
     let cursor = align === "right" ? x - fonts.lineWidth(font, line, px, tracking) : x;
     for (const ch of line) {
-      if (!/s/.test(ch)) out.push([ch, snap(cursor * K), snap((baseline + i * step) * K)]);
+      if (!/\s/.test(ch)) out.push([ch, snap(cursor * K), snap((baseline + i * step) * K)]);
       cursor += fonts.advance(font, ch, px) + tracking;
     }
   });
   return out;
 }
 
-type Mask = { alpha: Uint8ClampedArray; x: number; y: number; w: number; h: number };
+type Mask = { alpha: Uint8ClampedArray; x: number; y: number; w: number; h: number; base?: Mask };
 
 const floorTo = (v: number, k: number) => Math.floor(v / k) * k;
 const ceilTo = (v: number, k: number) => Math.ceil(v / k) * k;
 
+// Masks are reused when the text only moves by whole pixels (dragging in the editor).
+const maskCache = new Map<string, Mask>();
+const tintCache = new Map<Mask, Map<string, HTMLCanvasElement>>();
+
 /** Coverage of the letters (plus outline when strokeW > 0) at 1x, like glyph_mask() on the server. */
 function glyphMask(font: ResolvedFont, px: number, places: Place[], strokeW = 0): Mask | null {
   if (!places.length) return null;
+  const K = SUPERSAMPLE;
+  const bx = floorTo(places[0][1], K);
+  const by = floorTo(places[0][2], K);
+  const rel: Place[] = places.map(([ch, x, y]) => [ch, x - bx, y - by]);
+  const key = `${font.css}|${font.weight}|${px}|${strokeW}|${JSON.stringify(rel)}`;
+  let mask = maskCache.get(key);
+  if (!mask) {
+    mask = buildMask(font, px, rel, strokeW);
+    if (maskCache.size > 96) {
+      const first = maskCache.keys().next().value as string;
+      const old = maskCache.get(first);
+      if (old) tintCache.delete(old);
+      maskCache.delete(first);
+    }
+    maskCache.set(key, mask);
+  }
+  return { ...mask, x: mask.x + bx / K, y: mask.y + by / K, base: mask };
+}
+
+function buildMask(font: ResolvedFont, px: number, places: Place[], strokeW: number): Mask {
   const K = SUPERSAMPLE;
   const pad = (strokeW + 2) * K + Math.floor((px * K) / 2);
   const xs = places.map((p) => p[1]);
@@ -124,6 +148,11 @@ function glyphMask(font: ResolvedFont, px: number, places: Place[], strokeW = 0)
 
 /** A solid colour with the mask as its alpha, on its own canvas. */
 function maskCanvas(mask: Mask, color: string): HTMLCanvasElement {
+  const base = mask.base ?? mask;
+  let tints = tintCache.get(base);
+  if (!tints) tintCache.set(base, (tints = new Map()));
+  const hit = tints.get(color);
+  if (hit) return hit;
   const c = scratch(mask.w, mask.h);
   const [r, g, b] = hexToRgb(color);
   const img = c.createImageData(mask.w, mask.h);
@@ -134,6 +163,7 @@ function maskCanvas(mask: Mask, color: string): HTMLCanvasElement {
     img.data[i * 4 + 3] = mask.alpha[i];
   }
   c.putImageData(img, 0, 0);
+  tints.set(color, c.canvas);
   return c.canvas;
 }
 
@@ -204,9 +234,16 @@ export function renderCard(ctx: Ctx, doc: CardDoc, src: CardSources): void {
   const artOk = visibleArt(doc) === null || Boolean(src.art);
   for (const layer of drawnLayers(doc, artOk)) {
     if (layer.type === "scrim") {
-      const data = ctx.getImageData(0, 0, W, H);
-      applyScrim(data, layer);
-      ctx.putImageData(data, 0, 0);
+      const b = scrimBounds(layer);
+      const x0 = Math.floor(b.u0 * (W - 1));
+      const y0 = Math.floor(b.v0 * (H - 1));
+      const x1 = Math.min(W, Math.ceil(b.u1 * (W - 1)) + 1);
+      const y1 = Math.min(H, Math.ceil(b.v1 * (H - 1)) + 1);
+      if (x1 > x0 && y1 > y0) {
+        const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0);
+        applyScrim(data, layer, W, H, x0, y0);
+        ctx.putImageData(data, x0, y0);
+      }
     } else if (layer.type === "text") {
       drawTextLayer(ctx, layer, src.fonts, W, H);
     } else if (layer.type === "art" && src.art) {
