@@ -196,9 +196,10 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
       <section className={section}>
         <span className="label-caps">AI model</span>
         <p className="text-xs text-muted">
-          Used to <span className="text-text">look at</span> images, not to draw them: it picks where the text goes on each
-          card, reads the title lettering off a show's poster, and checks the spelling of title art. Claude, GPT, Gemini and
-          Ollama vision models all work here. To draw title art, add an image model below.
+          Used to <span className="text-text">look at</span> images, not to draw them: it reads the title lettering off a
+          show's poster (Title style) and checks the spelling of title art. Where the text goes is always decided by the
+          built-in rules, so a small, cheap vision model is enough. Claude, GPT, Gemini and Ollama vision models all work.
+          To draw title art, add an image model below.
         </p>
         <AiModelList />
       </section>
