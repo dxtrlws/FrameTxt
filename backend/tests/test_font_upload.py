@@ -117,3 +117,36 @@ def test_reading_the_poster_shows_your_fonts(client, without_anton, monkeypatch)
 
     style_ai.design_style(cfg, "Harbor Lights", ["Drama"], [poster], [])
     assert "added to FrameTxt" not in seen["prompt"] and seen["image"].height == 600
+
+
+def test_delete_one_of_your_fonts(client, without_anton, frametxt_dirs):
+    from app.db import session_scope
+    from app.models import Library, PlexServer, Show, Theme
+
+    assert client.post(
+        "/api/fonts/upload?name=Anton-Regular.ttf&family=Rookie title", content=ANTON.read_bytes(), headers={"content-type": "font/ttf"}
+    ).status_code == 200
+    with session_scope() as db:
+        server = PlexServer(name="Fake", base_url="http://x", token="t", machine_id="m")
+        db.add(server)
+        db.flush()
+        lib = Library(server_id=server.id, plex_key="1", title="TV Shows", enabled=True)
+        db.add(lib)
+        db.flush()
+        show = Show(library_id=lib.id, title="The Rookie", rating_key="9001")
+        db.add(show)
+        db.flush()
+        db.add(Theme(show_id=show.id, label_style={"style": {"title_font": "Rookie title"}}))
+    lib = {f["name"]: f for f in client.get("/api/fonts/library").json()["families"]}
+    assert lib["Rookie title"]["used_by"] == ["The Rookie"]
+
+    r = client.delete("/api/fonts?family=Rookie title")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"family": "Rookie title", "files": 1, "shows": ["The Rookie"]}
+    assert not (frametxt_dirs / "config" / "fonts" / "uploads" / "rookie-title").exists()
+    assert not fonts.get_registry().has("Rookie title")  # gone without a restart
+    assert "Rookie title" not in {f["name"] for f in client.get("/api/fonts/library").json()["families"]}
+
+    # Only your own fonts can be deleted.
+    assert client.delete("/api/fonts?family=Gelasio").status_code == 404
+    assert client.delete("/api/fonts?family=Rookie title").status_code == 404

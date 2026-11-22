@@ -16,6 +16,7 @@ type Family = {
   uppercase: boolean;
   genres: string[];
   label: boolean;
+  used_by: string[];
 };
 
 const SOURCE: Record<Family["source"], string> = {
@@ -53,6 +54,7 @@ export function Fonts() {
   const [uploading, setUploading] = useState(false);
   const [fontName, setFontName] = useState("");
   const [notice, setNotice] = useState<{ tone: "info" | "error"; title: string; body?: string } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(
@@ -92,6 +94,24 @@ export function Fonts() {
         title: `Added ${added.join(", ")}. You can use it in Title style now.`,
         body: failed.length ? `Not added: ${failed.join(" · ")}` : undefined,
       });
+  };
+
+  const remove = async (f: Family) => {
+    const shows = f.used_by ?? [];
+    const uses = shows.length
+      ? `\n\n${shows.length === 1 ? "1 show uses it" : `${shows.length} shows use it`} (${shows.slice(0, 5).join(", ")}${shows.length > 5 ? "…" : ""}). They'll go back to their automatic font next time their cards are laid out.`
+      : "";
+    if (!window.confirm(`Delete ${f.name}? Its files are removed from /config/fonts and can't be brought back.${uses}`)) return;
+    setDeleting(f.name);
+    setNotice(null);
+    try {
+      await api.del(`/api/fonts?${new URLSearchParams({ family: f.name })}`);
+      setNotice({ tone: "info", title: `Deleted ${f.name}.` });
+    } catch (e) {
+      setNotice({ tone: "error", title: `${f.name} wasn't deleted`, body: e instanceof ApiError ? e.message : undefined });
+    }
+    await load();
+    setDeleting(null);
   };
 
   const groups = (["bundled", "google", "yours"] as const).map((src) => ({ src, items: (families ?? []).filter((f) => f.source === src) }));
@@ -164,6 +184,15 @@ export function Fonts() {
                   <div className={cx("min-w-0 flex-1")}>
                     <Sample family={f} text={text || f.name} />
                   </div>
+                  {src === "yours" && (
+                    <Button
+                      onClick={() => remove(f)}
+                      busy={deleting === f.name}
+                      title={f.used_by?.length ? `Used by ${f.used_by.join(", ")}` : "Not used by any show"}
+                    >
+                      Delete
+                    </Button>
+                  )}
                 </div>
               ))}
             </section>
