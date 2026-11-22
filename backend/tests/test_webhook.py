@@ -1,0 +1,167 @@
+"""New episodes of laid-out shows are laid out automatically after a sync, and a Plex
+webhook starts that sync."""
+
+import json
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("sqlalchemy")
+pytest.importorskip("httpx")
+
+from fakeplex import TOKEN  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+@pytest.fixture
+def client(monkeypatch):
+    import app.main as main
+    from app import api_webhook, sync
+
+    real_start = sync.start_sync
+    monkeypatch.setattr(sync, "start_sync", lambda reason="manual", **kw: real_start(reason, background=False, **kw))
+    monkeypatch.setattr(api_webhook, "SYNC_DELAY_SECONDS", 0)
+    with TestClient(main.app) as c:
+        yield c
+
+
+def _drain():
+    from app import worker
+
+    while worker.process_one():
+        pass
+
+
+def _setup(client, fake_plex):
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
+    assert client.post("/api/sync").json()["job"]["status"] == "succeeded"
+    shows = {s["title"]: s for s in client.get("/api/shows").json()["shows"]}
+    # Harbor Lights is laid out (E03 waits: its title is still "Episode 3"); The Quiet Year isn't.
+    client.post(f"/api/shows/{shows['Harbor Lights']['id']}/layout", json={})
+    _drain()
+    return shows
+
+
+def _episodes(client, show_id):
+    return {(e["season"], e["number"]): e for s in client.get(f"/api/shows/{show_id}").json()["seasons"] for e in s["episodes"]}
+
+
+def _add_episode(fake_plex, key, show_key, season, number, title):
+    fake_plex.episodes.append(
+        {
+            "ratingKey": key,
+            "grandparentRatingKey": show_key,
+            "parentIndex": season,
+            "index": number,
+            "title": title,
+            "thumb": f"/library/metadata/{key}/thumb/1",
+        }
+    )
+
+
+def _title_style(client, card_id):
+    t = next(ly for ly in client.get(f"/api/cards/{card_id}").json()["version"]["layers"]["layers"] if ly["id"] == "title")
+    return t["font"], t["color"], t["size"]
+
+
+def test_new_episodes_of_a_laid_out_show_are_laid_out_after_a_sync(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor, quiet = shows["Harbor Lights"]["id"], shows["The Quiet Year"]["id"]
+    before = _episodes(client, harbor)
+    assert before[(1, 3)]["card_id"] is None  # placeholder title: skipped
+    first_style = _title_style(client, before[(1, 1)]["card_id"])
+
+    _add_episode(fake_plex, "104", "100", 1, 4, "Riptide")  # a new episode
+    fake_plex.episode("103")["title"] = "Undertow"  # the real title arrived
+    _add_episode(fake_plex, "231", "200", 3, 1, "Fallow 3-1")  # new, but its show was never laid out
+    _add_episode(fake_plex, "105", "100", 1, 5, "TBA")  # new, but no real title yet
+
+    sync = client.post("/api/sync").json()["job"]
+    assert sync["status"] == "succeeded" and "2 new episodes queued" in sync["message"]
+    _drain()
+
+    after = _episodes(client, harbor)
+    for key in ((1, 3), (1, 4)):
+        card = client.get(f"/api/cards/{after[key]['card_id']}").json()
+        assert card["card"]["status"] == "needs_review" and card["version"]["layout_source"] == "rules"
+        assert _title_style(client, after[key]["card_id"]) == first_style  # same look as the rest of the show
+    assert after[(1, 5)]["card_id"] is None
+    assert all(e["card_id"] is None for e in _episodes(client, quiet).values())
+
+    actions = [e for e in client.get("/api/events").json()["events"] if e["action"] == "auto_layout"]
+    assert actions and actions[0]["details"]["episodes"] == 2 and actions[0]["details"]["shows"] == ["Harbor Lights"]
+
+    # Nothing new: nothing queued, and finished cards aren't laid out again.
+    again = client.post("/api/sync").json()["job"]
+    assert "queued" not in again["message"]
+
+
+def test_automatic_layout_can_be_turned_off(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    assert client.put("/api/settings/plex-webhook", json={"auto_layout": False}).json()["auto_layout"] is False
+    _add_episode(fake_plex, "104", "100", 1, 4, "Riptide")
+    client.post("/api/sync")
+    _drain()
+    assert _episodes(client, shows["Harbor Lights"]["id"])[(1, 4)]["card_id"] is None
+
+
+def _multipart(payload: dict) -> tuple[bytes, str]:
+    """What Plex sends: multipart/form-data with a JSON `payload` part (and a thumbnail)."""
+    b = "plexBoundary123"
+    body = (
+        f'--{b}\r\nContent-Disposition: form-data; name="payload"\r\nContent-Type: application/json\r\n\r\n'
+        f"{json.dumps(payload)}\r\n"
+        f'--{b}\r\nContent-Disposition: form-data; name="thumb"; filename="thumb.jpg"\r\nContent-Type: image/jpeg\r\n\r\n'
+    ).encode() + b"\xff\xd8\xff\xe0fake" + f"\r\n--{b}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={b}"
+
+
+NEW_EPISODE = {
+    "event": "library.new",
+    "Metadata": {"type": "episode", "grandparentTitle": "Harbor Lights", "parentIndex": 1, "index": 4, "title": "Riptide"},
+}
+
+
+def test_plex_webhook_syncs_and_lays_out_the_new_episode(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    state = client.get("/api/settings/plex-webhook").json()
+    assert state["on"] is False and len(state["code"]) >= 20 and state["last"] is None and state["auto_layout"] is True
+    code = state["code"]
+    body, ctype = _multipart(NEW_EPISODE)
+
+    assert client.post("/api/plex/webhook?code=wrong", content=body, headers={"content-type": ctype}).status_code == 403
+
+    # Off: heard, but nothing happens.
+    r = client.post(f"/api/plex/webhook?code={code}", content=body, headers={"content-type": ctype}).json()
+    assert r["action"] == "off"
+
+    on = client.put("/api/settings/plex-webhook", json={"on": True, "base_url": "192.168.1.20:8789/"}).json()
+    assert on["on"] and on["base_url"] == "http://192.168.1.20:8789"
+
+    _add_episode(fake_plex, "104", "100", 1, 4, "Riptide")
+    r = client.post(f"/api/plex/webhook?code={code}", content=body, headers={"content-type": ctype}).json()
+    assert r["action"] == "sync"
+    _drain()
+    card_id = _episodes(client, shows["Harbor Lights"]["id"])[(1, 4)]["card_id"]
+    assert card_id and client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "needs_review"
+
+    last = client.get("/api/settings/plex-webhook").json()["last"]
+    assert last["event"] == "library.new" and last["about"] == "Harbor Lights S01 · E04 Riptide" and last["action"] == "sync"
+
+    # Other events (play, pause, …) are heard and ignored.
+    r = client.post(f"/api/plex/webhook?code={code}", json={"event": "media.play", "Metadata": {"type": "episode"}}).json()
+    assert r["action"] == "ignored"
+
+    # A new code: the old address stops working.
+    new = client.post("/api/settings/plex-webhook/new-code").json()["code"]
+    assert new != code
+    assert client.post(f"/api/plex/webhook?code={code}", content=body, headers={"content-type": ctype}).status_code == 403
+    assert client.post(f"/api/plex/webhook?code={new}", content=body, headers={"content-type": ctype}).status_code == 200
+
+
+def test_webhook_that_isnt_plex_is_refused(client, fake_plex):
+    code = client.get("/api/settings/plex-webhook").json()["code"]
+    r = client.post(f"/api/plex/webhook?code={code}", content=b"--x\r\n\r\n--x--", headers={"content-type": "multipart/form-data; boundary=x"})
+    assert r.status_code == 400

@@ -3,6 +3,10 @@
 Each enabled library is read with two paged requests (all shows, all episodes),
 then upserted by Plex rating key. Shows and episodes Plex no longer has are
 removed, unless FrameTxt has already made a card for them.
+
+New episodes of a show that already has cards are laid out right after the sync, with
+the show's Title style (Settings can turn this off). An episode that arrives with a
+placeholder title ("Episode 5") is laid out on the sync where it gets its real title.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import events, plex_apply, plex_service
+from . import events, plex_apply, plex_service, settings_store, worker
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
 from .plex.client import PlexError
@@ -40,6 +44,8 @@ class SyncCounts:
     removed_episodes: int = 0
     removed_shows: int = 0
     libraries: list[str] = field(default_factory=list)
+    # Episodes that are new, or just got their real title: candidates for an automatic layout.
+    fresh: list[int] = field(default_factory=list)
 
 
 def _chunks(items: Sequence[str], size: int = _CHUNK) -> Iterable[Sequence[str]]:
@@ -82,6 +88,7 @@ def upsert_library(
         for row in db.scalars(select(Episode).where(Episode.rating_key.in_(chunk))):
             eps[row.rating_key] = row
 
+    fresh: list[Episode] = []
     for info in episodes:
         show = by_key.get(info.show_rating_key)
         if show is None:
@@ -92,6 +99,9 @@ def upsert_library(
             db.add(row)
             eps[info.rating_key] = row
             counts.new_episodes += 1
+            fresh.append(row)
+        elif is_placeholder_title(row.title) and not is_placeholder_title(info.title):
+            fresh.append(row)  # the real title arrived: it can be laid out now
         row.show_id = show.id
         row.season = info.season
         row.number = info.number
@@ -108,6 +118,32 @@ def upsert_library(
         if info.has_kometa_overlay:
             counts.kometa_overlays += 1
     db.flush()
+    counts.fresh.extend(row.id for row in fresh)
+
+
+def auto_layout_on(db: Session) -> bool:
+    return settings_store.get(db, settings_store.AUTO_LAYOUT_KEY, "1") != "0"
+
+
+def queue_new_episodes(db: Session, episode_ids: list[int]) -> dict:
+    """Lay out these episodes when their show already has cards (the show's style is set),
+    so a new episode looks like the rest. Shows never laid out are left alone."""
+    if not episode_ids:
+        return {"queued": 0, "shows": []}
+    laid_out = set(
+        db.scalars(select(Episode.show_id).join(Card, Card.episode_id == Episode.id).where(Card.current_version_id.is_not(None)))
+    )
+    eps = [
+        ep
+        for start in range(0, len(episode_ids), _CHUNK)
+        for ep in db.scalars(select(Episode).where(Episode.id.in_(episode_ids[start : start + _CHUNK])))
+        if ep.show_id in laid_out and (ep.card is None or ep.card.current_version_id is None)
+    ]
+    if not eps:
+        return {"queued": 0, "shows": []}
+    result = worker.enqueue_layout(db, eps)
+    shows = sorted({ep.show.title for ep in eps if not is_placeholder_title(ep.title)}) if result["queued"] else []
+    return {"queued": result["queued"], "shows": shows}
 
 
 def prune(db: Session, library_ids: list[int], stamp: datetime, counts: SyncCounts) -> None:
@@ -144,23 +180,36 @@ def latest_job(db: Session) -> Job | None:
     return db.scalars(select(Job).where(Job.type == "sync").order_by(Job.id.desc())).first()
 
 
-def start_sync(reason: str = "manual", *, background: bool = True) -> int:
+_again = threading.Event()  # a sync was asked for while one was running: run once more after it
+
+
+def start_sync(reason: str = "manual", *, background: bool = True, again_if_running: bool = False) -> int:
     """Queue a sync and run it in a background thread. Returns the job id
-    (the existing one if a sync is already running)."""
+    (the existing one if a sync is already running). With `again_if_running`, a sync that is
+    already running is followed by one more, so something Plex just added isn't missed."""
     with _start_lock:
         with session_scope() as db:
             job = running_job(db)
             if job is not None:
+                if again_if_running:
+                    _again.set()
                 return job.id
             job = Job(type="sync", status="queued", message=f"Starting ({reason})")
             db.add(job)
             db.flush()
             job_id = job.id
         if background:
-            threading.Thread(target=run_sync, args=(job_id,), name=f"sync-{job_id}", daemon=True).start()
+            threading.Thread(target=_run_then_again, args=(job_id,), name=f"sync-{job_id}", daemon=True).start()
         else:
-            run_sync(job_id)
+            _run_then_again(job_id)
         return job_id
+
+
+def _run_then_again(job_id: int) -> None:
+    run_sync(job_id)
+    if _again.is_set():
+        _again.clear()
+        start_sync("again", background=False)
 
 
 def _update_job(job_id: int, **fields) -> None:
@@ -216,15 +265,23 @@ def run_sync(job_id: int) -> None:
                 "removed_episodes": counts.removed_episodes,
                 "removed_shows": counts.removed_shows,
                 "libraries": counts.libraries,
+                "auto_layout": 0,
                 "seconds": round(time.monotonic() - started, 1),
             }
+            if auto_layout_on(db):
+                auto = queue_new_episodes(db, counts.fresh)
+                summary["auto_layout"] = auto["queued"]
+                if auto["queued"]:
+                    events.log(db, "job", "auto_layout", job_id, episodes=auto["queued"], shows=auto["shows"])
             events.log(db, "job", "sync_finished", job_id, **summary)
             job = db.get(Job, job_id)
             assert job is not None
             job.status = "succeeded"
             job.progress = 1.0
             job.finished_at = utcnow()
-            job.message = f"{counts.shows} shows · {counts.episodes} episodes"
+            job.message = f"{counts.shows} shows · {counts.episodes} episodes" + (
+                f" · {summary['auto_layout']} new episodes queued" if summary["auto_layout"] else ""
+            )
 
         # Cards on Plex: did another app or a person replace any of them since?
         try:

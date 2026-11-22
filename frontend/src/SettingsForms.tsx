@@ -1,6 +1,6 @@
 // Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, type AIModel, type ImageModelSettings, type ImageProvider, type MediaSettings, type ModelTest, type StillSettings } from "./api";
+import { api, ApiError, timeAgo, type AIModel, type ImageModelSettings, type ImageProvider, type MediaSettings, type ModelTest, type StillSettings } from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
 
 const field =
@@ -703,6 +703,168 @@ export function StillsForm() {
         Changes apply to new layouts. To fetch new stills for cards you already have, use "Redo with fresh TMDB stills" on a show,
         or "Fresh TMDB still" on a card.
       </p>
+    </div>
+  );
+}
+
+// -- new episodes: automatic layout and the Plex webhook ------------------------------
+
+type WebhookSettings = {
+  on: boolean;
+  code: string;
+  base_url: string | null;
+  last: { at: string; event: string; about: string; action: "sync" | "ignored" | "off" } | null;
+  auto_layout: boolean;
+};
+
+const LAST_ACTION: Record<string, string> = {
+  sync: "sync started; new episodes of laid-out shows get cards",
+  ignored: "not about something added, so nothing to do",
+  off: "the webhook is off, so nothing happened",
+};
+
+function isLocal(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(url);
+}
+
+export function NewEpisodesForm() {
+  const [st, setSt] = useState<WebhookSettings | null>(null);
+  const [base, setBase] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    api.get<WebhookSettings>("/api/settings/plex-webhook").then((s) => {
+      setSt(s);
+      setBase(s.base_url ?? window.location.origin);
+    });
+  useEffect(() => {
+    load();
+  }, []);
+
+  const save = async (body: Partial<{ on: boolean; base_url: string; auto_layout: boolean }>) => {
+    const s = await api.put<WebhookSettings>("/api/settings/plex-webhook", body);
+    setSt(s);
+    if (body.base_url !== undefined) setBase(s.base_url ?? window.location.origin);
+  };
+
+  if (!st) return <Spinner className="text-muted" />;
+  const address = `${(base || window.location.origin).replace(/\/+$/, "")}/api/plex/webhook?code=${st.code}`;
+  const local = isLocal(base || window.location.origin);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm">Lay out new episodes automatically</span>
+          <span className="text-xs text-muted">
+            When Plex has a new episode of a show you've already laid out, it gets a card in that show's style and goes to
+            Review (or straight to Plex if the library has auto-apply on). Episodes without a real title yet wait for it.
+          </span>
+        </div>
+        <Toggle label="Lay out new episodes automatically" checked={st.auto_layout} onChange={(on) => save({ auto_layout: on })} />
+      </div>
+
+      <div className="flex flex-col gap-3 border-t border-line pt-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-sm">Plex webhook (Plex Pass)</span>
+            <span className="text-xs text-muted">
+              Plex tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
+              the next sync (every 6 hours).
+            </span>
+          </div>
+          <Toggle label="Plex webhook" checked={st.on} onChange={(on) => save({ on })} />
+        </div>
+
+        {st.on && (
+          <>
+            <Field
+              label="FrameTxt address the Plex server can reach"
+              hint={
+                local ? (
+                  <span className="text-stale">
+                    This address only works on this computer. Use the address of the machine FrameTxt runs on, e.g.
+                    http://192.168.1.20:8789.
+                  </span>
+                ) : (
+                  "Usually the address you use to open FrameTxt."
+                )
+              }
+            >
+              <input
+                className={field}
+                value={base}
+                onChange={(e) => setBase(e.target.value)}
+                onBlur={() => base !== (st.base_url ?? window.location.origin) && save({ base_url: base })}
+                placeholder="http://192.168.1.20:8789"
+              />
+            </Field>
+
+            <div className="flex flex-col gap-2">
+              <span className="text-xs text-muted">Paste this into Plex</span>
+              <div className="flex gap-2">
+                <input className={cx(field, "text-xs")} readOnly value={address} onFocus={(e) => e.target.select()} />
+                <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
+              </div>
+            </div>
+
+            <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+              <li>
+                Open Plex Web, then <span className="text-text">Settings → Webhooks</span> (under your account).
+              </li>
+              <li>
+                Click <span className="text-text">Add Webhook</span>, paste the address above, and click{" "}
+                <span className="text-text">Save Changes</span>.
+              </li>
+              <li>Add an episode to Plex (or wait for one): it shows up below.</li>
+            </ol>
+
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-line px-4 py-3">
+              <div className="flex flex-col gap-0.5 text-xs">
+                <span className="text-muted">Last heard from Plex</span>
+                {st.last ? (
+                  <span className="text-text">
+                    {timeAgo(st.last.at)}: {st.last.event} · {st.last.about || "—"} ({LAST_ACTION[st.last.action] ?? st.last.action})
+                  </span>
+                ) : (
+                  <span className="text-text">Nothing received yet</span>
+                )}
+              </div>
+              <Button variant="ghost" onClick={load}>
+                Check again
+              </Button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-xs text-muted">
+                Make a new code if the address got out. The old address stops working; paste the new one into Plex.
+              </span>
+              <Button
+                variant="ghost"
+                busy={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setSt(await api.post<WebhookSettings>("/api/settings/plex-webhook/new-code"));
+                  setBusy(false);
+                }}
+              >
+                Make a new code
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
