@@ -198,6 +198,7 @@ def test_title_style_design_preview_and_apply(client, fake_plex):
         d = client.post(url + "/preview", json={"design": True}).json()
     s = d["style"]
     assert s["source"] == "ai" and s["title_font"] == "Anton" and s["effect"] == "glow"
+    assert s["model"] == "llava"  # Title style says which model read the poster (the server didn't name one)
     assert s["label_format"] == base["label_format"]  # the AI styles it; the wording stays
 
     saved = client.put(url, json={"style": s, "apply": True}).json()
@@ -219,7 +220,8 @@ def test_change_a_saved_ai_model_keeps_its_key(client, fake_plex):
 
     def reply(r):
         seen.append((r["body"]["model"], r["headers"].get("authorization") or r["headers"].get("Authorization")))
-        return 200, {"choices": [{"message": {"content": '{"left_half_color": "red", "zone": "bottom_left"}'}}]}
+        answered = f"{r['body']['model']}-20261101"  # the server resolves the alias to a dated version
+        return 200, {"model": answered, "choices": [{"message": {"content": '{"left_half_color": "red", "zone": "bottom_left"}'}}]}
 
     with FakeHTTP({("POST", "/v1/chat/completions"): reply}) as llm:
         saved = client.post(
@@ -229,6 +231,8 @@ def test_change_a_saved_ai_model_keeps_its_key(client, fake_plex):
         assert r.status_code == 200, r.text
         changed = r.json()
         assert changed["test"]["ok"]
+        # The test says which model was asked for and which one answered, to confirm the switch.
+        assert changed["test"]["asked"] == "small-model" and changed["test"]["model"] == "small-model-20261101"
         m = changed["model"]
         assert m["model"] == "small-model" and m["name"] == "small-model" and m["is_default"] and m["api_key"]
     assert seen[-1][0] == "small-model" and seen[-1][1] == "Bearer sk-secret-123"

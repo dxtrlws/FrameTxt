@@ -176,6 +176,9 @@ export type StillSettings = { prefer: "tmdb" | "plex"; use_plex: boolean; tmdb_c
 
 export type ModelTest = {
   ok: boolean;
+  /** The model FrameTxt asked for, and the one the server says answered. */
+  asked?: string;
+  model?: string | null;
   reads_images: boolean;
   valid_json: boolean;
   seconds: number | null;
@@ -382,6 +385,8 @@ export type TitleStyle = {
   effect_color: string;
   source: "auto" | "ai" | "user";
   reason: string | null;
+  /** The AI model that read the poster (when source is "ai"). */
+  model?: string | null;
 };
 
 export type TitleArt = {

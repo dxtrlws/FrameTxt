@@ -120,22 +120,29 @@ def test_openai_compatible_request_shape():
 
 def test_anthropic_and_google_shapes():
     routes = {
-        ("POST", "/v1/messages"): lambda r: (200, {"content": [{"type": "text", "text": '{"zone":"middle_right"}'}]}),
-        ("POST", "/v1beta/models/gemini-x:generateContent"): lambda r: (200, {"candidates": [{"content": {"parts": [{"text": '{"zone":"bottom_left"}'}]}}]}),
+        ("POST", "/v1/messages"): lambda r: (200, {"model": "claude-x-20261101", "content": [{"type": "text", "text": '{"zone":"middle_right"}'}]}),
+        ("POST", "/v1beta/models/gemini-x:generateContent"): lambda r: (
+            200, {"modelVersion": "gemini-x-001", "candidates": [{"content": {"parts": [{"text": '{"zone":"bottom_left"}'}]}}]}
+        ),
+        ("GET", "/v1/models"): lambda r: (200, {"data": [{"id": "claude-x"}, {"id": "claude-y"}]}),
         ("GET", "/v1beta/models"): lambda r: (200, {"models": [
             {"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
             {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
         ]}),
     }
     with FakeHTTP(routes) as srv:
-        a = ask_vision(ModelConfig("anthropic", "claude-x", srv.url, "sk-ant"), b"\xff\xd8", "sys", "p")
-        assert "middle_right" in a
+        meta: dict = {}
+        a = ask_vision(ModelConfig("anthropic", "claude-x", srv.url, "sk-ant"), b"\xff\xd8", "sys", "p", meta)
+        assert "middle_right" in a and meta["model"] == "claude-x-20261101"  # which model answered
         req = srv.requests[-1]
         assert req["headers"]["x-api-key"] == "sk-ant" and req["body"]["messages"][0]["content"][0]["type"] == "image"
-        g = ask_vision(ModelConfig("google", "gemini-x", srv.url, "gk"), b"\xff\xd8", "sys", "p")
-        assert "bottom_left" in g
+        g = ask_vision(ModelConfig("google", "gemini-x", srv.url, "gk"), b"\xff\xd8", "sys", "p", meta)
+        assert "bottom_left" in g and meta["model"] == "gemini-x-001"
         assert srv.requests[-1]["headers"]["x-goog-api-key"] == "gk"
         assert list_models(ModelConfig("google", "", srv.url, "gk")) == ["gemini-x"]
+        assert srv.requests[-1]["query"]["pageSize"] == "1000"  # every page, not just the first 50
+        assert list_models(ModelConfig("anthropic", "", srv.url, "sk-ant")) == ["claude-x", "claude-y"]
+        assert srv.requests[-1]["query"]["limit"] == "1000"  # every page, not just the first 20
 
 
 def test_model_test_button_checks_vision():

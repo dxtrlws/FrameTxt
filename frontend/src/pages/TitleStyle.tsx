@@ -261,7 +261,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   {!aiModel
                     ? "Add an AI model that can read images in Settings, and FrameTxt will copy the title lettering from each show's poster."
                     : style.source === "ai"
-                      ? `${aiModel} copied the title lettering from the poster.`
+                      ? `${style.model ?? aiModel} copied the title lettering from the poster.`
                       : style.source === "user"
                         ? "You've adjusted this style by hand."
                         : attempt

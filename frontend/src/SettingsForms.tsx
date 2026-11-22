@@ -250,9 +250,18 @@ function apiProvider(p: ProviderChoice): AIModel["provider"] {
   return p === "anthropic" ? "anthropic" : p === "google" ? "google" : "openai_compatible";
 }
 
+/** Same model? Allows an alias answered by its dated version (claude-x → claude-x-20260101) or a
+ * name with a provider prefix (models/gemini-x). */
+export function sameModel(asked: string, answered: string): boolean {
+  const a = asked.toLowerCase().replace(/^models\//, "");
+  const b = answered.toLowerCase().replace(/^models\//, "");
+  return a === b || b.startsWith(`${a}-`) || a.startsWith(`${b}-`) || b.endsWith(`/${a}`);
+}
+
 export function TestResult({ test }: { test: ModelTest }) {
   const good = "text-approved";
   const bad = "text-failed";
+  const differs = !!test.asked && !!test.model && !sameModel(test.asked, test.model);
   return (
     <div
       className={cx(
@@ -263,6 +272,16 @@ export function TestResult({ test }: { test: ModelTest }) {
       <span className={test.reads_images ? good : bad}>{test.reads_images ? "✓" : "✕"} Reads images</span>
       <span className={test.valid_json ? good : bad}>{test.valid_json ? "✓" : "✕"} Answers in the right format</span>
       {test.seconds != null && <span className="font-mono text-muted">{test.seconds} s</span>}
+      {test.model && (
+        <span className={cx("w-full text-xs", differs ? "text-stale" : "text-muted")}>
+          {differs
+            ? `You picked ${test.asked}, but the server says ${test.model} answered. Check the model name or the server.`
+            : `Answered by ${test.model}`}
+        </span>
+      )}
+      {!test.model && test.asked && test.reply != null && (
+        <span className="w-full text-xs text-muted">Asked {test.asked} (the server didn't say which model answered)</span>
+      )}
       {test.error && <span className="w-full text-xs text-muted">{test.error}</span>}
       {test.reply && !test.ok && (
         <span className="w-full truncate font-mono text-[11px] text-muted" title={test.reply}>
@@ -285,7 +304,7 @@ export function AiModelForm({
   editing,
   primary = true,
 }: {
-  onSaved?: (m: AIModel) => void;
+  onSaved?: (m: AIModel, test: ModelTest) => void;
   onCancel?: () => void;
   editing?: AIModel;
   primary?: boolean;
@@ -295,6 +314,7 @@ export function AiModelForm({
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState(editing?.model ?? "");
   const [available, setAvailable] = useState<string[]>([]);
+  const [typing, setTyping] = useState(false); // typing a model name instead of picking from the list
   const [loadingModels, setLoadingModels] = useState(false);
   const [test, setTest] = useState<ModelTest | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
@@ -317,6 +337,7 @@ export function AiModelForm({
     setLoadingModels(true);
     const r = await api.post<{ models: string[]; error?: string }>("/api/ai-models/available", body()).catch(() => ({ models: [], error: "Couldn't list models" }));
     setAvailable(r.models);
+    setTyping(false);
     if (r.error) setError(`Couldn't list models: ${r.error}`);
     else setError(null);
     setLoadingModels(false);
@@ -341,7 +362,7 @@ export function AiModelForm({
         ? await api.put<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${editing.id}`, { ...body(), name: "" })
         : await api.post<{ model: AIModel; test: ModelTest }>("/api/ai-models", { ...body(), name: "", make_default: true });
       setTest(r.test);
-      if (r.test.reads_images) onSaved?.(r.model);
+      if (r.test.reads_images) onSaved?.(r.model, r.test);
       else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it.");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save.");
@@ -395,12 +416,26 @@ export function AiModelForm({
         )}
         <Field label="Model" hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
           <div className="flex gap-2">
-            <input className={field} list="frametxt-models" value={model} onChange={(e) => setModel(e.target.value)} placeholder="model name" />
-            <datalist id="frametxt-models">
-              {available.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
+            {available.length > 0 && !typing ? (
+              // A real list: every model on the server, whatever is picked now (a datalist hides
+              // the names that don't match what's already in the box).
+              <select
+                className={field}
+                value={model}
+                onChange={(e) => (e.target.value === "__type__" ? setTyping(true) : setModel(e.target.value))}
+              >
+                {!model && <option value="">Pick a model</option>}
+                {model && !available.includes(model) && <option value={model}>{model}</option>}
+                {available.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+                <option value="__type__">Type a name…</option>
+              </select>
+            ) : (
+              <input className={field} value={model} onChange={(e) => setModel(e.target.value)} placeholder="model name" />
+            )}
             <Button type="button" variant="ghost" onClick={loadModels} disabled={!ready} busy={loadingModels} className="px-2">
               List
             </Button>
@@ -432,6 +467,7 @@ export function AiModelList() {
   const [models, setModels] = useState<AIModel[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
+  const [saved, setSaved] = useState<{ id: number; text: string } | null>(null);
   const [tests, setTests] = useState<Record<number, ModelTest>>({});
   const [busy, setBusy] = useState<number | null>(null);
 
@@ -490,6 +526,7 @@ export function AiModelList() {
               Remove
             </Button>
           </div>
+          {saved?.id === m.id && editing !== m.id && <p className="text-xs text-approved">✓ {saved.text}</p>}
           {tests[m.id] && editing !== m.id && <TestResult test={tests[m.id]} />}
           {editing === m.id && (
             <div className="pt-2">
@@ -497,8 +534,13 @@ export function AiModelList() {
                 key={m.id}
                 editing={m}
                 onCancel={() => setEditing(null)}
-                onSaved={() => {
+                onSaved={(nm, test) => {
                   setEditing(null);
+                  setTests({ ...tests, [nm.id]: test });
+                  setSaved({
+                    id: nm.id,
+                    text: `Saved. FrameTxt now uses ${nm.model}${nm.is_default ? " for every AI request" : ""}.`,
+                  });
                   load();
                 }}
               />
