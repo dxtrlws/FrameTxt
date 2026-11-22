@@ -152,10 +152,11 @@ def list_models(cfg: ModelConfig) -> list[str]:
         data = _get(f"{base}/models", headers, 15)
         return sorted(m["id"] for m in data.get("data") or [] if m.get("id"))
     if cfg.provider == "anthropic":
-        data = _get(f"{base}/v1/models", {"x-api-key": cfg.api_key or "", "anthropic-version": "2023-06-01"}, 15)
+        # The list comes in pages (20 by default): ask for all of them at once.
+        data = _get(f"{base}/v1/models?limit=1000", {"x-api-key": cfg.api_key or "", "anthropic-version": "2023-06-01"}, 15)
         return [m["id"] for m in data.get("data") or [] if m.get("id")]
     if cfg.provider == "google":
-        data = _get(f"{base}/v1beta/models", {"x-goog-api-key": cfg.api_key or ""}, 15)
+        data = _get(f"{base}/v1beta/models?pageSize=1000", {"x-goog-api-key": cfg.api_key or ""}, 15)
         return sorted(
             m["name"].removeprefix("models/")
             for m in data.get("models") or []
