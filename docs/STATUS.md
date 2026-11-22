@@ -329,6 +329,21 @@ Tests: `tests/test_font_upload.py`. Not tried in Docker or with a real AI model 
 Checked in the browser against the fake Plex: Fonts in the menu, the full font list, Custom opens the box, and
 the preview draws "E01" bolder.
 
+### Reading the poster: "reply didn't contain valid JSON" (Nov 21, branch `poster-json`)
+
+Reported on 1883 with "Read the poster now". The model's exact reply wasn't kept, so the cause isn't known;
+this covers the usual ones:
+1. `layout_ai.extract_json` drops `<think>…</think>` and, when plain parsing fails, repairs curly quotes,
+   `//` comments and trailing commas.
+2. Anthropic `max_tokens` 600 → 1500 (a model that describes the poster first could be cut off). Google
+   replies skip `thought` parts. Each provider sets `meta["cut_off"]` from its stop reason.
+3. `style_ai.design_style` asks once more ("Reply with the JSON object only") when the first reply has no
+   JSON. If that fails too, the error says why (empty reply / cut off / not the style) and quotes the first
+   160 characters of what the model said.
+
+Tests: `test_extract_json_repairs_common_slips`, `test_reading_the_poster_asks_again_then_says_what_the_model_said`.
+Not tried with the real model yet.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
