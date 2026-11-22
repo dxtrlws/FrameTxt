@@ -261,6 +261,8 @@ export type StyleOverrides = Partial<{
   title_color: string;
   title_tracking: number;
   title_scale: number;
+  /** S/E line text size, as a share of the card height. */
+  label_scale?: number;
   label_font: string;
   label_weight: number;
   label_case: string;
@@ -390,6 +392,8 @@ export type TitleStyle = {
   title_color: string;
   title_tracking: number;
   title_scale: number;
+  /** S/E line text size, as a share of the card height. */
+  label_scale?: number;
   label_format: string;
   label_font: string;
   label_weight: number;

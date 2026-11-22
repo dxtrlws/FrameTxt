@@ -13,7 +13,15 @@ from typing import Any
 
 from .fonts import FontRegistry
 from .imaging.color import OFF_WHITE, hex_to_rgb, mix, readable_on_dark, rgb_to_hex
-from .imaging.layout import Theme, apply_case  # noqa: F401  (apply_case re-exported)
+from .imaging.layout import (  # noqa: F401  (apply_case re-exported)
+    LABEL_SCALE,
+    LABEL_SCALE_MAX,
+    LABEL_SCALE_MIN,
+    TITLE_SCALE_MAX,
+    TITLE_SCALE_MIN,
+    Theme,
+    apply_case,
+)
 
 LABEL_PRESETS = {
     "short": "S{season2} · E{episode2}",
@@ -80,6 +88,7 @@ def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str
         "title_color": color,
         "title_tracking": 0.0,
         "title_scale": 0.15,
+        "label_scale": LABEL_SCALE,  # S/E line size, as a share of the card height
         "label_format": LABEL_PRESETS["short"],
         "label_font": fonts.label_family(),
         "label_weight": 600,
@@ -122,7 +131,8 @@ def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegis
     out["effect_color"] = _color(raw.get("effect_color"), out["effect_color"])
     out["title_tracking"] = _num(raw.get("title_tracking"), -0.05, 0.3, out["title_tracking"])
     out["label_tracking"] = _num(raw.get("label_tracking"), 0.0, 0.4, out["label_tracking"])
-    out["title_scale"] = _num(raw.get("title_scale"), 0.10, 0.17, out["title_scale"])
+    out["title_scale"] = _num(raw.get("title_scale"), TITLE_SCALE_MIN, TITLE_SCALE_MAX, out["title_scale"])
+    out["label_scale"] = round(_num(raw.get("label_scale"), LABEL_SCALE_MIN, LABEL_SCALE_MAX, out.get("label_scale", LABEL_SCALE)), 4)
     if isinstance(raw.get("label_format"), str) and 0 < len(raw["label_format"]) <= 60:
         out["label_format"] = raw["label_format"]
     if raw.get("label_position") in ("above", "below"):
@@ -176,6 +186,7 @@ def to_theme(style: dict[str, Any]) -> Theme:
         effect=style["effect"],
         effect_color=style["effect_color"],
         max_width=style.get("max_width", 0.5),
+        label_scale=style.get("label_scale", LABEL_SCALE),
         scrim_style=style.get("scrim_style", "soft"),
         scrim_opacity=style.get("scrim_strength"),
     )

@@ -485,8 +485,8 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   <input type="range" min={-0.02} max={0.3} step={0.01} value={style.title_tracking} onChange={(e) => set("title_tracking", Number(e.target.value))} className="accent-[var(--color-accent)]" />
                 </Field>
               </div>
-              <Field label={`Size ${Math.round(style.title_scale * 100)}% of the height`}>
-                <input type="range" min={0.1} max={0.17} step={0.005} value={style.title_scale} onChange={(e) => set("title_scale", Number(e.target.value))} className="accent-[var(--color-accent)]" />
+              <Field label={`Text size ${Math.round(style.title_scale * 1000) / 10}% of the height`}>
+                <input type="range" min={0.08} max={0.22} step={0.005} value={style.title_scale} onChange={(e) => set("title_scale", Number(e.target.value))} className="accent-[var(--color-accent)]" />
               </Field>
               <Field
                 label={`Widest title ${Math.round((style.max_width ?? 0.5) * 100)}% of the width`}
@@ -575,7 +575,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
               </Section>
               <Section
                 title="Season and episode line"
-                summary={`${presetKey === "custom" ? style.label_format : PRESET_NAMES[presetKey] ?? style.label_format} · ${style.label_font}`}
+                summary={`${presetKey === "custom" ? style.label_format : PRESET_NAMES[presetKey] ?? style.label_format} · ${style.label_font} · ${Math.round((style.label_scale ?? 0.045) * 1000) / 10}%`}
               >
               <Field label="Format">
                 <Select
@@ -594,6 +594,17 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
               )}
               <Field label="Font">
                 <FontPicker value={style.label_font} fonts={fonts} onChange={(v) => set("label_font", v)} />
+              </Field>
+              <Field label={`Text size ${Math.round((style.label_scale ?? 0.045) * 1000) / 10}% of the height`}>
+                <input
+                  type="range"
+                  min={0.025}
+                  max={0.08}
+                  step={0.0025}
+                  value={style.label_scale ?? 0.045}
+                  onChange={(e) => set("label_scale", Number(e.target.value))}
+                  className="accent-[var(--color-accent)]"
+                />
               </Field>
               <Field label="Weight">
                 <Select value={style.label_weight} options={WEIGHTS} onChange={(v) => set("label_weight", v)} />
