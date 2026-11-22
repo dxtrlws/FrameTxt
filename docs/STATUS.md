@@ -379,6 +379,13 @@ centred on them. Options: colour (same as the text, or its own colours) and size
 
 Tests: `tests/test_title_style_controls.py`. Full suite 171 passed; pixel test 18/18.
 
+### Text size for the title and the S/E line (Nov 22, branch `text-size`)
+
+Title style → Title → "Text size" now goes from 8% to 22% of the card height (was 10–17%); Season and episode
+line → "Text size" is new (`label_scale`, 2.5–8%, default 4.5%, was the fixed `LABEL_SCALE`). Both are also
+per-episode overrides in the editor. `Theme.label_scale` feeds the label layer's `size` and the block measure.
+Test: `test_text_sizes`.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).

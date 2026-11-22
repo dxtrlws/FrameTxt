@@ -76,3 +76,21 @@ def test_style_keys():
     assert style.normalize({"scrim_strength": None}, s, fonts)["scrim_strength"] is None
     theme = style.to_theme(s)
     assert (theme.max_width, theme.scrim_style, theme.scrim_opacity) == (0.8, "vignette", 0.1)
+
+
+def test_text_sizes():
+    fonts = FontRegistry()
+    base = style.defaults("Anton", "#FFFFFF", fonts)
+    assert base["label_scale"] == layout.LABEL_SCALE
+    s = style.normalize({"title_scale": 0.21, "label_scale": 0.07}, base, fonts)
+    assert (s["title_scale"], s["label_scale"]) == (0.21, 0.07)
+    assert style.normalize({"title_scale": 1, "label_scale": 0}, base, fonts)["label_scale"] == layout.LABEL_SCALE_MIN
+
+    small = layout.Theme(title_font="Anton", title_color="#FFFFFF", label_font="Fira Sans")
+    big = layout.Theme(title_font="Anton", title_color="#FFFFFF", label_font="Fira Sans", label_scale=0.07)
+    a = layout.build(STILL, title="Pilot", label="S01 · E01", zone="bottom_left", theme=small, fonts=fonts)
+    b = layout.build(STILL, title="Pilot", label="S01 · E01", zone="bottom_left", theme=big, fonts=fonts, title_scale=0.2)
+    assert _label(b.doc)["size"] == 0.07 and _label(a.doc)["size"] == layout.LABEL_SCALE
+    title = next(ly for ly in b.doc["layers"] if ly["id"] == "title")
+    assert title["size"] == 0.2  # bigger than the old 17% limit
+    assert b.block.h > a.block.h and check.layer_box(_label(b.doc), fonts).h > check.layer_box(_label(a.doc), fonts).h

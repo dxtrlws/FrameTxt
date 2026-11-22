@@ -81,7 +81,7 @@ def effective_style(row: ThemeRow, fonts: FontRegistry) -> dict:
 # Style settings one episode may change by hand in the editor (Card.style_overrides).
 # Everything else (label wording format, where the style came from) stays show-wide.
 OVERRIDE_KEYS = (
-    "title_font", "title_weight", "title_case", "title_color", "title_tracking", "title_scale",
+    "title_font", "title_weight", "title_case", "title_color", "title_tracking", "title_scale", "label_scale",
     "label_font", "label_weight", "label_case", "label_color", "label_tracking", "label_position", "label_bold",
     "effect", "effect_color",
 )

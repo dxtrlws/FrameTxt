@@ -31,6 +31,8 @@ from .zones import MARGIN_X, MARGIN_Y
 TITLE_SCALE = 0.15
 MIN_TITLE_SCALE = 0.09
 LABEL_SCALE = 0.045
+TITLE_SCALE_MIN, TITLE_SCALE_MAX = 0.08, 0.22  # the title size you can pick in Title style
+LABEL_SCALE_MIN, LABEL_SCALE_MAX = 0.025, 0.08  # the S/E line size
 LABEL_TRACKING = 0.14
 MAX_WIDTH = 0.40
 WIDE_MAX_WIDTH = 0.50  # only for titles that don't fit two lines in 40% at the show's size
@@ -63,6 +65,7 @@ class Theme:
     label_icon_tint: bool = True  # drawn in the S/E line's colour (else in its own colours)
     effect: str = "auto"  # auto / shadow / glow / outline / none
     effect_color: str = "#000000"
+    label_scale: float = LABEL_SCALE  # S/E line text size, as a share of the card height
     max_width: float = 0.50  # the widest a long title may go before it shrinks (WIDE_MAX_WIDTH)
     scrim_style: str = "soft"  # the shadow behind the text: soft / vignette / gradient / auto / none
     scrim_opacity: float | None = None  # its strength; None: the lightest that makes the text readable
@@ -210,7 +213,7 @@ def fit_title(
     2. two lines in `wide` (50% unless the show's style says otherwise);
     3. only then shrink (flagged), to 9%; then three lines down to 8%; never cut short."""
     H = CANVAS[1]
-    start = min(0.17, max(0.10, title_scale))
+    start = min(TITLE_SCALE_MAX, max(TITLE_SCALE_MIN, title_scale))
     normal = min(MAX_WIDTH, wide)
     wide_px = wide * CANVAS[0]
     size = round(start * H)
@@ -293,13 +296,13 @@ def measure(
         return min(_art_max(aw, wide), aw / W + 0.02), ah / H + 0.02
     if art is not None:
         aw, ah = art_size(art, title_scale, wide=wide)
-        label_px = round(LABEL_SCALE * H)
+        label_px = round(theme.label_scale * H)
         return min(_art_max(aw, wide), aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
     fam = fonts.family(theme.title_font)
     text, _ = title_text(title, theme, fam)
     lines, scale, font, _, max_w = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking, wide)
     title_px = round(scale * H)
-    label_px = round(LABEL_SCALE * H)
+    label_px = round(theme.label_scale * H)
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
     bold, _, rest_weight, _ = _label_bold(fonts, theme, label_px, label_text)
@@ -355,7 +358,7 @@ def build(
     title_px = round(scale * H)
     title_track = theme.title_tracking * title_px
     line_step = title_px * fam.line_height
-    label_px = round(LABEL_SCALE * H)
+    label_px = round(theme.label_scale * H)
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
     label_track = theme.label_tracking * label_px
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
@@ -495,7 +498,7 @@ def build(
                 "weight": label_weight,
                 **({"bold": list(bold_span), "bold_weight": bold_weight} if bold_span else {}),
                 **({"icon": icon_doc} if icon_doc else {}),
-                "size": LABEL_SCALE,
+                "size": round(theme.label_scale, 4),
                 "tracking": theme.label_tracking,
                 "line_height": 1.0,
                 "color": label_color,
