@@ -73,10 +73,16 @@ def test_model(cfg: ModelConfig) -> dict:
         "Reply with JSON only, exactly in this shape: "
         '{"left_half_color": "<one colour word>", "zone": "bottom_left", "reason": "test"}'
     )
-    result = {"ok": False, "reads_images": False, "valid_json": False, "seconds": None, "error": None, "kind": None, "reply": None}
+    result = {
+        "ok": False, "reads_images": False, "valid_json": False, "seconds": None, "error": None, "kind": None, "reply": None,
+        "asked": cfg.model,  # the model FrameTxt asked for
+        "model": None,  # the model the server says answered
+    }
+    meta: dict = {}
     reply = ""
     try:
-        reply, seconds = timed(ask_vision, cfg, _test_image(), SYSTEM, prompt)
+        reply, seconds = timed(ask_vision, cfg, _test_image(), SYSTEM, prompt, meta)
+        result["model"] = meta.get("model")
         result["seconds"] = round(seconds, 1)
         result["reply"] = reply.strip()[:300]
         try:

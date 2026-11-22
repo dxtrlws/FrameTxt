@@ -52,5 +52,8 @@ def design_image(posters: list[Image.Image]) -> bytes:
 
 def design_style(cfg: ModelConfig, title: str, genres: list[str], posters: list[Image.Image]) -> dict:
     prompt = PROMPT.format(title=title, genres=", ".join(genres) or "TV", which="")
-    reply = ask_vision(cfg, design_image(posters), SYSTEM, prompt)
-    return extract_json(reply)
+    meta: dict = {}
+    reply = ask_vision(cfg, design_image(posters), SYSTEM, prompt, meta)
+    out = extract_json(reply)
+    out["model"] = meta.get("model") or cfg.model  # shown in Title style: which model read the poster
+    return out
