@@ -43,6 +43,15 @@ class FontFamily:
         best = min(self.files, key=lambda w: abs(int(w) - weight))
         return self.files[best], False
 
+    def heavier(self, weight: int) -> int:
+        """A weight clearly bolder than `weight` that this family really has (for the bold season or
+        episode number): about 300 heavier, or the heaviest file it has."""
+        if "var" in self.files:
+            return min(900, max(700, weight + 300))
+        weights = sorted(int(w) for w in self.files)
+        base = min(weights, key=lambda w: abs(w - weight))
+        return next((w for w in weights if w >= base + 200), weights[-1])
+
 
 def _style_weight(style: str) -> int:
     s = re.sub(r"[\s_-]", "", style.lower())

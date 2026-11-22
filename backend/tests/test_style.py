@@ -89,3 +89,36 @@ def test_fetch_google_font(monkeypatch, fonts):
     from app.fonts import get_registry
 
     assert get_registry().has("Permanent Marker")
+
+
+def test_bold_season_or_episode_number():
+    from PIL import Image
+
+    from app.fonts import FontRegistry
+    from app.imaging import check, layout
+
+    def part(text, which):
+        span = layout.label_bold_span(text, which)
+        return text[span[0] : span[1]] if span else None
+
+    assert part("S01 · E05", "season") == "S01" and part("S01 · E05", "episode") == "E05"
+    assert part("SEASON TWO ▸ EPISODE ONE", "episode") == "EPISODE ONE"
+    assert part("S01E05", "season") == "S01" and part("S01E05", "episode") == "E05"
+    assert part("EPISODE 5", "episode") == "EPISODE 5" and part("EPISODE 5", "season") is None
+    assert part("S01 · E05", "none") is None
+
+    fonts = FontRegistry()
+    assert fonts.family("Fira Sans").heavier(400) == 800  # Fira Sans here has 600/800/900: a weight it really has
+
+    still = Image.new("RGB", (1920, 1080), (40, 60, 80))
+    theme = layout.Theme(title_font="Anton", title_color="#FFFFFF", label_font="Fira Sans", label_weight=400, label_bold="episode")
+    doc = layout.build(still, title="Pilot", label="S01 · E05", zone="bottom_left", theme=theme, fonts=fonts).doc
+    label = next(ly for ly in doc["layers"] if ly["id"] == "label")
+    assert label["text"][label["bold"][0] : label["bold"][1]] == "E05" and label["bold_weight"] == 800
+    plain = dict(label, bold=None)
+    # The bold letters are wider, and the checks measure them that way.
+    assert check.layer_box(label, fonts).w > check.layer_box(plain, fonts).w
+
+    theme.label_bold = "none"
+    doc = layout.build(still, title="Pilot", label="S01 · E05", zone="bottom_left", theme=theme, fonts=fonts).doc
+    assert "bold" not in next(ly for ly in doc["layers"] if ly["id"] == "label")

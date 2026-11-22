@@ -56,6 +56,7 @@ class Theme:
     label_color: str | None = None  # None: the title colour, lightened
     label_tracking: float = LABEL_TRACKING
     label_position: str = "above"  # or "below"
+    label_bold: str = "none"  # "season" / "episode": that number (with its S/E or word) drawn bolder
     effect: str = "auto"  # auto / shadow / glow / outline / none
     effect_color: str = "#000000"
 
@@ -88,6 +89,42 @@ def with_glyphs(text: str, font) -> str:
             continue
         out.append(next((alt for alt in GLYPH_FALLBACKS.get(ch, "") if _has_glyph(font, alt)), "·" if _has_glyph(font, "·") else "-"))
     return "".join(out)
+
+
+_LABEL_JOINED = re.compile(r"(\D*?\d+)(\D+\d+)")
+_LABEL_SEP = re.compile(r"\s+[·•▸▶›»>|/\-–—:]\s+")
+
+
+def label_bold_span(text: str, which: str) -> tuple[int, int] | None:
+    """Where the season or episode part of an S/E line is: "S01 · E05" -> season "S01", episode "E05";
+    "SEASON TWO ▸ EPISODE ONE" -> "SEASON TWO" / "EPISODE ONE". A line with one part ("EPISODE 5")
+    is the episode."""
+    if which not in ("season", "episode"):
+        return None
+    parts, pos = [], 0
+    for m in _LABEL_SEP.finditer(text):
+        parts.append((pos, m.start()))
+        pos = m.end()
+    parts.append((pos, len(text)))
+    parts = [(a, b) for a, b in parts if b > a]
+    if not parts:
+        return None
+    if len(parts) == 1:  # no separator: "S01E05", "1x05"
+        a, b = parts[0]
+        m = _LABEL_JOINED.fullmatch(text, a, b)
+        if m:
+            parts = [(a, m.end(1)), (m.start(2), b)]
+    if len(parts) == 1:
+        return parts[0] if which == "episode" else None
+    return parts[0] if which == "season" else parts[-1]
+
+
+def _label_bold(fonts: FontRegistry, theme: Theme, size: int, text: str):
+    span = label_bold_span(text, theme.label_bold)
+    if span is None:
+        return None, None
+    weight = fonts.family(theme.label_font).heavier(theme.label_weight)
+    return (fonts.font(theme.label_font, size, weight), *span), span
 
 
 def title_text(title: str, theme: Theme, fam) -> tuple[str, str]:
@@ -229,8 +266,9 @@ def measure(
     label_px = round(LABEL_SCALE * H)
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
+    bold, _ = _label_bold(fonts, theme, label_px, label_text)
     track = theme.title_tracking * title_px
-    w = max(line_width(label_font, label_text, theme.label_tracking * label_px), *(line_width(font, ln, track) for ln in lines))
+    w = max(line_width(label_font, label_text, theme.label_tracking * label_px, bold), *(line_width(font, ln, track) for ln in lines))
     h = label_px * 1.3 + label_px * 0.55 + (len(lines) - 1) * title_px * fam.line_height + cap_height(font) * 1.25
     return min(max_w, w / W + 0.02), h / H + 0.02
 
@@ -282,12 +320,13 @@ def build(
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
     label_track = theme.label_tracking * label_px
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
+    label_bold, bold_span = _label_bold(fonts, theme, label_px, label_text)
 
     # 2. Block size and position (baselines; text is drawn from the ascender line).
     t_ascent, t_descent = ascent(font), font.getmetrics()[1]
     l_ascent = ascent(label_font)
     gap = label_px * 0.55
-    block_w = max(line_width(label_font, label_text, label_track), *(line_width(font, ln, title_track) for ln in lines))
+    block_w = max(line_width(label_font, label_text, label_track, label_bold), *(line_width(font, ln, title_track) for ln in lines))
     cap = cap_height(font)
     label_cap = label_px * 0.75
     below = theme.label_position == "below"
@@ -299,7 +338,7 @@ def build(
         block_w, block_h = art_w, art_h
     elif art is not None:
         art_w, art_h = art_size(art, title_scale)
-        block_w = max(line_width(label_font, label_text, label_track), art_w)
+        block_w = max(line_width(label_font, label_text, label_track, label_bold), art_w)
         block_h = label_cap + gap + art_h
 
     left = zone.endswith("left")
@@ -408,6 +447,7 @@ def build(
                 "lines": [label_text],
                 "font": fonts.family(theme.label_font).name,
                 "weight": theme.label_weight,
+                **({"bold": list(bold_span), "bold_weight": fonts.family(theme.label_font).heavier(theme.label_weight)} if bold_span else {}),
                 "size": LABEL_SCALE,
                 "tracking": theme.label_tracking,
                 "line_height": 1.0,
