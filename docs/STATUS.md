@@ -227,6 +227,17 @@ Dexter asked for text placement by the rules only, and for hand edits to save ev
 Tests: `test_cards.py` (edits past the left/bottom edge, into the top part, too wide all save with warnings;
 an empty card is refused), `test_imaging.py` (`check.covers_face`), `test_pipeline.py` (changing a saved model keeps its key).
 
+### AI model picker and "which model answered" (Nov 21, branch `model-picker-full-list`)
+
+1. **Full model list:** the Model box was a datalist, which only suggests names matching what's typed, so
+   with `claude-opus-5-5` in it just three showed. After "List" it's a real dropdown with every model, plus
+   "Type a name…". Anthropic and Google lists are fetched in one page (`limit` / `pageSize` 1000).
+2. **Which model answered:** `ask_vision(..., meta)` returns the model the server says answered (`model`,
+   or Google's `modelVersion`). The Test result shows "Answered by …", and warns when it isn't the model
+   picked (an alias answered by its dated version counts as the same). After "Save changes": "Saved.
+   FrameTxt now uses … for every AI request." Title style names the model that actually read the poster
+   (`style.model`).
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
