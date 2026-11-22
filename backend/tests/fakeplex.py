@@ -179,6 +179,21 @@ class FakePlex:
                     page = items[start : start + size]
                     return self._json({"MediaContainer": {"size": len(page), "totalSize": len(items), "Metadata": page}})
                 parts = url.path.strip("/").split("/")
+                if len(parts) == 4 and parts[:2] == ["library", "metadata"] and parts[3] == "posters":
+                    # What Plex Web shows under Edit → Poster: two from the agents, one uploaded by an app.
+                    rk = parts[2]
+                    return self._json(
+                        {
+                            "MediaContainer": {
+                                "size": 3,
+                                "Metadata": [
+                                    {"key": f"https://metadata-static.plex.tv/{rk}/a.jpg", "provider": "tv.plex.agents.series", "selected": False},
+                                    {"key": f"metadata://posters/tmdb_{rk}_b", "provider": "tv.plex.agents.series", "selected": False},
+                                    {"key": f"/library/metadata/{rk}/file?url=upload%3A%2F%2Fposters%2Fx", "ratingKey": "upload://posters/x", "selected": True},
+                                ],
+                            }
+                        }
+                    )
                 if len(parts) == 3 and parts[:2] == ["library", "metadata"]:
                     ep = state.episode(parts[2])
                     if ep is None:
