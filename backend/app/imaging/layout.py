@@ -57,6 +57,10 @@ class Theme:
     label_tracking: float = LABEL_TRACKING
     label_position: str = "above"  # or "below"
     label_bold: str = "none"  # "season" / "episode": that number (with its S/E or word) drawn bolder
+    label_icon: int | None = None  # asset id of a picture drawn in place of the S/E line's separator
+    label_icon_aspect: float = 1.0  # its width / height
+    label_icon_size: float = 1.0  # its height, in capital letters
+    label_icon_tint: bool = True  # drawn in the S/E line's colour (else in its own colours)
     effect: str = "auto"  # auto / shadow / glow / outline / none
     effect_color: str = "#000000"
 
@@ -117,6 +121,27 @@ def label_bold_span(text: str, which: str) -> tuple[int, int] | None:
     if len(parts) == 1:
         return parts[0] if which == "episode" else None
     return parts[0] if which == "season" else parts[-1]
+
+
+def label_sep_span(text: str) -> tuple[int, int] | None:
+    """The first separator in an S/E line, without the spaces around it: "S01 · E05" -> the "·"."""
+    m = _LABEL_SEP.search(text)
+    if m is None:
+        return None
+    inner = m.group(0)
+    return m.start() + len(inner) - len(inner.lstrip()), m.end() - (len(inner) - len(inner.rstrip()))
+
+
+def _label_icon(theme: Theme, font, size: int, text: str):
+    """The picture in place of the separator: (Icon for widths, the layer's "icon") or (None, None)."""
+    span = label_sep_span(text) if theme.label_icon else None
+    if span is None:
+        return None, None
+    cap = cap_height(font) / size
+    h = round(cap * theme.label_icon_size, 4)
+    w = round(h * theme.label_icon_aspect, 4)
+    doc = {"asset_id": theme.label_icon, "start": span[0], "end": span[1], "w": w, "h": h, "mid": round(cap / 2, 4), "tint": theme.label_icon_tint}
+    return (span[0], span[1], float(max(1, round(w * size)))), doc
 
 
 def _label_bold(fonts: FontRegistry, theme: Theme, size: int, text: str):
@@ -267,8 +292,9 @@ def measure(
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
     bold, _ = _label_bold(fonts, theme, label_px, label_text)
+    icon, _ = _label_icon(theme, label_font, label_px, label_text)
     track = theme.title_tracking * title_px
-    w = max(line_width(label_font, label_text, theme.label_tracking * label_px, bold), *(line_width(font, ln, track) for ln in lines))
+    w = max(line_width(label_font, label_text, theme.label_tracking * label_px, bold, icon), *(line_width(font, ln, track) for ln in lines))
     h = label_px * 1.3 + label_px * 0.55 + (len(lines) - 1) * title_px * fam.line_height + cap_height(font) * 1.25
     return min(max_w, w / W + 0.02), h / H + 0.02
 
@@ -321,12 +347,13 @@ def build(
     label_track = theme.label_tracking * label_px
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
     label_bold, bold_span = _label_bold(fonts, theme, label_px, label_text)
+    label_icon, icon_doc = _label_icon(theme, label_font, label_px, label_text)
 
     # 2. Block size and position (baselines; text is drawn from the ascender line).
     t_ascent, t_descent = ascent(font), font.getmetrics()[1]
     l_ascent = ascent(label_font)
     gap = label_px * 0.55
-    block_w = max(line_width(label_font, label_text, label_track, label_bold), *(line_width(font, ln, title_track) for ln in lines))
+    block_w = max(line_width(label_font, label_text, label_track, label_bold, label_icon), *(line_width(font, ln, title_track) for ln in lines))
     cap = cap_height(font)
     label_cap = label_px * 0.75
     below = theme.label_position == "below"
@@ -338,7 +365,7 @@ def build(
         block_w, block_h = art_w, art_h
     elif art is not None:
         art_w, art_h = art_size(art, title_scale)
-        block_w = max(line_width(label_font, label_text, label_track, label_bold), art_w)
+        block_w = max(line_width(label_font, label_text, label_track, label_bold, label_icon), art_w)
         block_h = label_cap + gap + art_h
 
     left = zone.endswith("left")
@@ -448,6 +475,7 @@ def build(
                 "font": fonts.family(theme.label_font).name,
                 "weight": theme.label_weight,
                 **({"bold": list(bold_span), "bold_weight": fonts.family(theme.label_font).heavier(theme.label_weight)} if bold_span else {}),
+                **({"icon": icon_doc} if icon_doc else {}),
                 "size": LABEL_SCALE,
                 "tracking": theme.label_tracking,
                 "line_height": 1.0,

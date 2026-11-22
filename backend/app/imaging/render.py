@@ -126,9 +126,51 @@ def apply_scrim(img: Image.Image, layer: dict) -> Image.Image:
 Bold = tuple[ImageFont.FreeTypeFont, int, int]
 
 
-def line_width(font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0, bold: Bold | None = None) -> float:
-    w = sum(advance(bold[0] if bold and bold[1] <= i < bold[2] else font, ch) for i, ch in enumerate(text))
-    return w + tracking_px * max(0, len(text) - 1)
+# A picture in place of some letters of the first line (the separator in the S/E line):
+# (first index, end index, width in px). Layer "icon": {asset_id, start, end, w, h, mid, tint}
+# with w, h and mid (the picture's centre above the baseline) as fractions of the text size.
+Icon = tuple[int, int, float]
+
+
+def line_width(
+    font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0, bold: Bold | None = None, icon: Icon | None = None
+) -> float:
+    if icon is None:
+        w = sum(advance(bold[0] if bold and bold[1] <= i < bold[2] else font, ch) for i, ch in enumerate(text))
+        return w + tracking_px * max(0, len(text) - 1)
+    w, n = 0.0, 0
+    for i, ch in enumerate(text):
+        if icon[0] < i < icon[1]:
+            continue
+        w += icon[2] if i == icon[0] else advance(bold[0] if bold and bold[1] <= i < bold[2] else font, ch)
+        n += 1
+    return w + tracking_px * max(0, n - 1)
+
+
+def icon_part(layer: dict, size: int, line: str) -> Icon | None:
+    """The layer's picture (`icon`), if it has one that fits its first line."""
+    icon = layer.get("icon")
+    if not icon or not icon.get("asset_id"):
+        return None
+    start, end = int(icon.get("start", -1)), int(icon.get("end", -1))
+    if not 0 <= start < end <= len(line):
+        return None
+    return start, end, float(max(1, round(float(icon.get("w", 1.0)) * size)))
+
+
+def icon_box(layer: dict, size: int, icon: Icon, left: float, baseline: float) -> tuple[int, int, int, int]:
+    """Where the picture is drawn: x, y, width, height in whole pixels."""
+    h = max(1, round(float(layer["icon"].get("h", 0.7)) * size))
+    y = round(baseline - float(layer["icon"].get("mid", 0.35)) * size - h / 2)
+    return round(left), y, int(icon[2]), h
+
+
+def icon_left(font, line: str, x: float, tracking_px: float, align: str, bold: Bold | None, icon: Icon) -> float:
+    """x of the picture: the cursor when letter_positions() reaches it."""
+    cursor = x - line_width(font, line, tracking_px, bold, icon) if align == "right" else x
+    for j, ch in enumerate(line[: icon[0]]):
+        cursor += advance(bold[0] if bold and bold[1] <= j < bold[2] else font, ch) + tracking_px
+    return cursor
 
 
 def bold_part(fonts: FontRegistry, layer: dict, size: int) -> Bold | None:
@@ -157,15 +199,22 @@ def text_px(size: float, height: int) -> int:
 
 
 def letter_positions(
-    font, lines: list[str], x: float, baseline: float, step: float, tracking_px: float, align: str, bold: Bold | None = None
+    font, lines: list[str], x: float, baseline: float, step: float, tracking_px: float, align: str, bold: Bold | None = None,
+    icon: Icon | None = None,
 ):
-    """(char, x, y, is_bold) on the supersampled grid: design advances, snapped to 1/SUPERSAMPLE px."""
+    """(char, x, y, is_bold) on the supersampled grid: design advances, snapped to 1/SUPERSAMPLE px.
+    The letters an icon replaces are left out (the icon is drawn on its own)."""
     K = SUPERSAMPLE
     out = []
     for i, line in enumerate(lines):
         b = bold if i == 0 else None
-        cursor = x - line_width(font, line, tracking_px, b) if align == "right" else x
+        ic = icon if i == 0 else None
+        cursor = x - line_width(font, line, tracking_px, b, ic) if align == "right" else x
         for j, ch in enumerate(line):
+            if ic and ic[0] <= j < ic[1]:
+                if j == ic[0]:
+                    cursor += ic[2] + tracking_px
+                continue
             is_bold = bool(b and b[1] <= j < b[2])
             if not ch.isspace():
                 out.append((ch, snap(cursor * K), snap((baseline + i * step) * K), is_bold))
@@ -198,7 +247,22 @@ def _paste_color(img: Image.Image, color, mask: Image.Image, x: int, y: int) -> 
     img.paste(Image.new("RGB", mask.size, color), (x, y), mask)
 
 
-def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
+def load_label_icon(asset_id: int) -> Image.Image:
+    """The S/E line picture from the asset store (RGBA). Raises LookupError if it's gone."""
+    from .. import assets
+
+    return assets.label_icon(int(asset_id))
+
+
+def _icon_image(layer: dict, w: int, h: int, load_icon) -> Image.Image | None:
+    try:
+        pic = (load_icon or load_label_icon)(layer["icon"]["asset_id"])
+    except (OSError, LookupError, ValueError, RuntimeError):
+        return None
+    return pic.convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
+
+
+def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry, load_icon=None) -> None:
     W, H = img.size
     size = text_px(layer["size"], H)
     font = fonts.font(layer.get("font"), size, layer.get("weight"))
@@ -210,19 +274,30 @@ def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
     lines = layer.get("lines") or [layer.get("text", "")]
     fill = hex_to_rgb(layer.get("color", "#FFFFFF"))
     bold = bold_part(fonts, layer, size)
+    icon = icon_part(layer, size, lines[0])
+    pic = None
+    if icon:
+        box = icon_box(layer, size, icon, icon_left(font, lines[0], x, tracking_px, align, bold, icon), y)
+        pic = _icon_image(layer, box[2], box[3], load_icon)
+        if pic is None:
+            icon = None  # can't load it: the separator letters are drawn instead
 
     shadow = layer.get("shadow")
     if shadow:
         sx, sy = x + shadow.get("dx", 0.0) * H, y + shadow.get("dy", 0.002) * H
-        found = glyph_mask(fonts, layer, size, letter_positions(font, lines, sx, sy, step, tracking_px, align, bold))
-        if found:
+        found = glyph_mask(fonts, layer, size, letter_positions(font, lines, sx, sy, step, tracking_px, align, bold, icon))
+        if found or pic is not None:
             mask = Image.new("L", img.size, 0)
-            mask.paste(found[0], (found[1], found[2]))
+            if found:
+                mask.paste(found[0], (found[1], found[2]))
+            if pic is not None:
+                bx, by, _, _ = icon_box(layer, size, icon, icon_left(font, lines[0], sx, tracking_px, align, bold, icon), sy)
+                mask.paste(255, (bx, by, bx + pic.width, by + pic.height), pic.getchannel("A"))
             mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, shadow.get("blur", 0.004) * H)))
             mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
             img.paste(Image.new("RGB", img.size, hex_to_rgb(shadow.get("color", "#000000"))), (0, 0), mask)
 
-    places = letter_positions(font, lines, x, y, step, tracking_px, align, bold)
+    places = letter_positions(font, lines, x, y, step, tracking_px, align, bold, icon)
     stroke = layer.get("stroke")
     if stroke:
         stroke_w = max(1, round(float(stroke.get("width", 0.03)) * size))
@@ -232,6 +307,10 @@ def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
     found = glyph_mask(fonts, layer, size, places)
     if found:
         _paste_color(img, fill, *found)
+    if pic is not None:
+        bx, by, _, _ = box
+        tinted = Image.new("RGB", pic.size, fill) if layer["icon"].get("tint", True) else pic.convert("RGB")
+        img.paste(tinted, (bx, by), pic.getchannel("A"))
 
 
 def draw_art_layer(img: Image.Image, layer: dict, art: Image.Image) -> Image.Image:
@@ -254,9 +333,10 @@ def draw_art_layer(img: Image.Image, layer: dict, art: Image.Image) -> Image.Ima
     return out.convert("RGB")
 
 
-def render(doc: dict, background: Image.Image, fonts: FontRegistry, load_art=None) -> Image.Image:
+def render(doc: dict, background: Image.Image, fonts: FontRegistry, load_art=None, load_icon=None) -> Image.Image:
     """`load_art(asset_id) -> RGBA image` draws title-art layers; without it (or if the art
-    can't be loaded) the card falls back to its typed title."""
+    can't be loaded) the card falls back to its typed title. `load_icon` loads the S/E line
+    picture (default: from the asset store)."""
     W = int(doc.get("canvas", {}).get("width", CANVAS[0]))
     H = int(doc.get("canvas", {}).get("height", CANVAS[1]))
     img = cover(background, (W, H))
@@ -280,7 +360,7 @@ def render(doc: dict, background: Image.Image, fonts: FontRegistry, load_art=Non
         if kind == "scrim":
             img = apply_scrim(img, layer)
         elif kind == "text":
-            draw_text_layer(img, layer, fonts)
+            draw_text_layer(img, layer, fonts, load_icon)
     return img
 
 

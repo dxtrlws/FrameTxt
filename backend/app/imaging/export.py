@@ -18,9 +18,13 @@ from ..fonts import FontRegistry, ascent
 from .color import hex_to_rgb
 from .render import (
     CANVAS,
+    _icon_image,
     bold_part,
     cover,
     glyph_mask,
+    icon_box,
+    icon_left,
+    icon_part,
     letter_positions,
     scrim_alpha,
     text_px,
@@ -69,15 +73,23 @@ def text_layer(layer: dict, fonts: FontRegistry, size: tuple[int, int] = CANVAS)
     align = layer.get("align", "left")
     lines = layer.get("lines") or [layer.get("text", "")]
     bold = bold_part(fonts, layer, px)
+    icon = icon_part(layer, px, lines[0])
+    pic = None
+    if icon:
+        box = icon_box(layer, px, icon, icon_left(font, lines[0], x, tracking, align, bold, icon), y)
+        pic = _icon_image(layer, box[2], box[3], None)
+        icon = icon if pic is not None else None
     shadow = layer.get("shadow")
     if shadow:
-        found = glyph_mask(
-            fonts, layer, px,
-            letter_positions(font, lines, x + shadow.get("dx", 0.0) * H, y + shadow.get("dy", 0.002) * H, step, tracking, align, bold),
-        )
-        if found:
-            _shadow(out, _placed(size, *found), shadow)
-    places = letter_positions(font, lines, x, y, step, tracking, align, bold)
+        sx, sy = x + shadow.get("dx", 0.0) * H, y + shadow.get("dy", 0.002) * H
+        found = glyph_mask(fonts, layer, px, letter_positions(font, lines, sx, sy, step, tracking, align, bold, icon))
+        if found or pic is not None:
+            placed = _placed(size, *found) if found else Image.new("L", size, 0)
+            if pic is not None:
+                bx, by, _, _ = icon_box(layer, px, icon, icon_left(font, lines[0], sx, tracking, align, bold, icon), sy)
+                placed.paste(255, (bx, by, bx + pic.width, by + pic.height), pic.getchannel("A"))
+            _shadow(out, placed, shadow)
+    places = letter_positions(font, lines, x, y, step, tracking, align, bold, icon)
     stroke = layer.get("stroke")
     if stroke:
         found = glyph_mask(fonts, layer, px, places, max(1, round(float(stroke.get("width", 0.03)) * px)))
@@ -86,6 +98,10 @@ def text_layer(layer: dict, fonts: FontRegistry, size: tuple[int, int] = CANVAS)
     found = glyph_mask(fonts, layer, px, places)
     if found:
         out.alpha_composite(_tinted(size, hex_to_rgb(layer.get("color", "#FFFFFF")), _placed(size, *found)))
+    if pic is not None:
+        if layer["icon"].get("tint", True):
+            pic = Image.merge("RGBA", (*Image.new("RGB", pic.size, hex_to_rgb(layer.get("color", "#FFFFFF"))).split(), pic.getchannel("A")))
+        out.alpha_composite(pic, (box[0], box[1]))
     return out
 
 
