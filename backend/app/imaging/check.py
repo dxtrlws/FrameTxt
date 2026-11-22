@@ -94,7 +94,7 @@ def covers_face(block: Box, faces: list[Box] | None) -> bool:
     return any(block.overlap(f.padded(0.15)) > 0 for f in faces or [])
 
 
-def problems(block: Box | None, faces: list[Box] | None = None) -> list[str]:
+def problems(block: Box | None, faces: list[Box] | None = None, max_width: float | None = None) -> list[str]:
     """Plain-English rules the card doesn't follow (empty when it's fine)."""
     if block is None:
         return ["The card has no title."]
@@ -109,8 +109,9 @@ def problems(block: Box | None, faces: list[Box] | None = None) -> list[str]:
         out.append("Text can't go in the top part of the card.")
     # The block's width comes from the title fit, not from dragging: 40%, or up to 50% for a
     # title that only fits at the show's size that way.
-    if block.w > WIDE_MAX_WIDTH + SLACK:
-        out.append("The text is wider than half the card.")
+    wide = max_width or WIDE_MAX_WIDTH
+    if block.w > wide + SLACK:
+        out.append("The text is wider than half the card." if wide == WIDE_MAX_WIDTH else f"The text is wider than {round(wide * 100)}% of the card.")
     if covers_face(block, faces):
         out.append("The text covers a face.")
     return out

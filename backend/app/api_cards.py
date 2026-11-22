@@ -238,7 +238,8 @@ def _check(db: Session, card: Card, doc: dict) -> dict[str, Any]:
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(422, f"The card's layers are incomplete ({exc})") from exc
     faces = list(_faces_for(asset.sha256, str(assets.abs_path(asset))))
-    warnings = check.problems(block, faces)
+    mw = doc.get("max_width")
+    warnings = check.problems(block, faces, float(mw) if isinstance(mw, (int, float)) else None)
     ratio = None
     if block is not None:
         ratio = check.readability(doc, assets.open_image(asset), block, _art_loader(db) if art_ok else None)
@@ -317,7 +318,7 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
     zone = body.zone or cur_doc.get("zone") or "auto"
     common = {
         "title": title, "label": label, "theme": theme, "fonts": fonts, "title_scale": scale, "faces": faces,
-        "art": art_img, "art_asset_id": art_id, "art_label": art_label, "scrim_style": body.scrim or "auto",
+        "art": art_img, "art_asset_id": art_id, "art_label": art_label, "scrim_style": body.scrim or None,
     }
     if zone == "auto":
         block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
