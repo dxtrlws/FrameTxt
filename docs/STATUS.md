@@ -344,6 +344,26 @@ this covers the usual ones:
 Tests: `test_extract_json_repairs_common_slips`, `test_reading_the_poster_asks_again_then_says_what_the_model_said`.
 Not tried with the real model yet.
 
+### Delete your own fonts (Nov 22, branch `font-delete`)
+
+The Fonts page has a Delete button on your fonts (uploaded or copied into `/config/fonts`). `DELETE /api/fonts?family=`
+(`fonts.remove_own`) removes every weight and reloads the list; bundled and Google fonts can't be deleted. The confirm
+names the shows using it (`used_by` in `/api/fonts/library`); they fall back to their automatic font on the next layout.
+
+### A picture between the season and episode (Nov 22, branch `label-icon`)
+
+Title style → Season and episode line → "Picture between the numbers": upload a PNG (e.g. a show's mark, as in
+"S01 ⋈ EPISODE FOUR"). It replaces the first separator (`·`, `|`, `▸`…) in the line, about as tall as the capitals,
+centred on them. Options: colour (same as the text, or its own colours) and size (50–200% of the capitals).
+1. Style keys `label_icon` (asset id, kind `label_icon`), `label_icon_aspect`, `label_icon_size`, `label_icon_tint`
+   (show-wide; not a per-episode override). Upload: `POST /api/shows/{id}/style/label-icon` trims the transparent
+   margin and caps it at 512 px tall; it's only used once the style is saved.
+2. `layout.label_sep_span` finds the separator; the label layer gets `icon: {asset_id, start, end, w, h, mid, tint}`
+   (w, h, mid as fractions of the text size). `render.line_width`/`letter_positions` take the icon in place of those
+   letters; `icon_box` places it. Shadow includes it; the outline doesn't. A picture that can't be loaded falls back
+   to the typed separator. The browser gets it resized by `GET /api/label-icons/{id}?w=&h=` (same Lanczos resize).
+3. Pixel test: `label_icon_tinted`, `label_icon_own_colours` (18/18 match). Tests: `tests/test_label_icon.py`.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).

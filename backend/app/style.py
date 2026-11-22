@@ -87,6 +87,10 @@ def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str
         "label_tracking": 0.14,
         "label_position": "above",
         "label_bold": "none",
+        "label_icon": None,  # asset id of a picture in place of the S/E line's separator
+        "label_icon_aspect": 1.0,
+        "label_icon_size": 1.0,
+        "label_icon_tint": True,
         "effect": "auto",
         "effect_color": "#000000",
         "source": "auto",
@@ -121,6 +125,13 @@ def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegis
         out["label_position"] = raw["label_position"]
     if raw.get("label_bold") in ("none", "season", "episode"):
         out["label_bold"] = raw["label_bold"]
+    if "label_icon" in raw:
+        icon = raw["label_icon"]
+        out["label_icon"] = icon if isinstance(icon, int) and not isinstance(icon, bool) and icon > 0 else None
+    out["label_icon_aspect"] = _num(raw.get("label_icon_aspect"), 0.1, 8.0, out.get("label_icon_aspect", 1.0))
+    out["label_icon_size"] = _num(raw.get("label_icon_size"), 0.5, 2.0, out.get("label_icon_size", 1.0))
+    if isinstance(raw.get("label_icon_tint"), bool):
+        out["label_icon_tint"] = raw["label_icon_tint"]
     if raw.get("effect") in EFFECTS:
         out["effect"] = raw["effect"]
     if raw.get("source") in ("auto", "ai", "user"):
@@ -146,6 +157,10 @@ def to_theme(style: dict[str, Any]) -> Theme:
         label_tracking=style["label_tracking"],
         label_position=style["label_position"],
         label_bold=style.get("label_bold", "none"),
+        label_icon=style.get("label_icon"),
+        label_icon_aspect=style.get("label_icon_aspect", 1.0),
+        label_icon_size=style.get("label_icon_size", 1.0),
+        label_icon_tint=style.get("label_icon_tint", True),
         effect=style["effect"],
         effect_color=style["effect_color"],
     )

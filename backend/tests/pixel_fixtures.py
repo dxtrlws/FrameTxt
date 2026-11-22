@@ -6,6 +6,7 @@ Writes, for a set of layer documents covering every spot, scrim style, text effe
 - background.png: a 1920×1080 test still;
 - <case>.png: the card as the server renders it (Pillow, before JPEG), and <case>.jpg as sent to Plex;
 - <case>_art.png: the case's title art at its drawn size, like GET /api/art/{id}?w=&h=;
+- <case>_icon.png: the S/E line picture at its drawn size, like GET /api/label-icons/{id}?w=&h=;
 - cases.json: the documents, plus the font files and baseline offsets the browser needs.
 """
 
@@ -45,6 +46,15 @@ def art_image(fonts: FontRegistry) -> Image.Image:
     return art
 
 
+def icon_image() -> Image.Image:
+    """A two-colour bow-tie, like a show's own separator mark."""
+    pic = Image.new("RGBA", (240, 160), (0, 0, 0, 0))
+    d = ImageDraw.Draw(pic)
+    d.polygon([(0, 0), (120, 80), (0, 160)], fill=(240, 240, 240, 255))
+    d.polygon([(240, 0), (120, 80), (240, 160)], fill=(60, 170, 230, 200))
+    return pic
+
+
 def cases(fonts: FontRegistry, still: Image.Image, art: Image.Image) -> list[dict]:
     T = layout.Theme
     title_font = next((f for f in ("Montserrat", "Inter Tight") if fonts.has(f)), fonts.family(None).name)
@@ -70,6 +80,15 @@ def cases(fonts: FontRegistry, still: Image.Image, art: Image.Image) -> list[dic
         r = layout.build(still, title=title, label="S02 · E05", zone=zone, theme=theme, fonts=fonts, scrim_style=scrim)
         out.append({"name": name, "doc": r.doc, "art": False})
 
+    # A picture in place of the S/E separator: in the label colour (with a shadow), and in its own colours.
+    for name, zone, theme, label in (
+        ("label_icon_tinted", "bottom_left", T("Anton", "#FFFFFF", "Fira Sans", effect="shadow", label_icon=1, label_icon_aspect=1.5), "S01 · EPISODE FOUR"),
+        ("label_icon_own_colours", "middle_right", T("Archivo Black", "#F4D35E", "Fira Sans", effect="outline", label_bold="episode",
+         label_icon=1, label_icon_aspect=1.5, label_icon_size=1.4, label_icon_tint=False), "SEASON 2 | EPISODE 5"),
+    ):
+        r = layout.build(still, title="Parallels and Interiors", label=label, zone=zone, theme=theme, fonts=fonts)
+        out.append({"name": name, "doc": r.doc, "art": False, "icon": True})
+
     with_art = layout.build(still, title="Title Art", label="S01 · E01", zone="bottom_right",
                             theme=T("Cardo", "#D63A30", "Fira Sans"), fonts=fonts, art=art, art_asset_id=1, art_label=True)
     with_art.doc["layers"][-1]["shadow"] = {"dx": 0.0, "dy": 0.003, "blur": 0.006, "opacity": 0.6}
@@ -91,11 +110,12 @@ def main(out: Path) -> None:
     still = background()
     still.save(out / "background.png")
     art = art_image(fonts)
+    icon = icon_image()
     written = []
     for case in cases(fonts, still, art):
         doc = case["doc"]
         load = (lambda _id: art) if case["art"] else None
-        card = render.render(doc, still, fonts, load_art=load)
+        card = render.render(doc, still, fonts, load_art=load, load_icon=lambda _id: icon)
         card.save(out / f"{case['name']}.png")
         (out / f"{case['name']}.jpg").write_bytes(render.to_jpeg(card))  # what Plex gets
         art_file = None
@@ -104,7 +124,16 @@ def main(out: Path) -> None:
             w, h = max(1, round(art_layer["w"] * 1920)), max(1, round(art_layer["h"] * 1080))
             art_file = f"{case['name']}_art.png"
             art.resize((w, h), Image.Resampling.LANCZOS).save(out / art_file)
-        written.append({"name": case["name"], "doc": doc, "ref": f"{case['name']}.png", "jpg": f"{case['name']}.jpg", "art": art_file})
+        icon_file = None
+        label = next((ly for ly in doc["layers"] if ly.get("id") == "label" and ly.get("icon")), None)
+        if case.get("icon") and label:
+            px = render.text_px(label["size"], 1080)
+            w, h = max(1, round(label["icon"]["w"] * px)), max(1, round(label["icon"]["h"] * px))
+            icon_file = f"{case['name']}_icon.png"
+            icon.resize((w, h), Image.Resampling.LANCZOS).save(out / icon_file)
+        written.append({
+            "name": case["name"], "doc": doc, "ref": f"{case['name']}.png", "jpg": f"{case['name']}.jpg", "art": art_file, "icon": icon_file,
+        })
     faces = fonts.faces()
     for face in faces:
         face["path"] = str(fonts.face_path(face["family"], face["key"]))

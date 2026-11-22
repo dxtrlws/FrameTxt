@@ -53,6 +53,21 @@ export function stillCanvasUrl(stillId: number): string {
   return `/api/stills/${stillId}/canvas`;
 }
 
+/** The S/E line picture resized by the server to the size it's drawn at, or null (no picture, or it's missing). */
+export async function loadIcon(doc: CardDoc): Promise<HTMLImageElement | null> {
+  const layer = doc.layers.find((l) => l.type === "text" && l.icon);
+  if (!layer || layer.type !== "text" || !layer.icon) return null;
+  const H = doc.canvas?.height ?? 1080;
+  const px = Math.max(1, pyRound(layer.size * H));
+  const w = Math.max(1, pyRound(layer.icon.w * px));
+  const h = Math.max(1, pyRound(layer.icon.h * px));
+  try {
+    return await loadImage(`/api/label-icons/${layer.icon.asset_id}?w=${w}&h=${h}`);
+  } catch {
+    return null;
+  }
+}
+
 /** The title art resized by the server (same Lanczos resize as the JPG), or null if it's missing. */
 export async function loadArt(doc: CardDoc): Promise<HTMLImageElement | null> {
   const art = visibleArt(doc);
