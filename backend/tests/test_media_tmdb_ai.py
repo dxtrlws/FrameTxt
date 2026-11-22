@@ -162,3 +162,45 @@ def test_model_test_button_checks_vision():
     with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (401, {"error": "bad key"})}) as srv:
         result = layout_ai.test_model(ModelConfig("openai_compatible", "m", srv.url, "x"))
     assert result["kind"] == "unauthorized"
+
+
+def test_extract_json_repairs_common_slips():
+    reply = """<think>The poster uses {tall} capitals.</think>
+Here's the style:
+{
+  "title_font": "Oswald", // condensed, like the poster
+  "title_color": "#F2EEE6",
+  "reason": "see https://fonts.google.com",
+}"""
+    out = layout_ai.extract_json(reply)
+    assert out == {"title_font": "Oswald", "title_color": "#F2EEE6", "reason": "see https://fonts.google.com"}
+    assert layout_ai.extract_json("{\u201ctitle_font\u201d: \u201cAnton\u201d}") == {"title_font": "Anton"}
+
+
+def test_reading_the_poster_asks_again_then_says_what_the_model_said(monkeypatch):
+    from PIL import Image
+
+    from app.ai import style_ai
+    from app.ai.providers import AIError, ModelConfig
+
+    replies = ["The poster shows 1883 in a weathered western serif.", '{"title_font": "Rye"}']
+    prompts = []
+
+    def fake(cfg, image, system, prompt, meta=None):
+        prompts.append(prompt)
+        return replies.pop(0)
+
+    monkeypatch.setattr(style_ai, "ask_vision", fake)
+    cfg = ModelConfig(provider="anthropic", model="m", api_key="k")
+    poster = Image.new("RGB", (400, 600))
+    assert style_ai.design_style(cfg, "1883", ["Western"], [poster])["title_font"] == "Rye"
+    assert len(prompts) == 2 and "JSON object only" in prompts[1]
+
+    replies[:] = ["I can't help with that.", "Still no."]
+    with pytest.raises(AIError) as err:
+        style_ai.design_style(cfg, "1883", ["Western"], [poster])
+    assert "Still no." in str(err.value) and err.value.kind == "bad_reply"
+
+    replies[:] = ["", ""]
+    with pytest.raises(AIError, match="empty reply"):
+        style_ai.design_style(cfg, "1883", ["Western"], [poster])
