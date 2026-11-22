@@ -219,8 +219,13 @@ Dexter asked for text placement by the rules only, and for hand edits to save ev
    card with no title is refused. The editor shows "Outside the usual layout rules" and Save/Approve stay on.
    A saved edit that covers a face gets the `covers_face` flag ("Text may touch a face").
 
+3. **Settings → AI model:** the intro says what the model does now (reads the poster, checks title art; the
+   rules place the text, so a cheap vision model is enough). The test line says "Answers in the right format".
+   A saved model has **Edit** (`PUT /api/ai-models/{id}`): change the provider, server or model; a blank API key
+   keeps the saved one for the same provider. The change is tested and logged (`ai_model_changed`).
+
 Tests: `test_cards.py` (edits past the left/bottom edge, into the top part, too wide all save with warnings;
-an empty card is refused), `test_imaging.py` (`check.covers_face`).
+an empty card is refused), `test_imaging.py` (`check.covers_face`), `test_pipeline.py` (changing a saved model keeps its key).
 
 ## Not verified yet
 
