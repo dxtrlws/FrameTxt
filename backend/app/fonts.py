@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -220,3 +221,60 @@ def _load_font(path: str, size: int, weight: int) -> ImageFont.FreeTypeFont:
 @lru_cache
 def get_registry() -> FontRegistry:
     return FontRegistry(FONTS_DIR, get_settings().config_dir / "fonts")
+
+
+MAX_FONT_BYTES = 20 * 1024 * 1024
+_MAGIC = {b"\x00\x01\x00\x00": ".ttf", b"true": ".ttf", b"OTTO": ".otf"}
+
+
+class FontRejected(ValueError):
+    """An uploaded file that can't be added (the message is shown as is)."""
+
+
+@dataclass
+class InstalledFont:
+    family: str
+    weight: int
+    replaced: bool  # a file for this family and weight was already there
+
+
+def install_upload(data: bytes, filename: str = "") -> InstalledFont:
+    """Save an uploaded .ttf/.otf to /config/fonts/uploads and reload the font list, so it can be
+    used straight away (no restart). Same rules as fonts dropped in the folder: one file per
+    weight, grouped by the family name inside the font; italics aren't used."""
+    if len(data) > MAX_FONT_BYTES:
+        raise FontRejected("That file is over 20 MB.")
+    ext = _MAGIC.get(data[:4])
+    if ext is None:
+        raise FontRejected("That isn't a .ttf or .otf font file.")
+    try:
+        family, style = ImageFont.truetype(io.BytesIO(data), 12).getname()
+    except OSError as exc:
+        raise FontRejected("FrameTxt can't read that font file.") from exc
+    family = (family or "").strip()
+    if not family:
+        raise FontRejected("That font has no family name inside it.")
+    if "italic" in (style or "").lower() or "oblique" in (style or "").lower():
+        raise FontRejected(f"{family} {style} is italic. Titles use upright fonts, so italics aren't added.")
+    bundled = get_registry().families.get(family)
+    if bundled is not None and not bundled.user:
+        raise FontRejected(f"{family} already comes with FrameTxt.")
+    weight = _style_weight(style or "")
+    folder = get_settings().config_dir / "fonts" / "uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    slug = re.sub(r"[^a-z0-9]+", "-", family.lower()).strip("-") or "font"
+    dest = folder / f"{slug}-{weight}{ext}"
+    replaced = dest.exists()
+    for old in folder.glob(f"{slug}-{weight}.*"):  # a .ttf replacing an .otf of the same weight
+        old.unlink()
+    dest.write_bytes(data)
+    reload_fonts()
+    log.info("Added uploaded font %s %s (%s) from %s", family, style, weight, filename or "upload")
+    return InstalledFont(family=family, weight=weight, replaced=replaced)
+
+
+def reload_fonts() -> None:
+    """Pick up fonts added while running (uploads, Google Fonts) without a restart."""
+    get_registry.cache_clear()
+    for fn in (_reference, ascent_ratio, _load_font):
+        fn.cache_clear()

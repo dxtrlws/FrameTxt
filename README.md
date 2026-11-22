@@ -50,7 +50,7 @@ To build from source instead: clone the repository and run `docker compose up -d
 
 | In the container | What's in it | Back it up? |
 | --- | --- | --- |
-| `/config` | database, `secret.key`, your own fonts (`/config/fonts`) | Yes, together: the key unlocks the saved Plex sign-in and API keys |
+| `/config` | database, `secret.key`, your own fonts (`/config/fonts`, uploaded on the Fonts page or copied in) | Yes, together: the key unlocks the saved Plex sign-in and API keys |
 | `/assets` | stills, rendered cards, the backed-up original Plex thumbnails | Yes (the originals are what Restore puts back) |
 | `/media` | your TV folders, **read-only**, only for frame grabs | No |
 
