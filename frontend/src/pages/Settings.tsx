@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
 import { Link, navigate } from "../router";
-import { AiModelList, ImageModelForm, MediaForm, StillsForm, TmdbForm } from "../SettingsForms";
+import { AiModelList, ImageModelForm, MediaForm, NewEpisodesForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { Banner, Button, PageHeader, Spinner, Toggle } from "../ui";
 
 function TmdbLogo() {
@@ -181,6 +181,11 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
           stills and frames from the first third of each episode. Auto-apply sends each new card to Plex as soon as it's laid
           out, without review (off by default).
         </p>
+      </section>
+
+      <section className={section}>
+        <span className="label-caps">New episodes</span>
+        <NewEpisodesForm />
       </section>
 
       <section className={section}>

@@ -238,6 +238,24 @@ an empty card is refused), `test_imaging.py` (`check.covers_face`), `test_pipeli
    FrameTxt now uses … for every AI request." Title style names the model that actually read the poster
    (`style.model`).
 
+### New episodes laid out automatically, Plex webhook (Nov 21, branch `plex-webhook-auto-layout`)
+
+1. **Automatic layout:** each sync collects episodes that are new, or whose placeholder title just became real
+   (`SyncCounts.fresh`). `sync.queue_new_episodes` lays out those whose show already has a card, with the show's
+   style; shows never laid out are left alone. Logged `auto_layout`; the sync's message says "N new episodes
+   queued". Setting `sync.auto_layout` (on by default) in Settings → New episodes.
+2. **Plex webhook** (`api_webhook.py`, off by default): `POST /api/plex/webhook?code=…` reads Plex's multipart
+   `payload` (stdlib `email` parser, no new dependency). On `library.new` for an episode/season/show it waits
+   20 s and starts one sync (`start_sync(..., again_if_running=True)` runs once more if a sync is already
+   going). Wrong code → 403; other events are recorded and ignored.
+3. **Settings → New episodes:** the automatic layout switch; the webhook switch; the FrameTxt address the Plex
+   server can reach (warns on localhost); the full address with Copy; three steps for Plex Web → Settings →
+   Webhooks; "Last heard from Plex"; "Make a new code".
+
+Checked in the browser against the fake Plex: the section renders, the localhost warning shows, a real
+multipart webhook shows up under "Last heard from Plex", and a wrong code gets 403. Not tried with a real
+Plex server yet. Tests: `tests/test_webhook.py`.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
