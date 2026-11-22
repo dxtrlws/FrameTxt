@@ -1,11 +1,11 @@
 // Font library: every title font FrameTxt can use, with a sample drawn from the same font file
 // the cards are rendered with.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { fontBook } from "../card/sources";
 import type { ResolvedFont } from "../card/fonts";
-import { Banner, cx, PageHeader, Spinner } from "../ui";
+import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
 
 type Family = {
   name: string;
@@ -21,7 +21,7 @@ type Family = {
 const SOURCE: Record<Family["source"], string> = {
   bundled: "Comes with FrameTxt",
   google: "From Google Fonts (fetched for a show's title style)",
-  yours: "Yours (from /config/fonts)",
+  yours: "Yours (uploaded, or from /config/fonts)",
 };
 
 function Sample({ family, text }: { family: Family; text: string }) {
@@ -50,13 +50,49 @@ export function Fonts() {
   const [families, setFamilies] = useState<Family[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("The Long Way Home");
+  const [uploading, setUploading] = useState(false);
+  const [fontName, setFontName] = useState("");
+  const [notice, setNotice] = useState<{ tone: "info" | "error"; title: string; body?: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
+  const load = useCallback(
+    () =>
+      api
+        .get<{ families: Family[] }>("/api/fonts/library")
+        .then((r) => setFamilies(r.families))
+        .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load the fonts.")),
+    [],
+  );
   useEffect(() => {
-    api
-      .get<{ families: Family[] }>("/api/fonts/library")
-      .then((r) => setFamilies(r.families))
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load the fonts."));
-  }, []);
+    load();
+  }, [load]);
+
+  /** Upload each file in turn; the font list reloads at the end. One bad file doesn't stop the rest. */
+  const upload = async (files: File[]) => {
+    setUploading(true);
+    setNotice(null);
+    const added: string[] = [];
+    const failed: string[] = [];
+    for (const file of files) {
+      try {
+        const q = new URLSearchParams({ name: file.name, family: fontName.trim() });
+        const r = await api.upload<{ family: string; weight: number }>(`/api/fonts/upload?${q}`, file);
+        added.push(`${r.family} ${r.weight}`);
+      } catch (e) {
+        failed.push(`${file.name}: ${e instanceof ApiError ? e.message : "upload failed"}`);
+      }
+    }
+    await load();
+    setUploading(false);
+    if (added.length) setFontName("");
+    if (failed.length && !added.length) setNotice({ tone: "error", title: failed.length === 1 ? "That font wasn't added" : "Those fonts weren't added", body: failed.join(" · ") });
+    else
+      setNotice({
+        tone: "info",
+        title: `Added ${added.join(", ")}. You can use it in Title style now.`,
+        body: failed.length ? `Not added: ${failed.join(" · ")}` : undefined,
+      });
+  };
 
   const groups = (["bundled", "google", "yours"] as const).map((src) => ({ src, items: (families ?? []).filter((f) => f.source === src) }));
 
@@ -73,12 +109,37 @@ export function Fonts() {
           placeholder="Sample text"
           className="w-80 rounded-md border border-line bg-raised px-3 py-2 text-sm"
         />
+        <input
+          value={fontName}
+          onChange={(e) => setFontName(e.target.value)}
+          maxLength={60}
+          placeholder="Name (optional)"
+          title="What to call the font, e.g. Grey's Anatomy title. Leave empty to use the name inside the file. All the files you upload together get this name."
+          className="w-56 rounded-md border border-line bg-raised px-3 py-2 text-sm"
+        />
+        <Button onClick={() => fileRef.current?.click()} busy={uploading} title="Add .ttf or .otf files, one per weight (Regular, Bold…)">
+          Upload fonts
+        </Button>
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept=".ttf,.otf,font/ttf,font/otf"
+          className="hidden"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (files.length) upload(files);
+          }}
+        />
         <span className="text-xs text-muted">
-          To add your own, put .ttf or .otf files in the <span className="font-mono text-text">fonts</span> folder inside /config and
-          restart FrameTxt.
+          .ttf or .otf, one file per weight. "Read the poster" in Title style also looks at your fonts, so a clear name helps. They're saved in{" "}
+          <span className="font-mono text-text">/config/fonts</span> and stay after updates; fonts you copy there yourself show up
+          after a restart.
         </span>
       </div>
       {error && <Banner tone="error" title={error} />}
+      {notice && <Banner tone={notice.tone} title={notice.title}>{notice.body}</Banner>}
       {!families ? (
         <span className="flex items-center gap-3 text-sm text-muted">
           <Spinner /> Loading…
