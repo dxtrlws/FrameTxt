@@ -295,6 +295,7 @@ export function AiModelForm({
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState(editing?.model ?? "");
   const [available, setAvailable] = useState<string[]>([]);
+  const [typing, setTyping] = useState(false); // typing a model name instead of picking from the list
   const [loadingModels, setLoadingModels] = useState(false);
   const [test, setTest] = useState<ModelTest | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
@@ -317,6 +318,7 @@ export function AiModelForm({
     setLoadingModels(true);
     const r = await api.post<{ models: string[]; error?: string }>("/api/ai-models/available", body()).catch(() => ({ models: [], error: "Couldn't list models" }));
     setAvailable(r.models);
+    setTyping(false);
     if (r.error) setError(`Couldn't list models: ${r.error}`);
     else setError(null);
     setLoadingModels(false);
@@ -395,12 +397,26 @@ export function AiModelForm({
         )}
         <Field label="Model" hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
           <div className="flex gap-2">
-            <input className={field} list="frametxt-models" value={model} onChange={(e) => setModel(e.target.value)} placeholder="model name" />
-            <datalist id="frametxt-models">
-              {available.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
+            {available.length > 0 && !typing ? (
+              // A real list: every model on the server, whatever is picked now (a datalist hides
+              // the names that don't match what's already in the box).
+              <select
+                className={field}
+                value={model}
+                onChange={(e) => (e.target.value === "__type__" ? setTyping(true) : setModel(e.target.value))}
+              >
+                {!model && <option value="">Pick a model</option>}
+                {model && !available.includes(model) && <option value={model}>{model}</option>}
+                {available.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+                <option value="__type__">Type a name…</option>
+              </select>
+            ) : (
+              <input className={field} value={model} onChange={(e) => setModel(e.target.value)} placeholder="model name" />
+            )}
             <Button type="button" variant="ghost" onClick={loadModels} disabled={!ready} busy={loadingModels} className="px-2">
               List
             </Button>
