@@ -86,6 +86,7 @@ def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str
         "label_color": rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35)),
         "label_tracking": 0.14,
         "label_position": "above",
+        "label_bold": "none",
         "effect": "auto",
         "effect_color": "#000000",
         "source": "auto",
@@ -118,6 +119,8 @@ def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegis
         out["label_format"] = raw["label_format"]
     if raw.get("label_position") in ("above", "below"):
         out["label_position"] = raw["label_position"]
+    if raw.get("label_bold") in ("none", "season", "episode"):
+        out["label_bold"] = raw["label_bold"]
     if raw.get("effect") in EFFECTS:
         out["effect"] = raw["effect"]
     if raw.get("source") in ("auto", "ai", "user"):
@@ -142,6 +145,7 @@ def to_theme(style: dict[str, Any]) -> Theme:
         label_color=style["label_color"],
         label_tracking=style["label_tracking"],
         label_position=style["label_position"],
+        label_bold=style.get("label_bold", "none"),
         effect=style["effect"],
         effect_color=style["effect_color"],
     )

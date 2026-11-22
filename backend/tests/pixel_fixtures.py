@@ -60,6 +60,10 @@ def cases(fonts: FontRegistry, still: Image.Image, art: Image.Image) -> list[dic
         ("every_letter", "Sphinx of black quartz, judge my vow! (2) & 'Jumps' — 0123456789?", "middle_left",
          T(title_font, "#FFFFFF", fonts.label_family(), title_tracking=0.01), "vignette"),
         ("every_capital", "THE FIVE BOXING WIZARDS JUMP QUICKLY", "bottom_right", T("Archivo Black", "#F4D35E", "Fira Sans"), "gradient"),
+        # The S/E line with the episode (left) or season (right-aligned) number bolder.
+        ("bold_episode_number", "Crash Course", "bottom_left", T("Anton", "#F2EEE6", "Fira Sans", label_weight=400, label_bold="episode"), "auto"),
+        ("bold_season_number", "Crash Course", "bottom_right", T("Oswald" if fonts.has("Oswald") else "Anton", "#F2EEE6", fonts.label_family(),
+         label_weight=400, label_bold="season"), "gradient"),
     ]
     out = []
     for name, title, zone, theme, scrim in specs:

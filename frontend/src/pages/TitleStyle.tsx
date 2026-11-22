@@ -31,6 +31,81 @@ function Color({ value, onChange }: { value: string; onChange: (v: string) => vo
   );
 }
 
+/** A font name: type any Google Fonts family, or pick from every font FrameTxt has. The list
+ *  shows all of them when opened and narrows as you type. */
+function FontPicker({ value, fonts, onChange }: { value: string; fonts: string[]; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const shown = q ? fonts.filter((f) => f.toLowerCase().includes(q)) : fonts;
+  const pick = (f: string) => {
+    onChange(f);
+    setOpen(false);
+  };
+  return (
+    <div className="relative">
+      <input
+        className={cx(field, "pr-9")}
+        value={value}
+        spellCheck={false}
+        onFocus={() => {
+          setQuery("");
+          setOpen(true);
+        }}
+        onBlur={() => setOpen(false)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setQuery(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && open) {
+            e.stopPropagation();
+            setOpen(false);
+          } else if (e.key === "Enter" && open && shown.length) {
+            e.preventDefault();
+            pick(shown.find((f) => f.toLowerCase() === q) ?? shown[0]);
+          }
+        }}
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Show every font"
+        className="absolute top-0 right-0 flex h-full w-9 items-center justify-center text-muted hover:text-text"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          setQuery("");
+          setOpen((o) => !o);
+        }}
+      >
+        ▾
+      </button>
+      {open && (
+        <div className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-line bg-surface py-1 shadow-xl">
+          {shown.length ? (
+            shown.map((f) => (
+              <button
+                key={f}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pick(f);
+                }}
+                className={cx("block w-full px-3 py-1.5 text-left text-sm hover:bg-raised", f === value ? "text-accent" : "text-text")}
+              >
+                {f}
+              </button>
+            ))
+          ) : (
+            <p className="px-3 py-1.5 text-xs text-muted">Not one of yours. FrameTxt will look for it on Google Fonts.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Select<T extends string | number>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <select className={field} value={String(value)} onChange={(e) => onChange(options.find(([v]) => String(v) === e.target.value)![0])}>
@@ -85,6 +160,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   // Hand edits refresh the preview on their own, shortly after the last change.
   const [editTick, setEditTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [customFormat, setCustomFormat] = useState(false);
   const styleRef = useRef<TitleStyle | null>(null);
   const previewSeq = useRef(0);
   styleRef.current = style;
@@ -224,7 +300,8 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
     setBusy("");
   };
 
-  const presetKey = Object.keys(presets).find((k) => presets[k] === style?.label_format) ?? "custom";
+  const matched = Object.keys(presets).find((k) => presets[k] === style?.label_format);
+  const presetKey = customFormat || !matched ? "custom" : matched;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-8" onClick={onClose}>
@@ -344,8 +421,8 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 <summary className="cursor-pointer text-sm text-muted select-none hover:text-text">Adjust by hand</summary>
                 <div className="mt-4 flex flex-col gap-4">
               <p className="text-xs font-semibold tracking-wider text-muted uppercase">Title</p>
-              <Field label="Font" hint="Any Google Fonts family, e.g. Permanent Marker. It's downloaded when you preview.">
-                <input className={field} list="ft-fonts" value={style.title_font} onChange={(e) => set("title_font", e.target.value)} spellCheck={false} />
+              <Field label="Font" hint="Pick one, or type any Google Fonts family (e.g. Permanent Marker); it's downloaded when you preview.">
+                <FontPicker value={style.title_font} fonts={fonts} onChange={(v) => set("title_font", v)} />
               </Field>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Weight">
@@ -390,16 +467,30 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 <Select
                   value={presetKey}
                   options={[...Object.keys(presets).map((k) => [k, PRESET_NAMES[k] ?? presets[k]] as [string, string]), ["custom", "Custom…"]]}
-                  onChange={(k) => k !== "custom" && set("label_format", presets[k])}
+                  onChange={(k) => {
+                    setCustomFormat(k === "custom");
+                    if (k !== "custom") set("label_format", presets[k]);
+                  }}
                 />
               </Field>
               {presetKey === "custom" && (
-                <Field label="Custom format" hint="{season} {season2} {season_word} {episode} {episode2} {episode_word}">
+                <Field label="Your format" hint="Type the line, with {season} {season2} {season_word} {episode} {episode2} {episode_word} where the numbers go, e.g. Season {season} | Ep. {episode}">
                   <input className={field} value={style.label_format} onChange={(e) => set("label_format", e.target.value)} spellCheck={false} />
                 </Field>
               )}
               <Field label="Font">
-                <input className={field} list="ft-fonts" value={style.label_font} onChange={(e) => set("label_font", e.target.value)} spellCheck={false} />
+                <FontPicker value={style.label_font} fonts={fonts} onChange={(v) => set("label_font", v)} />
+              </Field>
+              <Field label="Bold">
+                <Select
+                  value={style.label_bold ?? "none"}
+                  options={[
+                    ["none", "Nothing (same weight)"],
+                    ["season", "The season number"],
+                    ["episode", "The episode number"],
+                  ]}
+                  onChange={(v) => set("label_bold", v)}
+                />
               </Field>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Colour">
@@ -416,11 +507,6 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   />
                 </Field>
               </div>
-              <datalist id="ft-fonts">
-                {fonts.map((f) => (
-                  <option key={f} value={f} />
-                ))}
-              </datalist>
                 </div>
               </details>
             </div>
