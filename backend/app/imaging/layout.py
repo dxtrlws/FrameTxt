@@ -38,7 +38,7 @@ TARGET_CONTRAST = 4.5
 SHADOW_BELOW = 7.0
 BRIGHT_P75 = 0.60
 
-BASE_OPACITY = {"vignette": 0.62, "gradient": 0.72, "soft": 0.55}
+BASE_OPACITY = {"vignette": 0.62, "gradient": 0.72, "soft": 0.62}
 
 
 @dataclass
@@ -63,6 +63,9 @@ class Theme:
     label_icon_tint: bool = True  # drawn in the S/E line's colour (else in its own colours)
     effect: str = "auto"  # auto / shadow / glow / outline / none
     effect_color: str = "#000000"
+    max_width: float = 0.50  # the widest a long title may go before it shrinks (WIDE_MAX_WIDTH)
+    scrim_style: str = "soft"  # the shadow behind the text: soft / vignette / gradient / auto / none
+    scrim_opacity: float | None = None  # its strength; None: the lightest that makes the text readable
 
 
 def apply_case(text: str, case: str | None) -> str:
@@ -145,11 +148,13 @@ def _label_icon(theme: Theme, font, size: int, text: str):
 
 
 def _label_bold(fonts: FontRegistry, theme: Theme, size: int, text: str):
+    """(Bold for widths, span, the line's weight, the bold weight). Without a bold part the line
+    keeps its weight; with one, the rest may be drawn lighter (see FontFamily.bold_pair)."""
     span = label_bold_span(text, theme.label_bold)
     if span is None:
-        return None, None
-    weight = fonts.family(theme.label_font).heavier(theme.label_weight)
-    return (fonts.font(theme.label_font, size, weight), *span), span
+        return None, None, theme.label_weight, None
+    rest, weight = fonts.family(theme.label_font).bold_pair(theme.label_weight)
+    return (fonts.font(theme.label_font, size, weight), *span), span, rest, weight
 
 
 def title_text(title: str, theme: Theme, fam) -> tuple[str, str]:
@@ -198,20 +203,22 @@ def fit_title(
     title_scale: float = TITLE_SCALE,
     weight: int | None = None,
     tracking: float = 0.0,
+    wide: float = WIDE_MAX_WIDTH,
 ):
     """(lines, scale, font, flags, max_width), keeping the show's size on every episode where it can:
     1. two lines in 40% of the width;
-    2. two lines in 50%;
+    2. two lines in `wide` (50% unless the show's style says otherwise);
     3. only then shrink (flagged), to 9%; then three lines down to 8%; never cut short."""
     H = CANVAS[1]
     start = min(0.17, max(0.10, title_scale))
-    wide_px = WIDE_MAX_WIDTH * CANVAS[0]
+    normal = min(MAX_WIDTH, wide)
+    wide_px = wide * CANVAS[0]
     size = round(start * H)
     font = fonts.font(family, size, weight)
     track = tracking * size
-    lines = wrap(text, font, MAX_WIDTH * CANVAS[0], track)
-    if _fits(lines, font, MAX_WIDTH * CANVAS[0], 2, track):
-        return lines, start, font, [], MAX_WIDTH
+    lines = wrap(text, font, normal * CANVAS[0], track)
+    if _fits(lines, font, normal * CANVAS[0], 2, track):
+        return lines, start, font, [], normal
 
     for max_lines, floor in ((2, MIN_TITLE_SCALE), (3, 0.08)):
         scale = start
@@ -226,11 +233,11 @@ def fit_title(
                     flags.append("title_shrunk")
                 if len(lines) > 2:
                     flags.append("title_three_lines")
-                return lines, scale, font, flags, WIDE_MAX_WIDTH
+                return lines, scale, font, flags, wide
             if scale <= floor:
                 break
             scale = round(max(floor, scale - 0.005), 4)
-    return lines, scale, font, ["title_too_long"], WIDE_MAX_WIDTH
+    return lines, scale, font, ["title_too_long"], wide
 
 
 def cap_height(font) -> float:
@@ -238,7 +245,9 @@ def cap_height(font) -> float:
     return float(-font.getbbox("H", anchor="ls")[1])
 
 
-def art_size(art: Image.Image, title_scale: float = TITLE_SCALE, with_label: bool = False) -> tuple[float, float]:
+def art_size(
+    art: Image.Image, title_scale: float = TITLE_SCALE, with_label: bool = False, wide: float = WIDE_MAX_WIDTH
+) -> tuple[float, float]:
     """Pixel size of title art on the card: about as tall as the show's title (taller when the
     art is set on two lines, plus room for the S/E line when the art includes it). Same width rule
     as typed titles: art that fits 40% of the width keeps that size, wider art keeps the show's size
@@ -250,15 +259,16 @@ def art_size(art: Image.Image, title_scale: float = TITLE_SCALE, with_label: boo
     else:
         h = title_scale * H * (1.15 if aspect >= 2.6 else 1.9)
     w = h * aspect
-    if w > WIDE_MAX_WIDTH * W:
-        w = WIDE_MAX_WIDTH * W
+    if w > wide * W:
+        w = wide * W
         h = w / aspect
     return w, h
 
 
-def _art_max(art_w_px: float) -> float:
-    """The text block's width limit for art this wide: 40%, or 50% for art wider than 40%."""
-    return MAX_WIDTH if art_w_px <= MAX_WIDTH * CANVAS[0] + 0.5 else WIDE_MAX_WIDTH
+def _art_max(art_w_px: float, wide: float = WIDE_MAX_WIDTH) -> float:
+    """The text block's width limit for art this wide: 40%, or `wide` for art wider than 40%."""
+    normal = min(MAX_WIDTH, wide)
+    return normal if art_w_px <= normal * CANVAS[0] + 0.5 else wide
 
 
 def art_color_of(art: Image.Image) -> tuple[int, int, int]:
@@ -277,21 +287,23 @@ def measure(
 ) -> tuple[float, float]:
     """Width and height of the text block, as fractions of the canvas."""
     W, H = CANVAS
+    wide = theme.max_width
     if art is not None and art_label:
-        aw, ah = art_size(art, title_scale, with_label=True)
-        return min(_art_max(aw), aw / W + 0.02), ah / H + 0.02
+        aw, ah = art_size(art, title_scale, with_label=True, wide=wide)
+        return min(_art_max(aw, wide), aw / W + 0.02), ah / H + 0.02
     if art is not None:
-        aw, ah = art_size(art, title_scale)
+        aw, ah = art_size(art, title_scale, wide=wide)
         label_px = round(LABEL_SCALE * H)
-        return min(_art_max(aw), aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
+        return min(_art_max(aw, wide), aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
     fam = fonts.family(theme.title_font)
     text, _ = title_text(title, theme, fam)
-    lines, scale, font, _, max_w = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking)
+    lines, scale, font, _, max_w = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking, wide)
     title_px = round(scale * H)
     label_px = round(LABEL_SCALE * H)
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
-    bold, _ = _label_bold(fonts, theme, label_px, label_text)
+    bold, _, rest_weight, _ = _label_bold(fonts, theme, label_px, label_text)
+    label_font = fonts.font(theme.label_font, label_px, rest_weight)
     icon, _ = _label_icon(theme, label_font, label_px, label_text)
     track = theme.title_tracking * title_px
     w = max(line_width(label_font, label_text, theme.label_tracking * label_px, bold, icon), *(line_width(font, ln, track) for ln in lines))
@@ -321,7 +333,7 @@ def build(
     theme: Theme,
     fonts: FontRegistry,
     title_scale: float = TITLE_SCALE,
-    scrim_style: str = "auto",
+    scrim_style: str | None = None,
     faces: list[Box] | None = None,
     art: Image.Image | None = None,
     art_asset_id: int | None = None,
@@ -336,7 +348,8 @@ def build(
     weight = theme.title_weight or fam.title_weight
 
     # 1. Fit the title: two lines, shrinking only if needed (then three lines, flagged).
-    lines, scale, font, fit_flags, title_max_w = fit_title(text, fam.name, fonts, title_scale, weight, theme.title_tracking)
+    wide = theme.max_width
+    lines, scale, font, fit_flags, title_max_w = fit_title(text, fam.name, fonts, title_scale, weight, theme.title_tracking, wide)
     flags.extend(fit_flags)
 
     title_px = round(scale * H)
@@ -346,7 +359,8 @@ def build(
     label_font = fonts.font(theme.label_font, label_px, theme.label_weight)
     label_track = theme.label_tracking * label_px
     label_text = with_glyphs(apply_case(label, theme.label_case), label_font)
-    label_bold, bold_span = _label_bold(fonts, theme, label_px, label_text)
+    label_bold, bold_span, label_weight, bold_weight = _label_bold(fonts, theme, label_px, label_text)
+    label_font = fonts.font(theme.label_font, label_px, label_weight)
     label_icon, icon_doc = _label_icon(theme, label_font, label_px, label_text)
 
     # 2. Block size and position (baselines; text is drawn from the ascender line).
@@ -361,10 +375,10 @@ def build(
 
     art_w = art_h = 0.0
     if art is not None and art_label:  # the art carries the S/E line too
-        art_w, art_h = art_size(art, title_scale, with_label=True)
+        art_w, art_h = art_size(art, title_scale, with_label=True, wide=wide)
         block_w, block_h = art_w, art_h
     elif art is not None:
-        art_w, art_h = art_size(art, title_scale)
+        art_w, art_h = art_size(art, title_scale, wide=wide)
         block_w = max(line_width(label_font, label_text, label_track, label_bold, label_icon), art_w)
         block_h = label_cap + gap + art_h
 
@@ -416,13 +430,17 @@ def build(
     #    and otherwise the card gets a letter shadow and a "low contrast" flag.
     small = cover(still, (480, 270))
     region_lum = float(np.percentile(_region(np.asarray(small.convert("L"), dtype=np.float32) / 255.0, block), 75))
+    scrim_style = scrim_style or theme.scrim_style or "auto"
     if scrim_style == "auto":
         style = "gradient" if region_lum > BRIGHT_P75 and zone.startswith("bottom") else "vignette"
     else:
         style = scrim_style
     opacity = BASE_OPACITY.get(style, 0.62)
-    if style == "vignette" and region_lum > BRIGHT_P75:
+    if style in ("vignette", "soft") and region_lum > BRIGHT_P75:
         opacity = 0.74
+    fixed = theme.scrim_opacity is not None and style != "none"  # a strength picked in the show's style
+    if fixed:
+        opacity = min(0.9, max(0.1, float(theme.scrim_opacity)))
     box = {"x": round(block.x, 4), "y": round(block.y, 4), "w": round(block.w, 4), "h": round(block.h, 4)}
     color = theme.title_color
     seen_color = rgb_to_hex(art_color_of(art)) if art is not None else color  # what the eye sees: art or text
@@ -435,7 +453,7 @@ def build(
 
     # Use only as much shadow as the text needs (aim a little above 4.5:1), up to the cap.
     scrim, ratio = _measure(opacity)
-    for op in (0.25, 0.35, 0.45, 0.55):
+    for op in () if fixed else (0.25, 0.35, 0.45, 0.55):
         if op >= opacity:
             break
         sc, r = _measure(op)
@@ -464,6 +482,7 @@ def build(
     doc = {
         "canvas": {"width": W, "height": H},
         "zone": zone,
+        "max_width": wide,  # the show's width limit, for the checks on hand edits
         "layers": [
             {"id": "bg", "type": "image", "fit": "cover", "locked": True},
             {"id": "scrim", "type": "scrim", **scrim},
@@ -473,8 +492,8 @@ def build(
                 "text": label_text,
                 "lines": [label_text],
                 "font": fonts.family(theme.label_font).name,
-                "weight": theme.label_weight,
-                **({"bold": list(bold_span), "bold_weight": fonts.family(theme.label_font).heavier(theme.label_weight)} if bold_span else {}),
+                "weight": label_weight,
+                **({"bold": list(bold_span), "bold_weight": bold_weight} if bold_span else {}),
                 **({"icon": icon_doc} if icon_doc else {}),
                 "size": LABEL_SCALE,
                 "tracking": theme.label_tracking,

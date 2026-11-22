@@ -54,9 +54,10 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - Layer docs use fractions of a 1920×1080 canvas; layers are `bg` / `scrim` / `label` / `title`.
 - Text only goes in four spots: `bottom_left`, `bottom_right`, `middle_left`, `middle_right`. Never the top.
 - The scrim never escalates into a band or big shadow. It is the lightest that reaches ~5:1 contrast;
-  otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow.
-- Text blocks are 40% wide; a title that won't fit two lines in 40% keeps the show's size in up to 50% instead of
-  shrinking. Only a title too wide even for 50% (one long word in a wide poster font) shrinks, flagged `title_shrunk`.
+  otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow. Its type is the
+  show's `scrim_style` (default `soft`, "Soft side"); a strength picked in Title style (`scrim_strength`) is used as is.
+- Text blocks are 40% wide; a title that won't fit two lines in 40% keeps the show's size in up to 50% (the show's
+  `max_width`, 30–80%) instead of shrinking. Only a title too wide even for that shrinks, flagged `title_shrunk`.
 - The title colour, font and size are the same on every episode of a show, unless one episode was changed by hand
   in the editor (`card.style_overrides`, merged by `theme.card_style`; kept on every re-layout).
 - The AI styles the lettering only; the label wording stays `S02 · E01` unless the user changes it.
