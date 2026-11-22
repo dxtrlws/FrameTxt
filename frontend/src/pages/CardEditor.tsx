@@ -871,12 +871,26 @@ function EpisodeStyle({
         `Title size · ${Math.round(value("title_scale") * 1000) / 10}% of the height`,
         <input
           type="range"
-          min={10}
-          max={17}
+          min={8}
+          max={22}
           step={0.5}
           value={value("title_scale") * 100}
           disabled={disabled}
           onChange={(e) => set("title_scale", Number(e.target.value) / 100)}
+          className="accent-[var(--color-accent)]"
+        />,
+      )}
+      {row(
+        "label_scale",
+        `Season and episode size · ${Math.round((value("label_scale") ?? 0.045) * 1000) / 10}% of the height`,
+        <input
+          type="range"
+          min={2.5}
+          max={8}
+          step={0.25}
+          value={(value("label_scale") ?? 0.045) * 100}
+          disabled={disabled}
+          onChange={(e) => set("label_scale", Number(e.target.value) / 100)}
           className="accent-[var(--color-accent)]"
         />,
       )}
