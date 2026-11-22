@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import assets, events, pipeline, settings_store, stills, worker
+from . import assets, events, pipeline, plex_service, settings_store, stills, worker
 from . import style as style_mod
 from .api_layout import card_detail
 from .db import get_db, session_scope
@@ -24,6 +24,7 @@ from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
 from .models import Asset, Card, CardVersion, Episode, Show, Still
+from .plex.client import PlexError
 from .style import format_label
 from .theme import (
     OVERRIDE_KEYS,
@@ -551,6 +552,40 @@ def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[st
     reason = None if tmdb else _tmdb_reason(db, ep, got.notes)
     db.commit()
     return {"added": added, "tmdb": tmdb, "reason": reason, "stills": _stills_out(db, ep.id)}
+
+
+@router.post("/episodes/{episode_id}/stills/plex")
+def plex_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Download every thumbnail Plex offers for the episode (its metadata agents' and the media
+    folder's, not ones an app uploaded, which carry text). Returns the new ones (`added`), all of
+    Plex's (`plex`), and why there's none (`reason`). Stills you deleted aren't brought back."""
+    ep = db.get(Episode, episode_id)
+    if ep is None:
+        raise HTTPException(404, "Episode not found")
+    server = plex_service.current_server(db)
+    if server is None:
+        raise HTTPException(409, "Connect Plex in Settings first")
+    src = pipeline.still_sources(db, ep.show, None, None)
+    if src.spoiler_safe:
+        raise HTTPException(409, "This show is spoiler-safe, so Plex's thumbnails aren't used (they can show any moment).")
+    client = plex_service.client_for(db, server)
+    before = {s["id"] for s in _stills_out(db, ep.id)}
+    try:
+        got, uploaded = stills.fetch_plex_choices(db, ep, client, src.prefer)
+    except PlexError as exc:
+        raise HTTPException(502, f"Plex: {exc}") from exc
+    added = [s.id for s in got if s.id not in before]
+    plex_ids = [s.id for s in got if not s.hidden]
+    reason = None
+    if not plex_ids:
+        reason = (
+            f"Plex only has thumbnails that apps uploaded ({uploaded}), and those carry text."
+            if uploaded
+            else "Plex has no other thumbnails for this episode."
+        )
+    events.log(db, "episode", "stills_fetched", ep.id, source="plex", added=len(added), skipped_uploads=uploaded)
+    db.commit()
+    return {"added": added, "plex": plex_ids, "reason": reason, "stills": _stills_out(db, ep.id)}
 
 
 MAX_UPLOAD = 25 * 1024 * 1024
