@@ -460,6 +460,20 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
               <Field label={`Size ${Math.round(style.title_scale * 100)}% of the height`}>
                 <input type="range" min={0.1} max={0.17} step={0.005} value={style.title_scale} onChange={(e) => set("title_scale", Number(e.target.value))} className="accent-[var(--color-accent)]" />
               </Field>
+              <Field
+                label={`Widest title ${Math.round((style.max_width ?? 0.5) * 100)}% of the width`}
+                hint="Titles use 40% of the width. A long title may spread up to this wide before it gets smaller."
+              >
+                <input
+                  type="range"
+                  min={0.3}
+                  max={0.8}
+                  step={0.01}
+                  value={style.max_width ?? 0.5}
+                  onChange={(e) => set("max_width", Number(e.target.value))}
+                  className="accent-[var(--color-accent)]"
+                />
+              </Field>
               <Field label="Effect">
                 <Select
                   value={style.effect}
@@ -477,6 +491,49 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 <Field label="Effect colour">
                   <Color value={style.effect_color} onChange={(v) => set("effect_color", v)} />
                 </Field>
+              )}
+
+              <p className="mt-2 text-xs font-semibold tracking-wider text-muted uppercase">Shadow behind the text</p>
+              <Field label="Type">
+                <Select
+                  value={style.scrim_style ?? "soft"}
+                  options={[
+                    ["soft", "Soft side"],
+                    ["vignette", "Soft oval"],
+                    ["gradient", "Corner gradient"],
+                    ["auto", "Automatic (oval, or a corner gradient on bright stills)"],
+                    ["none", "None"],
+                  ]}
+                  onChange={(v) => set("scrim_style", v)}
+                />
+              </Field>
+              {style.scrim_style !== "none" && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-semibold text-muted">
+                    Strength {style.scrim_strength == null ? "· automatic" : `${Math.round(style.scrim_strength * 100)}%`}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={0.9}
+                      step={0.01}
+                      value={style.scrim_strength ?? 0.6}
+                      onChange={(e) => set("scrim_strength", Number(e.target.value))}
+                      className={cx("flex-1 accent-[var(--color-accent)]", style.scrim_strength == null && "opacity-50")}
+                    />
+                    <label className="flex items-center gap-1.5 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={style.scrim_strength == null}
+                        onChange={(e) => set("scrim_strength", e.target.checked ? null : 0.6)}
+                        className="accent-[var(--color-accent)]"
+                      />
+                      Automatic
+                    </label>
+                  </div>
+                  <span className="text-[11px] text-muted/80">Automatic uses just enough shadow to make the text easy to read.</span>
+                </div>
               )}
 
               <p className="mt-2 text-xs font-semibold tracking-wider text-muted uppercase">Season and episode line</p>
@@ -498,7 +555,13 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
               <Field label="Font">
                 <FontPicker value={style.label_font} fonts={fonts} onChange={(v) => set("label_font", v)} />
               </Field>
-              <Field label="Bold">
+              <Field label="Weight">
+                <Select value={style.label_weight} options={WEIGHTS} onChange={(v) => set("label_weight", v)} />
+              </Field>
+              <Field
+                label="Bold"
+                hint={style.label_bold !== "none" && style.label_weight >= 800 ? "The line is already heavy, so the rest of it is drawn lighter to make the number stand out." : undefined}
+              >
                 <Select
                   value={style.label_bold ?? "none"}
                   options={[

@@ -364,6 +364,21 @@ centred on them. Options: colour (same as the text, or its own colours) and size
    to the typed separator. The browser gets it resized by `GET /api/label-icons/{id}?w=&h=` (same Lanczos resize).
 3. Pixel test: `label_icon_tinted`, `label_icon_own_colours` (18/18 match). Tests: `tests/test_label_icon.py`.
 
+### Title style: widest title, shadow type and strength, bold fix (Nov 22, branch `title-style-controls`)
+
+1. **Widest title** (`max_width`, 30–80%, default 50%): how wide a long title may spread before it shrinks.
+   `fit_title`/`art_size`/`_art_max` take it; the doc keeps it (`doc["max_width"]`) so the editor's width check
+   (`check.problems(..., max_width)`) uses the show's limit.
+2. **Shadow behind the text** (`scrim_style`: soft / vignette / gradient / auto / none, default **soft** "Soft side";
+   `scrim_strength`: null = automatic, or 0.1–0.9 used as is). `layout.build(scrim_style=None)` uses the show's; the
+   editor's pick for one card still wins. Soft side's cap is now the oval's (0.62, 0.74 on bright stills); tests that
+   check the automatic oval/corner choice set `scrim_style="auto"`.
+3. **Bold did nothing on a heavy S/E line**: with the line at 800–900 there was no heavier weight, so the "bold" part
+   looked the same. `FontFamily.bold_pair` now draws the rest lighter in that case (e.g. 900 → rest 600, number 900).
+   The S/E line has a Weight control now too.
+
+Tests: `tests/test_title_style_controls.py`. Full suite 171 passed; pixel test 18/18.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).

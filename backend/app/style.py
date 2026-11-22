@@ -28,6 +28,7 @@ _TENS = ["", "", "TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGH
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 CASES = ("upper", "title", "as_is")
 EFFECTS = ("auto", "shadow", "glow", "outline", "none")
+SCRIMS = ("soft", "vignette", "gradient", "auto", "none")
 
 
 def number_word(n: int) -> str:
@@ -93,6 +94,9 @@ def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str
         "label_icon_tint": True,
         "effect": "auto",
         "effect_color": "#000000",
+        "max_width": 0.5,  # the widest a long title may go (share of the card) before it shrinks
+        "scrim_style": "soft",  # the shadow behind the text: soft (side) / vignette / gradient / auto / none
+        "scrim_strength": None,  # 0.1-0.9, or None: the lightest that makes the text readable
         "source": "auto",
         "reason": None,
         "model": None,  # the AI model that read the poster (source "ai")
@@ -134,6 +138,14 @@ def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegis
         out["label_icon_tint"] = raw["label_icon_tint"]
     if raw.get("effect") in EFFECTS:
         out["effect"] = raw["effect"]
+    out["max_width"] = round(_num(raw.get("max_width"), 0.3, 0.8, out.get("max_width", 0.5)), 3)
+    if raw.get("scrim_style") in SCRIMS:
+        out["scrim_style"] = raw["scrim_style"]
+    out.setdefault("scrim_style", "soft")
+    if "scrim_strength" in raw:
+        strength = raw["scrim_strength"]
+        out["scrim_strength"] = None if strength is None or isinstance(strength, bool) else round(_num(strength, 0.1, 0.9, 0.6), 3)
+    out.setdefault("scrim_strength", None)
     if raw.get("source") in ("auto", "ai", "user"):
         out["source"] = raw["source"]
     if isinstance(raw.get("reason"), str):
@@ -163,4 +175,7 @@ def to_theme(style: dict[str, Any]) -> Theme:
         label_icon_tint=style.get("label_icon_tint", True),
         effect=style["effect"],
         effect_color=style["effect_color"],
+        max_width=style.get("max_width", 0.5),
+        scrim_style=style.get("scrim_style", "soft"),
+        scrim_opacity=style.get("scrim_strength"),
     )

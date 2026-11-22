@@ -404,6 +404,11 @@ export type TitleStyle = {
   label_icon_aspect?: number;
   label_icon_size?: number;
   label_icon_tint?: boolean;
+  /** The widest a long title may go (share of the card's width) before it gets smaller. */
+  max_width?: number;
+  /** The shadow behind the text, and its strength (null: just enough to read the text). */
+  scrim_style?: "soft" | "vignette" | "gradient" | "auto" | "none";
+  scrim_strength?: number | null;
   effect: "auto" | "shadow" | "glow" | "outline" | "none";
   effect_color: string;
   source: "auto" | "ai" | "user";
