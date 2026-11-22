@@ -25,6 +25,32 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
   );
 }
 
+/** One part of the hand-made style (title, shadow, S/E line, picture): closed by default, with a
+ *  short summary of what's set so you can tell the parts apart without opening them. */
+function Section({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
+  return (
+    <details className="group rounded-xl border border-line bg-raised/50">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 select-none hover:bg-raised [&::-webkit-details-marker]:hidden">
+        <span className="inline-block text-[10px] text-muted transition-transform group-open:rotate-90">▶</span>
+        <span className="shrink-0 text-sm font-semibold whitespace-nowrap text-text">{title}</span>
+        <span className="ml-auto min-w-0 truncate text-xs text-muted group-open:hidden" title={summary}>
+          {summary}
+        </span>
+      </summary>
+      <div className="flex flex-col gap-4 border-t border-line px-4 pt-4 pb-5">{children}</div>
+    </details>
+  );
+}
+
+const weightName = (w: number) => WEIGHTS.find(([v]) => v === w)?.[1] ?? String(w);
+const SCRIM_NAMES: Record<string, string> = {
+  soft: "Soft side",
+  vignette: "Soft oval",
+  gradient: "Corner gradient",
+  auto: "Automatic",
+  none: "No shadow",
+};
+
 function Color({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <div className="flex gap-2">
@@ -155,7 +181,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const [preview, setPreview] = useState<StylePreview | null>(null);
   const [busy, setBusy] = useState<"" | "preview" | "design" | "apply" | "reset" | "art" | "draw">("");
   const [error, setError] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [, setDirty] = useState(false);
   const [attempt, setAttempt] = useState<{ model: string; error: string } | null>(null);
   const [art, setArt] = useState<TitleArt | null>(null);
   const [useArt, setUseArt] = useState(false);
@@ -434,10 +460,12 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 )}
               </div>
 
-              <details className="group flex flex-col gap-4" open={dirty && style.source === "user"}>
-                <summary className="cursor-pointer text-sm text-muted select-none hover:text-text">Adjust by hand</summary>
-                <div className="mt-4 flex flex-col gap-4">
-              <p className="text-xs font-semibold tracking-wider text-muted uppercase">Title</p>
+              <div className="flex flex-col gap-2">
+                <p className="text-xs font-semibold tracking-wider text-muted uppercase">Adjust by hand</p>
+              <Section
+                title="Title"
+                summary={`${style.title_font} · ${weightName(style.title_weight)} · ${style.title_color} · ${Math.round(style.title_scale * 100)}%`}
+              >
               <Field label="Font" hint="Pick one, or type any Google Fonts family (e.g. Permanent Marker); it's downloaded when you preview.">
                 <FontPicker value={style.title_font} fonts={fonts} onChange={(v) => set("title_font", v)} />
               </Field>
@@ -493,7 +521,15 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 </Field>
               )}
 
-              <p className="mt-2 text-xs font-semibold tracking-wider text-muted uppercase">Shadow behind the text</p>
+              </Section>
+              <Section
+                title="Shadow behind the text"
+                summary={
+                  style.scrim_style === "none"
+                    ? SCRIM_NAMES.none
+                    : `${SCRIM_NAMES[style.scrim_style ?? "soft"] ?? "Soft side"} · ${style.scrim_strength == null ? "automatic" : `${Math.round(style.scrim_strength * 100)}%`}`
+                }
+              >
               <Field label="Type">
                 <Select
                   value={style.scrim_style ?? "soft"}
@@ -536,7 +572,11 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 </div>
               )}
 
-              <p className="mt-2 text-xs font-semibold tracking-wider text-muted uppercase">Season and episode line</p>
+              </Section>
+              <Section
+                title="Season and episode line"
+                summary={`${presetKey === "custom" ? style.label_format : PRESET_NAMES[presetKey] ?? style.label_format} · ${style.label_font}`}
+              >
               <Field label="Format">
                 <Select
                   value={presetKey}
@@ -572,8 +612,25 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   onChange={(v) => set("label_bold", v)}
                 />
               </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Colour">
+                  <Color value={style.label_color} onChange={(v) => set("label_color", v)} />
+                </Field>
+                <Field label="Position">
+                  <Select
+                    value={style.label_position}
+                    options={[
+                      ["above", "Above the title"],
+                      ["below", "Below the title"],
+                    ]}
+                    onChange={(v) => set("label_position", v)}
+                  />
+                </Field>
+              </div>
+              </Section>
+              <Section title="Picture between the numbers" summary={style.label_icon ? "Added" : "None"}>
               <Field
-                label="Picture between the numbers"
+                label="Picture"
                 hint={
                   style.label_icon && !SEPARATOR.test(style.label_format)
                     ? "Your format has no separator (·, |, ▸…), so the picture isn't shown. Put one where it should go."
@@ -626,23 +683,8 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   </Field>
                 </div>
               ) : null}
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Colour">
-                  <Color value={style.label_color} onChange={(v) => set("label_color", v)} />
-                </Field>
-                <Field label="Position">
-                  <Select
-                    value={style.label_position}
-                    options={[
-                      ["above", "Above the title"],
-                      ["below", "Below the title"],
-                    ]}
-                    onChange={(v) => set("label_position", v)}
-                  />
-                </Field>
+              </Section>
               </div>
-                </div>
-              </details>
             </div>
 
             <div className="flex flex-col gap-4">
