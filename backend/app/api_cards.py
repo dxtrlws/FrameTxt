@@ -184,18 +184,20 @@ def _check(db: Session, card: Card, doc: dict) -> dict[str, Any]:
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(422, f"The card's layers are incomplete ({exc})") from exc
     faces = list(_faces_for(asset.sha256, str(assets.abs_path(asset))))
-    probs = check.problems(block, faces)
+    warnings = check.problems(block, faces)
     ratio = None
     if block is not None:
         ratio = check.readability(doc, assets.open_image(asset), block, _art_loader(db) if art_ok else None)
     return {
-        "problems": probs,
+        # Rules the hand edit doesn't follow. Shown, never blocking: only the automatic layout follows them.
+        "warnings": warnings,
         "contrast": ratio,
         "readable": ratio is not None and check.is_readable(ratio),
         "zone": check.zone_of(block) if block else None,
         "block": block.as_dict() if block else None,
         "faces": [f.as_dict() for f in faces],
         "art_missing": not art_ok,
+        "covers_face": block is not None and check.covers_face(block, faces),
     }
 
 
@@ -311,8 +313,8 @@ def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_
         raise HTTPException(409, "This card is being laid out again; wait for it to finish")
     doc = copy.deepcopy(body.doc)
     result = _check(db, card, doc)
-    if result["problems"]:
-        raise HTTPException(422, " ".join(result["problems"]))
+    if result["block"] is None:
+        raise HTTPException(422, "The card has no title.")
     still_id, asset = _still_of(db, card, doc)
     doc["zone"] = result["zone"]
     doc["layout_source"] = "user"
@@ -329,6 +331,8 @@ def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_
     flags = [f for f in (base.flags if base else []) if f not in PLACEMENT_FLAGS]
     if not result["readable"]:
         flags.append("low_contrast")
+    if result["covers_face"]:
+        flags.append("covers_face")  # saved anyway (a hand edit); flagged so it stands out in review
     if result["art_missing"]:
         flags.append("title_art_missing")
     render_asset = assets.save_image(db, "render", jpeg)

@@ -1,7 +1,8 @@
-"""Rules a hand-edited card has to follow, and how readable it is.
+"""The rules the automatic layout follows, checked on a hand-edited card, and how readable it is.
 
-The editor in the browser lets you drag the text, so the server checks every saved
-layer document against the same rules the automatic layout follows:
+The editor in the browser lets you drag the text anywhere. The server checks every edit
+against the same rules and shows what it breaks, but a hand edit is always saved
+(changed Nov 21, 2026: it used to be refused). The rules:
 - 5% margins on the left, right and bottom; never in the top part of the card;
 - the text block at most 40% of the width (50% for a title that doesn't fit two lines in 40%
   at the show's size, so it keeps that size instead of shrinking);
@@ -79,8 +80,12 @@ def text_block(doc: dict, fonts: FontRegistry, art_ok: bool = True) -> Box | Non
     return Box(x0, y0, x1 - x0, y1 - y0)
 
 
+def covers_face(block: Box, faces: list[Box] | None) -> bool:
+    return any(block.overlap(f.padded(0.15)) > 0 for f in faces or [])
+
+
 def problems(block: Box | None, faces: list[Box] | None = None) -> list[str]:
-    """Plain-English reasons a card can't be saved as it is (empty when it's fine)."""
+    """Plain-English rules the card doesn't follow (empty when it's fine)."""
     if block is None:
         return ["The card has no title."]
     out = []
@@ -96,7 +101,7 @@ def problems(block: Box | None, faces: list[Box] | None = None) -> list[str]:
     # title that only fits at the show's size that way.
     if block.w > WIDE_MAX_WIDTH + SLACK:
         out.append("The text is wider than half the card.")
-    if any(block.overlap(f.padded(0.15)) > 0 for f in faces or []):
+    if covers_face(block, faces):
         out.append("The text covers a face.")
     return out
 

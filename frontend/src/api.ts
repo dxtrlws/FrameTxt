@@ -261,13 +261,15 @@ export type CardStyle = {
 
 /** POST /api/cards/{id}/check and the "check" part of a draft. */
 export type CardCheck = {
-  problems: string[];
+  /** Rules this hand edit doesn't follow. Shown only; a hand edit always saves. */
+  warnings: string[];
   contrast: number | null;
   readable: boolean;
   zone: string | null;
   block: Box | null;
   faces: Box[];
   art_missing: boolean;
+  covers_face: boolean;
 };
 
 export type CardDraft = { doc: CardDoc; still_id: number; flags: string[]; check: CardCheck; style_overrides: StyleOverrides };

@@ -206,6 +206,22 @@ title that didn't fit two lines in 40% of the width, card by card.
 Tests: `test_imaging.py` (40/50% at the show's size; a long word in Montserrat / Archivo Black shrinks with
 the flag), `test_pipeline.py` (one size across a laid-out show). Existing cards change on "Redo all".
 
+### Rules-only placement, free hand edits (Nov 21, branch `rules-placement-free-edits`)
+
+Dexter asked for text placement by the rules only, and for hand edits to save even when they break a rule
+(a Grey's Anatomy card couldn't be saved because the text touched a face box).
+
+1. **Placement:** lay out no longer asks the AI model for a spot (`choose_zone` and its prompt are gone from
+   `ai/layout_ai.py`); the rules' top spot is used. The AI model is still used to read the poster for
+   Title style and to check title art. Library, show page, Setup and Settings say placement is by the rules.
+   Older cards placed by AI keep their AI badge until they're redone.
+2. **Hand edits:** `/check` returns `warnings` (was `problems`) and saving never refuses for them; only a
+   card with no title is refused. The editor shows "Outside the usual layout rules" and Save/Approve stay on.
+   A saved edit that covers a face gets the `covers_face` flag ("Text may touch a face").
+
+Tests: `test_cards.py` (edits past the left/bottom edge, into the top part, too wide all save with warnings;
+an empty card is refused), `test_imaging.py` (`check.covers_face`).
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).

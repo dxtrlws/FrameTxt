@@ -274,7 +274,7 @@ def _ep_out(ep: Episode, card: Card | None) -> dict[str, Any]:
         "status": card.status if card else "none",
         "card_id": card.id if card else None,
         "version_id": card.current_version_id if card else None,
-        # "vision_model" (your AI model chose the spot), "rules" (built-in), "user" (edited), or None
+        # "rules" (built-in), "user" (edited), "vision_model" (an AI model chose the spot; older cards only), or None
         "layout_source": getattr(card, "_layout_source", None) if card else None,
         "flags": getattr(card, "_flags", None) or [] if card else [],
         "has_original": ep.original_thumb_asset_id is not None,

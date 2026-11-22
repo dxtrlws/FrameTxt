@@ -20,7 +20,6 @@ from . import (
     title_art,
 )
 from .ai.default import default_model_config
-from .ai.layout_ai import choose_zone
 from .ai.providers import AIError
 from .config import get_settings
 from .db import session_scope
@@ -185,7 +184,7 @@ def run_card(
             why = " · ".join(_NOTES.get(n, n) for n in gathered.notes) or "no source returned an image"
             raise PipelineError(f"No usable still found ({why})", "no_still")
         asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in candidates}
-        model_cfg, model_name, model_problem = default_model_config(db)
+        model_cfg, model_name, _ = default_model_config(db)  # checks the title art's spelling
 
         # Title art (see title_art.py): reuse this episode's art, or draw it when asked.
         art_state = (theme_row.label_style or {}).get("art") or {}
@@ -262,35 +261,14 @@ def run_card(
     ranked = sorted(trial, key=lambda z: (not scores[z].eligible, not readable[z], -scores[z].score))
     rules_zone = ranked[0]
 
-    # 4. Ask the model (if there is one); rules decide otherwise. The model only
-    #    picks the spot: font, colour and size are the show's style (plus this episode's own changes).
-    zone, source, reason = rules_zone, "rules", None
-    if model_problem:
-        flags.append(model_problem)
-    if model_cfg is not None:
-        say(f"Asking {model_name}")
-        try:
-            choice = choose_zone(model_cfg, img, title, label, scores, faces, block, readable)
-            if choice.zone not in trial:
-                alt = next((z for z in ranked if z not in choice.avoid), rules_zone)
-                zone, reason = alt, f"The model picked {choice.zone}, which overlaps a detected face; used {alt} instead."
-                flags.append("ai_choice_overridden")
-            elif not readable[choice.zone] and any(readable[z] for z in trial if z not in choice.avoid):
-                alt = next(z for z in ranked if readable[z] and z not in choice.avoid)
-                zone, source = alt, "vision_model"
-                reason = f"{choice.reason} (Moved to {alt.replace('_', ' ')}: the title wasn't readable where the model put it.)"
-                flags.append("moved_for_readability")
-            else:
-                zone, source, reason = choice.zone, "vision_model", choice.reason
-        except AIError as exc:
-            flags.append(f"ai_failed:{exc.kind}")
-            reason = f"AI model failed ({exc}); used the face-detection layout instead."
-    if reason is None:
-        z = scores[zone]
-        why = "clear of faces" if z.eligible else "the spot with the least face overlap"
-        reason = f"Rules: {zone.replace('_', ' ')} is {why}, readable, and the calmest background (busyness {z.busy:.2f})."
-        if not readable[zone]:
-            reason = f"Rules: {zone.replace('_', ' ')} is {why}; no spot gives full contrast on this still, so the letters get a shadow."
+    # 4. The rules pick the spot (changed Nov 21, 2026: the AI model no longer does).
+    #    Font, colour and size are the show's style (plus this episode's own changes).
+    zone, source = rules_zone, "rules"
+    z = scores[zone]
+    why = "clear of faces" if z.eligible else "the spot with the least face overlap"
+    reason = f"Rules: {zone.replace('_', ' ')} is {why}, readable, and the calmest background (busyness {z.busy:.2f})."
+    if not readable[zone]:
+        reason = f"Rules: {zone.replace('_', ' ')} is {why}; no spot gives full contrast on this still, so the letters get a shadow."
 
     say("Rendering")
     result = trial[zone]
@@ -329,7 +307,7 @@ def run_card(
                 "still_source": cand.source,
             },
             layout_source=source,
-            model_used=model_name if source == "vision_model" or any(f.startswith("ai_") for f in flags) else None,
+            model_used=model_name if any(f.startswith("ai_") for f in flags) else None,
             reason=reason,
             flags=sorted(set(flags)),
             render_asset_id=render_asset.id,
