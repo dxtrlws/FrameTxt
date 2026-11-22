@@ -119,7 +119,7 @@ def test_art_layer_replaces_the_typed_title():
     by_id = {ly["id"]: ly for ly in res.doc["layers"]}
     assert res.doc["layers"][3]["id"] == "title" and by_id["title"]["hidden"] is True
     a = by_id["title_art"]
-    assert a["type"] == "art" and a["asset_id"] == 7 and a["w"] <= layout.MAX_WIDTH + 1e-6
+    assert a["type"] == "art" and a["asset_id"] == 7 and a["w"] <= layout.WIDE_MAX_WIDTH + 1e-6
     assert a["x"] == pytest.approx(0.05, abs=1e-3) and a["y"] + a["h"] <= 0.951  # inside the safe margin
     assert by_id["label"]["y"] < a["y"]  # the S/E line sits above the art
 
@@ -130,6 +130,31 @@ def test_art_layer_replaces_the_typed_title():
     fallback = render.render(res.doc, still, fonts, load_art=None)
     assert fallback.getpixel((cx, cy)) != (212, 175, 55)
     assert fallback.tobytes() != render.cover(still).tobytes()
+
+
+def test_art_width_follows_the_title_rule():
+    """Like a typed title: art that fits 40% keeps its size, wider art keeps the show's size up to
+    50%, and only art wider than 50% is scaled down to 50%."""
+    W, H = layout.CANVAS
+    h_one_line = layout.TITLE_SCALE * H * 1.15  # wide art (aspect >= 2.6) is one line tall
+
+    narrow = Image.new("RGBA", (300, 100))  # 3:1 -> about 0.27 of the width
+    w, h = layout.art_size(narrow)
+    assert w / W < layout.MAX_WIDTH and h == pytest.approx(h_one_line)
+
+    mid = Image.new("RGBA", (450, 100))  # 4.5:1 -> about 0.42: the show's size, past 40%
+    w, h = layout.art_size(mid)
+    assert layout.MAX_WIDTH < w / W <= layout.WIDE_MAX_WIDTH and h == pytest.approx(h_one_line)
+
+    wide = Image.new("RGBA", (800, 100))  # 8:1 -> too wide even for 50%: scaled down to 50%
+    w, h = layout.art_size(wide)
+    assert w / W == pytest.approx(layout.WIDE_MAX_WIDTH) and h < h_one_line
+
+    theme = layout.Theme(title_font="Gelasio", title_color="#F5F1E8", label_font="Inter")
+    bw, _ = layout.measure("x", "S01 · E01", theme, FontRegistry(), art=mid)
+    assert layout.MAX_WIDTH < bw <= layout.WIDE_MAX_WIDTH
+    bw, _ = layout.measure("x", "S01 · E01", theme, FontRegistry(), art=narrow)
+    assert bw <= layout.MAX_WIDTH
 
 
 # -- end to end ----------------------------------------------------------------------

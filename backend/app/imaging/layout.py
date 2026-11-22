@@ -178,8 +178,9 @@ def cap_height(font) -> float:
 
 def art_size(art: Image.Image, title_scale: float = TITLE_SCALE, with_label: bool = False) -> tuple[float, float]:
     """Pixel size of title art on the card: about as tall as the show's title (taller when the
-    art is set on two lines, plus room for the S/E line when the art includes it), never wider
-    than the 40% text block."""
+    art is set on two lines, plus room for the S/E line when the art includes it). Same width rule
+    as typed titles: art that fits 40% of the width keeps that size, wider art keeps the show's size
+    in up to 50%, and only art wider than that is scaled down to 50%."""
     W, H = CANVAS
     aspect = art.width / max(1, art.height)
     if with_label:  # the title line(s) plus a small S/E line about a third as tall
@@ -187,10 +188,15 @@ def art_size(art: Image.Image, title_scale: float = TITLE_SCALE, with_label: boo
     else:
         h = title_scale * H * (1.15 if aspect >= 2.6 else 1.9)
     w = h * aspect
-    if w > MAX_WIDTH * W:
-        w = MAX_WIDTH * W
+    if w > WIDE_MAX_WIDTH * W:
+        w = WIDE_MAX_WIDTH * W
         h = w / aspect
     return w, h
+
+
+def _art_max(art_w_px: float) -> float:
+    """The text block's width limit for art this wide: 40%, or 50% for art wider than 40%."""
+    return MAX_WIDTH if art_w_px <= MAX_WIDTH * CANVAS[0] + 0.5 else WIDE_MAX_WIDTH
 
 
 def art_color_of(art: Image.Image) -> tuple[int, int, int]:
@@ -211,11 +217,11 @@ def measure(
     W, H = CANVAS
     if art is not None and art_label:
         aw, ah = art_size(art, title_scale, with_label=True)
-        return min(MAX_WIDTH, aw / W + 0.02), ah / H + 0.02
+        return min(_art_max(aw), aw / W + 0.02), ah / H + 0.02
     if art is not None:
         aw, ah = art_size(art, title_scale)
         label_px = round(LABEL_SCALE * H)
-        return min(MAX_WIDTH, aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
+        return min(_art_max(aw), aw / W + 0.02), (label_px * 1.85 + ah) / H + 0.02
     fam = fonts.family(theme.title_font)
     text, _ = title_text(title, theme, fam)
     lines, scale, font, _, max_w = fit_title(text, fam.name, fonts, title_scale, theme.title_weight, theme.title_tracking)
