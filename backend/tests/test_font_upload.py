@@ -1,0 +1,72 @@
+"""Uploading your own fonts on the Fonts page: saved in /config/fonts/uploads, usable without a restart."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from app import fonts  # noqa: E402
+
+ANTON = fonts.FONTS_DIR / "anton" / "Anton-Regular.ttf"
+
+
+@pytest.fixture
+def without_anton(tmp_path, monkeypatch):
+    """The bundled fonts minus Anton, so Anton's file can stand in for a font of your own."""
+    manifest = json.loads((fonts.FONTS_DIR / "fonts.json").read_text())
+    for fam in manifest["families"]:
+        fam["dir"] = str(fonts.FONTS_DIR / fam["dir"])
+    manifest["families"] = [f for f in manifest["families"] if f["name"] != "Anton"]
+    folder = tmp_path / "bundled"
+    folder.mkdir()
+    (folder / "fonts.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(fonts, "FONTS_DIR", folder)
+    fonts.reload_fonts()
+    yield
+    monkeypatch.undo()
+    fonts.reload_fonts()
+
+
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+
+    with TestClient(main.app) as c:
+        yield c
+
+
+def _send(client, data: bytes, name: str = "Anton-Regular.ttf"):
+    return client.post(f"/api/fonts/upload?name={name}", content=data, headers={"content-type": "font/ttf"})
+
+
+def test_upload_a_font_and_use_it_straight_away(client, without_anton, frametxt_dirs):
+    assert not fonts.get_registry().has("Anton")
+    r = _send(client, ANTON.read_bytes())
+    assert r.status_code == 200, r.text
+    assert r.json() == {"family": "Anton", "weight": 400, "replaced": False}
+    assert (frametxt_dirs / "config" / "fonts" / "uploads" / "anton-400.ttf").exists()
+
+    # No restart: the font list, the browser's font files and the renderer all have it.
+    lib = {f["name"]: f for f in client.get("/api/fonts/library").json()["families"]}
+    assert lib["Anton"]["source"] == "yours" and lib["Anton"]["weights"] == [400]
+    assert any(f["family"] == "Anton" for f in client.get("/api/fonts/faces").json()["faces"])
+    assert fonts.get_registry().font("Anton", 100).getname()[0] == "Anton"
+
+    # The same file again replaces it.
+    assert _send(client, ANTON.read_bytes()).json()["replaced"] is True
+
+
+def test_upload_rejects_what_it_cant_use(client):
+    r = _send(client, b"not a font at all")
+    assert r.status_code == 422 and ".ttf or .otf" in r.json()["detail"]
+    r = _send(client, b"\x00\x01\x00\x00" + b"\x00" * 64)
+    assert r.status_code == 422 and "can't read" in r.json()["detail"]
+    r = _send(client, ANTON.read_bytes())  # Anton is bundled here
+    assert r.status_code == 422 and "already comes with FrameTxt" in r.json()["detail"]
+    assert _send(client, b"").status_code == 400

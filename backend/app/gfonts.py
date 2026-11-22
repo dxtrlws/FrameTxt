@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 
 from .config import get_settings
-from .fonts import get_registry
+from .fonts import get_registry, reload_fonts
 
 log = logging.getLogger("frametxt.gfonts")
 
@@ -83,6 +83,6 @@ def fetch(family: str) -> str:
         raise FontFetchError(f"Google Fonts has no family called {family!r}")
 
     (folder / "family.txt").write_text(family)  # files are named <slug>-<weight>.ttf
-    get_registry.cache_clear()
+    reload_fonts()
     log.info("Installed Google font %s", family)
     return family
