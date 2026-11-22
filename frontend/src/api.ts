@@ -398,6 +398,12 @@ export type TitleStyle = {
   label_tracking: number;
   label_position: "above" | "below";
   label_bold: "none" | "season" | "episode";
+  /** A picture drawn in place of the S/E line's separator (asset id), its width/height, size in capitals, and
+   *  whether it takes the line's colour. */
+  label_icon?: number | null;
+  label_icon_aspect?: number;
+  label_icon_size?: number;
+  label_icon_tint?: boolean;
   effect: "auto" | "shadow" | "glow" | "outline" | "none";
   effect_color: string;
   source: "auto" | "ai" | "user";

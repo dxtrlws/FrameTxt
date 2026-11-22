@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -92,3 +93,54 @@ def thumbnail_path(asset: Asset, width: int) -> Path:
         img.thumbnail((width, width))
         img.convert("RGB").save(dest, "JPEG", quality=85)
     return dest
+
+
+# -- the S/E line picture -------------------------------------------------------------
+
+LABEL_ICON_KIND = "label_icon"
+LABEL_ICON_MAX = 512  # px tall; it's drawn about as tall as a capital letter
+
+
+class IconRejected(ValueError):
+    """An uploaded picture that can't be used (the message is shown as is)."""
+
+
+def prepare_label_icon(data: bytes) -> bytes:
+    """A picture for the S/E line as a PNG: trimmed to what's drawn (by its transparency) and
+    at most LABEL_ICON_MAX px tall."""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception as exc:  # Pillow raises many kinds for a file it can't read
+        raise IconRejected("That isn't a picture FrameTxt can read. Use a PNG.") from exc
+    img = img.convert("RGBA")
+    box = img.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    if box is None:
+        raise IconRejected("That picture is empty (fully transparent).")
+    img = img.crop(box)
+    if img.height > LABEL_ICON_MAX:
+        img = img.resize((max(1, round(img.width * LABEL_ICON_MAX / img.height)), LABEL_ICON_MAX), Image.Resampling.LANCZOS)
+    if img.width > img.height * 8:
+        raise IconRejected("That picture is too wide for the S/E line. Use one about as wide as it is tall.")
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def label_icon(asset_id: int) -> Image.Image:
+    """The S/E line picture (RGBA), for the renderer. LookupError if it's missing."""
+    from .db import session_scope
+
+    with session_scope() as db:
+        row = db.get(Asset, asset_id)
+        path = abs_path(row) if row is not None and row.kind == LABEL_ICON_KIND else None
+    if path is None or not path.exists():
+        raise LookupError("no S/E line picture")
+    return _icon_file(str(path))
+
+
+@lru_cache(maxsize=16)
+def _icon_file(path: str) -> Image.Image:  # files are named by their SHA-256, so never change
+    img = Image.open(path)
+    img.load()
+    return img.convert("RGBA")

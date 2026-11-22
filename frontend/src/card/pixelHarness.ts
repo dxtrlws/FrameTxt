@@ -5,7 +5,7 @@ import type { CardDoc } from "./doc";
 import { FontBook, type FaceInfo } from "./fonts";
 import { loadDocFonts, renderCard } from "./render";
 
-type Case = { name: string; doc: CardDoc; ref: string; jpg: string; art: string | null };
+type Case = { name: string; doc: CardDoc; ref: string; jpg: string; art: string | null; icon?: string | null };
 export type CaseResult = {
   name: string;
   mean: number; // mean absolute difference per channel (0-255)
@@ -44,12 +44,13 @@ async function run(base: string, withImages: boolean): Promise<CaseResult[]> {
   for (const c of data.cases) {
     await loadDocFonts(c.doc, fonts);
     const art = c.art ? await loadImage(`${base}/${c.art}`) : null;
+    const icon = c.icon ? await loadImage(`${base}/${c.icon}`) : null;
     const W = c.doc.canvas?.width ?? 1920;
     const H = c.doc.canvas?.height ?? 1080;
     const canvas = document.createElement("canvas");
     canvas.width = W;
     canvas.height = H;
-    renderCard(canvas.getContext("2d")!, c.doc, { background, art, fonts });
+    renderCard(canvas.getContext("2d")!, c.doc, { background, art, icon, fonts });
     const mine = canvas.getContext("2d")!.getImageData(0, 0, W, H).data;
     const ref = pixels(await loadImage(`${base}/${c.ref}`), W, H);
     let sum = 0;

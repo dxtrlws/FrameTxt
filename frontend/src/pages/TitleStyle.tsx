@@ -5,6 +5,9 @@ import { Banner, Button, cx, Spinner } from "../ui";
 const field =
   "w-full rounded-lg border border-line bg-raised px-3 py-2 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
 
+/** A separator the S/E line's picture can replace: " · ", " | ", " ▸ "… (as on the server). */
+const SEPARATOR = /\s[·•▸▶›»>|/\-–—:]\s/;
+
 const PRESET_NAMES: Record<string, string> = {
   short: "S02 · E01",
   words: "SEASON TWO ▸ EPISODE ONE",
@@ -185,10 +188,24 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showId]);
 
-  const set = <K extends keyof TitleStyle>(k: K, v: TitleStyle[K]) => {
+  const set = <K extends keyof TitleStyle>(k: K, v: TitleStyle[K]) => setMany({ [k]: v } as Partial<TitleStyle>);
+  const setMany = (edits: Partial<TitleStyle>) => {
     setDirty(true);
-    setStyle((s) => (s ? { ...s, [k]: v, source: "user" } : s));
+    setStyle((s) => (s ? { ...s, ...edits, source: "user" } : s));
     setEditTick((t) => t + 1);
+  };
+
+  const iconInput = useRef<HTMLInputElement>(null);
+  const [iconBusy, setIconBusy] = useState(false);
+  const uploadIcon = async (file: File) => {
+    setIconBusy(true);
+    try {
+      setMany(await api.upload<Partial<TitleStyle>>(`/api/shows/${showId}/style/label-icon`, file));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That picture couldn't be added.");
+    }
+    setIconBusy(false);
   };
 
   useEffect(() => {
@@ -492,6 +509,60 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                   onChange={(v) => set("label_bold", v)}
                 />
               </Field>
+              <Field
+                label="Picture between the numbers"
+                hint={
+                  style.label_icon && !SEPARATOR.test(style.label_format)
+                    ? "Your format has no separator (·, |, ▸…), so the picture isn't shown. Put one where it should go."
+                    : "Drawn where the separator (·, |, ▸…) is, about as tall as the capitals. A PNG with a transparent background works best."
+                }
+              >
+                <div className="flex items-center gap-2">
+                  {style.label_icon ? (
+                    <img src={`/api/label-icons/${style.label_icon}`} alt="" className="h-9 max-w-24 rounded-md border border-line bg-raised object-contain p-1.5" />
+                  ) : null}
+                  <Button onClick={() => iconInput.current?.click()} busy={iconBusy}>
+                    {style.label_icon ? "Change" : "Add a picture"}
+                  </Button>
+                  {style.label_icon ? <Button onClick={() => set("label_icon", null)}>Remove</Button> : null}
+                  <input
+                    ref={iconInput}
+                    type="file"
+                    accept="image/png,image/webp,image/gif,image/jpeg,.png,.webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) void uploadIcon(file);
+                    }}
+                  />
+                </div>
+              </Field>
+              {style.label_icon ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Picture colour">
+                    <Select
+                      value={style.label_icon_tint === false ? "own" : "text"}
+                      options={[
+                        ["text", "Same as the text"],
+                        ["own", "Its own colours"],
+                      ]}
+                      onChange={(v) => set("label_icon_tint", v === "text")}
+                    />
+                  </Field>
+                  <Field label={`Picture size ${Math.round((style.label_icon_size ?? 1) * 100)}%`}>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2}
+                      step={0.05}
+                      value={style.label_icon_size ?? 1}
+                      onChange={(e) => set("label_icon_size", Number(e.target.value))}
+                      className="accent-[var(--color-accent)]"
+                    />
+                  </Field>
+                </div>
+              ) : null}
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Colour">
                   <Color value={style.label_color} onChange={(v) => set("label_color", v)} />

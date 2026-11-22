@@ -13,6 +13,8 @@ export type CardSources = {
   background: CanvasImageSource;
   /** The title art, ideally already resized to its box by the server (GET /api/art/{id}?w=&h=); null if missing. */
   art?: CanvasImageSource | null;
+  /** The S/E line picture, already resized by the server (GET /api/label-icons/{id}?w=&h=); null if missing. */
+  icon?: CanvasImageSource | null;
   fonts: FontBook;
 };
 
@@ -70,25 +72,71 @@ function boldPart(fonts: FontBook, layer: TextLayer): Bold | null {
   return [fonts.resolve(layer.font, layer.bold_weight ?? 700).resolved, span[0], span[1]];
 }
 
-/** Width of a line with its bold part (like line_width(..., bold) on the server). Chars by code point. */
-function lineWidthBold(fonts: FontBook, font: ResolvedFont, line: string, px: number, tracking: number, bold: Bold | null): number {
-  if (!bold) return fonts.lineWidth(font, line, px, tracking);
+/** A picture in place of letters [start, end) of the first line, and its width in px (like Icon on the server). */
+type Icon = [number, number, number];
+
+/** The layer's picture, if it fits its first line (like icon_part() on the server). */
+export function iconPart(layer: TextLayer, px: number, line: string): Icon | null {
+  const ic = layer.icon;
+  if (!ic || !ic.asset_id) return null;
+  const n = [...line].length;
+  if (!(ic.start >= 0 && ic.start < ic.end && ic.end <= n)) return null;
+  return [ic.start, ic.end, Math.max(1, pyRound((ic.w ?? 1) * px))];
+}
+
+/** Where the picture is drawn, in whole pixels (like icon_box() on the server). */
+export function iconBox(layer: TextLayer, px: number, icon: Icon, left: number, baseline: number): { x: number; y: number; w: number; h: number } {
+  const h = Math.max(1, pyRound((layer.icon?.h ?? 0.7) * px));
+  return { x: pyRound(left), y: pyRound(baseline - (layer.icon?.mid ?? 0.35) * px - h / 2), w: icon[2], h };
+}
+
+/** Width of a line with its bold part and picture (like line_width(..., bold, icon) on the server). Chars by code point. */
+function lineWidthBold(
+  fonts: FontBook, font: ResolvedFont, line: string, px: number, tracking: number, bold: Bold | null, icon: Icon | null = null,
+): number {
+  if (!bold && !icon) return fonts.lineWidth(font, line, px, tracking);
   const chars = [...line];
+  if (!icon) {
+    let w = 0;
+    chars.forEach((ch, j) => (w += fonts.advance(bold && bold[1] <= j && j < bold[2] ? bold[0] : font, ch, px)));
+    return w + tracking * Math.max(0, chars.length - 1);
+  }
   let w = 0;
-  chars.forEach((ch, j) => (w += fonts.advance(bold[1] <= j && j < bold[2] ? bold[0] : font, ch, px)));
-  return w + tracking * Math.max(0, chars.length - 1);
+  let n = 0;
+  chars.forEach((ch, j) => {
+    if (icon[0] < j && j < icon[1]) return;
+    w += j === icon[0] ? icon[2] : fonts.advance(bold && bold[1] <= j && j < bold[2] ? bold[0] : font, ch, px);
+    n += 1;
+  });
+  return w + tracking * Math.max(0, n - 1);
+}
+
+/** x of the picture: the cursor when letterPositions() reaches it (like icon_left() on the server). */
+function iconLeft(
+  fonts: FontBook, font: ResolvedFont, px: number, line: string, x: number, tracking: number, align: string, bold: Bold | null, icon: Icon,
+): number {
+  let cursor = align === "right" ? x - lineWidthBold(fonts, font, line, px, tracking, bold, icon) : x;
+  [...line].slice(0, icon[0]).forEach((ch, j) => {
+    cursor += fonts.advance(bold && bold[1] <= j && j < bold[2] ? bold[0] : font, ch, px) + tracking;
+  });
+  return cursor;
 }
 
 function letterPositions(
   fonts: FontBook, font: ResolvedFont, px: number, lines: string[], x: number, baseline: number, step: number,
-  tracking: number, align: string, bold: Bold | null = null,
+  tracking: number, align: string, bold: Bold | null = null, icon: Icon | null = null,
 ): Place[] {
   const K = SUPERSAMPLE;
   const out: Place[] = [];
   lines.forEach((line, i) => {
     const b = i === 0 ? bold : null;
-    let cursor = align === "right" ? x - lineWidthBold(fonts, font, line, px, tracking, b) : x;
+    const ic = i === 0 ? icon : null;
+    let cursor = align === "right" ? x - lineWidthBold(fonts, font, line, px, tracking, b, ic) : x;
     [...line].forEach((ch, j) => {
+      if (ic && ic[0] <= j && j < ic[1]) {
+        if (j === ic[0]) cursor += ic[2] + tracking;
+        return;
+      }
       const isBold = b !== null && b[1] <= j && j < b[2];
       if (!/\s/.test(ch)) out.push([ch, snap(cursor * K), snap((baseline + i * step) * K), isBold ? 1 : 0]);
       cursor += fonts.advance(isBold ? b[0] : font, ch, px) + tracking;
@@ -205,7 +253,17 @@ function setFont(ctx: Ctx, font: ResolvedFont, px: number): void {
   if ("letterSpacing" in c) c.letterSpacing = "0px";
 }
 
-export function drawTextLayer(ctx: Ctx, layer: TextLayer, fonts: FontBook, W: number, H: number): void {
+/** The picture filled with one colour (its alpha kept), like pasting a colour through its alpha on the server. */
+function tintedIcon(pic: CanvasImageSource, w: number, h: number, color: string): HTMLCanvasElement {
+  const c = scratch(w, h);
+  c.drawImage(pic, 0, 0);
+  c.globalCompositeOperation = "source-in";
+  c.fillStyle = color;
+  c.fillRect(0, 0, w, h);
+  return c.canvas;
+}
+
+export function drawTextLayer(ctx: Ctx, layer: TextLayer, fonts: FontBook, W: number, H: number, pic: CanvasImageSource | null = null): void {
   const px = textPx(layer.size, H);
   const { resolved: font } = fonts.resolve(layer.font, layer.weight);
   const tracking = (layer.tracking ?? 0) * px;
@@ -216,14 +274,24 @@ export function drawTextLayer(ctx: Ctx, layer: TextLayer, fonts: FontBook, W: nu
   const lines = layer.lines?.length ? layer.lines : [layer.text ?? ""];
   const bold = boldPart(fonts, layer);
   const boldFont = bold ? bold[0] : null;
+  // The picture in place of the separator; if it couldn't be loaded the separator is typed instead.
+  const icon = pic ? iconPart(layer, px, lines[0]) : null;
+  const box = icon ? iconBox(layer, px, icon, iconLeft(fonts, font, px, lines[0], x, tracking, align, bold, icon), y) : null;
 
   if (layer.shadow) {
     const sh = layer.shadow;
-    const places = letterPositions(fonts, font, px, lines, x + (sh.dx ?? 0) * H, y + (sh.dy ?? 0.002) * H, step, tracking, align, bold);
+    const sx = x + (sh.dx ?? 0) * H;
+    const sy = y + (sh.dy ?? 0.002) * H;
+    const places = letterPositions(fonts, font, px, lines, sx, sy, step, tracking, align, bold, icon);
     const mask = glyphMask(font, px, places, 0, boldFont);
-    if (mask) drawShadow(ctx, W, H, sh, (m) => m.drawImage(maskCanvas(mask, "#ffffff"), mask.x, mask.y));
+    const sbox = icon ? iconBox(layer, px, icon, iconLeft(fonts, font, px, lines[0], sx, tracking, align, bold, icon), sy) : null;
+    if (mask || sbox)
+      drawShadow(ctx, W, H, sh, (m) => {
+        if (mask) m.drawImage(maskCanvas(mask, "#ffffff"), mask.x, mask.y);
+        if (sbox && pic) m.drawImage(tintedIcon(pic, sbox.w, sbox.h, "#ffffff"), sbox.x, sbox.y);
+      });
   }
-  const places = letterPositions(fonts, font, px, lines, x, y, step, tracking, align, bold);
+  const places = letterPositions(fonts, font, px, lines, x, y, step, tracking, align, bold, icon);
   if (layer.stroke) {
     const strokeW = Math.max(1, pyRound((layer.stroke.width ?? 0.03) * px));
     const mask = glyphMask(font, px, places, strokeW, boldFont);
@@ -231,6 +299,10 @@ export function drawTextLayer(ctx: Ctx, layer: TextLayer, fonts: FontBook, W: nu
   }
   const mask = glyphMask(font, px, places, 0, boldFont);
   if (mask) ctx.drawImage(maskCanvas(mask, layer.color ?? "#FFFFFF"), mask.x, mask.y);
+  if (box && pic) {
+    const tint = layer.icon?.tint ?? true;
+    ctx.drawImage(tint ? tintedIcon(pic, box.w, box.h, layer.color ?? "#FFFFFF") : pic, box.x, box.y, box.w, box.h);
+  }
 }
 
 export function artRect(layer: ArtLayer, W: number, H: number): { x: number; y: number; w: number; h: number } {
@@ -276,7 +348,7 @@ export function renderCard(ctx: Ctx, doc: CardDoc, src: CardSources): void {
         ctx.putImageData(data, x0, y0);
       }
     } else if (layer.type === "text") {
-      drawTextLayer(ctx, layer, src.fonts, W, H);
+      drawTextLayer(ctx, layer, src.fonts, W, H, layer.icon ? (src.icon ?? null) : null);
     } else if (layer.type === "art" && src.art) {
       drawArtLayer(ctx, layer, src.art, W, H);
     }
@@ -295,7 +367,8 @@ export function layerRect(layer: TextLayer | ArtLayer, fonts: FontBook, W: numbe
   const lines = layer.lines?.length ? layer.lines : [layer.text ?? ""];
   const tracking = (layer.tracking ?? 0) * px;
   const bold = boldPart(fonts, layer);
-  const width = Math.max(...lines.map((l, i) => lineWidthBold(fonts, font, l, px, tracking, i === 0 ? bold : null)));
+  const icon = iconPart(layer, px, lines[0]);
+  const width = Math.max(...lines.map((l, i) => lineWidthBold(fonts, font, l, px, tracking, i === 0 ? bold : null, i === 0 ? icon : null)));
   const first = layer.y * H + font.ascent * px;
   const last = first + (lines.length - 1) * px * (layer.line_height ?? 1.05);
   const m = scratch(4, 4);
