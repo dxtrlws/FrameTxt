@@ -85,51 +85,28 @@ def test_layout_a_show_with_rules(client, fake_plex):
     assert card["version"]["version_no"] == 3 and len(card["versions"]) == 3
 
 
-def test_layout_uses_ai_model_when_set(client, fake_plex):
+def test_layout_places_text_by_rules_even_with_an_ai_model(client, fake_plex):
+    """The AI model never picks the spot (changed Nov 21, 2026): lay out makes no model calls."""
     shows = _setup(client, fake_plex)
     harbor = next(s for s in shows if s["title"] == "Harbor Lights")
 
     def reply(r):
-        text = r["body"]["messages"][1]["content"][0]["text"]
-        if "left_half_color" in text:  # the Test button
-            return 200, {"choices": [{"message": {"content": '{"left_half_color": "red", "zone": "bottom_left"}'}}]}
-        return 200, {"choices": [{"message": {"content": '{"zone": "middle_right", "title_scale": 0.14, "avoid": [], "reason": "calm water"}'}}]}
+        return 200, {"choices": [{"message": {"content": '{"left_half_color": "red", "zone": "bottom_left"}'}}]}
 
     with FakeHTTP({("POST", "/v1/chat/completions"): reply}) as llm:
         saved = client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": llm.url}).json()
         assert saved["test"]["ok"] and saved["model"]["is_default"]
+        tested = len(llm.requests)
         client.post(f"/api/shows/{harbor['id']}/layout", json={})
         _drain()
+        assert len(llm.requests) == tested  # only the Test button asked the model anything
 
     eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
-    card = client.get(f"/api/cards/{next(e for e in eps if e['card_id'])['card_id']}").json()
-    assert card["version"]["layout_source"] == "vision_model"
-    assert card["version"]["reason"].startswith("calm water")
-    # Laying out never reads the poster: only the Title style window does that.
+    for e in (e for e in eps if e["card_id"]):
+        v = client.get(f"/api/cards/{e['card_id']}").json()["version"]
+        assert v["layout_source"] == "rules" and v["reason"].startswith("Rules:")
+        assert not any(f.startswith("ai_") for f in v["flags"])
     assert client.get(f"/api/shows/{harbor['id']}/style").json()["style"]["source"] == "auto"
-    asks = [r["body"]["messages"][1]["content"][0]["text"] for r in llm.requests]
-    assert asks and not any("lettering" in t.lower() for t in asks)
-    # The model's spot is kept unless the title wasn't readable there.
-    assert card["version"]["layers"]["zone"] == "middle_right" or "moved_for_readability" in card["version"]["flags"]
-
-
-def test_ai_failure_falls_back_to_rules(client, fake_plex):
-    shows = _setup(client, fake_plex)
-    quiet = next(s for s in shows if s["title"] == "The Quiet Year")
-    with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (500, {"error": "boom"})}) as llm:
-        client.post("/api/ai-models", json={"provider": "openai_compatible", "model": "llava", "base_url": llm.url})
-        client.post("/api/ai-models/1/default")
-        from app.db import session_scope
-        from app.models import AIModel
-
-        with session_scope() as db:  # pretend the test passed earlier
-            db.get(AIModel, 1).supports_vision = True
-        client.post(f"/api/shows/{quiet['id']}/layout", json={"season": 1})
-        _drain()
-    eps = client.get(f"/api/shows/{quiet['id']}").json()["seasons"][0]["episodes"]
-    card = client.get(f"/api/cards/{eps[0]['card_id']}").json()
-    assert card["version"]["layout_source"] == "rules"
-    assert any(f.startswith("ai_failed") for f in card["version"]["flags"])
 
 
 def test_queue_pause_retry(client, fake_plex):

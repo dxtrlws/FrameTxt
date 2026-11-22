@@ -8,14 +8,14 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 
 - `backend/app/`: FastAPI + SQLAlchemy 2 + Alembic, SQLite (WAL, `busy_timeout` 30 s).
   - `pipeline.py` lays out one card (`run_card`): stills, show theme/title style, faces/zones,
-    readability per spot, AI zone pick, render, save `CardVersion`.
+    readability per spot, rules pick the spot (no AI), render, save `CardVersion`.
   - `worker.py`: DB-polled job threads (`FRAMETXT_WORKERS`, default 2); options in `job.message` as `opts:{json}`.
   - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames.
   - `style.py`, `style_auto.py`, `ai/style_ai.py`, `gfonts.py`: per-show title style. The AI reads the
     lettering off the show's own poster (not season posters) only when asked in the Title style window (never during layout), and Google Fonts are fetched on demand to `/config/fonts/google`.
   - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`.
   - `imaging/layout.py` (text block, scrim, contrast), `imaging/render.py` (Pillow renderer), `imaging/zones.py`, `imaging/faces.py` (YuNet).
-  - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py`, `ai/default.py`.
+  - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py` (JSON helpers + model Test), `ai/default.py`.
   - `title_art.py` + `ai/image_gen.py`: optional title art drawn by an image model (OpenAI / Google with the poster as a
     reference; Ollama or an OpenAI-style local server from a text description of the logo) in the style of the
     show's logo, cut out to a transparent PNG and drawn as an `art` layer. Only triggered from the Title style window
@@ -23,7 +23,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
     `check_applied` after each sync (cards changed in Plex go back to review as stale). Jobs `apply` / `restore` run in
     `worker.py` next to `layout`. API in `api_plex.py`.
-  - `imaging/check.py`: the rules a hand-edited card must follow (margins, top limit, width: 40%, up to 50% for a long title, faces) and its contrast.
+  - `imaging/check.py`: the layout rules (margins, top limit, width: 40%, up to 50% for a long title, faces) and contrast.
+    A hand edit is checked against them and always saved; the editor only shows what it breaks.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,
     versions, approve, review list, fonts/stills/art for the browser preview).
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).

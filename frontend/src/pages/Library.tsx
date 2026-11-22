@@ -126,7 +126,7 @@ function Capabilities({ status }: { status: Status }) {
   );
   return (
     <div className="-mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
-      {item(!!c.ai_model, c.ai_model ? `Placement by ${c.ai_model}` : "Placement by built-in rules", c.ai_model_problem ?? undefined)}
+      {item(true, "Placement by built-in rules")}
       {item(c.face_detection, c.face_detection ? "Face detection on" : "Face detection off")}
       {item(c.tmdb, c.tmdb ? "TMDB stills" : "No TMDB key")}
       {item(c.media_folder, c.media_folder ? "Frame grabs" : "No media folder")}

@@ -119,8 +119,8 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
         {step === "ai" && (
           <OptionalStep n={4} title="Bring your own AI model" onBack={() => setStep("tmdb")} onNext={() => setStep("media")}>
             <p className="text-sm leading-[21px] text-muted">
-              FrameTxt asks it where the text should go on each still. Any model that can read images works. Skip this and
-              placement uses face detection and the busy-area check only.
+              FrameTxt uses it to read the title lettering off a show's poster, and to check title art. Any model that can
+              read images works. Text placement always uses the built-in rules, with or without a model.
             </p>
             <AiModelForm primary={false} onSaved={() => setStep("media")} />
           </OptionalStep>
