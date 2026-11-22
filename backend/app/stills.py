@@ -105,6 +105,24 @@ def store_upload(db: Session, episode: Episode, data: bytes) -> Still:
     return still
 
 
+def fetch_plex_choices(db: Session, episode: Episode, plex: PlexClient, prefer: str = "tmdb", limit: int = 8) -> tuple[list[Still], int]:
+    """Download every thumbnail Plex offers for the episode that an app didn't upload (those carry
+    text: FrameTxt's own cards, Kometa, other card makers). Returns (stills, how many were skipped
+    as uploads). Commits after each download."""
+    choices = plex.thumb_choices(episode.rating_key)
+    skipped = sum(1 for c in choices if c["uploaded"])
+    out: list[Still] = []
+    db.commit()  # nothing held open during downloads
+    for c in [c for c in choices if not c["uploaded"]][:limit]:
+        try:
+            s = _store(db, episode, "plex", plex.image_url(c["url"]).content, prefer)
+        except PlexError:
+            continue
+        if s is not None and s not in out:
+            out.append(s)
+    return out, skipped
+
+
 def _store(db: Session, episode: Episode, source: str, data: bytes, prefer: str = "tmdb") -> Still | None:
     try:
         img = Image.open(io.BytesIO(data))

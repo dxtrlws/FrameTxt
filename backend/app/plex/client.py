@@ -163,6 +163,33 @@ class PlexClient:
         items = container(self._json(f"/library/metadata/{rating_key}")).get("Metadata") or []
         return items[0].get("thumb") if items else None
 
+    def thumb_choices(self, rating_key: str) -> list[dict[str, Any]]:
+        """Every thumbnail Plex offers for the item (what Plex Web shows under Edit → Poster):
+        [{"url", "provider", "selected", "uploaded"}]. `uploaded` ones were sent by an app
+        (FrameTxt, Kometa, other card makers) and usually carry text; the rest come from Plex's
+        metadata agents or the media folder."""
+        data = self._json(f"/library/metadata/{rating_key}/posters")
+        out = []
+        for item in container(data).get("Metadata") or []:
+            url = item.get("key") or item.get("thumb")
+            if not url:
+                continue
+            out.append(
+                {
+                    "url": url,
+                    "provider": item.get("provider") or "",
+                    "selected": bool(item.get("selected")),
+                    "uploaded": "upload://" in url or "upload%3A%2F%2F" in url or (item.get("ratingKey") or "").startswith("upload://"),
+                }
+            )
+        return out
+
+    def image_url(self, url: str, width: int = 1920, height: int = 1080) -> requests.Response:
+        """Any image Plex can reach (its own paths, agent URLs, metadata://), through Plex's photo
+        transcoder, so FrameTxt never calls the agents' servers itself."""
+        params = {"url": url, "width": width, "height": height, "minSize": 1, "upscale": 0}
+        return self._get("/photo/:/transcode", params, stream=True)
+
     def upload_thumb(self, rating_key: str, image: bytes) -> None:
         """Upload an image as the episode's thumbnail (Plex selects the upload)."""
         self._request(
