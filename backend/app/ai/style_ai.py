@@ -6,8 +6,8 @@ import io
 
 from PIL import Image
 
-from .layout_ai import extract_json
-from .providers import ModelConfig, ask_vision
+from .layout_ai import extract_json, said
+from .providers import AIError, ModelConfig, ask_vision
 
 SYSTEM = (
     "You are the title designer for FrameTxt, which writes each episode's title on its thumbnail. "
@@ -45,6 +45,20 @@ name as title_font. Otherwise ignore them.
 """
 
 
+RETRY = """
+
+Reply with the JSON object only: start with { and end with }, with no other text before or after it."""
+
+
+def _why(reply: str, meta: dict) -> str:
+    """Why the reply couldn't be used, in plain words, with what the model said."""
+    if not (reply or "").strip():
+        return "it sent an empty reply twice. Try another model, or one that can read images."
+    if meta.get("cut_off"):
+        return f"its reply was cut off before the style was complete. It said: \u201c{said(reply)}\u201d"
+    return f"it didn't answer with the style, twice. It said: \u201c{said(reply)}\u201d"
+
+
 def design_image(posters: list[Image.Image], samples: list[Image.Image] | None = None) -> bytes:
     """Up to two posters (2:3) side by side on a dark background, 600 px tall; under them, a
     sample of each of your own fonts (already drawn, `samples`)."""
@@ -80,8 +94,18 @@ def design_style(
     own = own or []
     names = ", ".join(f'"{n}"' for n, _ in own)
     prompt = PROMPT.format(title=title, genres=", ".join(genres) or "TV", which="", own=OWN.format(names=names) if own else "")
+    image = design_image(posters, [s for _, s in own])
     meta: dict = {}
-    reply = ask_vision(cfg, design_image(posters, [s for _, s in own]), SYSTEM, prompt, meta)
-    out = extract_json(reply)
+    reply = ask_vision(cfg, image, SYSTEM, prompt, meta)
+    try:
+        out = extract_json(reply)
+    except AIError:
+        # Some models describe the poster first, or get cut off: ask once more for the JSON alone.
+        meta = {}
+        reply = ask_vision(cfg, image, SYSTEM, prompt + RETRY, meta)
+        try:
+            out = extract_json(reply)
+        except AIError as exc:
+            raise AIError(_why(reply, meta), "bad_reply") from exc
     out["model"] = meta.get("model") or cfg.model  # shown in Title style: which model read the poster
     return out
