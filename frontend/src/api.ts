@@ -267,6 +267,7 @@ export type StyleOverrides = Partial<{
   label_color: string;
   label_tracking: number;
   label_position: string;
+  label_bold: string;
   effect: string;
   effect_color: string;
 }>;
@@ -396,6 +397,7 @@ export type TitleStyle = {
   label_color: string;
   label_tracking: number;
   label_position: "above" | "below";
+  label_bold: "none" | "season" | "episode";
   effect: "auto" | "shadow" | "glow" | "outline" | "none";
   effect_color: string;
   source: "auto" | "ai" | "user";

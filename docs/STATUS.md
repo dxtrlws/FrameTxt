@@ -310,6 +310,25 @@ scaled down to 50%. `measure` lets the text block be 50% wide for such art. Test
 
 Tests: `tests/test_font_upload.py`. Not tried in Docker or with a real AI model yet.
 
+### Title style fixes, bold season or episode number (Nov 21, branch `style-fixes`)
+
+1. **Fonts in the menu:** the sidebar has a Fonts entry (the page existed but was only linked from Settings).
+2. **Font lists show every font:** the Font fields in Title style were a `<datalist>`, which the browser filters
+   by the current value, so only that font showed. Now a list that shows every font when opened, narrows as you
+   type, and still takes any Google Fonts name.
+3. **Custom format works:** choosing "Custom…" did nothing because the menu was worked out from the format
+   (still a preset). It now opens a "Your format" box filled with the current line.
+4. **Bold season or episode number** (`label_bold`: none / season / episode, a show style and per-episode
+   override). `layout.label_bold_span` finds the part of the S/E line ("S01 · E05" → "S01" / "E05";
+   "SEASON TWO ▸ EPISODE ONE"; "S01E05"; a line with one part is the episode). The label layer gets
+   `bold: [start, end]` and `bold_weight` (`FontFamily.heavier`: a weight the font really has, about 300
+   heavier). Both renderers (`render.py`, `export.py`, `card/render.ts`) and the width checks draw/measure
+   those letters in that weight. Pixel test: `bold_episode_number`, `bold_season_number` (16/16 match).
+   Not applied to title art that draws the S/E line itself.
+
+Checked in the browser against the fake Plex: Fonts in the menu, the full font list, Custom opens the box, and
+the preview draws "E01" bolder.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).

@@ -28,7 +28,9 @@ function scratch(W: number, H: number): Ctx {
 /** Load every font the document could draw with (including the typed title kept behind title art). */
 export async function loadDocFonts(doc: CardDoc, fonts: FontBook): Promise<void> {
   await Promise.all(
-    doc.layers.filter((l): l is TextLayer => l.type === "text").map((l) => fonts.load(l.font, l.weight)),
+    doc.layers
+      .filter((l): l is TextLayer => l.type === "text")
+      .flatMap((l) => [fonts.load(l.font, l.weight), ...(l.bold ? [fonts.load(l.font, l.bold_weight ?? 700)] : [])]),
   );
 }
 
@@ -57,20 +59,40 @@ export const snap = (v: number) => Math.floor(v + 0.5);
  *  so font hinting and anti-aliasing differences between FreeType and the browser vanish. */
 export const SUPERSAMPLE = 4;
 
-type Place = [string, number, number]; // char, x, y on the supersampled grid
+type Place = [string, number, number, number]; // char, x, y on the supersampled grid, 1 if bold
+
+/** The bold letters of a layer's first line (the season or episode number): font, start, end. */
+type Bold = [ResolvedFont, number, number];
+
+function boldPart(fonts: FontBook, layer: TextLayer): Bold | null {
+  const span = layer.bold;
+  if (!span || span.length !== 2 || !(span[0] >= 0 && span[0] < span[1])) return null;
+  return [fonts.resolve(layer.font, layer.bold_weight ?? 700).resolved, span[0], span[1]];
+}
+
+/** Width of a line with its bold part (like line_width(..., bold) on the server). Chars by code point. */
+function lineWidthBold(fonts: FontBook, font: ResolvedFont, line: string, px: number, tracking: number, bold: Bold | null): number {
+  if (!bold) return fonts.lineWidth(font, line, px, tracking);
+  const chars = [...line];
+  let w = 0;
+  chars.forEach((ch, j) => (w += fonts.advance(bold[1] <= j && j < bold[2] ? bold[0] : font, ch, px)));
+  return w + tracking * Math.max(0, chars.length - 1);
+}
 
 function letterPositions(
   fonts: FontBook, font: ResolvedFont, px: number, lines: string[], x: number, baseline: number, step: number,
-  tracking: number, align: string,
+  tracking: number, align: string, bold: Bold | null = null,
 ): Place[] {
   const K = SUPERSAMPLE;
   const out: Place[] = [];
   lines.forEach((line, i) => {
-    let cursor = align === "right" ? x - fonts.lineWidth(font, line, px, tracking) : x;
-    for (const ch of line) {
-      if (!/\s/.test(ch)) out.push([ch, snap(cursor * K), snap((baseline + i * step) * K)]);
-      cursor += fonts.advance(font, ch, px) + tracking;
-    }
+    const b = i === 0 ? bold : null;
+    let cursor = align === "right" ? x - lineWidthBold(fonts, font, line, px, tracking, b) : x;
+    [...line].forEach((ch, j) => {
+      const isBold = b !== null && b[1] <= j && j < b[2];
+      if (!/\s/.test(ch)) out.push([ch, snap(cursor * K), snap((baseline + i * step) * K), isBold ? 1 : 0]);
+      cursor += fonts.advance(isBold ? b[0] : font, ch, px) + tracking;
+    });
   });
   return out;
 }
@@ -85,16 +107,17 @@ const maskCache = new Map<string, Mask>();
 const tintCache = new Map<Mask, Map<string, HTMLCanvasElement>>();
 
 /** Coverage of the letters (plus outline when strokeW > 0) at 1x, like glyph_mask() on the server. */
-function glyphMask(font: ResolvedFont, px: number, places: Place[], strokeW = 0): Mask | null {
+function glyphMask(font: ResolvedFont, px: number, places: Place[], strokeW = 0, bold: ResolvedFont | null = null): Mask | null {
   if (!places.length) return null;
   const K = SUPERSAMPLE;
   const bx = floorTo(places[0][1], K);
   const by = floorTo(places[0][2], K);
-  const rel: Place[] = places.map(([ch, x, y]) => [ch, x - bx, y - by]);
-  const key = `${font.css}|${font.weight}|${px}|${strokeW}|${JSON.stringify(rel)}`;
+  const rel: Place[] = places.map(([ch, x, y, b]) => [ch, x - bx, y - by, b]);
+  const boldKey = bold ? `${bold.css}|${bold.weight}` : "";
+  const key = `${font.css}|${font.weight}|${boldKey}|${px}|${strokeW}|${JSON.stringify(rel)}`;
   let mask = maskCache.get(key);
   if (!mask) {
-    mask = buildMask(font, px, rel, strokeW);
+    mask = buildMask(font, px, rel, strokeW, bold);
     if (maskCache.size > 96) {
       const first = maskCache.keys().next().value as string;
       const old = maskCache.get(first);
@@ -106,7 +129,7 @@ function glyphMask(font: ResolvedFont, px: number, places: Place[], strokeW = 0)
   return { ...mask, x: mask.x + bx / K, y: mask.y + by / K, base: mask };
 }
 
-function buildMask(font: ResolvedFont, px: number, places: Place[], strokeW: number): Mask {
+function buildMask(font: ResolvedFont, px: number, places: Place[], strokeW: number, bold: ResolvedFont | null = null): Mask {
   const K = SUPERSAMPLE;
   const pad = (strokeW + 2) * K + Math.floor((px * K) / 2);
   const xs = places.map((p) => p[1]);
@@ -124,7 +147,13 @@ function buildMask(font: ResolvedFont, px: number, places: Place[], strokeW: num
     big.lineJoin = "round";
     big.lineCap = "round";
   }
-  for (const [ch, gx, gy] of places) {
+  let current = 0;
+  for (const [ch, gx, gy, b] of places) {
+    const want = b && bold ? 1 : 0;
+    if (want !== current) {
+      setFont(big, want ? bold! : font, px * K);
+      current = want;
+    }
     if (strokeW) big.strokeText(ch, gx - x0, gy - y0);
     big.fillText(ch, gx - x0, gy - y0);
   }
@@ -185,20 +214,22 @@ export function drawTextLayer(ctx: Ctx, layer: TextLayer, fonts: FontBook, W: nu
   const y = layer.y * H + font.ascent * px; // first baseline
   const align = layer.align ?? "left";
   const lines = layer.lines?.length ? layer.lines : [layer.text ?? ""];
+  const bold = boldPart(fonts, layer);
+  const boldFont = bold ? bold[0] : null;
 
   if (layer.shadow) {
     const sh = layer.shadow;
-    const places = letterPositions(fonts, font, px, lines, x + (sh.dx ?? 0) * H, y + (sh.dy ?? 0.002) * H, step, tracking, align);
-    const mask = glyphMask(font, px, places);
+    const places = letterPositions(fonts, font, px, lines, x + (sh.dx ?? 0) * H, y + (sh.dy ?? 0.002) * H, step, tracking, align, bold);
+    const mask = glyphMask(font, px, places, 0, boldFont);
     if (mask) drawShadow(ctx, W, H, sh, (m) => m.drawImage(maskCanvas(mask, "#ffffff"), mask.x, mask.y));
   }
-  const places = letterPositions(fonts, font, px, lines, x, y, step, tracking, align);
+  const places = letterPositions(fonts, font, px, lines, x, y, step, tracking, align, bold);
   if (layer.stroke) {
     const strokeW = Math.max(1, pyRound((layer.stroke.width ?? 0.03) * px));
-    const mask = glyphMask(font, px, places, strokeW);
+    const mask = glyphMask(font, px, places, strokeW, boldFont);
     if (mask) ctx.drawImage(maskCanvas(mask, layer.stroke.color ?? "#000000"), mask.x, mask.y);
   }
-  const mask = glyphMask(font, px, places);
+  const mask = glyphMask(font, px, places, 0, boldFont);
   if (mask) ctx.drawImage(maskCanvas(mask, layer.color ?? "#FFFFFF"), mask.x, mask.y);
 }
 
@@ -263,7 +294,8 @@ export function layerRect(layer: TextLayer | ArtLayer, fonts: FontBook, W: numbe
   const { resolved: font } = fonts.resolve(layer.font, layer.weight);
   const lines = layer.lines?.length ? layer.lines : [layer.text ?? ""];
   const tracking = (layer.tracking ?? 0) * px;
-  const width = Math.max(...lines.map((l) => fonts.lineWidth(font, l, px, tracking)));
+  const bold = boldPart(fonts, layer);
+  const width = Math.max(...lines.map((l, i) => lineWidthBold(fonts, font, l, px, tracking, i === 0 ? bold : null)));
   const first = layer.y * H + font.ascent * px;
   const last = first + (lines.length - 1) * px * (layer.line_height ?? 1.05);
   const m = scratch(4, 4);

@@ -121,8 +121,25 @@ def apply_scrim(img: Image.Image, layer: dict) -> Image.Image:
 # -- text ------------------------------------------------------------------------
 
 
-def line_width(font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0) -> float:
-    return sum(advance(font, ch) for ch in text) + tracking_px * max(0, len(text) - 1)
+# A bold part of a line: (font for those letters, first index, end index), on the first line only.
+# Used for the season or episode number in the S/E line (layer "bold": [start, end], "bold_weight").
+Bold = tuple[ImageFont.FreeTypeFont, int, int]
+
+
+def line_width(font: ImageFont.FreeTypeFont, text: str, tracking_px: float = 0.0, bold: Bold | None = None) -> float:
+    w = sum(advance(bold[0] if bold and bold[1] <= i < bold[2] else font, ch) for i, ch in enumerate(text))
+    return w + tracking_px * max(0, len(text) - 1)
+
+
+def bold_part(fonts: FontRegistry, layer: dict, size: int) -> Bold | None:
+    """The layer's bold letters (`bold`: [start, end] in its first line) and their font, if any."""
+    span = layer.get("bold")
+    if not span or len(span) != 2:
+        return None
+    start, end = int(span[0]), int(span[1])
+    if not 0 <= start < end:
+        return None
+    return fonts.font(layer.get("font"), size, layer.get("bold_weight") or 700), start, end
 
 
 # Letters are drawn SUPERSAMPLE times larger and box-averaged down. Font hinting (FreeType)
@@ -139,16 +156,20 @@ def text_px(size: float, height: int) -> int:
     return max(1, round(float(size) * height))
 
 
-def letter_positions(font, lines: list[str], x: float, baseline: float, step: float, tracking_px: float, align: str):
-    """(char, x, y) on the supersampled grid: design advances, snapped to 1/SUPERSAMPLE px."""
+def letter_positions(
+    font, lines: list[str], x: float, baseline: float, step: float, tracking_px: float, align: str, bold: Bold | None = None
+):
+    """(char, x, y, is_bold) on the supersampled grid: design advances, snapped to 1/SUPERSAMPLE px."""
     K = SUPERSAMPLE
     out = []
     for i, line in enumerate(lines):
-        cursor = x - line_width(font, line, tracking_px) if align == "right" else x
-        for ch in line:
+        b = bold if i == 0 else None
+        cursor = x - line_width(font, line, tracking_px, b) if align == "right" else x
+        for j, ch in enumerate(line):
+            is_bold = bool(b and b[1] <= j < b[2])
             if not ch.isspace():
-                out.append((ch, snap(cursor * K), snap((baseline + i * step) * K)))
-            cursor += advance(font, ch) + tracking_px
+                out.append((ch, snap(cursor * K), snap((baseline + i * step) * K), is_bold))
+            cursor += advance(b[0] if is_bold else font, ch) + tracking_px
     return out
 
 
@@ -159,6 +180,7 @@ def glyph_mask(fonts: FontRegistry, layer: dict, size: int, places, stroke_w: in
         return None
     K = SUPERSAMPLE
     big = fonts.font(layer.get("font"), size * K, layer.get("weight"))
+    big_bold = fonts.font(layer.get("font"), size * K, layer.get("bold_weight") or 700) if any(p[3] for p in places) else big
     pad = (stroke_w + 2) * K + size * K // 2
     x0 = (min(p[1] for p in places) - pad - size * K) // K * K
     x1 = -(-(max(p[1] for p in places) + pad + size * K * 2) // K) * K
@@ -167,8 +189,8 @@ def glyph_mask(fonts: FontRegistry, layer: dict, size: int, places, stroke_w: in
     mask = Image.new("L", (x1 - x0, y1 - y0), 0)
     draw = ImageDraw.Draw(mask)
     kw = {"stroke_width": stroke_w * K, "stroke_fill": 255} if stroke_w else {}
-    for ch, px, py in places:
-        draw.text((px - x0, py - y0), ch, font=big, fill=255, anchor="ls", **kw)
+    for ch, px, py, is_bold in places:
+        draw.text((px - x0, py - y0), ch, font=big_bold if is_bold else big, fill=255, anchor="ls", **kw)
     return mask.reduce(K), x0 // K, y0 // K
 
 
@@ -187,11 +209,12 @@ def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
     align = layer.get("align", "left")
     lines = layer.get("lines") or [layer.get("text", "")]
     fill = hex_to_rgb(layer.get("color", "#FFFFFF"))
+    bold = bold_part(fonts, layer, size)
 
     shadow = layer.get("shadow")
     if shadow:
         sx, sy = x + shadow.get("dx", 0.0) * H, y + shadow.get("dy", 0.002) * H
-        found = glyph_mask(fonts, layer, size, letter_positions(font, lines, sx, sy, step, tracking_px, align))
+        found = glyph_mask(fonts, layer, size, letter_positions(font, lines, sx, sy, step, tracking_px, align, bold))
         if found:
             mask = Image.new("L", img.size, 0)
             mask.paste(found[0], (found[1], found[2]))
@@ -199,7 +222,7 @@ def draw_text_layer(img: Image.Image, layer: dict, fonts: FontRegistry) -> None:
             mask = mask.point(lambda p: int(p * float(shadow.get("opacity", 0.4))))
             img.paste(Image.new("RGB", img.size, hex_to_rgb(shadow.get("color", "#000000"))), (0, 0), mask)
 
-    places = letter_positions(font, lines, x, y, step, tracking_px, align)
+    places = letter_positions(font, lines, x, y, step, tracking_px, align, bold)
     stroke = layer.get("stroke")
     if stroke:
         stroke_w = max(1, round(float(stroke.get("width", 0.03)) * size))
