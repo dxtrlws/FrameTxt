@@ -82,7 +82,7 @@ def effective_style(row: ThemeRow, fonts: FontRegistry) -> dict:
 # Everything else (label wording format, where the style came from) stays show-wide.
 OVERRIDE_KEYS = (
     "title_font", "title_weight", "title_case", "title_color", "title_tracking", "title_scale",
-    "label_font", "label_weight", "label_case", "label_color", "label_tracking", "label_position",
+    "label_font", "label_weight", "label_case", "label_color", "label_tracking", "label_position", "label_bold",
     "effect", "effect_color",
 )
 

@@ -230,7 +230,7 @@ export function Settings({ status, onChanged }: { status: Status | null; onChang
             <Link href="/fonts" className="text-text underline">
               See the fonts
             </Link>{" "}
-            or add your own .ttf or .otf files to the fonts folder inside /config and restart.
+            and upload your own.
           </span>
         </div>
       </section>

@@ -18,6 +18,7 @@ from ..fonts import FontRegistry, ascent
 from .color import hex_to_rgb
 from .render import (
     CANVAS,
+    bold_part,
     cover,
     glyph_mask,
     letter_positions,
@@ -67,15 +68,16 @@ def text_layer(layer: dict, fonts: FontRegistry, size: tuple[int, int] = CANVAS)
     y = float(layer["y"]) * H + ascent(font)
     align = layer.get("align", "left")
     lines = layer.get("lines") or [layer.get("text", "")]
+    bold = bold_part(fonts, layer, px)
     shadow = layer.get("shadow")
     if shadow:
         found = glyph_mask(
             fonts, layer, px,
-            letter_positions(font, lines, x + shadow.get("dx", 0.0) * H, y + shadow.get("dy", 0.002) * H, step, tracking, align),
+            letter_positions(font, lines, x + shadow.get("dx", 0.0) * H, y + shadow.get("dy", 0.002) * H, step, tracking, align, bold),
         )
         if found:
             _shadow(out, _placed(size, *found), shadow)
-    places = letter_positions(font, lines, x, y, step, tracking, align)
+    places = letter_positions(font, lines, x, y, step, tracking, align, bold)
     stroke = layer.get("stroke")
     if stroke:
         found = glyph_mask(fonts, layer, px, places, max(1, round(float(stroke.get("width", 0.03)) * px)))

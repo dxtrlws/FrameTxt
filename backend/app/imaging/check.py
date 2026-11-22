@@ -27,7 +27,7 @@ from .layout import (
     art_color_of,
     cap_height,
 )
-from .render import CANVAS, apply_scrim, cover, line_width, text_px
+from .render import CANVAS, apply_scrim, bold_part, cover, line_width, text_px
 
 MARGIN = 0.05
 TOP_LIMIT = 0.30  # nothing above this line (middle placements start lower than this)
@@ -62,7 +62,8 @@ def layer_box(layer: dict, fonts: FontRegistry, size: tuple[int, int] = CANVAS) 
     font = fonts.font(layer.get("font"), px, layer.get("weight"))
     lines = layer.get("lines") or [layer.get("text", "")]
     tracking = float(layer.get("tracking", 0.0)) * px
-    width = max(line_width(font, ln, tracking) for ln in lines)
+    bold = bold_part(fonts, layer, px)
+    width = max(line_width(font, ln, tracking, bold if i == 0 else None) for i, ln in enumerate(lines))
     first = float(layer["y"]) * H + ascent(font)
     last = first + (len(lines) - 1) * px * float(layer.get("line_height", 1.05))
     x = float(layer["x"]) * W

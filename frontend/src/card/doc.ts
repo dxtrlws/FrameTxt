@@ -25,6 +25,9 @@ export type TextLayer = {
   case?: string;
   font?: string;
   weight?: number | null;
+  /** Letters [start, end) of the first line drawn at bold_weight (the season or episode number). */
+  bold?: [number, number] | null;
+  bold_weight?: number | null;
   size: number;
   tracking?: number;
   line_height?: number;
