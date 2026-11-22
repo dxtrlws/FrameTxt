@@ -81,8 +81,11 @@ def font_library() -> dict[str, Any]:
 
 
 @router.post("/fonts/upload")
-async def upload_font(request: Request, name: str = Query("", max_length=200)) -> dict[str, Any]:
-    """Add your own font (the .ttf/.otf file is the request body). It's saved in
+async def upload_font(
+    request: Request, name: str = Query("", max_length=200), family: str = Query("", max_length=200)
+) -> dict[str, Any]:
+    """Add your own font (the .ttf/.otf file is the request body; `name` is the file's name,
+    `family` the name you give it, else the one inside the font). It's saved in
     /config/fonts/uploads and can be used straight away."""
     from .fonts import MAX_FONT_BYTES, FontRejected, install_upload
 
@@ -92,7 +95,7 @@ async def upload_font(request: Request, name: str = Query("", max_length=200)) -
     if len(data) > MAX_FONT_BYTES:
         raise HTTPException(413, "That file is over 20 MB.")
     try:
-        got = install_upload(data, name)
+        got = install_upload(data, name, family or None)
     except FontRejected as exc:
         raise HTTPException(422, str(exc)) from exc
     with session_scope() as db:
