@@ -50,7 +50,7 @@ def test_upload_a_font_and_use_it_straight_away(client, without_anton, frametxt_
     r = _send(client, ANTON.read_bytes())
     assert r.status_code == 200, r.text
     assert r.json() == {"family": "Anton", "weight": 400, "replaced": False}
-    assert (frametxt_dirs / "config" / "fonts" / "uploads" / "anton-400.ttf").exists()
+    assert (frametxt_dirs / "config" / "fonts" / "uploads" / "anton" / "anton-400.ttf").exists()
 
     # No restart: the font list, the browser's font files and the renderer all have it.
     lib = {f["name"]: f for f in client.get("/api/fonts/library").json()["families"]}
@@ -70,3 +70,50 @@ def test_upload_rejects_what_it_cant_use(client):
     r = _send(client, ANTON.read_bytes())  # Anton is bundled here
     assert r.status_code == 422 and "already comes with FrameTxt" in r.json()["detail"]
     assert _send(client, b"").status_code == 400
+
+
+def test_name_a_font_as_you_upload_it(client, without_anton, frametxt_dirs):
+    r = client.post(
+        "/api/fonts/upload?name=Anton-Regular.ttf&family=Grey's Anatomy title", content=ANTON.read_bytes(), headers={"content-type": "font/ttf"}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["family"] == "Grey's Anatomy title"
+    assert (frametxt_dirs / "config" / "fonts" / "uploads" / "grey-s-anatomy-title" / "family.txt").read_text() == "Grey's Anatomy title"
+    reg = fonts.get_registry()
+    assert reg.has("Grey's Anatomy title") and not reg.has("Anton")
+    assert [f.name for f in fonts.own_families(reg)] == ["Grey's Anatomy title"]
+
+    bad = client.post("/api/fonts/upload?family=../../etc", content=ANTON.read_bytes(), headers={"content-type": "font/ttf"})
+    assert bad.status_code == 422
+    taken = client.post("/api/fonts/upload?family=Gelasio", content=ANTON.read_bytes(), headers={"content-type": "font/ttf"})
+    assert taken.status_code == 422 and "already comes with FrameTxt" in taken.json()["detail"]
+
+
+def test_reading_the_poster_shows_your_fonts(client, without_anton, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from app import style_auto
+    from app.ai import style_ai
+    from app.ai.providers import ModelConfig
+
+    client.post("/api/fonts/upload?family=Harbor Title", content=ANTON.read_bytes(), headers={"content-type": "font/ttf"})
+    samples = style_auto.own_font_samples("Harbor Lights")
+    assert [n for n, _ in samples] == ["Harbor Title"]  # bundled and Google fonts aren't listed
+
+    seen = {}
+
+    def fake_vision(cfg, image, system, prompt, meta=None):
+        seen["prompt"], seen["image"] = prompt, Image.open(io.BytesIO(image))
+        return '{"title_font": "Harbor Title", "reason": "tall condensed capitals"}'
+
+    monkeypatch.setattr(style_ai, "ask_vision", fake_vision)
+    poster = Image.new("RGB", (400, 600), (30, 30, 60))
+    cfg = ModelConfig(provider="openai", model="m", api_key="k")
+    out = style_ai.design_style(cfg, "Harbor Lights", ["Drama"], [poster], samples)
+    assert '"Harbor Title"' in seen["prompt"] and seen["image"].height > 600
+    assert style_auto.install_fonts(out) == [] and out["title_font"] == "Harbor Title"  # used, not fetched from Google
+
+    style_ai.design_style(cfg, "Harbor Lights", ["Drama"], [poster], [])
+    assert "added to FrameTxt" not in seen["prompt"] and seen["image"].height == 600

@@ -9,14 +9,14 @@ from __future__ import annotations
 import io
 import logging
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy.orm import Session
 
 from . import gfonts
 from . import style as style_mod
 from .ai.providers import AIError, ModelConfig
 from .ai.style_ai import design_style
-from .fonts import get_registry
+from .fonts import get_registry, own_families
 from .models import Show
 from .models import Theme as ThemeRow
 from .plex.client import PlexClient, PlexError
@@ -50,6 +50,30 @@ def posters(show: Show, client: PlexClient | None) -> list[Image.Image]:
     return out
 
 
+MAX_OWN_FONTS = 12  # keeps the request small
+
+
+def own_font_samples(text: str) -> list[tuple[str, Image.Image]]:
+    """(name, picture) for each of your own fonts: its name in small grey letters above the show's
+    title drawn in it, for the AI to compare with the poster."""
+    reg = get_registry()
+    label = reg.font(reg.label_family(), 16, 500)
+    out = []
+    for fam in own_families(reg)[:MAX_OWN_FONTS]:
+        try:
+            font = reg.font(fam.name, 44, fam.title_weight)
+        except OSError:
+            continue
+        sample = text or fam.name
+        w = int(min(1600, max(label.getlength(fam.name), font.getlength(sample)) + 24))
+        img = Image.new("RGB", (max(w, 200), 104), (16, 16, 16))
+        draw = ImageDraw.Draw(img)
+        draw.text((12, 4), fam.name, font=label, fill=(150, 150, 150))
+        draw.text((12, 26), sample, font=font, fill=(240, 240, 240))
+        out.append((fam.name, img))
+    return out
+
+
 def install_fonts(raw: dict) -> list[str]:
     """Fetch the Google fonts a style names; drop (and report) ones that fail."""
     notes = []
@@ -70,7 +94,7 @@ def design(db: Session, show: Show, row: ThemeRow, client: PlexClient | None, cf
     imgs = posters(show, client)
     if not imgs:
         raise AIError("No poster to read the lettering from", kind="no_poster")
-    raw = design_style(cfg, show.title, show.genres or [], imgs)
+    raw = design_style(cfg, show.title, show.genres or [], imgs, own_font_samples(show.title))
     raw.pop("label_format", None)  # the AI styles the lettering; the S/E wording stays
     raw["source"] = "ai"
     notes = install_fonts(raw)
