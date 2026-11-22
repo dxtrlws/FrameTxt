@@ -32,7 +32,22 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   return data as T;
 }
 
+/** Send a file as the request body (no form encoding). */
+async function upload<T>(url: string, file: File): Promise<T> {
+  let resp: Response;
+  try {
+    resp = await fetch(url, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+  } catch {
+    throw new ApiError(0, "Can't reach FrameTxt. Is the container running?", "offline");
+  }
+  const text = await resp.text();
+  const data = text ? JSON.parse(text) : {};
+  if (!resp.ok) throw new ApiError(resp.status, typeof data.detail === "string" ? data.detail : `Upload failed (${resp.status})`, data.kind);
+  return data as T;
+}
+
 export const api = {
+  upload,
   get: <T>(url: string) => request<T>("GET", url),
   post: <T>(url: string, body?: unknown) => request<T>("POST", url, body ?? {}),
   put: <T>(url: string, body: unknown) => request<T>("PUT", url, body),

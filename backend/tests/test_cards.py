@@ -180,10 +180,11 @@ def test_fresh_tmdb_stills_and_delete(client, fake_plex, monkeypatch):
 
     monkeypatch.setattr(api_cards.pipeline, "still_sources", fake_sources)
     res = client.post(f"/api/episodes/{ep_id}/stills/tmdb").json()
-    assert len(res["added"]) == 2
+    assert len(res["added"]) == 2 and res["reason"] is None
     assert {s["id"] for s in res["stills"]} >= set(res["added"])
-    # Asking again finds nothing new.
-    assert client.post(f"/api/episodes/{ep_id}/stills/tmdb").json()["added"] == []
+    # Asking again finds nothing new, but still lists TMDB's stills so the editor can use one.
+    again = client.post(f"/api/episodes/{ep_id}/stills/tmdb").json()
+    assert again["added"] == [] and set(again["tmdb"]) == set(res["added"]) and again["reason"] is None
 
     # The still on the card can't be deleted; another one can, and it doesn't come back.
     current = client.get(f"/api/cards/{card_id}").json()["version"]["still_id"]
@@ -250,3 +251,72 @@ def test_export_zip_and_layers(client, fake_plex):
     png = client.get(f"/api/cards/{card_id}/export/layer/3.png")
     assert png.status_code == 200 and png.headers["content-type"] == "image/png"
     assert client.get(f"/api/cards/{card_id}/export/layer/99.png").status_code == 404
+
+
+class _NoStillsTMDB(_FakeTMDB):
+    def episode_stills(self, *_):
+        return []
+
+
+def test_fresh_tmdb_says_why_there_is_no_still(client, fake_plex, monkeypatch):
+    from app import api_cards, pipeline, settings_store
+    from app.db import session_scope
+
+    _, eps = _laid_out(client, fake_plex)
+    ep = eps[0]
+    with session_scope() as db:
+        settings_store.put(db, settings_store.TMDB_KEY, "k" * 32, secret=True)
+    real = pipeline.still_sources
+    tmdb = _NoStillsTMDB()
+
+    def fake_sources(db, show, plex, key):
+        src = real(db, show, plex, key)
+        src.tmdb = tmdb
+        return src
+
+    monkeypatch.setattr(api_cards.pipeline, "still_sources", fake_sources)
+    res = client.post(f"/api/episodes/{ep['id']}/stills/tmdb").json()
+    assert res["added"] == [] and res["tmdb"] == []
+    assert res["reason"] == f"TMDB has no still for S{ep['season']:02d} · E{ep['number']:02d} yet."
+
+    tmdb.find_show = lambda **_: None
+    with session_scope() as db:
+        from app.models import Episode
+
+        db.get(Episode, ep["id"]).show.tmdb_id = None
+    assert "doesn't know this show" in client.post(f"/api/episodes/{ep['id']}/stills/tmdb").json()["reason"]
+
+
+def test_upload_your_own_still(client, fake_plex):
+    import io
+
+    from fakeplex import jpeg
+    from PIL import Image
+
+    _, eps = _laid_out(client, fake_plex)
+    ep_id, card_id = eps[0]["id"], eps[0]["card_id"]
+    url = f"/api/episodes/{ep_id}/stills/upload"
+
+    r = client.post(url, content=jpeg(77, (1920, 1080)), headers={"content-type": "image/jpeg"})
+    assert r.status_code == 200, r.text
+    sid = r.json()["still_id"]
+    st = next(s for s in r.json()["stills"] if s["id"] == sid)
+    assert st["source"] == "upload" and st["width"] == 1920
+    assert r.json()["stills"][0]["id"] == sid  # preferred over the others
+
+    # Putting it on the card is a normal draft + save.
+    d = client.post(f"/api/cards/{card_id}/draft", json={"still_id": sid, "zone": "auto"}).json()
+    saved = client.post(f"/api/cards/{card_id}/versions", json={"doc": d["doc"]}).json()
+    assert saved["version"]["still_id"] == sid
+
+    # The same file again: the same still, not a copy.
+    assert client.post(url, content=jpeg(77, (1920, 1080)), headers={"content-type": "image/jpeg"}).json()["still_id"] == sid
+
+    png = io.BytesIO()
+    Image.open(io.BytesIO(jpeg(5))).save(png, "PNG")
+    assert client.post(url, content=png.getvalue(), headers={"content-type": "image/png"}).status_code == 200
+
+    assert client.post(url, content=b"not an image", headers={"content-type": "image/jpeg"}).status_code == 422
+    assert "too small" in client.post(url, content=jpeg(3, (320, 180)), headers={"content-type": "image/jpeg"}).json()["detail"]
+    assert client.post(url, content=b"", headers={"content-type": "image/jpeg"}).status_code == 400
+    assert client.post("/api/episodes/9999/stills/upload", content=jpeg(1), headers={"content-type": "image/jpeg"}).status_code == 404
