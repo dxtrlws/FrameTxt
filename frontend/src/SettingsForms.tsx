@@ -261,7 +261,7 @@ export function TestResult({ test }: { test: ModelTest }) {
       )}
     >
       <span className={test.reads_images ? good : bad}>{test.reads_images ? "✓" : "✕"} Reads images</span>
-      <span className={test.valid_json ? good : bad}>{test.valid_json ? "✓" : "✕"} Returns a valid layout</span>
+      <span className={test.valid_json ? good : bad}>{test.valid_json ? "✓" : "✕"} Answers in the right format</span>
       {test.seconds != null && <span className="font-mono text-muted">{test.seconds} s</span>}
       {test.error && <span className="w-full text-xs text-muted">{test.error}</span>}
       {test.reply && !test.ok && (
@@ -273,11 +273,27 @@ export function TestResult({ test }: { test: ModelTest }) {
   );
 }
 
-export function AiModelForm({ onSaved, primary = true }: { onSaved?: (m: AIModel) => void; primary?: boolean }) {
-  const [provider, setProvider] = useState<ProviderChoice>("local");
-  const [baseUrl, setBaseUrl] = useState("http://");
+function providerChoice(m: AIModel): ProviderChoice {
+  if (m.provider !== "openai_compatible") return m.provider;
+  return m.base_url && !m.base_url.includes("api.openai.com") ? "local" : "openai";
+}
+
+/** Add a model, or change a saved one (`editing`): a blank API key keeps the saved key. */
+export function AiModelForm({
+  onSaved,
+  onCancel,
+  editing,
+  primary = true,
+}: {
+  onSaved?: (m: AIModel) => void;
+  onCancel?: () => void;
+  editing?: AIModel;
+  primary?: boolean;
+}) {
+  const [provider, setProvider] = useState<ProviderChoice>(editing ? providerChoice(editing) : "local");
+  const [baseUrl, setBaseUrl] = useState(editing?.base_url && providerChoice(editing) === "local" ? editing.base_url : "http://");
   const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("");
+  const [model, setModel] = useState(editing?.model ?? "");
   const [available, setAvailable] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [test, setTest] = useState<ModelTest | null>(null);
@@ -287,11 +303,14 @@ export function AiModelForm({ onSaved, primary = true }: { onSaved?: (m: AIModel
   const body = () => ({
     provider: apiProvider(provider),
     base_url: provider === "local" ? baseUrl : null,
-    api_key: provider === "local" ? apiKey || null : apiKey,
+    api_key: apiKey || null,
     model,
+    model_id: editing?.id ?? null,
   });
 
-  const ready = provider === "local" ? baseUrl.length > 8 : apiKey.length > 8;
+  // When changing a saved model, its key is reused if the field is left blank (same provider).
+  const keepsKey = !!editing?.api_key && apiProvider(provider) === editing.provider;
+  const ready = provider === "local" ? baseUrl.length > 8 : apiKey.length > 8 || keepsKey;
 
   const loadModels = async () => {
     if (!ready) return;
@@ -318,10 +337,12 @@ export function AiModelForm({ onSaved, primary = true }: { onSaved?: (m: AIModel
     setBusy("save");
     setError(null);
     try {
-      const r = await api.post<{ model: AIModel; test: ModelTest }>("/api/ai-models", { ...body(), name: "", make_default: true });
+      const r = editing
+        ? await api.put<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${editing.id}`, { ...body(), name: "" })
+        : await api.post<{ model: AIModel; test: ModelTest }>("/api/ai-models", { ...body(), name: "", make_default: true });
       setTest(r.test);
       if (r.test.reads_images) onSaved?.(r.model);
-      else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it for layout.");
+      else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it.");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save.");
     }
@@ -361,7 +382,15 @@ export function AiModelForm({ onSaved, primary = true }: { onSaved?: (m: AIModel
           </Field>
         ) : (
           <Field label="API key">
-            <input className={field} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} onBlur={loadModels} autoComplete="off" />
+            <input
+              className={field}
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              onBlur={loadModels}
+              autoComplete="off"
+              placeholder={keepsKey ? `Saved key ${editing?.api_key ?? ""} (leave blank to keep it)` : undefined}
+            />
           </Field>
         )}
         <Field label="Model" hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
@@ -387,8 +416,13 @@ export function AiModelForm({ onSaved, primary = true }: { onSaved?: (m: AIModel
           Test
         </Button>
         <Button variant={primary ? "primary" : "secondary"} onClick={save} busy={busy === "save"} disabled={!ready || !model || !!busy}>
-          Save as default
+          {editing ? "Save changes" : "Save as default"}
         </Button>
+        {onCancel && (
+          <Button variant="ghost" onClick={onCancel} disabled={!!busy}>
+            Cancel
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -397,6 +431,7 @@ export function AiModelForm({ onSaved, primary = true }: { onSaved?: (m: AIModel
 export function AiModelList() {
   const [models, setModels] = useState<AIModel[] | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
   const [tests, setTests] = useState<Record<number, ModelTest>>({});
   const [busy, setBusy] = useState<number | null>(null);
 
@@ -434,6 +469,9 @@ export function AiModelList() {
                     : "Not used: only the default model is used"}
               </span>
             </div>
+            <Button variant="ghost" onClick={() => setEditing(editing === m.id ? null : m.id)}>
+              Edit
+            </Button>
             <Button variant="ghost" onClick={() => retest(m)} busy={busy === m.id}>
               Test
             </Button>
@@ -452,7 +490,20 @@ export function AiModelList() {
               Remove
             </Button>
           </div>
-          {tests[m.id] && <TestResult test={tests[m.id]} />}
+          {tests[m.id] && editing !== m.id && <TestResult test={tests[m.id]} />}
+          {editing === m.id && (
+            <div className="pt-2">
+              <AiModelForm
+                key={m.id}
+                editing={m}
+                onCancel={() => setEditing(null)}
+                onSaved={() => {
+                  setEditing(null);
+                  load();
+                }}
+              />
+            </div>
+          )}
         </div>
       ))}
       {models.length === 0 && !adding && (

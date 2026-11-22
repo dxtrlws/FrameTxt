@@ -210,3 +210,28 @@ def test_title_style_design_preview_and_apply(client, fake_plex):
     assert title["color"] == "#B5121B" and title["lines"][0].isupper()
 
     assert client.delete(url).json()["style"]["source"] == "auto"
+
+
+def test_change_a_saved_ai_model_keeps_its_key(client, fake_plex):
+    """Settings → AI model → Edit: switch to a cheaper model without typing the key again."""
+    _setup(client, fake_plex)
+    seen = []
+
+    def reply(r):
+        seen.append((r["body"]["model"], r["headers"].get("authorization") or r["headers"].get("Authorization")))
+        return 200, {"choices": [{"message": {"content": '{"left_half_color": "red", "zone": "bottom_left"}'}}]}
+
+    with FakeHTTP({("POST", "/v1/chat/completions"): reply}) as llm:
+        saved = client.post(
+            "/api/ai-models", json={"provider": "openai_compatible", "model": "big-model", "base_url": llm.url, "api_key": "sk-secret-123"}
+        ).json()["model"]
+        r = client.put(f"/api/ai-models/{saved['id']}", json={"provider": "openai_compatible", "model": "small-model", "base_url": llm.url})
+        assert r.status_code == 200, r.text
+        changed = r.json()
+        assert changed["test"]["ok"]
+        m = changed["model"]
+        assert m["model"] == "small-model" and m["name"] == "small-model" and m["is_default"] and m["api_key"]
+    assert seen[-1][0] == "small-model" and seen[-1][1] == "Bearer sk-secret-123"
+    models = client.get("/api/ai-models").json()["models"]
+    assert [x["model"] for x in models] == ["small-model"]
+    assert client.put("/api/ai-models/999", json={"provider": "openai_compatible", "model": "x", "base_url": llm.url}).status_code == 404

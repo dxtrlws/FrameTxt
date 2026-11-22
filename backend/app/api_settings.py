@@ -204,6 +204,35 @@ def save_model(body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]
     return {"model": _model_out(row), "test": result}
 
 
+@router.put("/ai-models/{model_id}")
+def update_model(model_id: int, body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Change a saved model (e.g. to a cheaper one). A blank API key keeps the saved key for the same provider."""
+    row = db.get(AIModel, model_id)
+    if row is None:
+        raise HTTPException(404, "Model not found")
+    cfg = _config(db, body)
+    if not cfg.api_key and row.api_key and body.provider == row.provider:
+        cfg.api_key = crypto.decrypt(row.api_key)
+    follows_model = row.name == row.model
+    db.commit()  # nothing to hold open while the model is tested
+    result = test_model(cfg)
+    row = db.get(AIModel, model_id)
+    if row is None:
+        raise HTTPException(404, "Model not found")
+    if body.name.strip():
+        row.name = body.name.strip()
+    elif follows_model:  # the name was just the model, so keep it that way
+        row.name = cfg.model
+    row.provider, row.model, row.base_url = cfg.provider, cfg.model, cfg.base_url
+    row.api_key = crypto.encrypt(cfg.api_key) if cfg.api_key else None
+    row.supports_vision = _reads_images(cfg.provider, result)
+    db.flush()
+    events.log(
+        db, "ai_model", "ai_model_changed", row.id, name=row.name, provider=row.provider, model=row.model, reads_images=row.supports_vision
+    )
+    return {"model": _model_out(row), "test": result}
+
+
 @router.post("/ai-models/{model_id}/test")
 def test_saved(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     row = db.get(AIModel, model_id)
