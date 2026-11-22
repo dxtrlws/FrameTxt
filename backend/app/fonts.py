@@ -301,6 +301,33 @@ def own_families(registry: FontRegistry) -> list[FontFamily]:
     return sorted(out, key=lambda f: f.name.casefold())
 
 
+def remove_own(name: str) -> int:
+    """Delete one of your fonts (every weight) from /config/fonts and reload the font list.
+    Bundled and Google Fonts can't be removed here. Returns how many files were deleted."""
+    reg = get_registry()
+    fam = reg.families.get(name)
+    if fam is None or fam not in own_families(reg):
+        raise FontRejected(f"{name} isn't one of your fonts.")
+    root = (get_settings().config_dir / "fonts").resolve()
+    folders, removed = set(), 0
+    for path in set(fam.files.values()):
+        path = path.resolve()
+        if root not in path.parents or not path.exists():
+            continue
+        path.unlink()
+        removed += 1
+        folders.add(path.parent)
+    for folder in folders:  # an uploads/<name>/ folder with nothing left in it
+        if folder == root or any(p.suffix.lower() in (".ttf", ".otf") for p in folder.iterdir()):
+            continue
+        (folder / "family.txt").unlink(missing_ok=True)
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    reload_fonts()
+    log.info("Deleted your font %s (%d files)", name, removed)
+    return removed
+
+
 def reload_fonts() -> None:
     """Pick up fonts added while running (uploads, Google Fonts) without a restart."""
     get_registry.cache_clear()

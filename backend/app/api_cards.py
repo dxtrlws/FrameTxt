@@ -23,7 +23,7 @@ from .db import get_db, session_scope
 from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
-from .models import Asset, Card, CardVersion, Episode, Show, Still
+from .models import Asset, Card, CardVersion, Episode, Show, Still, Theme
 from .plex.client import PlexError
 from .style import format_label
 from .theme import (
@@ -62,6 +62,7 @@ def font_library() -> dict[str, Any]:
     for genre, names in reg.genres.items():
         for name in names:
             genres.setdefault(name, []).append(genre)
+    used = _fonts_in_use()
     out = []
     for fam in reg.families.values():
         path = str(next(iter(fam.files.values())))
@@ -75,6 +76,7 @@ def font_library() -> dict[str, Any]:
             "uppercase": fam.uppercase,
             "genres": genres.get(fam.name, []),
             "label": fam.name in reg.label_prefs,
+            "used_by": used.get(fam.name, []) if source == "yours" else [],
         })
     out.sort(key=lambda f: ({"bundled": 0, "google": 1, "yours": 2}[f["source"]], f["name"].casefold()))
     return {"families": out, "folder": "/config/fonts", "max_mb": 20}
@@ -101,6 +103,34 @@ async def upload_font(
     with session_scope() as db:
         events.log(db, "font", "font_uploaded", None, family=got.family, weight=got.weight, file=name or None)
     return {"family": got.family, "weight": got.weight, "replaced": got.replaced}
+
+
+@router.delete("/fonts")
+def delete_font(family: str = Query(max_length=200)) -> dict[str, Any]:
+    """Delete one of your own fonts. Shows that used it go back to their automatic font on the
+    next layout; cards already made keep their picture until then."""
+    from .fonts import FontRejected, remove_own
+
+    shows = _fonts_in_use().get(family, [])
+    try:
+        removed = remove_own(family)
+    except FontRejected as exc:
+        raise HTTPException(404, str(exc)) from exc
+    with session_scope() as db:
+        events.log(db, "font", "font_deleted", None, family=family, files=removed, shows=len(shows))
+    return {"family": family, "files": removed, "shows": shows}
+
+
+def _fonts_in_use() -> dict[str, list[str]]:
+    """Font name -> the shows whose title style uses it (title or S/E line)."""
+    out: dict[str, set[str]] = {}
+    with session_scope() as db:
+        for title, label_style in db.execute(select(Show.title, Theme.label_style).join(Theme, Theme.show_id == Show.id)):
+            style = (label_style or {}).get("style") or {}
+            for key in ("title_font", "label_font"):
+                if style.get(key):
+                    out.setdefault(style[key], set()).add(title)
+    return {k: sorted(v, key=str.casefold) for k, v in out.items()}
 
 
 @router.get("/fonts/file")
