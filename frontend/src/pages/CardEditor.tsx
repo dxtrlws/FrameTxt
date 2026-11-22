@@ -391,14 +391,32 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
-  /** Download the episode's stills from TMDB again and put the first new one on the card. */
+  /** Download the episode's stills from TMDB again and put a TMDB still on the card in place of
+   * the one there now (a new one first). Says why when TMDB has none. */
   const freshTmdb = async () => {
-    if (!detail) return;
-    const r = await run("tmdb", () => api.post<{ added: number[]; stills: CardDetail["stills"] }>(`/api/episodes/${detail.episode.id}/stills/tmdb`));
+    if (!detail || !doc) return;
+    const r = await run("tmdb", () =>
+      api.post<{ added: number[]; tmdb: number[]; reason: string | null; stills: CardDetail["stills"] }>(`/api/episodes/${detail.episode.id}/stills/tmdb`),
+    );
     if (!r) return;
     setDetail((d) => (d ? { ...d, stills: r.stills } : d));
-    if (r.added.length) await draft({ still_id: r.added[0], zone: "auto" });
-    else setNotice("TMDB has no other stills for this episode.");
+    const current = stillOf(doc);
+    const pick = r.added[0] ?? r.tmdb.find((id) => id !== current);
+    if (pick != null) {
+      await draft({ still_id: pick, zone: "auto" });
+      setNotice(r.added.length ? "TMDB's still is on the card now. Save to keep it." : "Using TMDB's still. Save to keep it.");
+    } else if (r.tmdb.includes(current ?? -1)) setNotice("The card already uses TMDB's only still for this episode.");
+    else setNotice(`${r.reason ?? "TMDB has no still for this episode."} You can upload your own still instead.`);
+  };
+
+  /** Your own still: added to the episode and put on the card. */
+  const uploadStill = async (file: File) => {
+    if (!detail) return;
+    const r = await run("upload", () => api.upload<{ still_id: number; stills: CardDetail["stills"] }>(`/api/episodes/${detail.episode.id}/stills/upload`, file));
+    if (!r) return;
+    setDetail((d) => (d ? { ...d, stills: r.stills } : d));
+    await draft({ still_id: r.still_id, zone: "auto" });
+    setNotice("Your still is on the card now. Save to keep it.");
   };
 
   const deleteStill = async (id: number) => {
@@ -693,6 +711,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           onPick={(id) => draft({ still_id: id, zone: "auto" })}
           onDelete={deleteStill}
           onFresh={freshTmdb}
+          onUpload={uploadStill}
           onRelayout={() => relayout()}
         />
       )}
@@ -899,6 +918,7 @@ function StillStrip({
   onPick,
   onDelete,
   onFresh,
+  onUpload,
   onRelayout,
 }: {
   stills: CardDetail["stills"];
@@ -909,8 +929,10 @@ function StillStrip({
   onPick: (id: number) => void;
   onDelete: (id: number) => void;
   onFresh: () => void;
+  onUpload: (file: File) => void;
   onRelayout: () => void;
 }) {
+  const fileRef = useRef<HTMLInputElement>(null);
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -921,7 +943,27 @@ function StillStrip({
           <Button onClick={onFresh} busy={busy === "tmdb"} disabled={disabled} className="px-3 py-1.5 text-xs" title="Download this episode's stills from TMDB again (T)">
             Fresh TMDB still
           </Button>
-          <Button variant="ghost" onClick={onRelayout} disabled={disabled} className="px-2.5 py-1.5 text-xs" title="Lay out again with your AI model (L)">
+          <Button
+            onClick={() => fileRef.current?.click()}
+            busy={busy === "upload"}
+            disabled={disabled}
+            className="px-3 py-1.5 text-xs"
+            title="Use your own picture as the still (JPG, PNG or WebP, ideally 1920 × 1080)"
+          >
+            Upload still
+          </Button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) onUpload(file);
+            }}
+          />
+          <Button variant="ghost" onClick={onRelayout} disabled={disabled} className="px-2.5 py-1.5 text-xs" title="Lay out again with the built-in rules (L)">
             Lay out again
           </Button>
         </div>
@@ -940,7 +982,7 @@ function StillStrip({
               >
                 <img src={`/api/stills/${st.id}/image?w=320`} alt="" className="h-[90px] w-[160px] object-cover" />
                 <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 font-mono text-[10px] uppercase">
-                  {st.source === "frame" ? "video" : st.source} · {st.width}px
+                  {st.source === "frame" ? "video" : st.source === "upload" ? "yours" : st.source} · {st.width}px
                 </span>
                 {on && <span className="absolute top-1 left-1 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-on-accent">On the card</span>}
               </button>
@@ -1050,7 +1092,13 @@ function MoreSettings({
       if (l.type === "image") {
         const st = detail.stills.find((s) => s.id === stillId);
         name = "Still";
-        note = st ? (st.source === "frame" ? "from the video file" : `from ${st.source === "tmdb" ? "TMDB" : "Plex"}`) : "";
+        note = st
+          ? st.source === "frame"
+            ? "from the video file"
+            : st.source === "upload"
+              ? "uploaded by you"
+              : `from ${st.source === "tmdb" ? "TMDB" : "Plex"}`
+          : "";
       } else if (l.type === "scrim") {
         name = "Shadow behind the text";
         note = l.style === "none" ? "off" : `${SCRIMS.find((s) => s.value === l.style)?.label ?? l.style}, ${Math.round((l.opacity ?? 0) * 100)}%`;

@@ -42,7 +42,8 @@ def source_bonus(source: str, prefer: str) -> float:
     """Nudge the preferred source ahead of a slightly sharper still from elsewhere."""
     if source == prefer:
         return 0.12
-    return {"frame": -0.02}.get(source, 0.0)
+    # A still you uploaded is the one you want: it comes first when the card is laid out again.
+    return {"frame": -0.02, "upload": 0.5}.get(source, 0.0)
 
 
 @dataclass
@@ -73,6 +74,35 @@ class Gathered:
     stills: list[Still]
     notes: list[str] = field(default_factory=list)  # why a source gave nothing
     fallback: set[str] = field(default_factory=set)  # sources used only because nothing else gave a still
+
+
+class StillRejected(ValueError):
+    """The image can't be used as a still (`reason`: too_small / black / flat / not_an_image)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def store_upload(db: Session, episode: Episode, data: bytes) -> Still:
+    """A still you uploaded in the editor. A deleted one is brought back (you chose it again)."""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise StillRejected("not_an_image") from exc
+    q = assess(img)
+    if q.reject:
+        raise StillRejected(q.reject)
+    asset = assets.save_image(db, "still", data)
+    still = db.scalars(select(Still).where(Still.episode_id == episode.id, Still.asset_id == asset.id)).first()
+    if still is None:
+        still = Still(episode_id=episode.id, source="upload", asset_id=asset.id, width=q.width, height=q.height, chosen=False)
+        db.add(still)
+    still.hidden = False
+    still.quality_score = round(min(1.0, q.score + source_bonus("upload", "")), 3)
+    db.flush()
+    return still
 
 
 def _store(db: Session, episode: Episode, source: str, data: bytes, prefer: str = "tmdb") -> Still | None:
