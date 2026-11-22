@@ -77,7 +77,7 @@ def test_all_zones_blocked_picks_least_overlap():
 @pytest.mark.parametrize("zone", zones.ZONES)
 def test_layout_respects_rules(fonts, zone):
     img, face = sunset_with_figure()
-    theme = layout.Theme(title_font="Anton", title_color="#F0A15E", label_font=fonts.label_family())
+    theme = layout.Theme(title_font="Anton", title_color="#F0A15E", label_font=fonts.label_family(), scrim_style="auto")
     res = layout.build(img, title="Low Tide", label="S01 · E04", zone=zone, theme=theme, fonts=fonts, faces=[face])
     title = res.doc["layers"][3]
     assert res.block is not None
@@ -146,7 +146,7 @@ def test_bright_frame_gets_corner_gradient_not_a_big_shadow(fonts):
 
     img = Image.new("RGB", (1920, 1080), (235, 230, 210))
     ImageDraw.Draw(img).rectangle([900, 200, 1000, 300], fill=(30, 30, 30))
-    theme = layout.Theme(title_font="Montserrat", title_color="#E07020", label_font=fonts.label_family())
+    theme = layout.Theme(title_font="Montserrat", title_color="#E07020", label_font=fonts.label_family(), scrim_style="auto")
     res = layout.build(img, title="Fallow", label="S09 · E11", zone="bottom_left", theme=theme, fonts=fonts)
     scrim = res.doc["layers"][1]
     assert scrim["style"] == "gradient" and scrim["opacity"] <= 0.75
@@ -160,7 +160,7 @@ def test_vignette_is_sized_to_the_text(fonts, zone):
     from app.imaging.render import scrim_alpha
 
     img, face = sunset_with_figure()
-    theme = layout.Theme(title_font="Anton", title_color="#F0A15E", label_font=fonts.label_family())
+    theme = layout.Theme(title_font="Anton", title_color="#F0A15E", label_font=fonts.label_family(), scrim_style="auto")
     res = layout.build(img, title="Low Tide", label="S01 · E04", zone=zone, theme=theme, fonts=fonts)
     scrim = res.doc["layers"][1]
     alpha = scrim_alpha(scrim["style"], scrim["anchor"], scrim["opacity"], (480, 270), box=scrim["box"])

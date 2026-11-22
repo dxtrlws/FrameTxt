@@ -53,6 +53,22 @@ class FontFamily:
         return next((w for w in weights if w >= base + 200), weights[-1])
 
 
+    def bold_pair(self, weight: int) -> tuple[int, int]:
+        """(rest, bold) weights for an S/E line with a bold number: the number about 300 heavier.
+        When the line is already about as heavy as the font goes (800-900), the rest is drawn
+        lighter instead, so the number still stands out."""
+        if "var" in self.files:
+            bold = min(900, max(700, weight + 300))
+            return (weight, bold) if bold - weight >= 200 else (max(100, bold - 300), bold)
+        weights = sorted(int(w) for w in self.files)
+        base = min(weights, key=lambda w: abs(w - weight))
+        heavier = next((w for w in weights if w >= base + 200), None)
+        if heavier is not None:
+            return weight, heavier
+        lighter = next((w for w in reversed(weights) if w <= base - 200), None)
+        return (lighter, base) if lighter is not None else (weight, weights[-1])
+
+
 def _style_weight(style: str) -> int:
     s = re.sub(r"[\s_-]", "", style.lower())
     for key, weight in _STYLE_WEIGHTS:
