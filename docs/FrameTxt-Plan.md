@@ -90,7 +90,7 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 | --- | --- | --- |
 | Canvas | 1920×1080 (16:9) | Matches Plex episode thumbnails |
 | Safe margin | 5% from each edge | Clear of overscan and Plex UI |
-| Text block width | ≤ 40% of width; up to 50% for a title that won't fit two lines in 40% at the show's size (changed Nov 21, 2026) | Leaves the scene the other 60% for almost every title; a long title keeps the show's size instead of shrinking |
+| Text block width | ≤ 40% of width; up to 50% for a title that won't fit two lines in 40% at the show's size (changed Nov 21, 2026). Title art ("Drawn like the logo") follows the same rule: art wider than 40% at the show's size keeps that size up to 50%, and only art wider than 50% is scaled down | Leaves the scene the other 60% for almost every title; a long title keeps the show's size instead of shrinking |
 | Episode title size | 13–17% of height | ~150–180 px at 1080p; two lines, shrinking to 9% only if needed; three lines at ≥8% is flagged (raised from 6–8% after Paper round 4) |
 | Episode label | S02 · E05, ~4–5% of height, letter-spaced, above or below the title | Format, font and colour set in Title style |
 | Placements | Bottom-left, bottom-right, middle-left, middle-right | Never in the top part of the card |

@@ -287,6 +287,13 @@ duplicate, PNG, bad file, too small, empty, unknown episode). Not clicked throug
 Tested against the fake Plex only (`tests/test_cards.py`). Not tried with a real Plex server yet: check that the
 agent thumbnails come back and the uploaded ones are skipped.
 
+### Title art uses the 50% width rule (Nov 21, branch `art-width`)
+
+`layout.art_size` used to scale title art down to fit 40% of the width. It now follows the typed-title rule:
+art that fits 40% keeps the show's size, wider art keeps that size in up to 50%, and only art wider than 50% is
+scaled down to 50%. `measure` lets the text block be 50% wide for such art. Test:
+`test_art_width_follows_the_title_rule`. Cards already laid out change on their next layout.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
