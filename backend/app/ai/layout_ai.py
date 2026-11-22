@@ -19,9 +19,36 @@ SYSTEM = (
 )
 
 
+def _repair(cand: str) -> str:
+    """Fix what models often get wrong in JSON: curly quotes, // comments, trailing commas."""
+    cand = cand.replace("\u201c", '"').replace("\u201d", '"')
+    out, in_str, i = [], False, 0
+    while i < len(cand):  # drop // comments outside strings
+        ch = cand[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < len(cand):
+                out.append(cand[i + 1])
+                i += 1
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif cand.startswith("//", i):
+            while i < len(cand) and cand[i] != "\n":
+                i += 1
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return re.sub(r",\s*([}\]])", r"\1", "".join(out))
+
+
 def extract_json(text: str) -> dict:
-    """First JSON object in the reply (models sometimes wrap it in prose or ``` fences)."""
-    text = text.strip()
+    """First JSON object in the reply (models sometimes wrap it in prose or ``` fences, think
+    out loud first, or leave a trailing comma)."""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
     try:
         value = json.loads(text)
         if isinstance(value, dict):
@@ -41,7 +68,7 @@ def extract_json(text: str) -> dict:
             if depth == 0 and start is not None:
                 candidates.append(text[start : i + 1])
                 start = None
-    for cand in candidates:
+    for cand in candidates + [_repair(c) for c in candidates]:
         try:
             value = json.loads(cand)
             if isinstance(value, dict):
@@ -49,6 +76,12 @@ def extract_json(text: str) -> dict:
         except ValueError:
             continue
     raise AIError("The model's reply didn't contain valid JSON", "bad_reply")
+
+
+def said(reply: str, limit: int = 160) -> str:
+    """A short quote of a reply, for an error message."""
+    text = " ".join(re.sub(r"<think>.*?</think>", "", reply or "", flags=re.S).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 # -- "Test" button ------------------------------------------------------------------
