@@ -89,8 +89,18 @@ def _openai_text(data: dict) -> str:
     return content or ""
 
 
-def ask_vision(cfg: ModelConfig, image_jpeg: bytes, system: str, prompt: str) -> str:
-    """The model's text reply to `prompt` about the image."""
+def _answered_by(data: dict) -> str | None:
+    """The model the server says actually answered (it can differ from the one asked for:
+    an alias resolves to a dated version, or a proxy swaps models)."""
+    value = data.get("model") or data.get("modelVersion")
+    return str(value) if value else None
+
+
+def ask_vision(cfg: ModelConfig, image_jpeg: bytes, system: str, prompt: str, meta: dict | None = None) -> str:
+    """The model's text reply to `prompt` about the image. Pass `meta` (a dict) to get
+    `meta["model"]`: the model the server says answered."""
+    if meta is None:
+        meta = {}
     b64 = base64.b64encode(image_jpeg).decode()
     base = normalize_base_url(cfg.provider, cfg.base_url)
     if cfg.provider == "openai_compatible":
@@ -110,7 +120,9 @@ def ask_vision(cfg: ModelConfig, image_jpeg: bytes, system: str, prompt: str) ->
                 },
             ],
         }
-        return _openai_text(_post(f"{base}/chat/completions", headers, body, cfg.timeout))
+        data = _post(f"{base}/chat/completions", headers, body, cfg.timeout)
+        meta["model"] = _answered_by(data)
+        return _openai_text(data)
     if cfg.provider == "anthropic":
         headers = {"x-api-key": cfg.api_key or "", "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
         body = {
@@ -128,6 +140,7 @@ def ask_vision(cfg: ModelConfig, image_jpeg: bytes, system: str, prompt: str) ->
             ],
         }
         data = _post(f"{base}/v1/messages", headers, body, cfg.timeout)
+        meta["model"] = _answered_by(data)
         return "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
     if cfg.provider == "google":
         headers = {"x-goog-api-key": cfg.api_key or "", "Content-Type": "application/json"}
@@ -137,6 +150,7 @@ def ask_vision(cfg: ModelConfig, image_jpeg: bytes, system: str, prompt: str) ->
             "generationConfig": {"responseMimeType": "application/json"},
         }
         data = _post(f"{base}/v1beta/models/{cfg.model}:generateContent", headers, body, cfg.timeout)
+        meta["model"] = _answered_by(data)
         try:
             parts = data["candidates"][0]["content"]["parts"]
         except (KeyError, IndexError, TypeError) as exc:

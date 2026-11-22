@@ -90,6 +90,7 @@ def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str
         "effect_color": "#000000",
         "source": "auto",
         "reason": None,
+        "model": None,  # the AI model that read the poster (source "ai")
     }
 
 
@@ -123,6 +124,8 @@ def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegis
         out["source"] = raw["source"]
     if isinstance(raw.get("reason"), str):
         out["reason"] = raw["reason"][:400]
+    if isinstance(raw.get("model"), str):
+        out["model"] = raw["model"][:200]
     return out
 
 
