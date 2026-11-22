@@ -406,7 +406,24 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       await draft({ still_id: pick, zone: "auto" });
       setNotice(r.added.length ? "TMDB's still is on the card now. Save to keep it." : "Using TMDB's still. Save to keep it.");
     } else if (r.tmdb.includes(current ?? -1)) setNotice("The card already uses TMDB's only still for this episode.");
-    else setNotice(`${r.reason ?? "TMDB has no still for this episode."} You can upload your own still instead.`);
+    else setNotice(`${r.reason ?? "TMDB has no still for this episode."} Try "Plex stills", or upload your own still.`);
+  };
+
+  /** Every thumbnail Plex offers (its metadata agents', not ones apps uploaded): a new one goes on the card. */
+  const plexStills = async () => {
+    if (!detail || !doc) return;
+    const r = await run("plex", () =>
+      api.post<{ added: number[]; plex: number[]; reason: string | null; stills: CardDetail["stills"] }>(`/api/episodes/${detail.episode.id}/stills/plex`),
+    );
+    if (!r) return;
+    setDetail((d) => (d ? { ...d, stills: r.stills } : d));
+    const current = stillOf(doc);
+    const pick = r.added[0] ?? r.plex.find((id) => id !== current);
+    if (pick != null) {
+      await draft({ still_id: pick, zone: "auto" });
+      const n = r.plex.length;
+      setNotice(`${n} still${n === 1 ? "" : "s"} from Plex in the strip; one is on the card now. Save to keep it.`);
+    } else setNotice(`${r.reason ?? "Plex has no other thumbnails for this episode."} You can upload your own still instead.`);
   };
 
   /** Your own still: added to the episode and put on the card. */
@@ -711,6 +728,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           onPick={(id) => draft({ still_id: id, zone: "auto" })}
           onDelete={deleteStill}
           onFresh={freshTmdb}
+          onPlex={plexStills}
           onUpload={uploadStill}
           onRelayout={() => relayout()}
         />
@@ -918,6 +936,7 @@ function StillStrip({
   onPick,
   onDelete,
   onFresh,
+  onPlex,
   onUpload,
   onRelayout,
 }: {
@@ -929,6 +948,7 @@ function StillStrip({
   onPick: (id: number) => void;
   onDelete: (id: number) => void;
   onFresh: () => void;
+  onPlex: () => void;
   onUpload: (file: File) => void;
   onRelayout: () => void;
 }) {
@@ -942,6 +962,15 @@ function StillStrip({
         <div className="flex gap-1">
           <Button onClick={onFresh} busy={busy === "tmdb"} disabled={disabled} className="px-3 py-1.5 text-xs" title="Download this episode's stills from TMDB again (T)">
             Fresh TMDB still
+          </Button>
+          <Button
+            onClick={onPlex}
+            busy={busy === "plex"}
+            disabled={disabled}
+            className="px-3 py-1.5 text-xs"
+            title="Get every thumbnail Plex has for this episode, apart from ones apps uploaded (those have text on them)"
+          >
+            Plex stills
           </Button>
           <Button
             onClick={() => fileRef.current?.click()}

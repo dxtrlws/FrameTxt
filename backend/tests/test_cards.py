@@ -320,3 +320,59 @@ def test_upload_your_own_still(client, fake_plex):
     assert "too small" in client.post(url, content=jpeg(3, (320, 180)), headers={"content-type": "image/jpeg"}).json()["detail"]
     assert client.post(url, content=b"", headers={"content-type": "image/jpeg"}).status_code == 400
     assert client.post("/api/episodes/9999/stills/upload", content=jpeg(1), headers={"content-type": "image/jpeg"}).status_code == 404
+
+
+def test_plex_stills_skip_app_uploads(client, fake_plex):
+    _, eps = _laid_out(client, fake_plex)
+    ep_id, card_id = eps[0]["id"], eps[0]["card_id"]
+
+    r = client.post(f"/api/episodes/{ep_id}/stills/plex")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["plex"]) == 2 and body["reason"] is None  # the app-uploaded one is skipped
+    assert set(body["added"]) <= set(body["plex"]) and body["added"]
+    sources = {s["id"]: s["source"] for s in body["stills"]}
+    assert all(sources[i] == "plex" for i in body["plex"])
+    assert not any("upload%3A%2F%2F" in q for q in fake_plex.requests if q.startswith("/photo/:/transcode"))
+
+    # Again: nothing new, the same two.
+    again = client.post(f"/api/episodes/{ep_id}/stills/plex").json()
+    assert again["added"] == [] and sorted(again["plex"]) == sorted(body["plex"])
+
+    # One goes on the card like any other still.
+    d = client.post(f"/api/cards/{card_id}/draft", json={"still_id": body["plex"][0], "zone": "auto"}).json()
+    assert client.post(f"/api/cards/{card_id}/versions", json={"doc": d["doc"]}).json()["version"]["still_id"] == body["plex"][0]
+
+    # A deleted one isn't brought back.
+    assert client.delete(f"/api/stills/{body['plex'][1]}").status_code == 200
+    assert body["plex"][1] not in client.post(f"/api/episodes/{ep_id}/stills/plex").json()["plex"]
+
+    assert client.post("/api/episodes/99999/stills/plex").status_code == 404
+
+
+def test_plex_stills_only_uploads(client, fake_plex, monkeypatch):
+    from app.plex.client import PlexClient
+
+    _, eps = _laid_out(client, fake_plex)
+    monkeypatch.setattr(
+        PlexClient, "thumb_choices", lambda self, rk: [{"url": "/x?url=upload%3A%2F%2Fa", "provider": "", "selected": True, "uploaded": True}]
+    )
+    body = client.post(f"/api/episodes/{eps[0]['id']}/stills/plex").json()
+    assert body["plex"] == [] and "apps uploaded" in body["reason"]
+
+
+def test_plex_stills_not_for_spoiler_safe(client, fake_plex):
+    _, eps = _laid_out(client, fake_plex)
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "spoiler_safe": True}]})
+    r = client.post(f"/api/episodes/{eps[0]['id']}/stills/plex")
+    assert r.status_code == 409 and "spoiler-safe" in r.json()["detail"]
+
+
+def test_plex_thumb_choices(fake_plex):
+    from app.plex.client import PlexClient
+
+    rk = fake_plex.episodes[0]["ratingKey"]
+    choices = PlexClient(fake_plex.url, TOKEN, "test").thumb_choices(rk)
+    assert [c["uploaded"] for c in choices] == [False, False, True]
+    assert choices[2]["selected"] and choices[0]["provider"] == "tv.plex.agents.series"

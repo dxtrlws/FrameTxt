@@ -273,6 +273,20 @@ Plex server yet. Tests: `tests/test_webhook.py`.
 Tests: `test_cards.py` (TMDB reasons, TMDB stills listed on a second fetch, upload: source, preferred, save,
 duplicate, PNG, bad file, too small, empty, unknown episode). Not clicked through in a browser yet.
 
+### Plex stills in the editor (Nov 21, branch `plex-stills`)
+
+1. `PlexClient.thumb_choices` lists what Plex Web shows under Edit → Poster for an episode; `uploaded` marks ones
+   an app sent (`upload://`). `PlexClient.image_url` downloads any of them through `/photo/:/transcode`, so
+   FrameTxt never calls the agents' servers itself.
+2. `stills.fetch_plex_choices` stores up to 8 that aren't uploads (source `plex`, usual quality check and dedupe).
+3. `POST /api/episodes/{id}/stills/plex`: 409 without Plex or for spoiler-safe shows; returns `added`, `plex`,
+   and a `reason` when there's none ("Plex only has thumbnails that apps uploaded").
+4. Editor: a "Plex stills" button next to "Fresh TMDB still" puts a new one on the card; the "no TMDB still"
+   message now points to it.
+
+Tested against the fake Plex only (`tests/test_cards.py`). Not tried with a real Plex server yet: check that the
+agent thumbnails come back and the uploaded ones are skipped.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
