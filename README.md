@@ -11,7 +11,9 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
 ## What it does
 
 - **Plex:** sign in with Plex, pick your TV libraries, and FrameTxt keeps a copy of your shows and
-  episodes (synced on demand and every 6 hours).
+  episodes (synced on demand and every 6 hours, or within a minute with the optional Plex webhook, Plex Pass).
+- **New episodes:** a new episode of a show you've already laid out gets its card automatically, in that
+  show's style, and goes to Review (or straight to Plex with auto-apply).
 - **Stills:** each card starts from a real still: TMDB's episode stills (free TMDB key), Plex's
   current thumbnail, or a frame from the video file. Never AI-generated.
 - **Placement:** built-in rules pick the spot: face detection rules out spots that would cover a face, and

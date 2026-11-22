@@ -18,6 +18,7 @@ from .api_layout import router as layout_router
 from .api_plex import router as plex_router
 from .api_settings import router as settings_router
 from .api_style import router as style_router
+from .api_webhook import router as webhook_router
 from .config import get_settings
 from .crypto import SecretUnreadable
 from .db import init_engine, run_migrations
@@ -57,6 +58,7 @@ app.include_router(layout_router)
 app.include_router(style_router)
 app.include_router(cards_router)
 app.include_router(plex_router)
+app.include_router(webhook_router)
 
 
 @app.exception_handler(PlexError)
