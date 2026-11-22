@@ -1,8 +1,7 @@
 """Face detection with OpenCV's YuNet model.
 
 The model file (about 230 KB) is downloaded while the Docker image builds. If it's
-missing, face detection is off: placement then relies on the busy-area check and,
-if you set one up, your AI model looking at the picture.
+missing, face detection is off: placement then relies on the busy-area check.
 """
 
 from __future__ import annotations

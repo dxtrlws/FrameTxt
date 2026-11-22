@@ -16,7 +16,6 @@ from app.ai.providers import (
     list_models,
     normalize_base_url,
 )
-from app.imaging.zones import ZONES, ZoneScore
 from app.tmdb import TMDB, TMDBError
 
 # -- media -------------------------------------------------------------------------
@@ -103,24 +102,6 @@ def test_extract_json_variants():
     assert layout_ai.extract_json('I pick {"zone": "bottom_right", "reason": "calm {dark} area"} ok')["zone"] == "bottom_right"
     with pytest.raises(AIError):
         layout_ai.extract_json("no json here")
-
-
-def test_parse_choice_clamps_and_validates():
-    c = layout_ai.parse_choice({"zone": "Bottom Left", "title_scale": 0.4, "avoid": ["middle-left", "top"]})
-    assert c.zone == "bottom_left" and c.title_scale == 0.17 and c.avoid == ["middle_left"]
-    with pytest.raises(AIError):
-        layout_ai.parse_choice({"zone": "top_left"})
-
-
-def _scores():
-    return {z: ZoneScore(z, z != "middle_left", 0.0 if z != "middle_left" else 0.2, 0.1, 0.1, 0.3, 0.4, 0.8) for z in ZONES}
-
-
-def test_prompt_mentions_spots_and_faces():
-    from app.imaging.faces import Box
-
-    p = layout_ai.build_prompt("Thin Ice", "S02 · E09", _scores(), [Box(0.1, 0.3, 0.1, 0.15)], (0.3, 0.4))
-    assert "Thin Ice" in p and "OVERLAPS A DETECTED FACE" in p and "bottom_right" in p and "never put text at the top" in p
 
 
 def _openai_reply(text):
