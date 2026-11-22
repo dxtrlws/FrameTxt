@@ -256,6 +256,23 @@ Checked in the browser against the fake Plex: the section renders, the localhost
 multipart webhook shows up under "Last heard from Plex", and a wrong code gets 403. Not tried with a real
 Plex server yet. Tests: `tests/test_webhook.py`.
 
+### Editor: Fresh TMDB still replaces the card's still; upload a still (Nov 21, branch `editor-still-upload`)
+
+1. **Fresh TMDB still** puts a TMDB still on the card in place of the one there now: a new one first, else
+   one downloaded earlier that isn't on the card. The endpoint also returns `tmdb` (every TMDB still it has)
+   and `reason` when there's none, so the editor says why in plain words: TMDB has no still for that
+   episode yet, TMDB doesn't know the show, the only TMDB still was deleted earlier, or TMDB didn't answer;
+   then suggests uploading one. (Was: "TMDB has no other stills" for all of these.)
+2. **Upload still** in the editor's still strip (`POST /api/episodes/{id}/stills/upload`, the file is the
+   request body; JPG, PNG or WebP up to 25 MB). Same quality check as other stills (at least 640 px wide,
+   not black or flat). Source `upload`, shown as "yours"; it gets a +0.5 bonus so it's used when the card is
+   laid out again. The same file twice is one still; a deleted upload comes back if you upload it again.
+   It goes on the card as a draft; Save keeps it.
+3. "Lay out again" tooltip says the built-in rules (not the AI model).
+
+Tests: `test_cards.py` (TMDB reasons, TMDB stills listed on a second fetch, upload: source, preferred, save,
+duplicate, PNG, bad file, too small, empty, unknown episode). Not clicked through in a browser yet.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).

@@ -9,7 +9,7 @@ import io
 from functools import lru_cache
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from . import assets, events, pipeline, settings_store, stills, worker
 from . import style as style_mod
 from .api_layout import card_detail
-from .db import get_db
+from .db import get_db, session_scope
 from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
@@ -507,10 +507,31 @@ def _stills_out(db: Session, episode_id: int) -> list[dict[str, Any]]:
     ]
 
 
+_TMDB_WHY = {
+    "no_tmdb_key": "Add a TMDB key in Settings first.",
+    "tmdb_show_not_found": "TMDB doesn't know this show (no TMDB match in Plex).",
+}
+
+
+def _tmdb_reason(db: Session, ep: Episode, notes: list[str]) -> str:
+    """Why TMDB gave no still to use, in plain words."""
+    for note in notes:
+        if note in _TMDB_WHY:
+            return _TMDB_WHY[note]
+        if note.startswith("tmdb: "):
+            return f"TMDB didn't answer: {note[6:]}"
+    deleted = db.scalars(select(Still).where(Still.episode_id == ep.id, Still.source == "tmdb", Still.hidden.is_(True))).first()
+    if deleted is not None:
+        return "TMDB's still for this episode is one you deleted earlier."
+    return f"TMDB has no still for S{ep.season:02d} · E{(ep.number or 0):02d} yet."
+
+
 @router.post("/episodes/{episode_id}/stills/tmdb")
 def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Download the episode's stills from TMDB again (no layout, no AI). Returns the new ones;
-    stills you deleted aren't brought back."""
+    """Download the episode's stills from TMDB again (no layout, no AI). Returns the new ones
+    (`added`), every TMDB still it has (`tmdb`, so the editor can swap the card's still for
+    one even when it was downloaded before), and why there's none (`reason`).
+    Stills you deleted aren't brought back."""
     ep = db.get(Episode, episode_id)
     if ep is None:
         raise HTTPException(404, "Episode not found")
@@ -525,9 +546,41 @@ def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[st
     except TMDBError as exc:
         raise HTTPException(502, f"TMDB: {exc}") from exc
     added = [s.id for s in got.stills if s.id not in before and s.source == "tmdb"]
+    tmdb = [s.id for s in got.stills if s.source == "tmdb" and not s.hidden]
     events.log(db, "episode", "stills_fetched", ep.id, source="tmdb", added=len(added))
+    reason = None if tmdb else _tmdb_reason(db, ep, got.notes)
     db.commit()
-    return {"added": added, "stills": _stills_out(db, ep.id)}
+    return {"added": added, "tmdb": tmdb, "reason": reason, "stills": _stills_out(db, ep.id)}
+
+
+MAX_UPLOAD = 25 * 1024 * 1024
+_REJECTED = {
+    "not_an_image": "That file isn't an image FrameTxt can read (use JPG, PNG or WebP).",
+    "too_small": "That image is too small for a card. Use one at least 640 pixels wide (1920 is best).",
+    "black": "That image is almost all black.",
+    "flat": "That image is almost one flat colour.",
+}
+
+
+@router.post("/episodes/{episode_id}/stills/upload")
+async def upload_still(episode_id: int, request: Request) -> dict[str, Any]:
+    """Add your own still to the episode (the file is the request body). Nothing on the card
+    changes until you pick it, and it's preferred when the card is laid out again."""
+    data = await request.body()
+    if not data:
+        raise HTTPException(400, "No file was sent")
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "That file is over 25 MB")
+    with session_scope() as db:
+        ep = db.get(Episode, episode_id)
+        if ep is None:
+            raise HTTPException(404, "Episode not found")
+        try:
+            still = stills.store_upload(db, ep, data)
+        except stills.StillRejected as exc:
+            raise HTTPException(422, _REJECTED.get(exc.reason, f"That image can't be used ({exc.reason}).")) from exc
+        events.log(db, "episode", "still_uploaded", ep.id, still_id=still.id, width=still.width)
+        return {"still_id": still.id, "stills": _stills_out(db, ep.id)}
 
 
 @router.delete("/stills/{still_id}")
