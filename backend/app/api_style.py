@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel
@@ -155,6 +155,45 @@ def get_title_art(asset_id: int, db: Session = Depends(get_db)):
     if row is None or row.kind != "title_art" or not assets.abs_path(row).exists():
         raise HTTPException(404, "Title art not found")
     return FileResponse(assets.abs_path(row), media_type="image/png")
+
+
+@router.post("/shows/{show_id}/style/label-icon")
+async def upload_label_icon(show_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """A picture to draw in place of the separator in the S/E line (the request body is the file,
+    ideally a PNG with a transparent background). Returns the style fields to set; it's only used
+    once the style is saved."""
+    _show_or_404(db, show_id)
+    data = await request.body()
+    if not data:
+        raise HTTPException(400, "No file was sent")
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(413, "That picture is over 10 MB.")
+    try:
+        png = assets.prepare_label_icon(data)
+    except assets.IconRejected as exc:
+        raise HTTPException(422, str(exc)) from exc
+    row = assets.save_png(db, assets.LABEL_ICON_KIND, png)
+    db.commit()
+    return {"label_icon": row.id, "label_icon_aspect": round(row.width / row.height, 4)}
+
+
+@router.get("/label-icons/{asset_id}")
+def get_label_icon(
+    asset_id: int, w: int | None = Query(default=None, ge=1, le=1920), h: int | None = Query(default=None, ge=1, le=1080),
+    db: Session = Depends(get_db),
+):
+    """The S/E line picture, optionally resized by Pillow to the exact size it's drawn at on the card."""
+    row = db.get(Asset, asset_id)
+    if row is None or row.kind != assets.LABEL_ICON_KIND or not assets.abs_path(row).exists():
+        raise HTTPException(404, "Picture not found")
+    cache = {"Cache-Control": "private, max-age=31536000, immutable"}
+    if not (w and h):
+        return FileResponse(assets.abs_path(row), media_type="image/png", headers=cache)
+    dest = assets.root() / "thumbs" / f"{row.sha256}_icon_{w}x{h}.png"
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        assets.open_rgba(row).resize((w, h), Image.Resampling.LANCZOS).save(dest, "PNG")
+    return FileResponse(dest, media_type="image/png", headers=cache)
 
 
 @router.post("/shows/{show_id}/style/art/sample")

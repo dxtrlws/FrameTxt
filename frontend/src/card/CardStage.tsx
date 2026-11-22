@@ -11,7 +11,7 @@ import { clampMove, moved, withZone, zoneOf } from "./edit";
 import type { FontBook } from "./fonts";
 import { renderCard, textBlock, type Rect as FRect } from "./render";
 
-export type StageSources = { fonts: FontBook; background: HTMLImageElement; art: HTMLImageElement | null };
+export type StageSources = { fonts: FontBook; background: HTMLImageElement; art: HTMLImageElement | null; icon?: HTMLImageElement | null };
 
 type Props = {
   doc: CardDoc;

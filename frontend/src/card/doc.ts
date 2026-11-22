@@ -28,6 +28,9 @@ export type TextLayer = {
   /** Letters [start, end) of the first line drawn at bold_weight (the season or episode number). */
   bold?: [number, number] | null;
   bold_weight?: number | null;
+  /** A picture drawn in place of letters [start, end) of the first line (the S/E separator). w, h and
+   *  mid (its centre above the baseline) are fractions of the text size; tint: drawn in the text colour. */
+  icon?: { asset_id: number; start: number; end: number; w: number; h: number; mid: number; tint?: boolean } | null;
   size: number;
   tracking?: number;
   line_height?: number;

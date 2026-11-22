@@ -22,7 +22,7 @@ import { CardStage, type StageSources } from "../card/CardStage";
 import type { CardDoc, ScrimLayer, TextLayer } from "../card/doc";
 import { clone, sameDoc, scrimOf, textLayer, ZONE_NAMES, ZONES } from "../card/edit";
 import { loadDocFonts } from "../card/render";
-import { fontBook, loadArt, loadImage, stillCanvasUrl, stillOf } from "../card/sources";
+import { fontBook, loadArt, loadIcon, loadImage, stillCanvasUrl, stillOf } from "../card/sources";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 
@@ -161,7 +161,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   // Fonts, the still at card size and the title art for the browser renderer.
   const stillId = doc ? stillOf(doc) : null;
   const artKey = doc ? JSON.stringify(doc.layers.filter((l) => l.type === "art" && !l.hidden).map((l) => (l.type === "art" ? [l.asset_id, l.w, l.h] : 0))) : "";
-  const fontKey = doc ? JSON.stringify(doc.layers.map((l) => (l.type === "text" ? [l.font, l.weight] : 0))) : "";
+  const fontKey = doc ? JSON.stringify(doc.layers.map((l) => (l.type === "text" ? [l.font, l.weight, l.size, l.icon?.asset_id, l.icon?.w, l.icon?.h] : 0))) : "";
   useEffect(() => {
     if (!doc || stillId == null) return;
     let cancelled = false;
@@ -169,8 +169,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       try {
         const fonts = await fontBook(doc.layers.map((l) => (l.type === "text" ? l.font : undefined)));
         await loadDocFonts(doc, fonts);
-        const [background, art] = await Promise.all([loadImage(stillCanvasUrl(stillId)), loadArt(doc)]);
-        if (!cancelled) setSources({ fonts, background, art });
+        const [background, art, icon] = await Promise.all([loadImage(stillCanvasUrl(stillId)), loadArt(doc), loadIcon(doc)]);
+        if (!cancelled) setSources({ fonts, background, art, icon });
       } catch {
         if (!cancelled) setError("Couldn't load the still or fonts for the preview.");
       }
