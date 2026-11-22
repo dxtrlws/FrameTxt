@@ -133,6 +133,14 @@ def test_a_long_word_in_a_wide_font_shrinks_with_a_flag(fonts, font):
     assert res.block is not None and res.block.w <= layout.WIDE_MAX_WIDTH + 0.01
 
 
+def test_covers_face_uses_the_padded_face_box():
+    face = Box(0.5, 0.5, 0.1, 0.1)
+    assert check.covers_face(Box(0.3, 0.55, 0.19, 0.1), [face])  # just left of the face, inside its padding
+    assert not check.covers_face(Box(0.05, 0.55, 0.2, 0.1), [face])
+    assert not check.covers_face(Box(0.3, 0.55, 0.19, 0.1), [])
+    assert "The text covers a face." in check.problems(Box(0.3, 0.55, 0.19, 0.1), [face])
+
+
 def test_bright_frame_gets_corner_gradient_not_a_big_shadow(fonts):
     from app.imaging.render import scrim_alpha
 

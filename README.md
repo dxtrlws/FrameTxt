@@ -14,8 +14,9 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
   episodes (synced on demand and every 6 hours).
 - **Stills:** each card starts from a real still: TMDB's episode stills (free TMDB key), Plex's
   current thumbnail, or a frame from the video file. Never AI-generated.
-- **Placement:** face detection rules out spots that would cover a face; the text only goes bottom
-  or middle, left or right. Your own AI model (optional) picks the best spot.
+- **Placement:** built-in rules pick the spot: face detection rules out spots that would cover a face, and
+  the text only goes bottom or middle, left or right. You can move it by hand in the editor (it saves even
+  outside the rules, with a note).
 - **Title style:** colour, font and size come from the show poster and are the same on every
   episode, new ones included. You can still change one episode by hand in the editor, or use that
   change for the whole show. Your AI model can copy the lettering off the poster. Optional **title art** draws each

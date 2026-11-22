@@ -70,7 +70,7 @@ def test_untouched_layout_passes_the_rules(client, fake_plex):
     for ep in eps:
         card = client.get(f"/api/cards/{ep['card_id']}").json()
         res = client.post(f"/api/cards/{ep['card_id']}/check", json={"doc": card["version"]["layers"]}).json()
-        assert res["problems"] == [], res
+        assert res["warnings"] == [], res
         assert res["zone"] == card["version"]["layers"]["zone"]
         assert res["contrast"] and res["contrast"] > 1
 
@@ -81,7 +81,7 @@ def test_draft_each_spot_and_save_an_edit(client, fake_plex):
     before = client.get(f"/api/cards/{card_id}").json()
     for zone in ("bottom_left", "bottom_right", "middle_left", "middle_right"):
         d = client.post(f"/api/cards/{card_id}/draft", json={"zone": zone}).json()
-        assert d["doc"]["zone"] == zone and d["check"]["problems"] == []
+        assert d["doc"]["zone"] == zone and d["check"]["warnings"] == []
     assert client.post(f"/api/cards/{card_id}/draft", json={"zone": "top_left"}).status_code == 422
 
     d = client.post(f"/api/cards/{card_id}/draft", json={"zone": "bottom_right", "title": "A New Name", "label": "PART 1"}).json()
@@ -104,24 +104,32 @@ def test_draft_each_spot_and_save_an_edit(client, fake_plex):
     assert {"card_edited", "card_version_restored"} <= actions
 
 
-def test_edits_that_break_the_rules_are_refused(client, fake_plex):
+def test_hand_edits_that_break_the_rules_are_saved_with_a_warning(client, fake_plex):
+    """Only the automatic layout follows the rules; a hand edit is always saved, and the
+    editor is told which rules it breaks."""
     _, eps = _laid_out(client, fake_plex)
     card_id = eps[0]["card_id"]
     d = client.post(f"/api/cards/{card_id}/draft", json={"zone": "bottom_left"}).json()
     doc = d["doc"]
+    wide = copy.deepcopy(doc)
+    title = next(ly for ly in wide["layers"] if ly["id"] == "title")
+    title["lines"] = ["AN EXTREMELY LONG SINGLE LINE OF TITLE TEXT"]
     cases = {
         "left edge": _move(doc, dx=-0.04),
         "bottom edge": _move(doc, dy=0.04),
         "top part": _move(doc, dy=-0.6),
+        "too wide": wide,
     }
     for name, bad in cases.items():
+        assert client.post(f"/api/cards/{card_id}/check", json={"doc": bad}).json()["warnings"], name
         res = client.post(f"/api/cards/{card_id}/versions", json={"doc": bad})
-        assert res.status_code == 422, name
-        assert client.post(f"/api/cards/{card_id}/check", json={"doc": bad}).json()["problems"], name
-    wide = copy.deepcopy(doc)
-    title = next(ly for ly in wide["layers"] if ly["id"] == "title")
-    title["lines"] = ["AN EXTREMELY LONG SINGLE LINE OF TITLE TEXT"]
-    assert client.post(f"/api/cards/{card_id}/versions", json={"doc": wide}).status_code == 422
+        assert res.status_code == 200, name
+        assert res.json()["version"]["layout_source"] == "user"
+
+    # A card with no title at all still can't be saved.
+    empty = copy.deepcopy(doc)
+    empty["layers"] = [ly for ly in empty["layers"] if ly.get("type") not in ("text", "art")]
+    assert client.post(f"/api/cards/{card_id}/versions", json={"doc": empty}).status_code == 422
 
 
 def test_approve_and_review_list(client, fake_plex):

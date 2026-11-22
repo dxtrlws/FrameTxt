@@ -181,7 +181,6 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   };
 
   const byAi = all.filter((e) => e.layout_source === "vision_model").length;
-  const byRules = all.filter((e) => e.layout_source === "rules").length;
   const caps = status?.capabilities;
 
   const layout = async (force: boolean, refreshTmdb = false) => {
@@ -222,18 +221,8 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               {show.tmdb_id ? <Pill tone="review">TMDB {show.tmdb_id}</Pill> : <Pill tone="stale">No TMDB match yet</Pill>}
             </div>
             <p className="text-xs text-muted">
-              Placement:{" "}
-              {caps?.ai_model ? (
-                <span className="text-accent">{caps.ai_model}</span>
-              ) : (
-                <span className="text-text">built-in rules{caps?.ai_model_problem ? ` (${caps.ai_model_problem})` : " (no AI model set)"}</span>
-              )}
-              {(byAi > 0 || byRules > 0) && (
-                <>
-                  {" "}
-                  · {byAi} placed by AI, {byRules} by rules
-                </>
-              )}
+              Placement: <span className="text-text">built-in rules</span>
+              {byAi > 0 && <> · {byAi} older cards placed by AI (Redo to use the rules)</>}
             </p>
           </div>
         </div>

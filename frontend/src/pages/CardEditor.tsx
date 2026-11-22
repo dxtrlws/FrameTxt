@@ -345,10 +345,6 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   const approve = async () => {
     if (!detail?.version || working) return;
-    if (check?.problems.length) {
-      setError(check.problems.join(" "));
-      return;
-    }
     if (!(await save())) return;
     const ok = await run("approve", () => api.post(`/api/cards/${cardId}/approve`));
     if (ok) {
@@ -529,7 +525,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <Button variant="ghost" onClick={redo} disabled={!future.length} title="Redo (Ctrl+Shift+Z)" className="px-2.5">
             Redo
           </Button>
-          <Button onClick={save} disabled={!dirty || !!check?.problems.length} busy={busy === "save"} title="Save as a new version (Ctrl+S)">
+          <Button onClick={save} disabled={!dirty} busy={busy === "save"} title="Save as a new version (Ctrl+S)">
             Save
           </Button>
           {onPlex && status !== "restoring" && (
@@ -542,7 +538,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               {status === "applying" ? "Sending…" : onPlex ? "Send again" : "Send to Plex"}
             </Button>
           )}
-          <Button variant="primary" onClick={approve} disabled={!v || !!working || !!check?.problems.length} busy={busy === "approve"} title="Approve and go to the next episode (A)">
+          <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)">
             Approve and next
           </Button>
         </div>
@@ -703,7 +699,11 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
       {notice && <Banner tone="info" title={notice} />}
       {error && <Banner tone="error" title={error} />}
-      {check && check.problems.length > 0 && <Banner tone="error" title="This card can't be saved yet">{check.problems.join(" ")}</Banner>}
+      {check && check.warnings.length > 0 && (
+        <Banner tone="info" title="Outside the usual layout rules">
+          {check.warnings.join(" ")} You can still save it.
+        </Banner>
+      )}
       {detail.card.status === "failed" && detail.last_error && <Banner tone="error" title="The last layout failed">{detail.last_error}</Banner>}
 
       {more && doc && (

@@ -428,7 +428,7 @@ export function AiModelList() {
               </span>
               <span className={cx("text-xs", m.used_for_layout ? "text-approved" : "text-stale")}>
                 {m.used_for_layout
-                  ? "✓ Used for layout: it picks the spot on every new card (cards show an AI badge)"
+                  ? "✓ Used to read the poster for Title style and to check title art (the built-in rules place the text)"
                   : !m.supports_vision
                     ? "Not used: it couldn't read the test image. Test again, or pick a model that supports images."
                     : "Not used: only the default model is used"}
@@ -456,7 +456,7 @@ export function AiModelList() {
         </div>
       ))}
       {models.length === 0 && !adding && (
-        <p className="text-sm text-muted">No model yet. Placement uses face detection and the busy-area check on their own.</p>
+        <p className="text-sm text-muted">No model yet. Text placement uses the built-in rules either way.</p>
       )}
       {adding ? (
         <div className="border-t border-line pt-4">
