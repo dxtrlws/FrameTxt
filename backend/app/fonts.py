@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -220,3 +221,79 @@ def _load_font(path: str, size: int, weight: int) -> ImageFont.FreeTypeFont:
 @lru_cache
 def get_registry() -> FontRegistry:
     return FontRegistry(FONTS_DIR, get_settings().config_dir / "fonts")
+
+
+MAX_FONT_BYTES = 20 * 1024 * 1024
+_MAGIC = {b"\x00\x01\x00\x00": ".ttf", b"true": ".ttf", b"OTTO": ".otf"}
+
+
+class FontRejected(ValueError):
+    """An uploaded file that can't be added (the message is shown as is)."""
+
+
+@dataclass
+class InstalledFont:
+    family: str
+    weight: int
+    replaced: bool  # a file for this family and weight was already there
+
+
+_NAME = re.compile(r"^[\w][\w '&.,!?:+()-]{0,59}$")
+
+
+def install_upload(data: bytes, filename: str = "", name: str | None = None) -> InstalledFont:
+    """Save an uploaded .ttf/.otf to /config/fonts/uploads/<name>/ and reload the font list, so it
+    can be used straight away (no restart). One file per weight, grouped under `name` (yours, e.g.
+    "Grey's Anatomy title") or else the family name inside the font; italics aren't used."""
+    if len(data) > MAX_FONT_BYTES:
+        raise FontRejected("That file is over 20 MB.")
+    ext = _MAGIC.get(data[:4])
+    if ext is None:
+        raise FontRejected("That isn't a .ttf or .otf font file.")
+    try:
+        family, style = ImageFont.truetype(io.BytesIO(data), 12).getname()
+    except OSError as exc:
+        raise FontRejected("FrameTxt can't read that font file.") from exc
+    family = (family or "").strip()
+    name = " ".join((name or "").split())
+    if name:
+        if not _NAME.match(name):
+            raise FontRejected("Use a name of up to 60 letters, numbers and spaces.")
+        family = name
+    if not family:
+        raise FontRejected("That font has no family name inside it. Give it a name.")
+    if "italic" in (style or "").lower() or "oblique" in (style or "").lower():
+        raise FontRejected(f"{family} {style} is italic. Titles use upright fonts, so italics aren't added.")
+    bundled = get_registry().families.get(family)
+    if bundled is not None and not bundled.user:
+        raise FontRejected(f"{family} already comes with FrameTxt.")
+    weight = _style_weight(style or "")
+    slug = re.sub(r"[^a-z0-9]+", "-", family.lower()).strip("-") or "font"
+    folder = get_settings().config_dir / "fonts" / "uploads" / slug
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "family.txt").write_text(family)  # files are named <slug>-<weight>.<ext>
+    dest = folder / f"{slug}-{weight}{ext}"
+    replaced = dest.exists()
+    for old in folder.glob(f"{slug}-{weight}.*"):  # a .ttf replacing an .otf of the same weight
+        old.unlink()
+    dest.write_bytes(data)
+    reload_fonts()
+    log.info("Added uploaded font %s %s (%s) from %s", family, style, weight, filename or "upload")
+    return InstalledFont(family=family, weight=weight, replaced=replaced)
+
+
+def own_families(registry: FontRegistry) -> list[FontFamily]:
+    """Fonts you added (uploaded or copied into /config/fonts), not bundled or fetched from Google."""
+    out = []
+    for fam in registry.families.values():
+        parts = str(next(iter(fam.files.values()))).replace("\\", "/").split("/")
+        if fam.user and "google" not in parts:
+            out.append(fam)
+    return sorted(out, key=lambda f: f.name.casefold())
+
+
+def reload_fonts() -> None:
+    """Pick up fonts added while running (uploads, Google Fonts) without a restart."""
+    get_registry.cache_clear()
+    for fn in (_reference, ascent_ratio, _load_font):
+        fn.cache_clear()

@@ -294,6 +294,22 @@ art that fits 40% keeps the show's size, wider art keeps that size in up to 50%,
 scaled down to 50%. `measure` lets the text block be 50% wide for such art. Test:
 `test_art_width_follows_the_title_rule`. Cards already laid out change on their next layout.
 
+### Upload your own fonts (Nov 21, branch `font-upload`)
+
+1. Fonts page: "Upload fonts" (several files at once). `POST /api/fonts/upload?name=…` with the file as the body.
+2. `fonts.install_upload` checks it's a .ttf/.otf PIL can read, reads the family and weight from inside the font,
+   refuses italics and bundled family names, saves `/config/fonts/uploads/<family>-<weight>.<ext>` (replacing
+   the same weight) and calls `fonts.reload_fonts()`, so it's usable without a restart (Google Fonts use it too).
+3. Fonts copied into /config/fonts by hand still need a restart.
+4. **Name on upload** (optional): the files you upload together are grouped under that name (e.g. "Grey's
+   Anatomy title"), else the family name inside the font. Saved as `uploads/<slug>/` with `family.txt`.
+5. **Reading the poster looks at your fonts:** `style_auto.own_font_samples` draws the show's title in each of
+   your own fonts (uploaded or copied in; not bundled or Google, at most 12), each under its name, below the
+   poster in the image sent to the AI. The prompt lists the names and says to use one only if it matches the
+   lettering better than any Google font. `gfonts.fetch` already returns a font FrameTxt has, so no download.
+
+Tests: `tests/test_font_upload.py`. Not tried in Docker or with a real AI model yet.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
