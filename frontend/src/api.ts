@@ -349,6 +349,9 @@ export const FLAG_TEXT: Record<string, string> = {
   title_art_unchecked: "Title art spelling not checked",
   plex_still_fallback: "Not on TMDB: Plex thumbnail used",
   frame_still_fallback: "Not on TMDB: frame from the video used",
+  position_new_still: "New still pulled to fit the text position",
+  position_moved: "Text position had a face, rules picked the spot",
+  position_needs_still: "A face is in that spot here: a new still will be pulled",
 };
 
 export function flagText(flag: string): string {
@@ -385,6 +388,8 @@ export const fmt = (n: number) => n.toLocaleString();
 
 // -- title styles -------------------------------------------------------------------
 
+export type TextPosition = "auto" | "bottom_left" | "bottom_center" | "bottom_right" | "middle_left" | "middle_right";
+
 export type TitleStyle = {
   title_font: string;
   title_weight: number;
@@ -413,6 +418,8 @@ export type TitleStyle = {
   /** The shadow behind the text, and its strength (null: just enough to read the text). */
   scrim_style?: "soft" | "vignette" | "gradient" | "auto" | "none";
   scrim_strength?: number | null;
+  /** Where the text goes on every episode: "auto" lets the rules pick per episode. */
+  text_position?: TextPosition;
   effect: "auto" | "shadow" | "glow" | "outline" | "none";
   effect_color: string;
   source: "auto" | "ai" | "user";

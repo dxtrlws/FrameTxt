@@ -10,7 +10,7 @@ export type ScrimLayer = {
   id: string;
   type: "scrim";
   style?: string; // vignette / gradient / soft / band / none
-  anchor?: string; // bottom_left / bottom_right / middle_left / middle_right
+  anchor?: string; // bottom_left / bottom_right / bottom_center / middle_left / middle_right
   opacity?: number;
   color?: string;
   extent?: number;
@@ -35,7 +35,7 @@ export type TextLayer = {
   tracking?: number;
   line_height?: number;
   color?: string;
-  align?: "left" | "right";
+  align?: "left" | "right" | "center";
   x: number;
   y: number;
   max_width?: number;
@@ -50,7 +50,7 @@ export type ArtLayer = {
   asset_id: number;
   text?: string;
   label?: string | null;
-  align?: "left" | "right";
+  align?: "left" | "right" | "center";
   x: number;
   y: number;
   w: number;

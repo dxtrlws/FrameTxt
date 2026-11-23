@@ -6,9 +6,10 @@ import type { Rect } from "./render";
 export const MARGIN = 0.05;
 export const TOP_LIMIT = 0.3;
 
-export const ZONES = ["bottom_left", "bottom_right", "middle_left", "middle_right"] as const;
+export const ZONES = ["bottom_left", "bottom_center", "bottom_right", "middle_left", "middle_right"] as const;
 export const ZONE_NAMES: Record<string, string> = {
   bottom_left: "Bottom left",
+  bottom_center: "Bottom centre",
   bottom_right: "Bottom right",
   middle_left: "Middle left",
   middle_right: "Middle right",
@@ -44,9 +45,12 @@ export function clampMove(block: Rect, dx: number, dy: number): [number, number]
   return [Math.min(maxDx, Math.max(minDx, dx)), Math.min(maxDy, Math.max(minDy, dy))];
 }
 
+/** Like zone_of() on the server: a bottom block centred within 3% of the middle is "bottom centre". */
 export function zoneOf(block: Rect): string {
-  const side = block.x + block.w / 2 < 0.5 ? "left" : "right";
-  return `${block.y + block.h > 0.8 ? "bottom" : "middle"}_${side}`;
+  const mid = block.x + block.w / 2;
+  const bottom = block.y + block.h > 0.8;
+  if (bottom && Math.abs(mid - 0.5) <= 0.03) return "bottom_center";
+  return `${bottom ? "bottom" : "middle"}_${mid < 0.5 ? "left" : "right"}`;
 }
 
 /** After a drag: the scrim leans toward the side and edge the text now sits on. */

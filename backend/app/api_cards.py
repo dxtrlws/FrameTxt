@@ -275,7 +275,7 @@ class DraftBody(BaseModel):
 def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Lay the card out again with the built-in rules (no AI call, nothing saved), for the
     editor's placement buttons, still strip and text fields."""
-    if body.zone not in (None, "auto", *zones.ZONES):
+    if body.zone not in (None, "auto", *zones.ALL_ZONES):
         raise HTTPException(422, "Text only goes bottom left, bottom right, middle left or middle right")
     if body.scrim not in (None, "auto", "vignette", "gradient", "soft", "none"):
         raise HTTPException(422, "Unknown shadow style")

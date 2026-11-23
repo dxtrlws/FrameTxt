@@ -111,11 +111,18 @@ function lineWidthBold(
   return w + tracking * Math.max(0, n - 1);
 }
 
+/** Where a line of `width` px starts when aligned to `x` (like line_start() on the server). */
+export function lineStart(x: number, width: number, align: string): number {
+  if (align === "right") return x - width;
+  if (align === "center") return x - width / 2;
+  return x;
+}
+
 /** x of the picture: the cursor when letterPositions() reaches it (like icon_left() on the server). */
 function iconLeft(
   fonts: FontBook, font: ResolvedFont, px: number, line: string, x: number, tracking: number, align: string, bold: Bold | null, icon: Icon,
 ): number {
-  let cursor = align === "right" ? x - lineWidthBold(fonts, font, line, px, tracking, bold, icon) : x;
+  let cursor = align === "left" ? x : lineStart(x, lineWidthBold(fonts, font, line, px, tracking, bold, icon), align);
   [...line].slice(0, icon[0]).forEach((ch, j) => {
     cursor += fonts.advance(bold && bold[1] <= j && j < bold[2] ? bold[0] : font, ch, px) + tracking;
   });
@@ -131,7 +138,7 @@ function letterPositions(
   lines.forEach((line, i) => {
     const b = i === 0 ? bold : null;
     const ic = i === 0 ? icon : null;
-    let cursor = align === "right" ? x - lineWidthBold(fonts, font, line, px, tracking, b, ic) : x;
+    let cursor = align === "left" ? x : lineStart(x, lineWidthBold(fonts, font, line, px, tracking, b, ic), align);
     [...line].forEach((ch, j) => {
       if (ic && ic[0] <= j && j < ic[1]) {
         if (j === ic[0]) cursor += ic[2] + tracking;
@@ -375,7 +382,7 @@ export function layerRect(layer: TextLayer | ArtLayer, fonts: FontBook, W: numbe
   setFont(m, font, px);
   const cap = m.measureText("H").actualBoundingBoxAscent;
   const x = layer.x * W;
-  const left = layer.align === "right" ? x - width : x;
+  const left = lineStart(x, width, layer.align ?? "left");
   return { x: left / W, y: (first - cap) / H, w: width / W, h: (last - first + cap) / H };
 }
 
