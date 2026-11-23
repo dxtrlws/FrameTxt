@@ -1,7 +1,7 @@
-"""The four places a title may go, and how suitable each is on a given still.
+"""The places a title may go, and how suitable each is on a given still.
 
-Only bottom-left, bottom-right, middle-left and middle-right are allowed (never the
-top). A spot is ruled out if a face, padded for hair and chin, falls inside it.
+Only bottom-left, bottom-right, middle-left and middle-right are picked automatically;
+bottom-centre is used when a show's style asks for it (never the top). A spot is ruled out if a face, padded for hair and chin, falls inside it.
 The rest are ranked by how calm (few edges), unremarkable (low saliency) and dark
 the area is.
 """
@@ -16,7 +16,8 @@ from PIL import Image
 
 from .faces import Box
 
-ZONES = ("bottom_left", "bottom_right", "middle_left", "middle_right")
+ZONES = ("bottom_left", "bottom_right", "middle_left", "middle_right")  # the automatic layout picks from these
+ALL_ZONES = (*ZONES, "bottom_center")  # bottom_center only when the show's style (or the editor) asks for it
 MARGIN_X = 0.05
 MARGIN_Y = 0.05
 BLOCK_W = 0.40
@@ -25,8 +26,10 @@ FACE_PAD = 0.35
 
 
 def zone_box(zone: str, block_w: float = BLOCK_W, block_h: float = BLOCK_H) -> Box:
-    left = zone.endswith("left")
-    x = MARGIN_X if left else 1.0 - MARGIN_X - block_w
+    if zone.endswith("center"):
+        x = 0.5 - block_w / 2
+    else:
+        x = MARGIN_X if zone.endswith("left") else 1.0 - MARGIN_X - block_w
     if zone.startswith("bottom"):
         y = 1.0 - MARGIN_Y - block_h
     else:

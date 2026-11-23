@@ -52,7 +52,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 
 - Keep write transactions short: commit before any network call (TMDB, Plex, AI), or SQLite locks.
 - Layer docs use fractions of a 1920×1080 canvas; layers are `bg` / `scrim` / `label` / `title`.
-- Text only goes in four spots: `bottom_left`, `bottom_right`, `middle_left`, `middle_right`. Never the top.
+- Text only goes in five spots: `bottom_left`, `bottom_right`, `middle_left`, `middle_right`, and `bottom_center`. The
+  automatic layout picks from the first four; `bottom_center` only when the show's style (`text_position`) or the editor asks. Never the top.
 - The scrim never escalates into a band or big shadow. It is the lightest that reaches ~5:1 contrast;
   otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow. Its type is the
   show's `scrim_style` (default `soft`, "Soft side"); a strength picked in Title style (`scrim_strength`) is used as is.

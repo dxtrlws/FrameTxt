@@ -318,15 +318,21 @@ def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)
         notes += style_auto.install_fonts(raw)
 
     fonts = get_registry()
+    saved_position = effective_style(row, fonts).get("text_position", "auto")
     style = style_mod.normalize(raw, effective_style(row, fonts), fonts)
     theme = style_mod.to_theme(style)
+    position = style.get("text_position", "auto")
     out_dir = _preview_dir()
     previews = []
     for ep, img, zone in sample_imgs:
         if img is None:
             continue
         label = style_mod.format_label(style["label_format"], ep.season, ep.number)
-        res = rules_layout(img, title=ep.title, label=label, theme=theme, fonts=fonts, scale=style["title_scale"], zone=zone)
+        # A card's own spot is reused while the text position isn't being changed.
+        keep = zone if position == saved_position and (position == "auto" or zone == position) else None
+        res = rules_layout(
+            img, title=ep.title, label=label, theme=theme, fonts=fonts, scale=style["title_scale"], zone=keep, position=position,
+        )
         name = f"{uuid.uuid4().hex}.jpg"
         (out_dir / name).write_bytes(render.to_jpeg(render.render(res.doc, img, fonts), quality=85))
         previews.append({"episode_id": ep.id, "season": ep.season, "number": ep.number, "title": ep.title, "url": f"/api/previews/{name}", "flags": res.flags})

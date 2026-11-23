@@ -28,20 +28,22 @@ function interp(x: number, xp: number[], fp: number[]): number {
 function textScrim(style: string, anchor: string, opacity: number, box: ScrimBox): (u: number, v: number) => number {
   const { x: bx, y: by, w: bw, h: bh } = box;
   const left = anchor.endsWith("left");
+  const center = anchor.endsWith("center");
   if (style === "gradient" && anchor.startsWith("bottom")) {
     const reach = 1.0 - by + 0.03;
-    const edge = left ? bx + bw : 1.0 - bx;
+    const mid = bx + bw / 2;
+    const edge = center ? bw / 2 : left ? bx + bw : 1.0 - bx;
     return (u, v) => {
       let t = (1.0 - v) / (reach + 0.3);
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       const vert = 1.0 - smoothstep(0.0, 1.0, t) ** 0.8;
-      const dx = left ? u : 1.0 - u;
+      const dx = center ? Math.abs(u - mid) : left ? u : 1.0 - u;
       const side = 1.0 - smoothstep(edge * 0.6, edge + 0.45, dx);
       return opacity * vert * side;
     };
   }
   let cx = bx + bw / 2;
-  cx = left ? cx - (cx - 0.0) * 0.35 : cx + (1.0 - cx) * 0.35;
+  if (!center) cx = left ? cx - (cx - 0.0) * 0.35 : cx + (1.0 - cx) * 0.35;
   let cy = by + bh / 2;
   if (anchor.startsWith("bottom")) cy = cy + (1.0 - cy) * 0.35;
   const rx = bw * 1.1 + 0.2;
@@ -53,7 +55,7 @@ function textScrim(style: string, anchor: string, opacity: number, box: ScrimBox
 }
 
 function frameScrim(style: string, anchor: string, opacity: number, extent: number): (u: number, v: number) => number {
-  const cx = anchor.endsWith("left") ? 0.0 : 1.0;
+  const cx = anchor.endsWith("left") ? 0.0 : anchor.endsWith("center") ? 0.5 : 1.0;
   const cy = anchor.startsWith("bottom") ? 1.0 : 0.5;
   const bottom = anchor.startsWith("bottom");
   if (style === "vignette") {
@@ -62,11 +64,15 @@ function frameScrim(style: string, anchor: string, opacity: number, extent: numb
   }
   if (style === "gradient") {
     const stops = (bottom ? [0.0, 0.2, 0.48] : [0.0, 0.22, 0.5]).map((s) => s * extent);
-    return (u, v) => interp(bottom ? 1.0 - v : cx === 0.0 ? u : 1.0 - u, stops, [opacity, opacity * 0.625, 0.0]);
+    return (u, v) => interp(bottom || cx === 0.5 ? 1.0 - v : cx === 0.0 ? u : 1.0 - u, stops, [opacity, opacity * 0.625, 0.0]);
   }
   if (style === "band") {
     return (u, v) =>
-      interp(bottom ? 1.0 - v : cx === 0.0 ? u : 1.0 - u, [0.0, extent, Math.min(1.0, extent + 0.35)], [opacity, opacity, 0.0]);
+      interp(bottom || cx === 0.5 ? 1.0 - v : cx === 0.0 ? u : 1.0 - u, [0.0, extent, Math.min(1.0, extent + 0.35)], [opacity, opacity, 0.0]);
+  }
+  if (style === "soft" && cx === 0.5) {
+    // Centred at the bottom: a low glow that rises highest behind the middle.
+    return (u, v) => interp(0.5 * Math.abs(u - 0.5) + 0.8 * (1.0 - v), [0.0, 0.6], [opacity, 0.0]);
   }
   if (style === "soft") {
     return (u, v) => {
@@ -95,15 +101,20 @@ export function scrimBounds(layer: ScrimLayer): { u0: number; u1: number; v0: nu
   if (style === "none") return { u0: 0, u1: 0, v0: 0, v1: 0 };
   if (!box || (style !== "vignette" && style !== "gradient")) return all;
   const left = anchor.endsWith("left");
+  const center = anchor.endsWith("center");
   if (style === "gradient" && anchor.startsWith("bottom")) {
     const reach = 1.0 - box.y + 0.03;
-    const edge = left ? box.x + box.w : 1.0 - box.x;
+    const edge = center ? box.w / 2 : left ? box.x + box.w : 1.0 - box.x;
     const v0 = Math.max(0, 1 - (reach + 0.3) - 0.01);
     const span = edge + 0.45 + 0.01;
+    if (center) {
+      const mid = box.x + box.w / 2;
+      return { u0: Math.max(0, mid - span), u1: Math.min(1, mid + span), v0, v1: 1 };
+    }
     return left ? { u0: 0, u1: Math.min(1, span), v0, v1: 1 } : { u0: Math.max(0, 1 - span), u1: 1, v0, v1: 1 };
   }
   let cx = box.x + box.w / 2;
-  cx = left ? cx - cx * 0.35 : cx + (1.0 - cx) * 0.35;
+  if (!center) cx = left ? cx - cx * 0.35 : cx + (1.0 - cx) * 0.35;
   let cy = box.y + box.h / 2;
   if (anchor.startsWith("bottom")) cy = cy + (1.0 - cy) * 0.35;
   const rx = (box.w * 1.1 + 0.2) * 1.5 + 0.01;

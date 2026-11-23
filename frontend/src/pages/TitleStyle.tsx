@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, flagText, type ArtSample, type StylePreview, type TitleArt, type TitleStyle } from "../api";
+import { api, ApiError, flagText, type ArtSample, type StylePreview, type TextPosition, type TitleArt, type TitleStyle } from "../api";
 import { Banner, Button, cx, Spinner } from "../ui";
 
 const field =
@@ -39,6 +39,55 @@ function Section({ title, summary, children }: { title: string; summary: string;
       </summary>
       <div className="flex flex-col gap-4 border-t border-line px-4 pt-4 pb-5">{children}</div>
     </details>
+  );
+}
+
+const POSITIONS: [TextPosition, string][] = [
+  ["auto", "Automatic"],
+  ["bottom_left", "Bottom left"],
+  ["bottom_center", "Bottom centre"],
+  ["bottom_right", "Bottom right"],
+  ["middle_left", "Middle left"],
+  ["middle_right", "Middle right"],
+];
+const POSITION_NAMES = Object.fromEntries(POSITIONS) as Record<TextPosition, string>;
+// Laid out like the card: the middle spots on the top row (Automatic between them), the bottom ones below.
+const GRID: TextPosition[] = ["middle_left", "auto", "middle_right", "bottom_left", "bottom_center", "bottom_right"];
+
+/** Where the text goes: Automatic, or one of the spots drawn on a small card. */
+function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v: TextPosition) => void }) {
+  const dot: Record<Exclude<TextPosition, "auto">, string> = {
+    bottom_left: "bottom-1 left-1",
+    bottom_center: "bottom-1 left-1/2 -translate-x-1/2",
+    bottom_right: "bottom-1 right-1",
+    middle_left: "top-1/2 left-1 -translate-y-1/4",
+    middle_right: "top-1/2 right-1 -translate-y-1/4",
+  };
+  return (
+    <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Where the text goes">
+      {GRID.map((key) => [key, POSITION_NAMES[key]] as const).map(([key, name]) => (
+        <button
+          key={key}
+          type="button"
+          role="radio"
+          aria-checked={value === key}
+          onClick={() => onChange(key)}
+          className={cx(
+            "flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2 text-xs",
+            value === key ? "border-accent bg-accent/10 font-semibold text-text" : "border-line text-muted hover:bg-raised hover:text-text",
+          )}
+        >
+          <span className="relative block aspect-video w-12 rounded-sm border border-line bg-ground">
+            {key === "auto" ? (
+              <span className="absolute inset-0 flex items-center justify-center text-[10px] text-muted">rules</span>
+            ) : (
+              <span className={cx("absolute h-1.5 w-4 rounded-[1px]", value === key ? "bg-accent" : "bg-muted", dot[key])} />
+            )}
+          </span>
+          {name}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -462,6 +511,14 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
 
               <div className="flex flex-col gap-2">
                 <p className="text-xs font-semibold tracking-wider text-muted uppercase">Adjust by hand</p>
+              <Section title="Where the text goes" summary={POSITION_NAMES[style.text_position ?? "auto"]}>
+                <PositionPicker value={style.text_position ?? "auto"} onChange={(v) => set("text_position", v)} />
+                <span className="text-[11px] text-muted/80">
+                  {(style.text_position ?? "auto") === "auto"
+                    ? "The rules pick the clearest spot on each episode."
+                    : "Every episode puts the text here. If a face is in the way on an episode's still, a new still is pulled from TMDB or Plex; if none has room, the rules pick another spot and the card says so."}
+                </span>
+              </Section>
               <Section
                 title="Title"
                 summary={`${style.title_font} · ${weightName(style.title_weight)} · ${style.title_color} · ${Math.round(style.title_scale * 100)}%`}
