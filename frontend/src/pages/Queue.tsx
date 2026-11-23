@@ -133,21 +133,44 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
 
       {q.failed.length > 0 && (
         <section className="flex flex-col">
-          <span className="label-caps text-failed! pb-3">Failed · {q.failed.length}</span>
+          <div className="flex items-center justify-between pb-3">
+            <span className="label-caps text-failed!">Failed · {s.failed}</span>
+            <button
+              className="flex items-center gap-2 text-xs text-muted hover:text-text disabled:opacity-50"
+              disabled={!!busy}
+              title="Take every failed job off this list. The cards stay as they are; lay them out again any time."
+              onClick={() => {
+                if (window.confirm(`Clear ${s.failed} failed ${s.failed === 1 ? "job" : "jobs"} from the queue? Nothing is laid out again.`))
+                  act("clear", "/api/queue/clear");
+              }}
+            >
+              {busy === "clear" && <Spinner />}
+              Clear all failed
+            </button>
+          </div>
           {q.failed.map((j) => (
             <div key={j.id} className="flex items-center gap-5 border-t border-line py-3.5 last:border-b">
               <JobThumb job={j} />
               <Who job={j} />
               <ErrorText text={j.error} />
-              {j.needs_fix ? (
-                <button className="text-sm font-semibold underline" onClick={() => navigate("/settings")}>
-                  Fix
+              <div className="flex shrink-0 items-center gap-4">
+                {j.needs_fix ? (
+                  <button className="text-sm font-semibold underline" onClick={() => navigate("/settings")}>
+                    Fix
+                  </button>
+                ) : (
+                  <button className="text-sm font-semibold underline" onClick={() => act(`r${j.id}`, "/api/queue/retry", { job_ids: [j.id] })}>
+                    Retry
+                  </button>
+                )}
+                <button
+                  className="text-sm text-muted hover:text-text"
+                  title="Take this off the list"
+                  onClick={() => act(`c${j.id}`, "/api/queue/clear", { job_ids: [j.id] })}
+                >
+                  Clear
                 </button>
-              ) : (
-                <button className="text-sm font-semibold underline" onClick={() => act(`r${j.id}`, "/api/queue/retry", { job_ids: [j.id] })}>
-                  Retry
-                </button>
-              )}
+              </div>
             </div>
           ))}
         </section>

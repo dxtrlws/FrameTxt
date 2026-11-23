@@ -1,4 +1,4 @@
-# FrameTxt: status (Nov 21, 2026)
+# FrameTxt: status (Nov 23, 2026)
 
 ## Where things stand
 
@@ -496,44 +496,91 @@ Checked in the browser with fake Plex:
 - a wrong password, then signing back in;
 - a POST without the header being refused.
 
-Not tried yet:
-- the Docker image (the `frametxt` command, `--no-proxy-headers`);
-- a real reverse proxy;
-- HTTPS (the Secure cookie);
-- a phone.
+Not tried yet: see "Still to test" below.
 
 Follow-ups worth doing:
 - Serve the UI fonts from FrameTxt instead of Google Fonts. The browser fetches them from Google today, which
   leaks the visit and needs the CSP exception.
 
-## Not verified yet
+### Review count, Library filters, clearing failed jobs (Nov 23)
 
-- The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
+1. **Review in the sidebar** shows how many cards are waiting (`review_count` in `/api/status`, the same cards
+   `/api/review` lists). The Library subtitle has "N to review", linking to Review. With nothing waiting, Review
+   says so and links back to the Library.
+2. **Library filters:** All shows · Laid out · Not laid out · To review · Failed (only when something failed), each
+   with a count. They combine with the library chips and search. Cards changed in Plex (`stale`) count as laid out
+   and to review.
+3. **Queue → Clear:** per failed job, or "Clear all failed" (asks first). `POST /api/queue/clear {job_ids?}`
+   (`worker.clear_failed`) marks them `cleared`; a card left "failed" goes back to "ready to review", or to not
+   started if it never had a layout. Logged as `queue_cleared`. When the same card's job later succeeds, its older
+   failures are cleared on their own, so fixed cards drop off the list. Compacting the database removes cleared
+   jobs after 30 days.
 
-- Per-episode style in a browser: built and type-checked, tested through the API, not clicked through (no Plex on
-  the dev PC).
+Test: `test_clear_failed_jobs_and_the_review_count`. Checked in the browser with fake Plex: the badge, the
+filters, Clear and Clear all, and the empty Review page.
 
-- The release workflow on GitHub (nothing has been tagged) and the arm64 build.
-- The Unraid template on a real Unraid server.
+## Still to test
 
-- Editor speed on a slow machine: dragging redraws the whole card (the shadow maths and letters are cached
-  where possible).
-- The pixel test inside Docker (Chromium isn't in the image; it runs on the dev PC).
+Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
+they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.
 
-- Title art with a real image model (only tested against a fake server). Things to look at: how close the
-  lettering is to the logo, clean edges after the background is removed (Google), cost and speed per episode,
-  and whether the art looks the same across a season.
-- The new Settings and Title style screens in a browser (built and type-checked, not seen: no Plex on the dev PC).
-- Ollama's image generation against a real server: request fields (`width`, `height`, `options.seed`) and the reply
-  field (`image`) come from community reports, not official docs; the API is marked experimental and may change.
-  How well a local model matches a logo from a description alone is unknown.
+### Sign-in and security (PR #23, branch `sign-in`)
 
-- The full test suite inside Docker. It passes outside Docker with FastAPI installed (Windows, Python 3.14),
-  including the title-style end-to-end test in `test_pipeline.py`.
-- Google Fonts download from the container (needs internet).
-- Season posters via Plex `/library/metadata/{show}/children` (now only a fallback when a show has no poster).
-- Whether Ollama image models accept an input image (`images`) for editing; FrameTxt retries text-only if not.
-- The face detector may miss defocused or side-on faces. Lowering the YuNet threshold was considered, not done.
+- [ ] **Upgrading an existing install:** migration 0006 on the real database; the app is locked until the account
+      is made, then the library, cards and settings are all still there.
+- [ ] **The Docker image:** builds with `argon2-cffi`; `docker exec -it frametxt frametxt reset-password` works and
+      signs every browser out; uvicorn starts with `--no-proxy-headers`.
+- [ ] **The Plex webhook with sign-in on:** a new episode in real Plex still starts a sync (the webhook is open, with
+      its own code, and doesn't need the `X-FrameTxt` header).
+- [ ] **A real reverse proxy** (e.g. Nginx Proxy Manager, Traefik, SWAG):
+  - without `FRAMETXT_TRUSTED_PROXIES`: Security shows "through a proxy FrameTxt doesn't trust" and nobody skips
+    sign-in;
+  - with the proxy's address in it: the browser's real address shows, and "Skip sign-in at home" works for it;
+  - an outside address through the proxy still has to sign in.
+- [ ] **HTTPS:** through a proxy with HTTPS, the cookie is marked Secure and sign-in still works.
+- [ ] **Skip sign-in at home** on the real home network (off by default; the Security page says "at home").
+- [ ] **A phone:** setup, sign in, "Keep me signed in", the Security page and Sign out on a small screen; the
+      browser offers to save the password.
+- [ ] **Google Fonts with the new security policy** in the built image: the UI fonts load, no CSP errors in the
+      console.
+- [ ] **Session length:** without "Keep me signed in", closing the browser signs you out; with it, you stay
+      signed in after a restart of FrameTxt.
+
+### Recent features (Nov 21–22)
+
+- [ ] **Storage and stats** on a big real library: how long the page takes to load (it measures every file).
+- [ ] **Where the text goes** (`text_position`) with real stills, faces and TMDB: a fixed spot pulls a new still
+      when a face is in the way, and falls back to the rules when every still has one.
+- [ ] **Upload a still** and **Fresh TMDB still** clicked through in the editor (tested through the API only).
+- [ ] **Per-episode style** clicked through in the editor (tested through the API only).
+- [ ] **Uploaded fonts** in Docker, and reading the poster with your own fonts using a real AI model.
+- [ ] **"Reply didn't contain valid JSON"** fix with the real model that failed on 1883.
+
+### Title art and AI
+
+- [ ] Title art with a real image model (only tested against a fake server): how close the lettering is to the
+      logo, clean edges after the background is removed (Google), cost and speed per episode, and whether the art
+      looks the same across a season.
+- [ ] Ollama image generation against a real server. The request fields (`width`, `height`, `options.seed`) and the
+      reply field (`image`) come from community reports, not official docs; the API is experimental. How well a
+      local model matches a logo from a description alone is unknown.
+- [ ] Whether Ollama image models accept an input image (`images`); FrameTxt retries text-only if not.
+
+### Stills and layout
+
+- [ ] The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
+- [ ] Season posters via Plex `/library/metadata/{show}/children` (only a fallback when a show has no poster).
+- [ ] The face detector on defocused or side-on faces (lowering the YuNet threshold was considered, not done), and a
+      recorded face check on ~50 episodes.
+- [ ] Editor speed on a slow machine: dragging redraws the whole card.
+
+### Docker and release
+
+- [ ] The full test suite inside Docker (it passes outside Docker: Windows, Python 3.14).
+- [ ] The pixel test inside Docker (Chromium isn't in the image; it runs on the dev PC).
+- [ ] Google Fonts download from the container (needs internet).
+- [ ] The release workflow on GitHub (nothing has been tagged) and the arm64 build.
+- [ ] The Unraid template on a real Unraid server.
 
 ## Next steps
 
@@ -543,7 +590,7 @@ Follow-ups worth doing:
    "re-applies changes"; the build flags it and offers "Send again" instead (the plan text's "offers to re-apply").
 3. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
    (`UNIQUE constraint failed: theme.show_id`); Retry fixes the card. Not fixed in Phase 3.
-4. Still open from Phase 2 (see "Not verified yet"): Ollama image generation against a real server, and a
+4. Still open from Phase 2 (see "Still to test"): Ollama image generation against a real server, and a
    recorded face check on ~50 episodes.
 
 ## Dexter's preferences (from feedback)

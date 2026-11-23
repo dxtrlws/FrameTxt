@@ -304,7 +304,7 @@ def compact_database(db: Session) -> tuple[int, int]:
     before = sum(_size(p) for p in _db_files())
     cutoff = utcnow() - timedelta(days=DAYS)
     old = db.execute(
-        Job.__table__.delete().where(Job.status.in_(("succeeded", "cancelled")), Job.finished_at < cutoff)
+        Job.__table__.delete().where(Job.status.in_(("succeeded", "cancelled", "cleared")), Job.finished_at < cutoff)
     ).rowcount or 0
     db.commit()
     engine = db.get_bind()
