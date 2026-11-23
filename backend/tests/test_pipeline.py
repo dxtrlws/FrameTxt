@@ -301,7 +301,8 @@ def test_text_position_pulls_a_new_still_when_a_face_is_in_the_way(client, fake_
     assert v["layers"]["zone"] == "bottom_center"
     assert "position_new_still" in v["flags"] and "pulled from Plex" in v["reason"]
     assert next(ly for ly in v["layers"]["layers"] if ly["id"] == "title")["align"] == "center"
-    assert "position_needs_still" in preview["previews"][0]["flags"]  # the preview's still has the face
+    # Every still the preview can see has the face: the text still shows where it was asked for.
+    assert all("position_needs_still" in pv["flags"] and pv["zone"] == "bottom_center" for pv in preview["previews"])
 
 
 def test_text_position_falls_back_to_the_rules_when_no_still_has_room(client, fake_plex, monkeypatch):
