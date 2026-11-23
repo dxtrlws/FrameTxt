@@ -211,6 +211,11 @@ def retry(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
     return worker.retry_failed(db, body.job_ids)
 
 
+@router.post("/queue/clear")
+def clear(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return {"cleared": worker.clear_failed(db, body.job_ids)}
+
+
 @router.post("/queue/cancel")
 def cancel(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
     return {"cancelled": worker.cancel_queued(db, body.job_ids)}

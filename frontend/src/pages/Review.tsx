@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type ReviewItem } from "../api";
 import { navigate } from "../router";
-import { Banner, PageHeader, Spinner } from "../ui";
+import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { CardWorkspace, type StripItem } from "./CardEditor";
 
 function order(a: ReviewItem, b: ReviewItem): number {
@@ -85,9 +85,15 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
     return (
       <div className="flex flex-col gap-6 px-10 py-8">
         <PageHeader title="Review" subtitle="Cards wait here after they're laid out, until you approve them." />
-        <Banner tone="info" title="Nothing to review">
-          Lay out episodes from the Library, then come back here.
-        </Banner>
+        <div className="flex flex-col items-start gap-4 rounded-xl border border-line bg-surface px-6 py-6">
+          <div className="flex flex-col gap-1">
+            <span className="text-[15px] font-semibold">Nothing to review</span>
+            <span className="text-sm text-muted">
+              Every card that's been laid out is approved. New ones show up here, from any show, as soon as they're laid out.
+            </span>
+          </div>
+          <Button onClick={() => navigate("/")}>Go to the Library</Button>
+        </div>
       </div>
     );
   }

@@ -61,7 +61,15 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
                 )}
               >
                 {Icons[item.icon]}
-                {item.label}
+                <span className="flex-1">{item.label}</span>
+                {item.href === "/review" && !!status?.review_count && (
+                  <span
+                    title={`${status.review_count} ${status.review_count === 1 ? "card is" : "cards are"} waiting for you`}
+                    className="rounded-full bg-review/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-review"
+                  >
+                    {status.review_count > 999 ? "999+" : status.review_count}
+                  </span>
+                )}
               </Link>
             ),
           )}

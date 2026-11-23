@@ -3,11 +3,47 @@ import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type ShowRo
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Icons, PageHeader, Progress, Spinner } from "../ui";
 
+type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "failed";
+
+/** What a show's cards add up to, for the filters. Stale cards (changed in Plex) are laid out and need a look. */
+function tally(s: ShowRow) {
+  const n = (k: string) => s.status_counts[k] ?? 0;
+  return {
+    laidOut: n("needs_review") + n("approved") + n("applied") + n("stale"),
+    toReview: n("needs_review") + n("stale"),
+    failed: n("failed"),
+  };
+}
+
+const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = [
+  { id: "all", label: "All shows", test: () => true },
+  { id: "laid_out", label: "Laid out", test: (s) => tally(s).laidOut > 0 },
+  { id: "not_laid_out", label: "Not laid out", test: (s) => tally(s).laidOut === 0 },
+  { id: "to_review", label: "To review", test: (s) => tally(s).toReview > 0 },
+  { id: "failed", label: "Failed", test: (s) => tally(s).failed > 0 },
+];
+
+const NONE: Record<Filter, string> = {
+  all: "",
+  laid_out: "None of these shows has cards yet.",
+  not_laid_out: "Every one of these shows has cards.",
+  to_review: "Nothing in these shows is waiting for review.",
+  failed: "Nothing in these shows failed.",
+};
+
+function chipClass(on: boolean) {
+  return cx(
+    "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs",
+    on ? "bg-text font-semibold text-ground" : "border border-line text-text hover:bg-raised",
+  );
+}
+
 export function Library({ status, onSync }: { status: Status | null; onSync: () => Promise<void> }) {
   const [data, setData] = useState<ShowsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [libraryId, setLibraryId] = useState<number | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
   const [syncBusy, setSyncBusy] = useState(false);
 
   const job = status?.sync ?? null;
@@ -26,11 +62,15 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
       .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load the library."));
   }, [syncKey]);
 
-  const shows = useMemo(() => {
+  // Library and search first, so each filter's count matches what clicking it shows.
+  const inView = useMemo(() => {
     if (!data) return [];
     const q = query.trim().toLowerCase();
     return data.shows.filter((s) => (libraryId == null || s.library_id === libraryId) && (!q || s.title.toLowerCase().includes(q)));
   }, [data, query, libraryId]);
+  const active = FILTERS.find((f) => f.id === filter) ?? FILTERS[0];
+  const shows = useMemo(() => inView.filter(active.test), [inView, active]);
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, inView.filter(f.test).length])) as Record<Filter, number>, [inView]);
 
   const syncNow = async () => {
     setSyncBusy(true);
@@ -49,6 +89,14 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
       {fmt(totals.shows)} shows · {fmt(totals.episodes)} episodes
       {totals.waiting_titles > 0 && <> · {fmt(totals.waiting_titles)} waiting for a title</>}
       {status?.server?.last_sync_at && <> · synced {timeAgo(status.server.last_sync_at)}</>}
+      {!!status?.review_count && (
+        <>
+          {" · "}
+          <Link href="/review" className="text-review hover:underline">
+            {fmt(status.review_count)} to review
+          </Link>
+        </>
+      )}
     </>
   ) : null;
 
@@ -80,20 +128,27 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
       <SyncBanner status={status} onRetry={syncNow} />
       {error && <Banner tone="error" title="Something went wrong" children={error} />}
 
-      {data && data.libraries.length > 1 && (
-        <div className="flex gap-2">
-          {[{ id: null as number | null, title: "All libraries" }, ...data.libraries].map((lib) => (
-            <button
-              key={lib.id ?? "all"}
-              onClick={() => setLibraryId(lib.id)}
-              className={cx(
-                "rounded-full px-3.5 py-1.5 text-xs",
-                libraryId === lib.id ? "bg-text font-semibold text-ground" : "border border-line text-text hover:bg-raised",
-              )}
-            >
-              {lib.title}
-            </button>
-          ))}
+      {data && data.shows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Show which shows">
+            {FILTERS.filter((f) => f.id !== "failed" || counts.failed > 0 || filter === "failed").map((f) => (
+              <button key={f.id} onClick={() => setFilter(f.id)} aria-pressed={filter === f.id} className={chipClass(filter === f.id)}>
+                {f.label}
+                <span className={cx("font-mono text-[11px]", filter === f.id ? "text-ground/70" : f.id === "failed" ? "text-failed" : "text-muted")}>
+                  {fmt(counts[f.id])}
+                </span>
+              </button>
+            ))}
+          </div>
+          {data.libraries.length > 1 && (
+            <div className="flex flex-wrap gap-2 border-l border-line pl-6" role="group" aria-label="Library">
+              {[{ id: null as number | null, title: "All libraries" }, ...data.libraries].map((lib) => (
+                <button key={lib.id ?? "all"} onClick={() => setLibraryId(lib.id)} aria-pressed={libraryId === lib.id} className={chipClass(libraryId === lib.id)}>
+                  {lib.title}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -108,7 +163,20 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
           {shows.map((s) => (
             <ShowRowView key={s.id} show={s} />
           ))}
-          {shows.length === 0 && <p className="py-10 text-sm text-muted">No shows match “{query}”.</p>}
+          {shows.length === 0 && (
+            <p className="py-10 text-sm text-muted">
+              {inView.length === 0 ? (
+                <>No shows match “{query}”.</>
+              ) : (
+                <>
+                  {NONE[filter]}{" "}
+                  <button className="text-text underline" onClick={() => setFilter("all")}>
+                    Show all
+                  </button>
+                </>
+              )}
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -247,7 +315,7 @@ function ShowRowView({ show }: { show: ShowRow }) {
 
 function StatusPills({ counts }: { counts: Record<string, number> }) {
   const n = (k: string) => counts[k] ?? 0;
-  const laidOut = n("needs_review") + n("approved") + n("applied");
+  const laidOut = n("needs_review") + n("approved") + n("applied") + n("stale");
   const busy = n("queued") + n("generating");
   if (!laidOut && !busy && !n("failed")) return <Pill tone="muted">Not started</Pill>;
   return (
