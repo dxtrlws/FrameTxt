@@ -28,7 +28,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `imaging/check.py`: the layout rules (margins, top limit, width: 40%, up to 50% for a long title, faces) and contrast.
     A hand edit is checked against them and always saved; the editor only shows what it breaks.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,
-    versions, approve, review list, fonts/stills/art for the browser preview).
+    versions, approve, review list, fonts/stills/art for the browser preview), `api_storage.py`.
+  - `storage.py`: Settings → Storage and stats (sizes on disk, freeing space, 30-day counts). Freed files keep their
+    `asset` row; an older card picture is drawn again on demand (`storage.render_path`), so read renders through it.
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).
   Pages are in `pages/`; the API client and types are in `api.ts`.
   - `card/`: the browser card renderer (`render.ts`, `scrim.ts`, `fonts.ts`), a copy of `imaging/render.py`; keep the two

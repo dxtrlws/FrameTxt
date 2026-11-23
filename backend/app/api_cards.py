@@ -16,7 +16,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import assets, events, pipeline, plex_service, settings_store, stills, worker
+from . import (
+    assets,
+    events,
+    pipeline,
+    plex_service,
+    settings_store,
+    stills,
+    storage,
+    worker,
+)
 from . import style as style_mod
 from .api_layout import card_detail
 from .db import get_db, session_scope
@@ -430,6 +439,7 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
     version = db.get(CardVersion, body.version_id)
     if version is None or version.card_id != card.id:
         raise HTTPException(404, "Version not found")
+    storage.render_path(db, version)  # drawn again if it was freed, so it can be sent to Plex
     card.current_version_id = version.id
     card.status = "needs_review"
     events.log(db, "card", "card_version_restored", card.id, episode_id=card.episode_id, version=version.version_no)
@@ -521,8 +531,8 @@ def export_zip(card_id: int, db: Session = Depends(get_db)):
     """The card as layers: card.jpg, one transparent PNG per layer, and the layer document."""
     card = _card(db, card_id)
     version, doc, layers = _export_layers(db, card)
-    render_row = db.get(Asset, version.render_asset_id) if version.render_asset_id else None
-    jpeg = assets.abs_path(render_row).read_bytes() if render_row is not None else render.to_jpeg(export.flatten(layers))
+    render_file = storage.render_path(db, version)
+    jpeg = render_file.read_bytes() if render_file is not None else render.to_jpeg(export.flatten(layers))
     name = _export_name(card)
     data = export.zip_export(doc, layers, jpeg, name)
     return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})

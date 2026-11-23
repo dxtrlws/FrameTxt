@@ -130,7 +130,7 @@ function Capabilities({ status }: { status: Status }) {
       {item(c.face_detection, c.face_detection ? "Face detection on" : "Face detection off")}
       {item(c.tmdb, c.tmdb ? "TMDB stills" : "No TMDB key")}
       {item(c.media_folder, c.media_folder ? "Frame grabs" : "No media folder")}
-      <Link href="/settings" className="text-muted underline-offset-4 hover:text-text hover:underline">
+      <Link href="/settings/stills" className="text-muted underline-offset-4 hover:text-text hover:underline">
         Change
       </Link>
     </div>
