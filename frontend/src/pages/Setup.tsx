@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, type LibraryInfo, type PlexServerResource, type Status } from "../api";
 import { navigate } from "../router";
+import { inputClass, PasswordInput, RESET_COMMAND } from "./SignIn";
 import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
 import { Button, cx, Logo, Spinner, Toggle } from "../ui";
 
-type Step = "plex" | "servers" | "manual" | "libraries" | "tmdb" | "ai" | "media";
+type Step = "account" | "plex" | "servers" | "manual" | "libraries" | "tmdb" | "ai" | "media";
 
-const ORDER = ["plex", "libraries", "tmdb", "ai", "media"];
-const railIndex = (s: Step) => (s === "servers" || s === "manual" ? 0 : ORDER.indexOf(s));
+const ORDER = ["account", "plex", "libraries", "tmdb", "ai", "media"];
+const railIndex = (s: Step) => (s === "servers" || s === "manual" ? 1 : ORDER.indexOf(s));
 
 const RAIL: { id: string; label: string; optional?: boolean }[] = [
+  { id: "account", label: "Your account" },
   { id: "plex", label: "Connect Plex" },
   { id: "libraries", label: "TV libraries" },
   { id: "tmdb", label: "TMDB key", optional: true },
@@ -17,8 +19,20 @@ const RAIL: { id: string; label: string; optional?: boolean }[] = [
   { id: "media", label: "Media folder", optional: true },
 ];
 
-export function Setup({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
+export function Setup({
+  status,
+  onChanged,
+  accountOnly,
+  onAccountMade,
+}: {
+  status: Status | null;
+  onChanged: () => Promise<void>;
+  /** No account yet: show only the first step (the rest needs signing in). */
+  accountOnly?: boolean;
+  onAccountMade?: () => void;
+}) {
   const [step, setStep] = useState<Step>(() => {
+    if (accountOnly) return "account";
     const asked = new URLSearchParams(window.location.search).get("step") as Step | null;
     if (asked && ["plex", "tmdb", "ai", "media", "libraries"].includes(asked)) return status?.server || asked === "plex" ? asked : "plex";
     return status?.server ? "libraries" : "plex";
@@ -53,7 +67,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
         <div className="flex flex-col gap-3">
           <Logo size={30} />
           <p className="text-sm leading-[21px] text-muted">
-            Five quick steps. Only the first two are required; the rest make the cards better.
+            Six quick steps. Only the first three are required; the rest make the cards better.
           </p>
         </div>
         <ol className="flex flex-col gap-0.5">
@@ -82,6 +96,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
       </div>
 
       <div className="flex w-[640px] flex-col gap-6 rounded-2xl border border-line bg-surface p-10 shadow-[0_30px_80px_rgba(0,0,0,0.45)]">
+        {step === "account" && <AccountStep onMade={() => onAccountMade?.()} />}
         {step === "plex" && (
           <PlexSignIn
             onServers={(list) => {
@@ -108,7 +123,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
           />
         )}
         {step === "tmdb" && (
-          <OptionalStep n={3} title="Add a TMDB key" onBack={() => setStep("libraries")} onNext={() => setStep("ai")}>
+          <OptionalStep n={4} title="Add a TMDB key" onBack={() => setStep("libraries")} onNext={() => setStep("ai")}>
             <p className="text-sm leading-[21px] text-muted">
               The Movie Database has official episode stills, often sharper than Plex's thumbnails. Skip this and FrameTxt
               uses Plex's thumbnails and frames from your video files.
@@ -117,7 +132,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
           </OptionalStep>
         )}
         {step === "ai" && (
-          <OptionalStep n={4} title="Bring your own AI model" onBack={() => setStep("tmdb")} onNext={() => setStep("media")}>
+          <OptionalStep n={5} title="Bring your own AI model" onBack={() => setStep("tmdb")} onNext={() => setStep("media")}>
             <p className="text-sm leading-[21px] text-muted">
               FrameTxt uses it to read the title lettering off a show's poster, and to check title art. Any model that can
               read images works. Text placement always uses the built-in rules, with or without a model.
@@ -126,7 +141,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
           </OptionalStep>
         )}
         {step === "media" && (
-          <OptionalStep n={5} title="Your media folder" onBack={() => setStep("ai")} onNext={finish} last>
+          <OptionalStep n={6} title="Your media folder" onBack={() => setStep("ai")} onNext={finish} last>
             <p className="text-sm leading-[21px] text-muted">
               With your TV folders mounted read-only, FrameTxt can grab frames from the video files when no good still
               exists. Your first sync is running in the background, so Detect works once it has read a few episodes.
@@ -147,7 +162,7 @@ export function Setup({ status, onChanged }: { status: Status | null; onChanged:
 function StepHead({ n, title, children }: { n: number; title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2.5">
-      <span className="label-caps text-accent!">Step {n} of 5</span>
+      <span className="label-caps text-accent!">Step {n} of 6</span>
       <h1 className="font-display text-[30px] leading-8 font-extrabold tracking-[-0.03em]">{title}</h1>
       {children && <p className="text-sm leading-[21px] text-muted">{children}</p>}
     </div>
@@ -240,7 +255,7 @@ function PlexSignIn({
 
   return (
     <>
-      <StepHead n={1} title="Connect Plex">
+      <StepHead n={2} title="Connect Plex">
         Sign in with your Plex account and FrameTxt finds your server. It reads your TV libraries and, later, uploads the
         episode thumbnails you approve.
       </StepHead>
@@ -294,7 +309,7 @@ function ServerPick({
 
   return (
     <>
-      <StepHead n={1} title="Pick your server">
+      <StepHead n={2} title="Pick your server">
         These servers are on your Plex account. FrameTxt tries the local address first.
       </StepHead>
       <div className="flex flex-col gap-2">
@@ -355,7 +370,7 @@ function ManualConnect({
   const field = "rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm text-text outline-none focus:border-accent";
   return (
     <form onSubmit={submit} className="flex flex-col gap-6">
-      <StepHead n={1} title="Connect by address">
+      <StepHead n={2} title="Connect by address">
         Use the address FrameTxt's container can reach, for example http://192.168.1.10:32400. Your Plex token is in Plex
         Web: open any item's menu, Get Info, View XML, and copy the X-Plex-Token value from the address.
       </StepHead>
@@ -422,7 +437,7 @@ function LibraryPick({
 
   return (
     <>
-      <StepHead n={2} title="Pick your TV libraries">
+      <StepHead n={3} title="Pick your TV libraries">
         FrameTxt only reads the libraries you switch on. Movie libraries aren't listed: FrameTxt works on episode
         thumbnails.
       </StepHead>
@@ -460,5 +475,99 @@ function LibraryPick({
         </Button>
       </div>
     </>
+  );
+}
+
+function strength(pw: string): { score: number; label: string } {
+  if (!pw) return { score: 0, label: "" };
+  if (pw.length < 10) return { score: 1, label: `Too short · ${pw.length} of 10 characters` };
+  const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
+  const score = Math.min(4, 1 + (pw.length >= 12 ? 1 : 0) + (pw.length >= 16 ? 1 : 0) + (kinds >= 3 ? 1 : 0));
+  return { score, label: `${["", "Weak", "Fair", "Strong", "Very strong"][score]} · ${pw.length} characters` };
+}
+
+function AccountStep({ onMade }: { onMade: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const s = strength(password);
+  const matches = again.length > 0 && again === password;
+  const ready = username.trim().length > 0 && password.length >= 10 && matches;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ready) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post("/api/auth/setup", { username: username.trim(), password, remember: true });
+      onMade();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't make the account.");
+      setBusy(false);
+    }
+  };
+
+  const colour = s.score <= 1 ? "bg-failed" : s.score === 2 ? "bg-stale" : "bg-approved";
+  const text = s.score <= 1 ? "text-failed" : s.score === 2 ? "text-stale" : "text-approved";
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-6">
+      <StepHead n={1} title="Make your account">
+        You'll sign in with this to use FrameTxt. It stays on this server; nothing is sent anywhere.
+      </StepHead>
+      <div className="flex flex-col gap-4">
+        <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="setup-user">
+          Username
+          <input
+            id="setup-user"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            autoFocus
+            className={inputClass}
+          />
+        </label>
+        <div className="flex flex-col gap-2 text-xs text-muted">
+          <label htmlFor="setup-password">Password</label>
+          <PasswordInput id="setup-password" value={password} onChange={setPassword} autoComplete="new-password" />
+          {password && (
+            <div className="flex items-center gap-2.5" aria-live="polite">
+              <div className="flex flex-1 gap-1">
+                {[1, 2, 3, 4].map((i) => (
+                  <span key={i} className={cx("h-1 flex-1 rounded-full", i <= s.score ? colour : "bg-line")} />
+                ))}
+              </div>
+              <span className={cx("text-xs", text)}>{s.label}</span>
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 text-xs text-muted">
+          <label htmlFor="setup-again">Password again</label>
+          <PasswordInput id="setup-again" value={again} onChange={setAgain} autoComplete="new-password" invalid={again.length > 0 && !matches} />
+          {again && <span className={cx("text-xs", matches ? "text-approved" : "text-failed")}>{matches ? "✓ Matches" : "Doesn't match yet"}</span>}
+        </div>
+      </div>
+      <p className="flex gap-3 rounded-lg border border-line bg-raised/70 px-4 py-3.5 text-xs leading-[18px] text-muted">
+        <span className="font-mono text-accent">i</span>
+        <span>
+          At least 10 characters. There's no email reset: if you forget it, run{" "}
+          <code className="font-mono text-text">{RESET_COMMAND}</code> in the container.
+        </span>
+      </p>
+      {error && (
+        <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-4 py-3 text-sm text-text">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end">
+        <Button type="submit" variant="primary" busy={busy} disabled={!ready}>
+          Make account and continue
+        </Button>
+      </div>
+    </form>
   );
 }

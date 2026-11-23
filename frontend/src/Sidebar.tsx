@@ -1,4 +1,4 @@
-import type { Status } from "./api";
+import { api, SIGNED_OUT_EVENT, type Status } from "./api";
 import { Link } from "./router";
 import { cx, Icons, Logo, Progress } from "./ui";
 
@@ -16,6 +16,14 @@ const NAV: NavItem[] = [
 function isActive(path: string, href: string) {
   if (href === "/") return path === "/" || path.startsWith("/shows/") || path.startsWith("/cards/");
   return path.startsWith(href);
+}
+
+async function signOut() {
+  try {
+    await api.post("/api/auth/logout");
+  } finally {
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  }
 }
 
 export function Sidebar({ path, status }: { path: string; status: Status | null }) {
@@ -60,9 +68,14 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
         </nav>
       </div>
 
-      <Link href="/about" className="absolute bottom-3 left-6 text-[11px] text-muted/70 hover:text-text">
-        About FrameTxt
-      </Link>
+      <div className="absolute bottom-3 left-6 flex gap-4 text-[11px] text-muted/70">
+        <Link href="/about" className="hover:text-text">
+          About FrameTxt
+        </Link>
+        <button className="hover:text-text" onClick={signOut}>
+          Sign out
+        </button>
+      </div>
 
       {laying && q && (
         <Link href="/queue" className="flex flex-col gap-2 rounded-xl border border-line bg-ground/60 p-3.5">

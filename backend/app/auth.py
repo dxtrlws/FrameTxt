@@ -1,0 +1,350 @@
+"""Signing in to FrameTxt: the owner account, signed-in browsers, and who counts as "at home".
+
+- Passwords are kept only as Argon2id hashes.
+- A browser gets a random token in an HttpOnly cookie; the database keeps only its SHA-256.
+- Every /api route needs a signed-in browser (see `main.guard`), except a few listed in OPEN.
+- Requests that change something must carry the `X-FrameTxt` header. Another site can't add
+  a custom header without a CORS preflight, which FrameTxt never allows.
+- Failed sign-ins slow down per address and per username.
+- "Skip sign-in at home" (off by default) trusts only the real peer address, or the address a
+  proxy reports when that proxy is listed in FRAMETXT_TRUSTED_PROXIES.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import os
+import re
+import secrets
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from . import settings_store
+from .models import AuthSession, User, utcnow
+
+ENFORCE = True  # the tests turn this off for everything but test_auth.py
+
+COOKIE = "frametxt_session"
+CSRF_HEADER = "x-frametxt"
+LONG = timedelta(days=30)  # "Keep me signed in"
+SHORT = timedelta(hours=12)  # otherwise: until the browser closes, or 12 hours without use
+TOUCH_EVERY = timedelta(minutes=5)
+
+MIN_PASSWORD = 10
+MAX_PASSWORD = 256  # hashing very long input is slow on purpose; no one needs more
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
+COMMON = {
+    "password", "password1", "password123", "1234567890", "12345678910", "qwertyuiop", "letmein123",
+    "iloveyou12", "administrator", "changeme123", "frametxt123", "plexplexplex", "welcome123",
+}
+
+SKIP_AT_HOME_KEY = "auth.skip_at_home"  # "1" or "0" (default)
+HOME_NETWORKS_KEY = "auth.home_networks"  # comma-separated networks
+DEFAULT_HOME = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+
+_hasher = PasswordHasher()  # Argon2id with the library's current recommended cost
+_DUMMY = _hasher.hash("frametxt-no-such-user")  # verify against this so a wrong username takes as long
+
+
+# -- passwords ------------------------------------------------------------------------
+
+
+def hash_password(password: str) -> str:
+    return _hasher.hash(password)
+
+
+def verify_password(stored: str, password: str) -> bool:
+    try:
+        return _hasher.verify(stored, password)
+    except (VerifyMismatchError, VerificationError, InvalidHashError):
+        return False
+
+
+def password_problem(password: str, username: str = "") -> str | None:
+    """Why a new password can't be used, in plain words; None when it's fine."""
+    if len(password) < MIN_PASSWORD:
+        return f"Use at least {MIN_PASSWORD} characters."
+    if len(password) > MAX_PASSWORD:
+        return f"Use at most {MAX_PASSWORD} characters."
+    if username and password.lower() == username.lower():
+        return "Don't use your username as the password."
+    if password.lower() in COMMON or len(set(password)) < 4:
+        return "That password is too easy to guess."
+    return None
+
+
+def username_problem(username: str) -> str | None:
+    if not USERNAME_RE.match(username):
+        return "Use 1 to 64 letters, numbers, dots, dashes, underscores or @."
+    return None
+
+
+# -- the account ----------------------------------------------------------------------
+
+
+def owner(db: Session) -> User | None:
+    return db.scalars(select(User).order_by(User.id)).first()
+
+
+def find_user(db: Session, username: str) -> User | None:
+    return db.scalars(select(User).where(func.lower(User.username) == username.strip().lower())).first()
+
+
+def check_login(db: Session, username: str, password: str) -> User | None:
+    user = find_user(db, username) if len(password) <= MAX_PASSWORD else None
+    if user is None:
+        verify_password(_DUMMY, password[:MAX_PASSWORD])
+        return None
+    if not verify_password(user.password_hash, password):
+        return None
+    if _hasher.check_needs_rehash(user.password_hash):
+        user.password_hash = hash_password(password)
+    return user
+
+
+# -- sessions -------------------------------------------------------------------------
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def start_session(db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None) -> tuple[str, AuthSession]:
+    token = secrets.token_urlsafe(32)
+    now = utcnow()
+    row = AuthSession(
+        user_id=user.id,
+        token_hash=_digest(token),
+        persistent=persistent,
+        user_agent=(user_agent or "")[:300] or None,
+        ip=ip,
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now + (LONG if persistent else SHORT),
+    )
+    db.add(row)
+    db.flush()
+    return token, row
+
+
+def find_session(db: Session, token: str | None) -> AuthSession | None:
+    """The live session for a cookie token (and keeps it alive); None if unknown or expired."""
+    if not token or len(token) > 200:
+        return None
+    row = db.scalars(select(AuthSession).where(AuthSession.token_hash == _digest(token))).first()
+    if row is None:
+        return None
+    now = utcnow()
+    if row.expires_at <= now:
+        db.delete(row)
+        return None
+    if now - row.last_seen_at >= TOUCH_EVERY:
+        row.last_seen_at = now
+        row.expires_at = now + (LONG if row.persistent else SHORT)
+    return row
+
+
+def end_session(db: Session, token: str | None) -> None:
+    if token:
+        db.execute(delete(AuthSession).where(AuthSession.token_hash == _digest(token)))
+
+
+def end_other_sessions(db: Session, user_id: int, keep_id: int | None) -> int:
+    stmt = delete(AuthSession).where(AuthSession.user_id == user_id)
+    if keep_id is not None:
+        stmt = stmt.where(AuthSession.id != keep_id)
+    return db.execute(stmt).rowcount or 0
+
+
+def clean_expired(db: Session) -> None:
+    db.execute(delete(AuthSession).where(AuthSession.expires_at <= utcnow()))
+
+
+# -- slowing down guesses -------------------------------------------------------------
+
+FREE_TRIES = 5
+WINDOW = 15 * 60
+MAX_WAIT = 15 * 60
+
+_lock = threading.Lock()
+_fails: dict[str, list[float]] = {}
+
+
+def _keys(ip: str | None, username: str) -> list[str]:
+    return [f"ip:{ip or '?'}", f"user:{username.strip().lower()}"]
+
+
+def wait_seconds(ip: str | None, username: str) -> int:
+    """How long before another try is allowed (0 = now)."""
+    now = time.monotonic()
+    worst = 0.0
+    with _lock:
+        for key in _keys(ip, username):
+            fails = [t for t in _fails.get(key, []) if now - t < WINDOW]
+            _fails[key] = fails
+            if len(fails) >= FREE_TRIES:
+                delay = min(MAX_WAIT, 30 * 2 ** (len(fails) - FREE_TRIES))
+                worst = max(worst, fails[-1] + delay - now)
+    return max(0, int(worst + 0.999))
+
+
+def record_failure(ip: str | None, username: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        for key in _keys(ip, username):
+            _fails.setdefault(key, []).append(now)
+
+
+def clear_failures(ip: str | None, username: str) -> None:
+    with _lock:
+        for key in _keys(ip, username):
+            _fails.pop(key, None)
+
+
+def reset_limits() -> None:
+    with _lock:
+        _fails.clear()
+
+
+# -- where a browser is ---------------------------------------------------------------
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip")
+
+
+def parse_networks(text: str | list[str] | tuple[str, ...]) -> list[Network]:
+    """Networks from "a, b/24"; raises ValueError naming the first one that isn't valid."""
+    items = text.split(",") if isinstance(text, str) else list(text)
+    out: list[Network] = []
+    for raw in items:
+        item = raw.strip()
+        if not item:
+            continue
+        try:
+            out.append(ipaddress.ip_network(item, strict=False))
+        except ValueError as exc:
+            raise ValueError(f"“{item}” isn't an address or network like 192.168.1.0/24.") from exc
+    return out
+
+
+def trusted_proxies() -> list[Network]:
+    raw = os.environ.get("FRAMETXT_TRUSTED_PROXIES", "127.0.0.1,::1")
+    try:
+        return parse_networks(raw)
+    except ValueError:
+        return parse_networks("127.0.0.1,::1")
+
+
+def _ip(text: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address((text or "").strip().strip("[]"))
+    except ValueError:
+        return None
+
+
+def _within(addr, networks: list[Network]) -> bool:
+    return addr is not None and any(addr.version == n.version and addr in n for n in networks)
+
+
+@dataclass
+class Where:
+    ip: str | None  # the browser's address as best FrameTxt can tell
+    via_untrusted_proxy: bool  # proxy headers from a proxy that isn't listed: the address can't be trusted
+
+
+def where(peer: str | None, headers) -> Where:
+    """The browser's address. Proxy headers count only when the peer is a trusted proxy."""
+    trusted = trusted_proxies()
+    peer_ip = _ip(peer)
+    has_proxy_headers = any(headers.get(h) for h in PROXY_HEADERS)
+    if not has_proxy_headers:
+        return Where(peer, False)
+    if not _within(peer_ip, trusted):
+        return Where(peer, True)
+    hops = [h.strip() for h in (headers.get("x-forwarded-for") or "").split(",") if h.strip()]
+    for hop in reversed(hops):  # the right-most address a trusted proxy didn't add
+        addr = _ip(hop)
+        if addr is None:
+            return Where(peer, True)
+        if not _within(addr, trusted):
+            return Where(str(addr), False)
+    real = _ip(headers.get("x-real-ip"))
+    if real is not None:
+        return Where(str(real), False)
+    return Where(peer, not hops)
+
+
+def is_https(scheme: str, peer: str | None, headers) -> bool:
+    if scheme == "https":
+        return True
+    return _within(_ip(peer), trusted_proxies()) and (headers.get("x-forwarded-proto") or "").lower() == "https"
+
+
+def home_settings(db: Session) -> tuple[bool, list[str]]:
+    on = settings_store.get(db, SKIP_AT_HOME_KEY) == "1"
+    raw = settings_store.get(db, HOME_NETWORKS_KEY)
+    nets = [n.strip() for n in raw.split(",") if n.strip()] if raw else list(DEFAULT_HOME)
+    return on, nets
+
+
+def is_home(networks: list[str], spot: Where) -> bool:
+    """Loopback never counts: a proxy on the same machine would make everyone look local."""
+    if spot.via_untrusted_proxy:
+        return False
+    addr = _ip(spot.ip)
+    if addr is None or addr.is_loopback:
+        return False
+    try:
+        return _within(addr, parse_networks(networks))
+    except ValueError:
+        return False
+
+
+# -- who is asking --------------------------------------------------------------------
+
+
+@dataclass
+class Visitor:
+    user_id: int
+    username: str
+    session_id: int | None  # None when let in by "Skip sign-in at home"
+
+
+def identify(db: Session, token: str | None, spot: Where) -> Visitor | None:
+    session = find_session(db, token)
+    if session is not None:
+        user = db.get(User, session.user_id)
+        if user is not None:
+            return Visitor(user.id, user.username, session.id)
+    on, nets = home_settings(db)
+    if on and is_home(nets, spot):
+        user = owner(db)
+        if user is not None:
+            return Visitor(user.id, user.username, None)
+    return None
+
+
+def describe_agent(ua: str | None) -> str:
+    """'Chrome on Windows' from a User-Agent string (good enough for a list of browsers)."""
+    ua = ua or ""
+    browser = next(
+        (name for key, name in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari")) if key in ua),
+        "A browser",
+    )
+    system = next(
+        (name for key, name in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("Mac OS", "Mac"), ("Linux", "Linux")) if key in ua),
+        None,
+    )
+    return f"{browser} on {system}" if system else browser
+
+
+def iso(value: datetime | None) -> str | None:
+    return value.isoformat(timespec="seconds") + "Z" if value else None
