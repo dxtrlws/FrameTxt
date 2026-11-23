@@ -41,8 +41,11 @@ curl -LO https://raw.githubusercontent.com/dxtrlws/FrameTxt/main/docker-compose.
 docker compose up -d
 ```
 
-Open <http://localhost:8789> and follow the setup (Plex → libraries → TMDB key → AI model → media
-folder; only the first two are required).
+Open <http://localhost:8789> and follow the setup (your account → Plex → libraries → TMDB key → AI model →
+media folder; only the first three are required).
+
+**Make your account straight away.** Until it exists, whoever opens FrameTxt first can make it. After an
+update from a version without sign-in, FrameTxt is locked until the account is made.
 
 To build from source instead: clone the repository and run `docker compose up -d --build`.
 
@@ -72,6 +75,17 @@ Use the template in [docker/unraid-frametxt.xml](docker/unraid-frametxt.xml) (co
 - Kometa makes show and season posters; FrameTxt only changes episode thumbnails. Episodes with
   Kometa's "Overlay" label get a warning before sending.
 
+### Signing in
+
+- FrameTxt has one account, made in the first setup step. Passwords are stored only as Argon2id hashes.
+- **Forgot the password?** `docker exec -it frametxt frametxt reset-password` sets a new one and signs out
+  every browser.
+- **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
+  and (off by default) **Skip sign-in at home** for browsers on your home network.
+- **Behind a reverse proxy** (Nginx Proxy Manager, SWAG, Traefik, Caddy): set `FRAMETXT_TRUSTED_PROXIES` to the
+  proxy's address so FrameTxt sees each browser's real address. Until then, no one coming through the proxy
+  skips sign-in. Serve FrameTxt over HTTPS when it's reachable from outside your home.
+
 ### Update
 
 ```bash
@@ -85,6 +99,7 @@ Database changes apply themselves when the container starts.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
+| `FRAMETXT_TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxies (addresses or networks, comma-separated) whose `X-Forwarded-For` / `X-Forwarded-Proto` FrameTxt believes |
 | `FRAMETXT_SYNC_HOURS` | `6` | Hours between automatic syncs (each also checks the cards on Plex); `0` turns them off |
 | `FRAMETXT_WORKERS` | `2` | Cards laid out (or sent to Plex) at the same time |
 | `FRAMETXT_PORT` | `8789` | Port inside the container |

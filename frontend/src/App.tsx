@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type Status } from "./api";
+import { api, ApiError, SIGNED_OUT_EVENT, type AuthStatus, type Status } from "./api";
 import { About } from "./pages/About";
 import { EditorPage } from "./pages/CardEditor";
 import { Fonts } from "./pages/Fonts";
@@ -10,6 +10,7 @@ import { ReviewPage } from "./pages/Review";
 import { SeriesReview } from "./pages/SeriesReview";
 import { Settings } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
+import { SignIn } from "./pages/SignIn";
 import { ShowDetail } from "./pages/ShowDetail";
 import { navigate, usePath } from "./router";
 import { Banner, Button, Spinner } from "./ui";
@@ -18,8 +19,28 @@ import { Sidebar } from "./Sidebar";
 export function App() {
   const path = usePath();
   const [status, setStatus] = useState<Status | null>(null);
+  const [authState, setAuthState] = useState<AuthStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
+  const signedIn = !!authState?.signed_in;
+
+  const checkAuth = useCallback(async () => {
+    try {
+      const a = await api.get<AuthStatus>("/api/auth/status");
+      setAuthState(a);
+      setLoadError(null);
+      if (!a.signed_in) setStatus(null);
+    } catch (e) {
+      setLoadError(e instanceof ApiError ? e.message : "Can't reach FrameTxt.");
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAuth();
+    const out = () => setAuthState((a) => (a ? { ...a, signed_in: false } : a));
+    window.addEventListener(SIGNED_OUT_EVENT, out);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, out);
+  }, [checkAuth]);
 
   const refresh = useCallback(async () => {
     try {
@@ -32,8 +53,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    if (signedIn) refresh();
+  }, [signedIn, refresh]);
 
   // Poll quickly while a sync runs (progress bar), slowly otherwise (scheduled syncs).
   const running =
@@ -42,21 +63,27 @@ export function App() {
     (!!status && !status.queue.paused && status.queue.running + status.queue.queued > 0);
   useEffect(() => {
     window.clearTimeout(timer.current);
+    if (!signedIn) return;
     timer.current = window.setTimeout(refresh, running ? 2500 : 30000);
     return () => window.clearTimeout(timer.current);
-  }, [status, running, refresh]);
+  }, [status, running, refresh, signedIn]);
 
   // First run: send people to setup until a server and at least one library are chosen.
   useEffect(() => {
     if (status && !status.setup_complete && path !== "/setup") navigate("/setup", true);
   }, [status, path]);
 
+  if (authState?.setup_needed) {
+    return <Setup status={null} onChanged={refresh} accountOnly onAccountMade={checkAuth} />;
+  }
+  if (authState && !authState.signed_in) return <SignIn onSignedIn={checkAuth} />;
+
   if (!status) {
     return (
       <div className="flex h-full items-center justify-center p-10">
         {loadError ? (
           <div className="w-[520px]">
-            <Banner tone="error" title="FrameTxt isn't answering" action={<Button onClick={refresh}>Retry</Button>}>
+            <Banner tone="error" title="FrameTxt isn't answering" action={<Button onClick={authState ? refresh : checkAuth}>Retry</Button>}>
               {loadError}
             </Banner>
           </div>

@@ -13,6 +13,8 @@ services:
       - FRAMETXT_SYNC_HOURS=6
       # Cards laid out at the same time.
       - FRAMETXT_WORKERS=2
+      # Behind a reverse proxy? Its address, so FrameTxt sees each browser's real address.
+      # - FRAMETXT_TRUSTED_PROXIES=172.18.0.2
     volumes:
       - ./data/config:/config   # database + secret.key (back these up together)
       - ./data/assets:/assets   # stills, renders, backed-up original thumbnails

@@ -451,6 +451,61 @@ Tests: `tests/test_storage.py`. In the browser with the fake Plex, the Storage p
 auto-save and the AI models page all worked. Not tried yet on a big real library, where measuring walks every
 file: check how long the page takes to load.
 
+### Sign-in and security (Nov 23, branch `sign-in`)
+
+Designs: Paper page "06 Sign-in and security". Dexter's choices: one owner account; whoever opens FrameTxt
+first makes it (no setup code); a Settings switch to skip sign-in at home, off by default.
+
+1. **Setup step 1, "Make your account"** (`pages/Setup.tsx` `AccountStep`; six steps now): username, password with
+   a strength bar and Show, password again. At least 10 characters; very common passwords and the username
+   are refused. Existing installs are locked until the account is made. After that they go straight to the app.
+2. **Sign in** (`pages/SignIn.tsx`) with "Keep me signed in for 30 days" (otherwise until the browser closes, or
+   12 hours without use). Sign out is at the bottom of the sidebar.
+3. **Settings → System → Sign-in and security** (`pages/SettingsSecurity.tsx`):
+   - Change the password (signs out the other browsers).
+   - "Skip sign-in at home", with the home networks (private ranges by default) and whether this browser is
+     at home.
+   - Signed-in browsers, each with Sign out, plus "Sign out everywhere else".
+4. **Backend** (`auth.py`, `api_auth.py`, `cli.py`, migration 0006: `app_user`, `auth_session`):
+   - Passwords: Argon2id (`argon2-cffi`). A wrong username takes as long as a wrong password.
+   - Sessions: random token in an HttpOnly, SameSite=Lax cookie, Secure over HTTPS. Only the token's SHA-256
+     is stored.
+   - `main.guard`: every /api route needs signing in, the API docs included. Open: `/api/health`, sign-in and
+     setup, and the Plex webhook (its own code).
+   - Forged requests: anything that changes something needs the `X-FrameTxt: 1` header. `api.ts` sends it on
+     every request.
+   - Guessing: after 5 wrong tries per address or username, waits double from 30 s, up to 15 min (in memory;
+     reset on restart).
+   - Security headers: CSP (self, plus Google Fonts for the UI fonts), `X-Frame-Options: DENY`, nosniff,
+     `Referrer-Policy`. JSON replies are `no-store`.
+   - Home check: loopback never counts. `X-Forwarded-For` is believed only from `FRAMETXT_TRUSTED_PROXIES`;
+     proxy headers from any other proxy mean nobody skips sign-in. The Dockerfile runs uvicorn with
+     `--no-proxy-headers` so FrameTxt does this itself.
+   - Home networks must be private, or 100.64.0.0/10 for Tailscale.
+   - `frametxt reset-password` (`docker exec -it frametxt frametxt reset-password`) sets a new password and
+     signs out every browser.
+   - Logged to History: `account_created`, `signed_in`, `sign_in_failed`, `password_changed`, `password_reset`,
+     `home_sign_in_changed`.
+
+Tests: `tests/test_auth.py` (8). The other tests run with the guard off (`conftest.signed_in_everywhere`).
+Checked in the browser with fake Plex:
+- making the account on a fresh install;
+- the Security page;
+- Sign out everywhere else;
+- Sign out from the sidebar;
+- a wrong password, then signing back in;
+- a POST without the header being refused.
+
+Not tried yet:
+- the Docker image (the `frametxt` command, `--no-proxy-headers`);
+- a real reverse proxy;
+- HTTPS (the Secure cookie);
+- a phone.
+
+Follow-ups worth doing:
+- Serve the UI fonts from FrameTxt instead of Google Fonts. The browser fetches them from Google today, which
+  leaks the visit and needs the CSP exception.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).

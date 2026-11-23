@@ -29,6 +29,10 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     A hand edit is checked against them and always saved; the editor only shows what it breaks.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,
     versions, approve, review list, fonts/stills/art for the browser preview), `api_storage.py`.
+  - `auth.py` + `api_auth.py` + `cli.py`: sign-in (one owner account, Argon2id, session cookie, home-network
+    bypass, `frametxt reset-password`). `main.guard` locks every /api route except `OPEN`; changes need the
+    `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
+    Tests run with `auth.ENFORCE` off except `test_auth.py`.
   - `storage.py`: Settings → Storage and stats (sizes on disk, freeing space, 30-day counts). Freed files keep their
     `asset` row; an older card picture is drawn again on demand (`storage.render_path`), so read renders through it.
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).
@@ -67,6 +71,7 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - The still is never AI-generated. Title art is the only AI-drawn part, it's opt-in per show, and the typed title stays
   in the layer doc (hidden) as the fallback.
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
+- A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out.
 - UI copy: short, plain English, no jargon.
 - Git: work on a feature branch; Dexter tests before merging to `main`. End commit messages with a
   `Co-Authored-By:` line for the model you are.

@@ -37,3 +37,19 @@ def fake_plex():
 
     with FakePlex() as plex:
         yield plex
+
+
+@pytest.fixture(autouse=True)
+def signed_in_everywhere(monkeypatch, request):
+    """Most tests are about cards, not signing in: the sign-in guard is off for them.
+    test_auth.py turns it back on."""
+    if request.module.__name__.endswith("test_auth"):
+        yield
+        return
+    try:
+        from app import auth
+    except ImportError:  # argon2 missing
+        yield
+        return
+    monkeypatch.setattr(auth, "ENFORCE", False)
+    yield

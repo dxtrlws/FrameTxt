@@ -12,12 +12,22 @@ export class ApiError extends Error {
   }
 }
 
+/** Every request carries this header; FrameTxt refuses changes without it (another site can't add it). */
+export const FRAMETXT_HEADER = { "X-FrameTxt": "1" };
+
+/** Fired when the server says this browser isn't signed in (any request, any page). */
+export const SIGNED_OUT_EVENT = "frametxt:signed-out";
+
+function checkSignedIn(resp: Response, data: { kind?: string }) {
+  if (resp.status === 401 && data.kind === "auth") window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   let resp: Response;
   try {
     resp = await fetch(url, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: body === undefined ? FRAMETXT_HEADER : { ...FRAMETXT_HEADER, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -25,6 +35,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   }
   const text = await resp.text();
   const data = text ? JSON.parse(text) : {};
+  checkSignedIn(resp, data);
   if (!resp.ok) {
     const detail = typeof data.detail === "string" ? data.detail : `Request failed (${resp.status})`;
     throw new ApiError(resp.status, detail, data.kind);
@@ -36,12 +47,13 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 async function upload<T>(url: string, file: File): Promise<T> {
   let resp: Response;
   try {
-    resp = await fetch(url, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+    resp = await fetch(url, { method: "POST", headers: { ...FRAMETXT_HEADER, "Content-Type": file.type || "application/octet-stream" }, body: file });
   } catch {
     throw new ApiError(0, "Can't reach FrameTxt. Is the container running?", "offline");
   }
   const text = await resp.text();
   const data = text ? JSON.parse(text) : {};
+  checkSignedIn(resp, data);
   if (!resp.ok) throw new ApiError(resp.status, typeof data.detail === "string" ? data.detail : `Upload failed (${resp.status})`, data.kind);
   return data as T;
 }
@@ -55,6 +67,8 @@ export const api = {
 };
 
 // -- shapes returned by the backend ---------------------------------------------
+
+export type AuthStatus = { setup_needed: boolean; signed_in: boolean; username: string | null; at_home: boolean };
 
 export type Job = {
   id: number;

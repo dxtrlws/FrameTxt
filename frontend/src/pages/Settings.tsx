@@ -4,6 +4,7 @@ import { Link, usePath } from "../router";
 import { AiModelList, ImageModelForm, MediaForm, NewEpisodesForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { cx, PageHeader } from "../ui";
 import { PlexSettings } from "./SettingsPlex";
+import { SecuritySettings } from "./SettingsSecurity";
 import { StorageSettings } from "./SettingsStorage";
 
 type Props = { status: Status | null; onChanged: () => Promise<void> };
@@ -112,6 +113,13 @@ const GROUPS: { name: string; sections: Section[] }[] = [
   {
     name: "System",
     sections: [
+      {
+        slug: "security",
+        label: "Sign-in and security",
+        title: "Sign-in and security",
+        subtitle: "Who can open FrameTxt, and from where.",
+        page: () => <SecuritySettings />,
+      },
       {
         slug: "storage",
         label: "Storage and stats",
