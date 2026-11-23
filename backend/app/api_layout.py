@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, worker
+from . import assets, storage, worker
 from .api import iso
 from .db import get_db
 from .fonts import get_registry
@@ -123,7 +123,7 @@ def _render_file(db: Session, version: CardVersion | None, width: int | None):
     if version is None or version.render_asset_id is None:
         raise HTTPException(404, "No render yet")
     asset = db.get(Asset, version.render_asset_id)
-    if asset is None or not assets.abs_path(asset).exists():
+    if asset is None or storage.render_path(db, version) is None:  # an older one freed in Storage is drawn again
         raise HTTPException(404, "Render file is missing")
     path = assets.thumbnail_path(asset, width) if width else assets.abs_path(asset)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
