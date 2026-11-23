@@ -165,6 +165,24 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
     return {"retried": retried, "skipped_needs_fix": skipped}
 
 
+def clear_failed(db: Session, job_ids: list[int] | None = None) -> int:
+    """Take failed jobs off the Queue page (kept as "cleared" until the database is compacted).
+    A card left "failed" goes back to its last good state."""
+    stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "failed")
+    if job_ids:
+        stmt = stmt.where(Job.id.in_(job_ids))
+    n = 0
+    for job in db.scalars(stmt):
+        job.status = "cleared"
+        card = db.get(Card, job.card_id) if job.card_id else None
+        if card is not None and card.status == "failed":
+            card.status = "needs_review" if card.current_version_id else "none"
+        n += 1
+    if n:
+        events.log(db, "queue", "queue_cleared", cleared=n)
+    return n
+
+
 def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
     stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "queued")
     if job_ids:
@@ -238,6 +256,12 @@ def _finish(
             job.message = kind if error else None
             job.progress = 1.0
             job.finished_at = utcnow()
+        if not error and card_id:
+            # The same work went through this time: older failures for this card are fixed.
+            for old in db.scalars(
+                select(Job).where(Job.card_id == card_id, Job.type == job_type, Job.status == "failed", Job.id != job_id)
+            ):
+                old.status = "cleared"
         if error and card_id and job_type in ("apply", "restore"):
             card = db.get(Card, card_id)
             if card is not None:

@@ -103,6 +103,7 @@ export type Status = {
   setup_complete: boolean;
   sync: Job | null;
   queue: QueueSummary;
+  review_count: number;
   capabilities: Capabilities;
 };
 

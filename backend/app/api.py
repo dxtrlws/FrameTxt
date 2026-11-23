@@ -94,8 +94,19 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "setup_complete": server is not None and bool(enabled),
         "sync": job_out(sync.latest_job(db)),
         "queue": worker.summary(db),
+        "review_count": review_count(db),
         "capabilities": capabilities(db),
     }
+
+
+def review_count(db: Session) -> int:
+    """Cards waiting for review: the same ones the Review page lists."""
+    titles = db.scalars(
+        select(Episode.title)
+        .join(Card, Card.episode_id == Episode.id)
+        .where(Card.status.in_(("needs_review", "stale")), Card.current_version_id.is_not(None))
+    )
+    return sum(1 for t in titles if not is_placeholder_title(t))
 
 
 # -- Plex sign-in ------------------------------------------------------------
