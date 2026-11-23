@@ -138,22 +138,32 @@ def _more_stills(card_id: int, src: stills.StillSources, known: set[int]) -> lis
 
 def rules_layout(
     img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None, art=None, art_label=False,
-    position: str = "auto",
+    position: str = "auto", others=None,
 ):
     """Lay out one still with the built-in rules (used for style previews: no AI calls).
-    Pass `zone` to reuse a card's existing spot, or `position` for the show's text position. When
-    that spot has a face on this still, the rules pick another and the result is flagged
-    `position_needs_still` (laying out the card pulls a new still instead)."""
+    Pass `zone` to reuse a card's existing spot, or `position` for the show's text position.
+    When that spot has a face on this still, `others()` (the episode's other stills, best first)
+    are tried like the layout does: the first one with room is used (`result.still`, flagged
+    `position_other_still`). If none has room, the text still goes in that spot on this still,
+    flagged `position_needs_still` (laying out the card pulls a new still instead)."""
     detector = get_detector()
     faces = detector.detect(img) if detector else []
     if zone is None and position != "auto":
         block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
+        common = {"title": title, "label": label, "zone": position, "theme": theme, "fonts": fonts, "title_scale": scale, "art": art,
+                  "art_label": art_label}
         if zones.analyse(img, faces, allowed=(position,), block=block)[position].eligible:
-            zone = position
-        else:
-            res = rules_layout(img, title=title, label=label, theme=theme, fonts=fonts, scale=scale, art=art, art_label=art_label)
-            res.flags.append("position_needs_still")
-            return res
+            return layout.build(img, faces=faces, **common)
+        for other in (others() if others else []):
+            other_faces = detector.detect(other) if detector else []
+            if zones.analyse(other, other_faces, allowed=(position,), block=block)[position].eligible:
+                res = layout.build(other, faces=other_faces, **common)
+                res.still = other
+                res.flags.append("position_other_still")
+                return res
+        res = layout.build(img, faces=faces, **common)
+        res.flags.append("position_needs_still")
+        return res
     if zone is None:
         block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
         scores = zones.analyse(img, faces, block=block)

@@ -61,3 +61,30 @@ def test_text_position_in_the_style():
     assert style.normalize({"text_position": "bottom_center"}, base, fonts)["text_position"] == "bottom_center"
     assert style.normalize({"text_position": "top_left"}, base, fonts)["text_position"] == "auto"  # never the top
     assert "bottom_center" not in zones.ZONES  # the automatic layout keeps to the four corner spots
+
+
+def test_preview_keeps_the_chosen_spot(monkeypatch):
+    import pytest
+
+    pytest.importorskip("sqlalchemy")
+    from app import pipeline
+    from app.imaging.faces import Box
+
+    busy = Image.new("RGB", (1920, 1080), (90, 110, 130))
+    clear = Image.new("RGB", (1920, 1080), (40, 50, 60))
+
+    class Detector:  # a face at the middle right of `busy` only
+        def detect(self, img):
+            return [Box(0.62, 0.35, 0.2, 0.3)] if img.getpixel((0, 0)) == (90, 110, 130) else []
+
+    monkeypatch.setattr(pipeline, "get_detector", lambda: Detector())
+    fonts = FontRegistry()
+    kw = {"title": "Pilot", "label": "S01 · E01", "theme": _theme(), "fonts": fonts, "scale": 0.15, "position": "middle_right"}
+
+    # Another of the episode's stills has room: the preview uses it.
+    res = pipeline.rules_layout(busy, others=lambda: [busy, clear], **kw)
+    assert res.doc["zone"] == "middle_right" and res.still is clear and "position_other_still" in res.flags
+
+    # None has room: the text is still shown where it was asked for, and the preview says a new still is needed.
+    res = pipeline.rules_layout(busy, others=lambda: [busy], **kw)
+    assert res.doc["zone"] == "middle_right" and res.still is None and "position_needs_still" in res.flags
