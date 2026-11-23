@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 from sqlalchemy import select
 
-from . import assets, events, plex_service
+from . import assets, events, plex_service, storage
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Library, Show, utcnow
 from .plex.client import PlexError
@@ -73,14 +73,14 @@ def apply_card(card_id: int, progress=None) -> None:
         if card is None:
             raise ApplyError("Card no longer exists", "not_found")
         version = db.get(CardVersion, card.current_version_id) if card.current_version_id else None
-        render = db.get(Asset, version.render_asset_id) if version and version.render_asset_id else None
-        if render is None or not assets.abs_path(render).exists():
+        render = storage.render_path(db, version)
+        if render is None:
             raise ApplyError("This card has no render to send", "not_found")
         ep = card.episode
         library = db.get(Library, db.get(Show, ep.show_id).library_id)
         rating_key, section = ep.rating_key, library.plex_key
         version_id = version.id
-        jpeg = assets.abs_path(render).read_bytes()
+        jpeg = render.read_bytes()
 
     say("Backing up the Plex thumbnail")
     backup_original(card_id)  # saved (or known to be absent) before anything is uploaded

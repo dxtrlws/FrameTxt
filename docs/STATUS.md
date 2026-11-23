@@ -412,6 +412,45 @@ the rules take over when every still has one). Pixel test: 6 bottom-centre cases
 browser against the fake Plex: the picker, previews, "Use for all episodes" and the editor. Not tried with
 real stills, faces or TMDB yet.
 
+### Settings in groups, Storage and stats (Nov 22, branch `settings-storage`)
+
+Layout "A" from the Paper file (page "05 Settings").
+
+1. **Settings sub-pages** (`/settings/<section>`, `pages/Settings.tsx`): a second column with three groups.
+   Connections: Plex, TMDB, AI models (with the image model). Cards: New episodes, Stills (with the media folder),
+   Placement and fonts. System: Storage and stats, About. `/settings` opens Plex.
+2. **Plex page** (`pages/SettingsPlex.tsx`): the library toggles (Included / Spoiler-safe / Auto-send) save as you
+   change them. A sync starts 1.5 s after the last change, so a few quick changes share one. There's no "Save and
+   sync" button any more.
+3. **Storage and stats** (`pages/SettingsStorage.tsx`, `GET /api/storage`, `storage.py`, `api_storage.py`): the
+   total used and the space free on the disk, plus a bar and one row per kind of file. Sizes are measured from
+   the files on disk, not the `asset` table. The rows:
+   - Stills, by source.
+   - Card pictures: current and on Plex, vs older versions.
+   - Plex originals.
+   - Title art.
+   - Database: file plus WAL, with version and history counts.
+   - Fonts: Google and yours.
+   - Previews and small copies (`previews/` and `thumbs/`).
+
+   It also shows the last 30 days: cards laid out, sent to Plex, average layout time, AI requests and failed
+   layouts. All-time counts are listed too.
+4. **Freeing space** (`POST /api/storage/free {what}`):
+   - Deleted stills that no version uses.
+   - Older card pictures: never the current version or the one on Plex.
+   - Title art that no version or show style points at.
+   - Clear previews and small copies.
+   - Compact the database: drops finished jobs older than 30 days, then `VACUUM`.
+
+   Freeing a file keeps its `asset` row. An older card picture is drawn again from its layers when it's opened,
+   restored, sent or exported (`storage.render_path`). A deleted still whose file was freed still doesn't come
+   back from TMDB or Plex: `stills._store` checks the fingerprint first. Plex originals are never offered. Each
+   clean-up is logged as `storage_freed`.
+
+Tests: `tests/test_storage.py`. In the browser with the fake Plex, the Storage page, Clear, the Plex page
+auto-save and the AI models page all worked. Not tried yet on a big real library, where measuring walks every
+file: check how long the page takes to load.
+
 ## Not verified yet
 
 - The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
