@@ -162,6 +162,33 @@ def test_spoiler_safe_never_falls_back_to_plex(client, fake_plex):
     assert "No usable still" in err and "spoiler-safe" in err and "no TMDB key" in err
 
 
+def test_clear_failed_jobs_and_the_review_count(client, fake_plex):
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "spoiler_safe": True}]})
+    client.post(f"/api/shows/{harbor['id']}/layout", json={})
+    _drain()
+    failed = client.get("/api/queue").json()["failed"]
+    assert len(failed) == 2 and client.get("/api/status").json()["review_count"] == 0
+
+    # Fixed by hand (spoiler-safe off) and laid out again: its old failure leaves the queue on its own.
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "spoiler_safe": False}]})
+    fixed, other = failed
+    client.post(f"/api/episodes/{fixed['episode']['id']}/layout", json={})
+    _drain()
+    q = client.get("/api/queue").json()
+    assert [j["id"] for j in q["failed"]] == [other["id"]] and q["summary"]["failed"] == 1
+    assert client.get("/api/status").json()["review_count"] == 1
+
+    # Clear takes the rest off; the card is no longer marked failed.
+    assert client.post("/api/queue/clear", json={}).json()["cleared"] == 1
+    assert client.get("/api/queue").json()["summary"]["failed"] == 0
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    assert not any(e["status"] == "failed" for e in eps)
+    assert client.post("/api/queue/clear", json={}).json()["cleared"] == 0
+
+
 def test_status_explains_unusable_ai_model(client, fake_plex):
     _setup(client, fake_plex)
     with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (200, {"choices": [{"message": {"content": '{"zone": "x"}'}}]})}) as llm:
