@@ -74,6 +74,11 @@ def cases(fonts: FontRegistry, still: Image.Image, art: Image.Image) -> list[dic
         ("bold_episode_number", "Crash Course", "bottom_left", T("Anton", "#F2EEE6", "Fira Sans", label_weight=400, label_bold="episode"), "auto"),
         ("bold_season_number", "Crash Course", "bottom_right", T("Oswald" if fonts.has("Oswald") else "Anton", "#F2EEE6", fonts.label_family(),
          label_weight=400, label_bold="season"), "gradient"),
+        # Bottom centre: centred lines, with each kind of shadow (and an icon and bold number on the S/E line).
+        ("bottom_center_soft", "A Quiet Harbour at Dawn", "bottom_center", T("Anton", "#FFFFFF", "Fira Sans", effect="shadow"), "soft"),
+        ("bottom_center_gradient", "Night Shift", "bottom_center", T("Bitter", "#F2C14E", "Fira Sans", label_position="below",
+         label_bold="episode"), "gradient"),
+        ("bottom_center_vignette", "Signal Lost", "bottom_center", T(title_font, "#7FD1E8", fonts.label_family(), effect="outline"), "vignette"),
     ]
     out = []
     for name, title, zone, theme, scrim in specs:
@@ -83,6 +88,7 @@ def cases(fonts: FontRegistry, still: Image.Image, art: Image.Image) -> list[dic
     # A picture in place of the S/E separator: in the label colour (with a shadow), and in its own colours.
     for name, zone, theme, label in (
         ("label_icon_tinted", "bottom_left", T("Anton", "#FFFFFF", "Fira Sans", effect="shadow", label_icon=1, label_icon_aspect=1.5), "S01 · EPISODE FOUR"),
+        ("label_icon_centred", "bottom_center", T("Anton", "#FFFFFF", "Fira Sans", label_icon=1, label_icon_aspect=1.5), "S01 · EPISODE FOUR"),
         ("label_icon_own_colours", "middle_right", T("Archivo Black", "#F4D35E", "Fira Sans", effect="outline", label_bold="episode",
          label_icon=1, label_icon_aspect=1.5, label_icon_size=1.4, label_icon_tint=False), "SEASON 2 | EPISODE 5"),
     ):
@@ -94,10 +100,14 @@ def cases(fonts: FontRegistry, still: Image.Image, art: Image.Image) -> list[dic
     with_art.doc["layers"][-1]["shadow"] = {"dx": 0.0, "dy": 0.003, "blur": 0.006, "opacity": 0.6}
     out.append({"name": "title_art", "doc": with_art.doc, "art": True})
     out.append({"name": "title_art_missing", "doc": copy.deepcopy(with_art.doc), "art": False})
+    centred_art = layout.build(still, title="Title Art", label="S01 · E01", zone="bottom_center",
+                               theme=T("Cardo", "#D63A30", "Fira Sans"), fonts=fonts, art=art, art_asset_id=1)
+    out.append({"name": "title_art_centred", "doc": centred_art.doc, "art": True})
 
     # Cards made before the scrim was sized to the text (no box).
     legacy = copy.deepcopy(out[0]["doc"])
-    for style, anchor in (("band", "bottom_left"), ("soft", "middle_right"), ("gradient", "middle_left"), ("vignette", "bottom_right")):
+    for style, anchor in (("band", "bottom_left"), ("soft", "middle_right"), ("gradient", "middle_left"), ("vignette", "bottom_right"),
+                          ("soft", "bottom_center")):
         doc = copy.deepcopy(legacy)
         doc["layers"][1] = {"id": "scrim", "type": "scrim", "style": style, "anchor": anchor, "opacity": 0.7, "extent": 0.6, "color": "#101820"}
         out.append({"name": f"legacy_{style}_{anchor}", "doc": doc, "art": False})

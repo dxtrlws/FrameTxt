@@ -239,3 +239,73 @@ def test_change_a_saved_ai_model_keeps_its_key(client, fake_plex):
     models = client.get("/api/ai-models").json()["models"]
     assert [x["model"] for x in models] == ["small-model"]
     assert client.put("/api/ai-models/999", json={"provider": "openai_compatible", "model": "x", "base_url": llm.url}).status_code == 404
+
+
+class _FaceAtBottomCentre:
+    """A face detector that finds a face at the bottom centre of every still FrameTxt already
+    has (`known_only`, set with `block_known()`), or of every picture."""
+
+    def __init__(self, known_only: bool) -> None:
+        self.known_only = known_only
+        self.blocked: set[bytes] = set()
+
+    @staticmethod
+    def key(img) -> bytes:
+        return img.convert("RGB").resize((16, 9)).tobytes()
+
+    def block_known(self) -> None:
+        from app import assets
+        from app.db import session_scope
+        from app.models import Still
+
+        with session_scope() as db:
+            for st in db.query(Still).all():
+                self.blocked.add(self.key(assets.open_image(db.get(assets.Asset, st.asset_id))))
+
+    def detect(self, img):
+        from app.imaging.faces import Box
+
+        if self.known_only and self.key(img) not in self.blocked:
+            return []
+        return [Box(0.44, 0.78, 0.12, 0.17)]
+
+
+def _position_card(client, fake_plex, monkeypatch, detector):
+    from app import pipeline
+
+    monkeypatch.setattr(pipeline, "get_detector", lambda: detector)
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    url = f"/api/shows/{harbor['id']}/style"
+    style = client.get(url).json()["style"]
+    assert style["text_position"] == "auto"
+
+    # The preview shows the text where it's asked for, or says a new still will be needed.
+    p = client.post(url + "/preview", json={"style": {"text_position": "bottom_center"}}).json()
+    assert p["style"]["text_position"] == "bottom_center" and p["previews"]
+    detector.block_known()  # the stills the preview fetched have a face where the text should go
+    p = client.post(url + "/preview", json={"style": {"text_position": "bottom_center"}}).json()
+
+    saved = client.put(url, json={"style": {**style, "text_position": "bottom_center", "source": "user"}}).json()
+    assert saved["style"]["text_position"] == "bottom_center"
+    client.post(f"/api/shows/{harbor['id']}/layout", json={})
+    _drain()
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    card = client.get(f"/api/cards/{next(e for e in eps if e['status'] == 'needs_review')['card_id']}").json()
+    return card, p
+
+
+def test_text_position_pulls_a_new_still_when_a_face_is_in_the_way(client, fake_plex, monkeypatch):
+    card, preview = _position_card(client, fake_plex, monkeypatch, _FaceAtBottomCentre(known_only=True))
+    v = card["version"]
+    assert v["layers"]["zone"] == "bottom_center"
+    assert "position_new_still" in v["flags"] and "pulled from Plex" in v["reason"]
+    assert next(ly for ly in v["layers"]["layers"] if ly["id"] == "title")["align"] == "center"
+    assert "position_needs_still" in preview["previews"][0]["flags"]  # the preview's still has the face
+
+
+def test_text_position_falls_back_to_the_rules_when_no_still_has_room(client, fake_plex, monkeypatch):
+    card, _ = _position_card(client, fake_plex, monkeypatch, _FaceAtBottomCentre(known_only=False))
+    v = card["version"]
+    assert v["layers"]["zone"] in ("bottom_left", "bottom_right", "middle_left", "middle_right")
+    assert "position_moved" in v["flags"] and "would cover a face at bottom centre" in v["reason"]

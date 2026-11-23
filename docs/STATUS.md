@@ -253,8 +253,8 @@ an empty card is refused), `test_imaging.py` (`check.covers_face`), `test_pipeli
    Webhooks; "Last heard from Plex"; "Make a new code".
 
 Checked in the browser against the fake Plex: the section renders, the localhost warning shows, a real
-multipart webhook shows up under "Last heard from Plex", and a wrong code gets 403. Not tried with a real
-Plex server yet. Tests: `tests/test_webhook.py`.
+multipart webhook shows up under "Last heard from Plex", and a wrong code gets 403. Dexter confirmed it works
+with his real Plex server (Nov 22). Tests: `tests/test_webhook.py`.
 
 ### Editor: Fresh TMDB still replaces the card's still; upload a still (Nov 21, branch `editor-still-upload`)
 
@@ -284,8 +284,7 @@ duplicate, PNG, bad file, too small, empty, unknown episode). Not clicked throug
 4. Editor: a "Plex stills" button next to "Fresh TMDB still" puts a new one on the card; the "no TMDB still"
    message now points to it.
 
-Tested against the fake Plex only (`tests/test_cards.py`). Not tried with a real Plex server yet: check that the
-agent thumbnails come back and the uploaded ones are skipped.
+Tested against the fake Plex (`tests/test_cards.py`); Dexter confirmed it works with his real Plex server (Nov 22).
 
 ### Title art uses the 50% width rule (Nov 21, branch `art-width`)
 
@@ -385,6 +384,29 @@ Title style → Title → "Text size" now goes from 8% to 22% of the card height
 line → "Text size" is new (`label_scale`, 2.5–8%, default 4.5%, was the fixed `LABEL_SCALE`). Both are also
 per-episode overrides in the editor. `Theme.label_scale` feeds the label layer's `size` and the block measure.
 Test: `test_text_sizes`.
+
+### Bottom centre, and where the text goes per show (Nov 22, branch `text-position`)
+
+1. **Bottom centre** (`bottom_center`): a fifth spot, the lines centred (`align: "center"`, x = 0.5). Every shadow
+   follows it: Soft side becomes a low glow that rises highest behind the middle; the oval sits under the text
+   without leaning; the gradient fades out evenly to both sides. Both renderers, the PSD/ZIP export, the editor's
+   checks and dragging (a bottom block centred within 3% counts as bottom centre) handle it. The automatic layout
+   still picks from the four corner spots only.
+2. **Title style → "Where the text goes"** (`text_position`: auto / one of the five spots, show-wide): Automatic is
+   the rules as before. Any other choice is used on every episode, still following the rules
+   (`pipeline.run_card`): it looks at up to 8 of the episode's stills for one where that spot is clear of faces
+   and readable. If none, it pulls new stills (TMDB again, every Plex thumbnail that an app didn't upload,
+   `_more_stills`), flagged `position_new_still` "New still pulled to fit the text position" with the source in
+   the reason. A still that's clear of faces but hard to read gets the usual letter shadow. If every still has a
+   face there, the rules pick the spot: `position_moved`, and the reason says why. A still picked by hand isn't
+   swapped.
+3. Previews use the chosen spot; one whose still has a face there falls back to the rules and says "A face is in
+   that spot here: a new still will be pulled" (`position_needs_still`). The editor has a Bottom centre button.
+
+Tests: `tests/test_text_position.py`, `test_pipeline.py` (a new Plex still is pulled when a face is in the way;
+the rules take over when every still has one). Pixel test: 6 bottom-centre cases (24/24 match). Checked in the
+browser against the fake Plex: the picker, previews, "Use for all episodes" and the editor. Not tried with
+real stills, faces or TMDB yet.
 
 ## Not verified yet
 
