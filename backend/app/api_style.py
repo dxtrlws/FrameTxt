@@ -73,6 +73,13 @@ def _samples(db: Session, show: Show, count: int = 3) -> list[Episode]:
     return picked
 
 
+def _other_stills(db: Session, ep: Episode, limit: int = 8) -> list[Image.Image]:
+    """The episode's stills FrameTxt already has, best first (no downloads), for a preview whose
+    text position has a face on the card's still."""
+    have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False))), key=lambda s: -(s.quality_score or 0))
+    return [assets.open_image(db.get(Asset, st.asset_id)) for st in have[:limit] if st.asset_id]
+
+
 def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None, str | None]:
     """(image, zone to reuse) for an episode: the card's still and spot if it has one."""
     if ep.card and ep.card.current_version_id:
@@ -332,10 +339,14 @@ def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)
         keep = zone if position == saved_position and (position == "auto" or zone == position) else None
         res = rules_layout(
             img, title=ep.title, label=label, theme=theme, fonts=fonts, scale=style["title_scale"], zone=keep, position=position,
+            others=lambda ep=ep: _other_stills(db, ep),
         )
         name = f"{uuid.uuid4().hex}.jpg"
-        (out_dir / name).write_bytes(render.to_jpeg(render.render(res.doc, img, fonts), quality=85))
-        previews.append({"episode_id": ep.id, "season": ep.season, "number": ep.number, "title": ep.title, "url": f"/api/previews/{name}", "flags": res.flags})
+        (out_dir / name).write_bytes(render.to_jpeg(render.render(res.doc, res.still or img, fonts), quality=85))
+        previews.append({
+            "episode_id": ep.id, "season": ep.season, "number": ep.number, "title": ep.title, "url": f"/api/previews/{name}",
+            "flags": res.flags, "zone": res.doc.get("zone"),
+        })
     if not previews:
         notes.append("No stills yet for this show's episodes. Lay out an episode first, or add a TMDB key.")
     return {"style": style, "previews": previews, "notes": notes, "title_scale": title_scale(row)}

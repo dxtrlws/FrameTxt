@@ -400,8 +400,12 @@ Test: `test_text_sizes`.
    the reason. A still that's clear of faces but hard to read gets the usual letter shadow. If every still has a
    face there, the rules pick the spot: `position_moved`, and the reason says why. A still picked by hand isn't
    swapped.
-3. Previews use the chosen spot; one whose still has a face there falls back to the rules and says "A face is in
-   that spot here: a new still will be pulled" (`position_needs_still`). The editor has a Bottom centre button.
+3. Previews always show the text in the chosen spot. When the card's still has a face there, the preview tries the
+   episode's other stills it already has (no downloads) and uses the first with room ("Another still of this
+   episode has room there", `position_other_still`); if none has room, it keeps that still and says "A face is in
+   that spot: a new still will be pulled" (`position_needs_still`). (Fixed after Dexter's test on Bel-Air: the
+   preview used to fall back to the rules' spot, so picking a spot looked like it did nothing.) The editor has a
+   Bottom centre button.
 
 Tests: `tests/test_text_position.py`, `test_pipeline.py` (a new Plex still is pulled when a face is in the way;
 the rules take over when every still has one). Pixel test: 6 bottom-centre cases (24/24 match). Checked in the
