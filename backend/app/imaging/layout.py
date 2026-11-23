@@ -172,6 +172,7 @@ class LayoutResult:
     flags: list[str] = field(default_factory=list)
     contrast: float = 0.0
     block: Box | None = None
+    still: object | None = None  # the image it was laid out on, when a preview picked another of the episode's stills
 
 
 def episode_label(season: int, number: int | None) -> str:
