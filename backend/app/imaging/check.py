@@ -33,6 +33,7 @@ from .render import (
     bold_part,
     cover,
     icon_part,
+    line_start,
     line_width,
     text_px,
 )
@@ -76,7 +77,7 @@ def layer_box(layer: dict, fonts: FontRegistry, size: tuple[int, int] = CANVAS) 
     first = float(layer["y"]) * H + ascent(font)
     last = first + (len(lines) - 1) * px * float(layer.get("line_height", 1.05))
     x = float(layer["x"]) * W
-    left = x - width if layer.get("align", "left") == "right" else x
+    left = line_start(x, width, layer.get("align", "left"))
     top = first - cap_height(font)
     return Box(left / W, top / H, width / W, (last - top) / H)
 
@@ -117,9 +118,16 @@ def problems(block: Box | None, faces: list[Box] | None = None, max_width: float
     return out
 
 
+CENTER_SLACK = 0.03  # a bottom block whose middle is this close to the card's middle is "bottom centre"
+
+
 def zone_of(block: Box) -> str:
-    side = "left" if block.x + block.w / 2 < 0.5 else "right"
-    return f"{'bottom' if block.y1 > 0.8 else 'middle'}_{side}"
+    mid = block.x + block.w / 2
+    bottom = block.y1 > 0.8
+    if bottom and abs(mid - 0.5) <= CENTER_SLACK:
+        return "bottom_center"
+    side = "left" if mid < 0.5 else "right"
+    return f"{'bottom' if bottom else 'middle'}_{side}"
 
 
 def readability(doc: dict, still: Image.Image, block: Box, load_art: Callable[[int], Image.Image] | None = None) -> float:

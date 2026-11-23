@@ -386,7 +386,9 @@ def build(
         block_h = label_cap + gap + art_h
 
     left = zone.endswith("left")
-    x_px = MARGIN_X * W if left else W - MARGIN_X * W
+    center = zone.endswith("center")
+    align = "left" if left else "center" if center else "right"
+    x_px = MARGIN_X * W if left else W / 2 if center else W - MARGIN_X * W
     if zone.startswith("bottom"):
         bottom = H - MARGIN_Y * H  # baseline of whatever comes last
     else:
@@ -419,7 +421,7 @@ def build(
             label_baseline = art_top - gap
             label_y = label_baseline - l_ascent
             block_top, block_bottom = label_baseline - label_cap, bottom
-    block_left = x_px if left else x_px - block_w
+    block_left = x_px if left else x_px - block_w / 2 if center else x_px - block_w
     block = Box(block_left / W, block_top / H, block_w / W, (block_bottom - block_top) / H)
 
     for face in faces or []:
@@ -502,7 +504,7 @@ def build(
                 "tracking": theme.label_tracking,
                 "line_height": 1.0,
                 "color": label_color,
-                "align": "left" if left else "right",
+                "align": align,
                 "x": round(x_px / W, 5),
                 "y": round(label_y / H, 5),
             },
@@ -518,7 +520,7 @@ def build(
                 "tracking": theme.title_tracking,
                 "line_height": fam.line_height,
                 "color": color,
-                "align": "left" if left else "right",
+                "align": align,
                 "x": round(x_px / W, 5),
                 "y": round(title_y / H, 5),
                 "max_width": title_max_w,
@@ -539,8 +541,8 @@ def build(
                 "asset_id": art_asset_id,
                 "text": title,
                 "label": label if art_label else None,  # the S/E line inside the art, if any
-                "align": "left" if left else "right",
-                "x": round((x_px if left else x_px - art_w) / W, 5),
+                "align": align,
+                "x": round((x_px if left else x_px - art_w / 2 if center else x_px - art_w) / W, 5),
                 "y": round(art_top / H, 5),
                 "w": round(art_w / W, 5),
                 "h": round(art_h / H, 5),

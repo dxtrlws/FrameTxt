@@ -27,9 +27,10 @@ from .fonts import get_registry
 from .imaging import layout, render, zones
 from .imaging.faces import get_detector
 from .models import Card, CardVersion, Still
+from .plex.client import PlexError
 from .style import format_label
 from .theme import card_style, ensure_theme, layout_theme_for
-from .tmdb import TMDB
+from .tmdb import TMDB, TMDBError
 
 log = logging.getLogger("frametxt.pipeline")
 
@@ -69,11 +70,90 @@ _FALLBACK_NOTES = {
 }
 
 
-def rules_layout(img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None, art=None, art_label=False):
+MAX_POSITION_STILLS = 8  # stills looked at for a show-wide text position before pulling new ones
+
+
+def zone_name(zone: str) -> str:
+    return zone.replace("_", " ").replace("center", "centre")
+
+
+@dataclass
+class _Analysed:
+    cand: _Candidate
+    img: object
+    faces: list
+    scores: dict
+
+
+def _combined(cand: _Candidate, top: zones.ZoneScore) -> float:
+    """Still quality and free space together."""
+    return 0.5 * cand.quality + 0.5 * (top.score if top.eligible else top.score * 0.3)
+
+
+def _auto_scores(scores: dict) -> dict:
+    """The spots the automatic layout chooses from (bottom centre only when the style asks for it)."""
+    return {z: sc for z, sc in scores.items() if z in zones.ZONES}
+
+
+def _fit_position(analysed: list[_Analysed], position: str, build_at):
+    """For a show-wide text position: (the best still where the text there is clear of faces and
+    readable, or None; the best still where it is at least clear of faces, or None), each as
+    (analysed still, layout)."""
+    free = None
+    for a in sorted(analysed, key=lambda a: -_combined(a.cand, a.scores[position])):
+        if not a.scores[position].eligible:
+            continue
+        res = build_at(a, position)
+        if res.contrast >= layout.TARGET_CONTRAST:
+            return (a, res), free or (a, res)
+        free = free or (a, res)
+    return None, free
+
+
+def _more_stills(card_id: int, src: stills.StillSources, known: set[int]) -> list[tuple[_Candidate, object]]:
+    """New stills for a card from TMDB (fetched again) and Plex (every thumbnail it offers that an
+    app didn't upload), for when no still has room at the show's text position. Commits per download."""
+    with session_scope() as db:
+        card = db.get(Card, card_id)
+        if card is None:
+            return []
+        ep = card.episode
+        got: list[Still] = []
+        try:
+            got += stills.gather(db, ep, ep.show, src, refresh={"tmdb"}).stills
+        except TMDBError as exc:
+            log.info("Fresh TMDB stills for card %s failed: %s", card_id, exc)
+        if src.plex is not None and src.allowed("plex") and ep.rating_key:
+            try:
+                got += stills.fetch_plex_choices(db, ep, src.plex, src.prefer)[0]
+            except PlexError as exc:
+                log.info("Plex stills for card %s failed: %s", card_id, exc)
+        out = []
+        for st in sorted(got, key=lambda s: -(s.quality_score or 0.0)):
+            if st.asset_id and not st.hidden and st.id not in known:
+                known.add(st.id)
+                out.append((_Candidate(st.id, st.asset_id, st.quality_score or 0.0, st.source), db.get(assets.Asset, st.asset_id)))
+        return out
+
+
+def rules_layout(
+    img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None, art=None, art_label=False,
+    position: str = "auto",
+):
     """Lay out one still with the built-in rules (used for style previews: no AI calls).
-    Pass `zone` to reuse a card's existing spot."""
+    Pass `zone` to reuse a card's existing spot, or `position` for the show's text position. When
+    that spot has a face on this still, the rules pick another and the result is flagged
+    `position_needs_still` (laying out the card pulls a new still instead)."""
     detector = get_detector()
     faces = detector.detect(img) if detector else []
+    if zone is None and position != "auto":
+        block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
+        if zones.analyse(img, faces, allowed=(position,), block=block)[position].eligible:
+            zone = position
+        else:
+            res = rules_layout(img, title=title, label=label, theme=theme, fonts=fonts, scale=scale, art=art, art_label=art_label)
+            res.flags.append("position_needs_still")
+            return res
     if zone is None:
         block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
         scores = zones.analyse(img, faces, block=block)
@@ -175,15 +255,16 @@ def run_card(
         else:
             say("Collecting stills")
             gathered = stills.gather(db, ep, show, src, refresh=refresh_stills)
-        candidates = [
+        all_candidates = [
             _Candidate(s.id, s.asset_id, s.quality_score or 0.0, s.source)
             for s in sorted(gathered.stills, key=lambda s: -(s.quality_score or 0.0))
             if s.asset_id
-        ][:3]
+        ][:MAX_POSITION_STILLS]
+        candidates = all_candidates[:3]
         if not candidates:
             why = " · ".join(_NOTES.get(n, n) for n in gathered.notes) or "no source returned an image"
             raise PipelineError(f"No usable still found ({why})", "no_still")
-        asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in candidates}
+        asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in all_candidates}
         model_cfg, model_name, _ = default_model_config(db)  # checks the title art's spelling
 
         # Title art (see title_art.py): reuse this episode's art, or draw it when asked.
@@ -234,44 +315,86 @@ def run_card(
     block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
     detector = get_detector()
     flags: list[str] = [] if detector else ["no_face_detection"]
-    best = None
-    for cand in candidates:
-        img = assets.open_image(asset_rows[cand.asset_id])
-        faces = detector.detect(img) if detector else []
-        scores = zones.analyse(img, faces, block=block)
-        top = zones.best_zone(scores)
-        combined = 0.5 * cand.quality + 0.5 * (top.score if top.eligible else top.score * 0.3)
-        if best is None or combined > best[0]:
-            best = (combined, cand, img, faces, scores, top)
-    assert best is not None
-    _, cand, img, faces, scores, top = best
-    if not top.eligible:
-        flags.append("faces_everywhere")
+    position = style.get("text_position", "auto")
+    allowed = zones.ZONES if position in ("auto", *zones.ZONES) else (*zones.ZONES, position)
 
-    # 3. Readability of each spot with the show's colour and the normal shadow.
-    trial = {
-        z: layout.build(
-            img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces,
+    def analyse(cands: list[_Candidate]) -> list[_Analysed]:
+        out = []
+        for c in cands:
+            im = assets.open_image(asset_rows[c.asset_id])
+            fs = detector.detect(im) if detector else []
+            out.append(_Analysed(c, im, fs, zones.analyse(im, fs, allowed=allowed, block=block)))
+        return out
+
+    def build_at(a: _Analysed, z: str) -> layout.LayoutResult:
+        return layout.build(
+            a.img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=a.faces,
             art=art_img, art_asset_id=art_asset_id, art_label=art_label,
         )
-        for z, sc in scores.items()
-        if sc.eligible or not top.eligible
-    }
-    readable = {z: r.contrast >= layout.TARGET_CONTRAST for z, r in trial.items()}
-    ranked = sorted(trial, key=lambda z: (not scores[z].eligible, not readable[z], -scores[z].score))
-    rules_zone = ranked[0]
 
-    # 4. The rules pick the spot (changed Nov 21, 2026: the AI model no longer does).
-    #    Font, colour and size are the show's style (plus this episode's own changes).
-    zone, source = rules_zone, "rules"
+    analysed = analyse(candidates if position == "auto" else all_candidates)
+    picked: tuple[_Analysed, str, layout.LayoutResult] | None = None
+    position_note = None
+    if position != "auto":
+        # The show's style names one spot: find a still where the text follows the rules there
+        # (no face in the way, readable). If none does, pull new stills from TMDB and Plex.
+        where = zone_name(position)
+        fit, face_free = _fit_position(analysed, position, build_at)
+        pulled: list[_Analysed] = []
+        if fit is None and still_id is None:
+            say(f"Looking for a still with room at {where}")
+            more = _more_stills(card_id, src, {a.cand.still_id for a in analysed})
+            asset_rows.update({c.asset_id: row for c, row in more})
+            pulled = analyse([c for c, _ in more])
+            fit, more_free = _fit_position(pulled, position, build_at)
+            face_free = face_free or more_free
+            analysed += pulled
+        if fit is None and face_free is not None:
+            fit = face_free  # clear of faces but hard to read: the letters get a shadow, as on any spot
+        if fit is not None:
+            picked = (fit[0], position, fit[1])
+            if any(fit[0] is a for a in pulled):
+                flags.append("position_new_still")
+                origin = {"tmdb": "TMDB", "plex": "Plex", "frame": "the video file"}.get(fit[0].cand.source, fit[0].cand.source)
+                position_note = f"No still had room for the text at {where}, so a new still was pulled from {origin}."
+        else:
+            flags.append("position_moved")
+            tried = "this still" if still_id is not None else "any still (new ones from TMDB and Plex included)"
+            position_note = f"The text would cover a face at {where} on {tried}, so the rules picked another spot."
+
+    if picked is None:
+        first = {c.still_id for c in candidates}
+        pool = [a for a in analysed if a.cand.still_id in first] or analysed
+        best = max(pool, key=lambda a: _combined(a.cand, zones.best_zone(_auto_scores(a.scores))))
+        scores = _auto_scores(best.scores)
+        top = zones.best_zone(scores)
+        if not top.eligible:
+            flags.append("faces_everywhere")
+        # 3. Readability of each spot with the show's colour and the normal shadow.
+        trial = {z: build_at(best, z) for z, sc in scores.items() if sc.eligible or not top.eligible}
+        readable = {z: r.contrast >= layout.TARGET_CONTRAST for z, r in trial.items()}
+        ranked = sorted(trial, key=lambda z: (not scores[z].eligible, not readable[z], -scores[z].score))
+        picked = (best, ranked[0], trial[ranked[0]])
+
+    # 4. The rules pick the spot (changed Nov 21, 2026: the AI model no longer does), or the
+    #    show's style names it. Font, colour and size are the show's style (plus this episode's own changes).
+    chosen, zone, result = picked
+    cand, img, faces, scores = chosen.cand, chosen.img, chosen.faces, chosen.scores
+    source = "rules"
     z = scores[zone]
+    readable_here = result.contrast >= layout.TARGET_CONTRAST
     why = "clear of faces" if z.eligible else "the spot with the least face overlap"
-    reason = f"Rules: {zone.replace('_', ' ')} is {why}, readable, and the calmest background (busyness {z.busy:.2f})."
-    if not readable[zone]:
-        reason = f"Rules: {zone.replace('_', ' ')} is {why}; no spot gives full contrast on this still, so the letters get a shadow."
+    name = zone_name(zone)
+    if position == zone:
+        reason = f"Rules: {name} is the show's text position, and it's clear of faces on this still."
+    elif readable_here:
+        reason = f"Rules: {name} is {why}, readable, and the calmest background (busyness {z.busy:.2f})."
+    else:
+        reason = f"Rules: {name} is {why}; no spot gives full contrast on this still, so the letters get a shadow."
+    if position_note:
+        reason = f"{reason} {position_note}"
 
     say("Rendering")
-    result = trial[zone]
     flags.extend(result.flags)
     flags.extend(art_flags)
     if art_note:

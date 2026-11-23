@@ -33,7 +33,7 @@ def cover(img: Image.Image, size: tuple[int, int] = CANVAS) -> Image.Image:
 
 
 def _corner(anchor: str) -> tuple[float, float]:
-    x = 0.0 if anchor.endswith("left") else 1.0
+    x = 0.0 if anchor.endswith("left") else 0.5 if anchor.endswith("center") else 1.0
     y = 1.0 if anchor.startswith("bottom") else 0.5
     return x, y
 
@@ -47,20 +47,27 @@ def _text_scrim(style: str, anchor: str, opacity: float, u: np.ndarray, v: np.nd
     """A scrim sized to the text block, so only the area around the words darkens."""
     bx, by, bw, bh = float(box["x"]), float(box["y"]), float(box["w"]), float(box["h"])
     left = anchor.endswith("left")
+    center = anchor.endswith("center")
     if style == "gradient" and anchor.startswith("bottom"):
         # Rises from the bottom edge to just above the text, and fades out sideways
-        # a little past the end of the text, so it stays in its corner.
+        # a little past the end of the text, so it stays in its corner (or, centred,
+        # spreads evenly to both sides).
         reach = (1.0 - by) + 0.03
         t = np.clip((1.0 - v) / (reach + 0.30), 0.0, 1.0)
         vert = 1.0 - _smoothstep(0.0, 1.0, t) ** 0.8  # long, even fade upward
-        dx = u if left else 1.0 - u
-        edge = (bx + bw) if left else (1.0 - bx)
+        if center:
+            dx = np.abs(u - (bx + bw / 2))
+            edge = bw / 2
+        else:
+            dx = u if left else 1.0 - u
+            edge = (bx + bw) if left else (1.0 - bx)
         side = 1.0 - _smoothstep(edge * 0.6, edge + 0.45, dx)
         return opacity * vert * side
     # Soft oval around the text, leaning toward the frame edge it sits on so it
     # reads as light falling off rather than a dark patch, with a long feathered edge.
     cx = bx + bw / 2
-    cx = cx - (cx - 0.0) * 0.35 if left else cx + (1.0 - cx) * 0.35
+    if not center:
+        cx = cx - (cx - 0.0) * 0.35 if left else cx + (1.0 - cx) * 0.35
     cy = by + bh / 2
     if anchor.startswith("bottom"):
         cy = cy + (1.0 - cy) * 0.35
@@ -87,13 +94,17 @@ def scrim_alpha(
         d = np.sqrt(((u - cx) / rx) ** 2 + ((v - cy) / ry) ** 2)
         a = np.interp(d, [0.0, 0.45, 0.75], [opacity, opacity * 0.49, 0.0])
     elif style == "gradient":
-        t = (1.0 - v) if bottom else (u if cx == 0.0 else 1.0 - u)
+        t = (1.0 - v) if bottom or cx == 0.5 else (u if cx == 0.0 else 1.0 - u)
         stops = [x * extent for x in ([0.0, 0.20, 0.48] if bottom else [0.0, 0.22, 0.50])]
         a = np.interp(t, stops, [opacity, opacity * 0.625, 0.0])
     elif style == "band":
         # Solid behind the text out to `extent` (a fraction of the frame), then fades.
-        t = (1.0 - v) if bottom else (u if cx == 0.0 else 1.0 - u)
+        t = (1.0 - v) if bottom or cx == 0.5 else (u if cx == 0.0 else 1.0 - u)
         a = np.interp(t, [0.0, extent, min(1.0, extent + 0.35)], [opacity, opacity, 0.0])
+    elif style == "soft" and cx == 0.5:
+        # Centred at the bottom: a low glow that rises highest behind the middle.
+        t = 0.5 * np.abs(u - 0.5) + 0.8 * (1.0 - v)
+        a = np.interp(t, [0.0, 0.6], [opacity, 0.0])
     elif style == "soft":
         dx = u if cx == 0.0 else 1.0 - u
         t = (dx + (1.0 - v)) / 2 if bottom else dx
@@ -165,9 +176,18 @@ def icon_box(layer: dict, size: int, icon: Icon, left: float, baseline: float) -
     return round(left), y, int(icon[2]), h
 
 
+def line_start(x: float, width: float, align: str) -> float:
+    """Where a line of `width` px starts when it is aligned to `x` (left, right or centre)."""
+    if align == "right":
+        return x - width
+    if align == "center":
+        return x - width / 2
+    return x
+
+
 def icon_left(font, line: str, x: float, tracking_px: float, align: str, bold: Bold | None, icon: Icon) -> float:
     """x of the picture: the cursor when letter_positions() reaches it."""
-    cursor = x - line_width(font, line, tracking_px, bold, icon) if align == "right" else x
+    cursor = line_start(x, line_width(font, line, tracking_px, bold, icon), align) if align != "left" else x
     for j, ch in enumerate(line[: icon[0]]):
         cursor += advance(bold[0] if bold and bold[1] <= j < bold[2] else font, ch) + tracking_px
     return cursor
@@ -209,7 +229,7 @@ def letter_positions(
     for i, line in enumerate(lines):
         b = bold if i == 0 else None
         ic = icon if i == 0 else None
-        cursor = x - line_width(font, line, tracking_px, b, ic) if align == "right" else x
+        cursor = line_start(x, line_width(font, line, tracking_px, b, ic), align) if align != "left" else x
         for j, ch in enumerate(line):
             if ic and ic[0] <= j < ic[1]:
                 if j == ic[0]:

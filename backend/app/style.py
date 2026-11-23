@@ -37,6 +37,7 @@ _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 CASES = ("upper", "title", "as_is")
 EFFECTS = ("auto", "shadow", "glow", "outline", "none")
 SCRIMS = ("soft", "vignette", "gradient", "auto", "none")
+TEXT_POSITIONS = ("auto", "bottom_left", "bottom_center", "bottom_right", "middle_left", "middle_right")
 
 
 def number_word(n: int) -> str:
@@ -106,6 +107,7 @@ def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str
         "max_width": 0.5,  # the widest a long title may go (share of the card) before it shrinks
         "scrim_style": "soft",  # the shadow behind the text: soft (side) / vignette / gradient / auto / none
         "scrim_strength": None,  # 0.1-0.9, or None: the lightest that makes the text readable
+        "text_position": "auto",  # where the text goes: auto (the rules pick per episode) or one spot (TEXT_POSITIONS)
         "source": "auto",
         "reason": None,
         "model": None,  # the AI model that read the poster (source "ai")
@@ -156,6 +158,9 @@ def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegis
         strength = raw["scrim_strength"]
         out["scrim_strength"] = None if strength is None or isinstance(strength, bool) else round(_num(strength, 0.1, 0.9, 0.6), 3)
     out.setdefault("scrim_strength", None)
+    if raw.get("text_position") in TEXT_POSITIONS:
+        out["text_position"] = raw["text_position"]
+    out.setdefault("text_position", "auto")
     if raw.get("source") in ("auto", "ai", "user"):
         out["source"] = raw["source"]
     if isinstance(raw.get("reason"), str):
