@@ -1,6 +1,6 @@
 // Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, timeAgo, type AIModel, type ImageModelSettings, type ImageProvider, type MediaSettings, type ModelTest, type StillSettings } from "./api";
+import { api, ApiError, FRAMETXT_HEADER, timeAgo, type AIModel, type ImageModelSettings, type ImageProvider, type MediaSettings, type ModelTest, type StillSettings } from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
 
 const field =
@@ -71,7 +71,7 @@ export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
   };
 
   const remove = async () => {
-    const r = await fetch("/api/settings/image-model", { method: "DELETE" });
+    const r = await fetch("/api/settings/image-model", { method: "DELETE", headers: FRAMETXT_HEADER });
     if (r.ok) {
       load(await r.json());
       setResult(null);
@@ -196,7 +196,7 @@ export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
   };
 
   const remove = async () => {
-    const r = await fetch("/api/settings/tmdb", { method: "DELETE" });
+    const r = await fetch("/api/settings/tmdb", { method: "DELETE", headers: FRAMETXT_HEADER });
     if (r.ok) setState(await r.json());
   };
 
@@ -519,7 +519,7 @@ export function AiModelList() {
             <Button
               variant="ghost"
               onClick={async () => {
-                const r = await fetch(`/api/ai-models/${m.id}`, { method: "DELETE" });
+                const r = await fetch(`/api/ai-models/${m.id}`, { method: "DELETE", headers: FRAMETXT_HEADER });
                 if (r.ok) setModels((await r.json()).models);
               }}
             >

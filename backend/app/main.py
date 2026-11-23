@@ -8,11 +8,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, worker
+from . import __version__, auth, worker
 from .api import router
+from .api_auth import router as auth_router
 from .api_cards import router as cards_router
 from .api_layout import router as layout_router
 from .api_plex import router as plex_router
@@ -22,7 +24,7 @@ from .api_style import router as style_router
 from .api_webhook import router as webhook_router
 from .config import get_settings
 from .crypto import SecretUnreadable
-from .db import init_engine, run_migrations
+from .db import init_engine, run_migrations, session_scope
 from .plex.client import PlexError
 from .sync import SyncScheduler, recover_interrupted_jobs
 
@@ -53,6 +55,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="FrameTxt", version=__version__, lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+app.include_router(auth_router)
 app.include_router(router)
 app.include_router(settings_router)
 app.include_router(layout_router)
@@ -61,6 +64,56 @@ app.include_router(cards_router)
 app.include_router(plex_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)
+
+
+# -- signing in and browser hardening --------------------------------------------------
+
+# Open without signing in. Everything else under /api needs a signed-in browser.
+OPEN = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", "/api/plex/webhook"}
+NO_CSRF_HEADER = {"/api/plex/webhook"}  # Plex can't add a header; it has its own secret code
+SAFE = {"GET", "HEAD", "OPTIONS"}
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "img-src 'self' data: blob:; font-src 'self' data: blob: https://fonts.gstatic.com; connect-src 'self'; "
+        "worker-src 'self' blob:; object-src 'none'; "
+        "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    ),
+}
+
+
+def _who(request: Request) -> auth.Visitor | None:
+    with session_scope() as db:
+        return auth.identify(db, request.cookies.get(auth.COOKIE), auth.where(request.client.host if request.client else None, request.headers))
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if auth.ENFORCE and (path.startswith("/api/") or path == "/api"):
+        if request.method not in SAFE and path not in NO_CSRF_HEADER and request.headers.get(auth.CSRF_HEADER) != "1":
+            return _secure(path, JSONResponse(status_code=403, content={"detail": "This request didn't come from FrameTxt.", "kind": "csrf"}))
+        if path not in OPEN:
+            who = await run_in_threadpool(_who, request)
+            if who is None:
+                return _secure(path, JSONResponse(status_code=401, content={"detail": "Sign in first.", "kind": "auth"}))
+            request.state.visitor = who
+    return _secure(path, await call_next(request))
+
+
+def _secure(path: str, response):
+    for name, value in SECURITY_HEADERS.items():
+        if name == "Content-Security-Policy" and path.startswith("/api/docs"):
+            continue  # the API docs page loads its viewer from a CDN (and needs signing in)
+        response.headers.setdefault(name, value)
+    if response.headers.get("content-type", "").startswith("application/json"):
+        response.headers.setdefault("Cache-Control", "no-store")  # account details and keys stay out of caches
+    return response
 
 
 @app.exception_handler(PlexError)
