@@ -17,6 +17,7 @@ You can also fetch fresh TMDB stills for a card, or pick a still by hand.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 from dataclasses import dataclass, field
@@ -133,6 +134,12 @@ def _store(db: Session, episode: Episode, source: str, data: bytes, prefer: str 
     if q.reject:
         log.debug("Rejected %s still for episode %s: %s", source, episode.id, q.reject)
         return None
+    sha = hashlib.sha256(data).hexdigest()
+    deleted = select(Still.id).join(assets.Asset, assets.Asset.id == Still.asset_id).where(
+        Still.episode_id == episode.id, Still.hidden.is_(True), assets.Asset.sha256 == sha
+    )
+    if db.scalars(deleted).first() is not None:
+        return None  # deleted by the user (its file may have been freed in Storage): don't bring it back
     asset = assets.save_image(db, "still", data)
     existing = db.scalars(select(Still).where(Still.episode_id == episode.id, Still.asset_id == asset.id)).first()
     if existing is not None:
