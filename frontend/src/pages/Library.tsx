@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type ShowRow, type ShowsResponse, type Status } from "../api";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Icons, PageHeader, Progress, Spinner } from "../ui";
+import { SendAllButton } from "./ReadyToSend";
 
-type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "failed";
+type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "failed";
 
 /** What a show's cards add up to, for the filters. Stale cards (changed in Plex) are laid out and need a look. */
 function tally(s: ShowRow) {
@@ -11,6 +12,7 @@ function tally(s: ShowRow) {
   return {
     laidOut: n("needs_review") + n("approved") + n("applied") + n("stale"),
     toReview: n("needs_review") + n("stale"),
+    ready: n("approved"),
     failed: n("failed"),
   };
 }
@@ -20,14 +22,18 @@ const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = 
   { id: "laid_out", label: "Laid out", test: (s) => tally(s).laidOut > 0 },
   { id: "not_laid_out", label: "Not laid out", test: (s) => tally(s).laidOut === 0 },
   { id: "to_review", label: "To review", test: (s) => tally(s).toReview > 0 },
+  { id: "ready", label: "Ready to send", test: (s) => tally(s).ready > 0 },
   { id: "failed", label: "Failed", test: (s) => tally(s).failed > 0 },
 ];
+/** Shown only when something matches (or the filter is on). */
+const OPTIONAL: Filter[] = ["ready", "failed"];
 
 const NONE: Record<Filter, string> = {
   all: "",
   laid_out: "None of these shows has cards yet.",
   not_laid_out: "Every one of these shows has cards.",
   to_review: "Nothing in these shows is waiting for review.",
+  ready: "Nothing in these shows is approved and waiting to be sent.",
   failed: "Nothing in these shows failed.",
 };
 
@@ -44,6 +50,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   const [query, setQuery] = useState("");
   const [libraryId, setLibraryId] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [sent, setSent] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
 
   const job = status?.sync ?? null;
@@ -97,6 +104,14 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
           </Link>
         </>
       )}
+      {!!status?.ready_to_send && (
+        <>
+          {" · "}
+          <button className="text-approved hover:underline" onClick={() => setFilter("ready")}>
+            {fmt(status.ready_to_send)} ready to send
+          </button>
+        </>
+      )}
     </>
   ) : null;
 
@@ -131,10 +146,10 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
       {data && data.shows.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Show which shows">
-            {FILTERS.filter((f) => f.id !== "failed" || counts.failed > 0 || filter === "failed").map((f) => (
+            {FILTERS.filter((f) => !OPTIONAL.includes(f.id) || counts[f.id] > 0 || filter === f.id).map((f) => (
               <button key={f.id} onClick={() => setFilter(f.id)} aria-pressed={filter === f.id} className={chipClass(filter === f.id)}>
                 {f.label}
-                <span className={cx("font-mono text-[11px]", filter === f.id ? "text-ground/70" : f.id === "failed" ? "text-failed" : "text-muted")}>
+                <span className={cx("font-mono text-[11px]", filter === f.id ? "text-ground/70" : f.id === "failed" ? "text-failed" : f.id === "ready" ? "text-approved" : "text-muted")}>
                   {fmt(counts[f.id])}
                 </span>
               </button>
@@ -160,6 +175,15 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
         <EmptyLibrary running={running} />
       ) : (
         <div className="flex flex-col">
+          {filter === "ready" && !!status?.ready_to_send && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-approved/30 bg-approved/5 px-5 py-3.5">
+              <span className="text-sm text-muted">
+                Approved cards wait here until you send them. Open a show to look them over, or send every show's at once.
+              </span>
+              <SendAllButton count={status.ready_to_send} onSent={(text) => setSent(text)} />
+            </div>
+          )}
+          {sent && <Banner tone="info" title={sent} />}
           {shows.map((s) => (
             <ShowRowView key={s.id} show={s} />
           ))}
@@ -321,6 +345,8 @@ function StatusPills({ counts }: { counts: Record<string, number> }) {
   return (
     <>
       {laidOut > 0 && <Pill tone="review">{laidOut} laid out</Pill>}
+      {n("needs_review") + n("stale") > 0 && <Pill tone="review">{n("needs_review") + n("stale")} to review</Pill>}
+      {n("approved") > 0 && <Pill tone="approved">{n("approved")} ready to send</Pill>}
       {busy > 0 && <Pill tone="stale">{busy} in the queue</Pill>}
       {n("failed") > 0 && <Pill tone="stale">{n("failed")} failed</Pill>}
     </>

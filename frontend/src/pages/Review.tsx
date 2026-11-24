@@ -7,6 +7,7 @@ import { api, ApiError, type ReviewItem } from "../api";
 import { navigate } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { CardWorkspace, type StripItem } from "./CardEditor";
+import { ReadyToSend } from "./ReadyToSend";
 
 function order(a: ReviewItem, b: ReviewItem): number {
   return (
@@ -81,19 +82,23 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
     );
   }
 
-  if (!all.length || current == null) {
+  // Nothing left: also after approving the last card here (the approved ones stay in `done`).
+  if (!items.length || current == null) {
     return (
-      <div className="flex flex-col gap-6 px-10 py-8">
+      <div className="flex flex-col gap-7 px-10 py-8">
         <PageHeader title="Review" subtitle="Cards wait here after they're laid out, until you approve them." />
         <div className="flex flex-col items-start gap-4 rounded-xl border border-line bg-surface px-6 py-6">
           <div className="flex flex-col gap-1">
-            <span className="text-[15px] font-semibold">Nothing to review</span>
+            <span className="text-[15px] font-semibold">
+              {done.length ? `All done: you approved ${done.length} ${done.length === 1 ? "card" : "cards"}` : "Nothing to review"}
+            </span>
             <span className="text-sm text-muted">
-              Every card that's been laid out is approved. New ones show up here, from any show, as soon as they're laid out.
+              New cards show up here, from any show, as soon as they're laid out.
             </span>
           </div>
           <Button onClick={() => navigate("/")}>Go to the Library</Button>
         </div>
+        <ReadyToSend onChanged={onChanged} />
       </div>
     );
   }
