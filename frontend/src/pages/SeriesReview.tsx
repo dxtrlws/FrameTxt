@@ -2,7 +2,7 @@
 // Look at the whole show at once, compare with what Plex has, and approve or send a season at a time.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, cardImage, epLabel, flagText, plexImage, type EpisodeRow, type ShowDetailResponse } from "../api";
+import { api, ApiError, cardImage, checkFlags, epLabel, flagText, plexImage, type EpisodeRow, type ShowDetailResponse } from "../api";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 
@@ -26,6 +26,13 @@ const STATUS_TEXT: Record<string, string> = {
   restoring: "Restoring",
 };
 
+/** Something to look at: a flag worth checking on a card not yet approved, a card changed in Plex, or a failure.
+ *  Approving a card counts as having checked it. */
+function needsCheck(ep: EpisodeRow): boolean {
+  if (ep.status === "stale" || ep.status === "failed") return true;
+  return ep.status === "needs_review" && checkFlags(ep.flags).length > 0;
+}
+
 function Tile({ ep, width, view }: { ep: EpisodeRow; width: number; view: "new" | "plex" }) {
   const busy = BUSY.includes(ep.status);
   const src =
@@ -34,7 +41,8 @@ function Tile({ ep, width, view }: { ep: EpisodeRow; width: number; view: "new" 
       : ep.has_original
         ? `/api/episodes/${ep.id}/original?w=${Math.min(1920, width * 2)}`
         : plexImage(ep.thumb, width, Math.round((width * 9) / 16));
-  const flags = ep.flags ?? [];
+  const flags = checkFlags(ep.flags);
+  const done = ep.status === "approved" || ep.status === "applied";
   return (
     <button
       onClick={() => ep.card_id && navigate(`/cards/${ep.card_id}`)}
@@ -55,13 +63,18 @@ function Tile({ ep, width, view }: { ep: EpisodeRow; width: number; view: "new" 
           </span>
         )}
         <span className={cx("absolute top-1.5 left-1.5 h-2 w-2 rounded-full ring-1 ring-ground/60", DOT[ep.status] ?? "bg-queued")} />
-        {flags.length > 0 && (
+        {flags.length > 0 && !done && (
           <span className="absolute top-1 right-1 rounded bg-stale px-1 font-mono text-[9px] font-semibold text-ground">!</span>
         )}
       </div>
       <span className="truncate font-mono text-[10px] text-muted">
         {epLabel(ep.season, ep.number)} · {ep.title}
       </span>
+      {!done && (flags.length > 0 || ep.status === "stale" || ep.status === "failed") && (
+        <span className={cx("truncate text-[11px]", ep.status === "failed" ? "text-failed" : "text-stale")}>
+          {ep.status === "stale" ? "Changed in Plex" : ep.status === "failed" ? "Layout failed" : flags.map(flagText).join(" · ")}
+        </span>
+      )}
     </button>
   );
 }
@@ -178,7 +191,7 @@ export function SeriesReview({ id }: { id: number }) {
         </label>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} className="accent-[var(--color-accent)]" />
-          Only cards with something to check
+          Only cards with something to check ({all.filter(needsCheck).length})
         </label>
         <span className="flex items-center gap-3">
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-review" /> to review</span>
@@ -188,9 +201,14 @@ export function SeriesReview({ id }: { id: number }) {
       </div>
 
       {notice && <Banner tone="info" title={notice} />}
+      {flaggedOnly && !all.some(needsCheck) && (
+        <p className="text-sm text-muted">
+          Nothing to check. Cards you've approved or sent to Plex count as checked.
+        </p>
+      )}
 
       {seasons.map(({ season, episodes }) => {
-        const shown = episodes.filter((e) => !flaggedOnly || (e.flags?.length ?? 0) > 0 || e.status === "stale" || e.status === "failed");
+        const shown = episodes.filter((e) => !flaggedOnly || needsCheck(e));
         if (!shown.length) return null;
         const name = season === 0 ? "Specials" : `Season ${season}`;
         return (
