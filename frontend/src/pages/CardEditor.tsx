@@ -9,6 +9,8 @@ import {
   ApiError,
   cardImage,
   epLabel,
+  CHECK_HINT,
+  checkFlags,
   flagText,
   plexImage,
   type CardCheck,
@@ -578,6 +580,21 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           </Button>
         </div>
       </div>
+
+      {v && !dirty && checkFlags(v.flags).length > 0 && (
+        <div className="flex flex-col gap-1.5 rounded-lg border border-stale/40 bg-stale/10 px-4 py-3">
+          <span className="text-sm font-semibold text-stale">
+            {["approved", "applied"].includes(detail.card.status) ? "Flagged when it was laid out" : "Worth a look before you approve"}
+          </span>
+          <ul className="flex flex-col gap-1 text-xs leading-5 text-text">
+            {checkFlags(v.flags).map((f) => (
+              <li key={f}>
+                <span className="font-semibold">{flagText(f)}.</span> {CHECK_HINT[f]}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Original and new */}
       <div className={cx("grid gap-4", review ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]")}>
