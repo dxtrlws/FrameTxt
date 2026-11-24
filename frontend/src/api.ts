@@ -370,6 +370,25 @@ export const FLAG_TEXT: Record<string, string> = {
   position_other_still: "Another still of this episode has room there",
 };
 
+/** Flags worth a look before approving, with what to look at. Every other flag is a note on how the card was
+ *  made (e.g. "Face detection is off") and is shown only in the editor's More settings. */
+export const CHECK_HINT: Record<string, string> = {
+  low_contrast: "The text may be hard to read on this still. Try another still or a stronger shadow.",
+  covers_face: "The text may touch a face. Drag it clear, or pick another spot or still.",
+  faces_everywhere: "Every spot had a face, so the text is close to one. Another still may work better.",
+  position_moved: "A face was in the show's text position on every still, so the text went somewhere else.",
+  title_shrunk: "The title is smaller here than on the other episodes, to fit.",
+  title_three_lines: "The title needed three lines. Check it still reads well.",
+  title_too_long: "The title is very long. Check it all fits.",
+  title_art_failed: "The title art couldn't be drawn, so the typed title is used.",
+  title_art_unchecked: "The title art's spelling wasn't checked. Make sure it's right.",
+  frame_still_fallback: "TMDB has no still for this episode, so a frame from the video was used. Check it's a good picture.",
+};
+
+export function checkFlags(flags: string[] | null | undefined): string[] {
+  return (flags ?? []).filter((f) => f in CHECK_HINT);
+}
+
 export function flagText(flag: string): string {
   if (flag.startsWith("ai_failed")) return "AI model failed, used rules";
   return FLAG_TEXT[flag] ?? flag.replace(/_/g, " ");
