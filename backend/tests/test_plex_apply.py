@@ -150,6 +150,25 @@ def test_apply_and_restore_a_whole_show(client, fake_plex):
     assert not fake_plex.locked
 
 
+def test_cards_ready_to_send_across_shows(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    assert client.get("/api/ready").json() == {"shows": [], "count": 0}
+    assert client.get("/api/status").json()["ready_to_send"] == 0
+
+    client.post(f"/api/cards/{eps[0]['card_id']}/approve")
+    ready = client.get("/api/ready").json()
+    assert ready["count"] == 1 and client.get("/api/status").json()["ready_to_send"] == 1
+    row = ready["shows"][0]
+    assert row["show"]["id"] == show["id"] and row["count"] == 1 and row["seasons"] == [eps[0]["season"]]
+    assert row["cards"][0]["card_id"] == eps[0]["card_id"]
+
+    client.post(f"/api/shows/{show['id']}/approve", json={})
+    assert client.post("/api/ready/send").json()["queued"] == len(eps)
+    _drain()
+    assert client.get("/api/ready").json()["count"] == 0
+    assert client.get("/api/status").json()["ready_to_send"] == 0
+
+
 def test_no_backup_means_no_upload(client, fake_plex, monkeypatch):
     from app.plex.client import PlexClient
 

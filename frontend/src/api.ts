@@ -104,6 +104,8 @@ export type Status = {
   sync: Job | null;
   queue: QueueSummary;
   review_count: number;
+  /** Approved cards not sent to Plex yet. */
+  ready_to_send: number;
   capabilities: Capabilities;
 };
 
@@ -388,6 +390,15 @@ export const CHECK_HINT: Record<string, string> = {
 export function checkFlags(flags: string[] | null | undefined): string[] {
   return (flags ?? []).filter((f) => f in CHECK_HINT);
 }
+
+export type ReadyShow = {
+  show: { id: number; title: string; year: number | null; poster: string | null };
+  count: number;
+  kometa: number;
+  seasons: number[];
+  cards: { card_id: number; version_id: number; season: number; number: number | null; title: string }[];
+};
+export type ReadyResponse = { shows: ReadyShow[]; count: number };
 
 export function flagText(flag: string): string {
   if (flag.startsWith("ai_failed")) return "AI model failed, used rules";

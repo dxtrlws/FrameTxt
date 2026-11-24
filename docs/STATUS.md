@@ -519,6 +519,23 @@ Follow-ups worth doing:
 Test: `test_clear_failed_jobs_and_the_review_count`. Checked in the browser with fake Plex: the badge, the
 filters, Clear and Clear all, and the empty Review page.
 
+### Ready to send (Nov 24, branch `ready-to-send`)
+
+Dexter: after approving the last card in Review nothing happened, and nothing showed which shows had approved
+cards waiting to go to Plex.
+
+1. **Review, when nothing is left** (including right after approving the last card): "All done: you approved N
+   cards", then **Approved, not on Plex yet** (`pages/ReadyToSend.tsx`, `GET /api/ready`): each show with its
+   count, seasons, up to 8 cards, "Look them over in Series review" and **Send N to Plex**; "Send all N to Plex"
+   when more than one show has some (`POST /api/ready/send`). The confirm warns about Kometa labels.
+2. **Sidebar:** when nothing is waiting for review but cards are approved, Review shows that count in green.
+3. **Library:** "N ready to send" in the subtitle turns on the new **Ready to send** filter (shown only when
+   something matches), which has a "Send all" bar. Show rows get "N to review" and "N ready to send" pills.
+4. `/api/status` has `ready_to_send`.
+
+Test: `test_cards_ready_to_send_across_shows`. Checked in the browser with fake Plex: approving the last card
+shows the list, Send for one show, the Library filter, and the Kometa warning in Send all.
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
