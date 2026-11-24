@@ -70,6 +70,14 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
                     {status.review_count > 999 ? "999+" : status.review_count}
                   </span>
                 )}
+                {item.href === "/review" && !status?.review_count && !!status?.ready_to_send && (
+                  <span
+                    title={`${status.ready_to_send} approved ${status.ready_to_send === 1 ? "card is" : "cards are"} waiting to be sent to Plex`}
+                    className="rounded-full bg-approved/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-approved"
+                  >
+                    {status.ready_to_send > 999 ? "999+" : status.ready_to_send}
+                  </span>
+                )}
               </Link>
             ),
           )}

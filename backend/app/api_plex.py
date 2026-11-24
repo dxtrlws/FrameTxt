@@ -104,3 +104,55 @@ def plex_check() -> dict[str, Any]:
     from . import sync
 
     return {"job_id": sync.start_sync("check")}
+
+
+# -- approved and waiting to be sent ---------------------------------------------------
+
+
+def _approved(db: Session, show_id: int | None = None):
+    stmt = (
+        select(Card, Episode, Show)
+        .join(Episode, Episode.id == Card.episode_id)
+        .join(Show, Show.id == Episode.show_id)
+        .where(Card.status == "approved", Card.current_version_id.is_not(None))
+    )
+    if show_id is not None:
+        stmt = stmt.where(Show.id == show_id)
+    return list(db.execute(stmt.order_by(Episode.season, Episode.number)))
+
+
+@router.get("/ready")
+def ready_to_send(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Approved cards not sent to Plex yet, show by show."""
+    shows: dict[int, dict[str, Any]] = {}
+    for card, ep, show in _approved(db):
+        row = shows.setdefault(
+            show.id,
+            {
+                "show": {"id": show.id, "title": show.title, "year": show.year, "poster": show.poster_path},
+                "sort": (show.sort_title or show.title).casefold(),
+                "count": 0,
+                "kometa": 0,
+                "seasons": set(),
+                "cards": [],
+            },
+        )
+        row["count"] += 1
+        row["kometa"] += 1 if ep.kometa_overlay else 0
+        row["seasons"].add(ep.season)
+        if len(row["cards"]) < 8:
+            row["cards"].append(
+                {"card_id": card.id, "version_id": card.current_version_id, "season": ep.season, "number": ep.number, "title": ep.title}
+            )
+    out = sorted(shows.values(), key=lambda r: r.pop("sort"))
+    for r in out:
+        r["seasons"] = sorted(r["seasons"])
+    return {"shows": out, "count": sum(r["count"] for r in out)}
+
+
+@router.post("/ready/send")
+def send_all_ready(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Send every approved card, in every show, to Plex."""
+    res = worker.enqueue_apply(db, [card for card, _, _ in _approved(db)])
+    db.commit()
+    return res

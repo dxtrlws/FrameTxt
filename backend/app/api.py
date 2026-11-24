@@ -95,6 +95,10 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "sync": job_out(sync.latest_job(db)),
         "queue": worker.summary(db),
         "review_count": review_count(db),
+        "ready_to_send": db.scalar(
+            select(func.count(Card.id)).where(Card.status == "approved", Card.current_version_id.is_not(None))
+        )
+        or 0,
         "capabilities": capabilities(db),
     }
 
