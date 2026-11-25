@@ -652,7 +652,7 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 
 - [x] The full test suite inside Docker (Nov 25, on Dexter's Mac, Python 3.12): 201 of 202 passed. The one failure
       was the test expecting "no face detection", but the image has the face model; the test now checks against
-      whether the model is there.
+      whether the model is there, and all 202 pass in Docker.
 - [ ] The pixel test inside Docker (Chromium isn't in the image; it runs on the dev PC).
 - [ ] Google Fonts download from the container (needs internet).
 - [ ] The release workflow on GitHub (nothing has been tagged) and the arm64 build.
