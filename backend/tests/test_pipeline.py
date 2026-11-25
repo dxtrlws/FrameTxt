@@ -86,7 +86,7 @@ def test_layout_a_show_with_rules(client, fake_plex):
 
 
 def test_layout_places_text_by_rules_even_with_an_ai_model(client, fake_plex):
-    """The AI model never picks the spot (changed Nov 21, 2026): lay out makes no model calls."""
+    """With the built-in rules (the default placement), lay out makes no model calls."""
     shows = _setup(client, fake_plex)
     harbor = next(s for s in shows if s["title"] == "Harbor Lights")
 

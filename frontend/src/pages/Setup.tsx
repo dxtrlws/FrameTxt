@@ -135,7 +135,8 @@ export function Setup({
           <OptionalStep n={5} title="Bring your own AI model" onBack={() => setStep("tmdb")} onNext={() => setStep("media")}>
             <p className="text-sm leading-[21px] text-muted">
               FrameTxt uses it to read the title lettering off a show's poster, and to check title art. Any model that can
-              read images works. Text placement always uses the built-in rules, with or without a model.
+              read images works. Where the text goes is decided by the built-in rules unless you turn on AI placement later in
+              Settings.
             </p>
             <AiModelForm primary={false} onSaved={() => setStep("media")} />
           </OptionalStep>

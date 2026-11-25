@@ -40,8 +40,10 @@ _claim_lock = threading.Lock()
 # -- queue helpers -----------------------------------------------------------------
 
 
-def _options(refresh_stills: bool | list[str], still_id: int | None, draw_art: bool | str = False) -> str | None:
+def _options(refresh_stills: bool | list[str], still_id: int | None, draw_art: bool | str = False, ai: bool = False) -> str | None:
     opts: dict = {}
+    if ai:
+        opts["ai"] = True  # "Ask AI" in the editor: AI placement whatever the show's setting
     if draw_art:
         opts["draw_art"] = draw_art  # True, or "redraw" to replace existing art
     if refresh_stills:
@@ -60,6 +62,23 @@ def _parse_options(message: str | None) -> dict:
     return {"refresh": True} if message == "refresh" else {}
 
 
+def _layout_skip(ep: Episode, force: bool) -> str | None:
+    """Why enqueue_layout would skip this episode ("title", "busy", "done"), or None."""
+    if is_placeholder_title(ep.title):
+        return "title"
+    card = ep.card
+    if card is not None and card.status in BUSY_STATUSES:
+        return "busy"
+    if card is not None and card.status in DONE_STATUSES and not force:
+        return "done"
+    return None
+
+
+def layout_count(episodes: list[Episode], *, force: bool = False) -> int:
+    """How many of these episodes enqueue_layout would queue (for "this will send N AI requests")."""
+    return sum(1 for ep in episodes if _layout_skip(ep, force) is None)
+
+
 def enqueue_layout(
     db: Session,
     episodes: list[Episode],
@@ -68,27 +87,29 @@ def enqueue_layout(
     refresh_stills: bool | list[str] = False,
     still_id: int | None = None,
     draw_art: bool | str = False,
+    ai: bool = False,
 ) -> dict:
     """Queue layout for these episodes. Skips placeholder titles, cards already
     queued/running, and (unless force) cards that already have a layout."""
     queued = skipped_title = skipped_done = skipped_busy = 0
     for ep in episodes:
-        if is_placeholder_title(ep.title):
+        skip = _layout_skip(ep, force)
+        if skip == "title":
             skipped_title += 1
+            continue
+        if skip == "busy":
+            skipped_busy += 1
+            continue
+        if skip == "done":
+            skipped_done += 1
             continue
         card = ep.card
         if card is None:
             card = Card(episode_id=ep.id, status="none")
             db.add(card)
             db.flush()
-        if card.status in BUSY_STATUSES:
-            skipped_busy += 1
-            continue
-        if card.status in DONE_STATUSES and not force:
-            skipped_done += 1
-            continue
         card.status = "queued"
-        db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id, draw_art)))
+        db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id, draw_art, ai)))
         queued += 1
     db.flush()
     if queued:
@@ -311,6 +332,7 @@ def process_one() -> bool:
                 refresh_stills=set(refresh) if isinstance(refresh, list) else bool(refresh),
                 still_id=options.get("still_id"),
                 draw_art=options.get("draw_art") or False,
+                ai=bool(options.get("ai")),
                 progress=progress,
             )
             _auto_apply(card_id)

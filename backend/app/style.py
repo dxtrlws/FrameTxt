@@ -108,6 +108,7 @@ def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str
         "scrim_style": "soft",  # the shadow behind the text: soft (side) / vignette / gradient / auto / none
         "scrim_strength": None,  # 0.1-0.9, or None: the lightest that makes the text readable
         "text_position": "auto",  # where the text goes: auto (the rules pick per episode) or one spot (TEXT_POSITIONS)
+        "placement": "default",  # with auto: who picks the still and spot (default = Settings, rules, ai); placement.py
         "source": "auto",
         "reason": None,
         "model": None,  # the AI model that read the poster (source "ai")
@@ -161,6 +162,9 @@ def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegis
     if raw.get("text_position") in TEXT_POSITIONS:
         out["text_position"] = raw["text_position"]
     out.setdefault("text_position", "auto")
+    if raw.get("placement") in ("default", "rules", "ai"):
+        out["placement"] = raw["placement"]
+    out.setdefault("placement", "default")
     if raw.get("source") in ("auto", "ai", "user"):
         out["source"] = raw["source"]
     if isinstance(raw.get("reason"), str):

@@ -1,4 +1,4 @@
-# FrameTxt: status (Nov 23, 2026)
+# FrameTxt: status (Nov 25, 2026)
 
 ## Where things stand
 
@@ -556,10 +556,45 @@ Tests: `test_locate_finds_files_in_other_library_folders`, `test_grab_video_fram
 (no ffmpeg on the dev PC): the per-library check and the editor's "can't find the video file" message. Not tried:
 real frame grabs in Docker.
 
+### AI placement, opt-in (Nov 25, branch `ai-placement-plan`)
+
+Agreed with Dexter (see the plan's "AI placement"): the AI model can pick each card's still and spot, per show
+with a global default; the built-in rules stay the default and decide what's allowed.
+
+1. **Setting.** Settings → AI models → "Where the text goes": Built-in rules (default) or AI model (needs a default
+   model that reads images). Title style → "Where the text goes" → "Who picks the spot", when the spot is Automatic:
+   Use the default, Built-in rules or AI model. Stored as `placement.default` and the show style's `placement`.
+2. **Layout** (`pipeline._ai_pick`, `placement.py`): every still (up to 8) × every spot (bottom centre included)
+   that's clear of faces and readable at full contrast, at most 3 per still and 12 in all, best first. Each is drawn
+   in the show's style, they go on one numbered contact sheet, and the model answers `{"pick", "reason"}`: one
+   request per card. The card says "AI (model): spot, option n of N. reason" with the AI badge.
+3. **Falls back to the rules, flagged:** no model (`ai_no_model`, or `ai_model_cannot_read_images`), nothing that
+   passes the rules (`ai_nothing_to_pick`), a failed request or a number not on the sheet (`ai_failed`). With one
+   option only, it's used without asking. A hand-picked still keeps its still; a show's fixed spot skips the AI.
+4. **Cost first.** Redo all, Lay out N, fresh TMDB stills, "Use for all episodes" and drawing title art ask "that's
+   N requests to your AI model (name). Continue?" when the show uses AI (`GET /api/shows/{id}/layout/count`;
+   the art route takes `count_only`). Settings → New episodes says how many shows send a request per new episode.
+5. **Editor → "Ask AI"**: lays the card out with the AI whatever the show's setting, after saying it's 1 request.
+6. **Show page:** "Where the text goes: …" says rules, AI model (name) or the show's fixed spot.
+7. **Storage and stats:** AI requests show how many were for placement (`placement_asked` events).
+
+Tests: `tests/test_placement.py` (contact sheet and replies, rules stay the default, AI pick per card, per-show
+off and fixed spot, bad answer, no model, Ask AI). Previews in Title style stay free (rules only).
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
 they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.
+
+### AI placement (branch `ai-placement-plan`)
+
+- [ ] **A real vision model** (Claude Haiku, GPT, Gemini, an Ollama vision model): does it read the numbered
+      contact sheet and pick sensibly; are its reasons useful; how long a card takes.
+- [ ] **How often it's asked at all** on real stills: if few spots reach full contrast, most cards say "No spot
+      passed the rules for the AI" and the rules pick.
+- [ ] **The cost warnings** on Redo all, Lay out N, fresh TMDB stills, Use for all episodes, drawing title art and
+      Ask AI, and the New episodes note in Settings.
+- [ ] **A model that fails** (no key, rate limit): the card is flagged "AI model failed, used rules".
 
 ### Sign-in and security (PR #23, branch `sign-in`)
 

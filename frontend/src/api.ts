@@ -91,6 +91,7 @@ export type Capabilities = {
   ffmpeg: boolean;
   fonts: number;
   image_model: string | null;
+  placement: PlacementMode; // the default for every show
 };
 
 export type QueueSummary = { running: number; queued: number; failed: number; paused: boolean };
@@ -178,7 +179,42 @@ export type ShowDetailResponse = {
     library_title: string;
   };
   seasons: { season: number; episodes: EpisodeRow[] }[];
+  placement: ShowPlacement;
 };
+
+/** Who picks each card's still and spot ("AI placement"; the built-in rules are the default). */
+export type PlacementMode = "rules" | "ai";
+export type ShowPlacement = {
+  mode: "default" | PlacementMode; // the show's own choice
+  default: PlacementMode; // Settings → AI models
+  fixed: boolean; // the show names one spot, so the AI isn't asked
+  ai: boolean; // laying out this show's cards sends AI requests
+  model: string | null;
+  usable: boolean;
+  why_not: "no_model" | "cannot_read_images" | null;
+};
+export type PlacementSettings = {
+  mode: PlacementMode;
+  model: string | null;
+  usable: boolean;
+  why_not: "no_model" | "cannot_read_images" | null;
+  shows: { default: number; rules: number; ai: number };
+  shows_using_ai: number;
+};
+export type LayoutCount = { episodes: number; ai_requests: number; model: string | null };
+
+/** Why the AI model can't be used for placement, in plain words. */
+export function placementWhyNot(p: { model: string | null; why_not: string | null }): string | null {
+  if (p.why_not === "cannot_read_images") return `${p.model ?? "The default AI model"} can't read images. Pick a model that can.`;
+  if (p.why_not === "no_model") return "Add an AI model that can read images first.";
+  return null;
+}
+
+/** The cost line for a button that lays out cards: null when no AI requests are sent. */
+export function aiCostText(n: number, model: string | null): string | null {
+  if (n <= 0) return null;
+  return `With AI placement on, that's ${n.toLocaleString()} ${n === 1 ? "request" : "requests"} to your AI model${model ? ` (${model})` : ""}. Each one costs tokens.`;
+}
 
 export type EventRow = {
   id: number;
@@ -357,6 +393,8 @@ export const FLAG_TEXT: Record<string, string> = {
   ai_model_cannot_read_images: "AI model can't read images, used rules",
   faces_everywhere: "Faces in every spot",
   ai_choice_overridden: "AI picked a spot with a face",
+  ai_no_model: "No AI model for placement, used rules",
+  ai_nothing_to_pick: "No spot passed the rules for the AI, used rules",
   title_shrunk: "Title made smaller to fit",
   title_three_lines: "Title needed three lines",
   title_too_long: "Title too long",
@@ -468,6 +506,7 @@ export type TitleStyle = {
   scrim_strength?: number | null;
   /** Where the text goes on every episode: "auto" lets the rules pick per episode. */
   text_position?: TextPosition;
+  placement?: "default" | PlacementMode; // with Automatic: who picks each card's still and spot
   effect: "auto" | "shadow" | "glow" | "outline" | "none";
   effect_color: string;
   source: "auto" | "ai" | "user";

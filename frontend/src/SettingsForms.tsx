@@ -1,6 +1,19 @@
 // Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, FRAMETXT_HEADER, timeAgo, type AIModel, type ImageModelSettings, type ImageProvider, type MediaSettings, type ModelTest, type StillSettings } from "./api";
+import {
+  api,
+  ApiError,
+  FRAMETXT_HEADER,
+  placementWhyNot,
+  timeAgo,
+  type AIModel,
+  type ImageModelSettings,
+  type ImageProvider,
+  type MediaSettings,
+  type ModelTest,
+  type PlacementSettings,
+  type StillSettings,
+} from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
 
 const field =
@@ -499,7 +512,7 @@ export function AiModelList() {
               </span>
               <span className={cx("text-xs", m.used_for_layout ? "text-approved" : "text-stale")}>
                 {m.used_for_layout
-                  ? "✓ Used to read the poster for Title style and to check title art (the built-in rules place the text)"
+                  ? "✓ Used to read the poster for Title style, to check title art and, if it's on, for AI placement"
                   : !m.supports_vision
                     ? "Not used: it couldn't read the test image. Test again, or pick a model that supports images."
                     : "Not used: only the default model is used"}
@@ -549,7 +562,7 @@ export function AiModelList() {
         </div>
       ))}
       {models.length === 0 && !adding && (
-        <p className="text-sm text-muted">No model yet. Text placement uses the built-in rules either way.</p>
+        <p className="text-sm text-muted">No model yet. Without one, the built-in rules decide where the text goes.</p>
       )}
       {adding ? (
         <div className="border-t border-line pt-4">
@@ -743,6 +756,60 @@ export function StillsForm() {
   );
 }
 
+// -- where the text goes: built-in rules or the AI model ------------------------------
+
+/** The default for every show (each show can change it in Title style). */
+export function PlacementForm() {
+  const [st, setSt] = useState<PlacementSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.get<PlacementSettings>("/api/settings/placement").then(setSt, () => setError("Couldn't load this setting."));
+  }, []);
+  const save = async (mode: "rules" | "ai") => {
+    setError(null);
+    try {
+      setSt(await api.put<PlacementSettings>("/api/settings/placement", { mode }));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+    }
+  };
+  if (!st) return error ? <ErrorLine text={error} /> : <Spinner className="text-muted" />;
+  const whyNot = placementWhyNot(st);
+  const options = [
+    ["rules", "Built-in rules", "Free. Picks the clearest, most readable spot on the best still. Recommended."],
+    ["ai", st.model ? `AI model (${st.model})` : "AI model", "For each episode, your AI model picks the best still and spot among the ones the rules allow. One request per card, each time a card is laid out."],
+  ] as const;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2">
+        {options.map(([id, label, sub]) => (
+          <button
+            key={id}
+            onClick={() => save(id)}
+            disabled={id === "ai" && !!whyNot && st.mode !== "ai"}
+            title={id === "ai" && whyNot ? whyNot : undefined}
+            className={cx(
+              "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-40",
+              st.mode === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line hover:bg-raised",
+            )}
+          >
+            <span className="text-sm font-medium">{label}</span>
+            <span className="text-[11px] leading-4 text-muted">{sub}</span>
+          </button>
+        ))}
+      </div>
+      {whyNot && <span className="text-xs text-stale">{whyNot}{st.mode === "ai" ? " Until then the rules pick, and each card says so." : ""}</span>}
+      <p className="text-xs text-muted">
+        Each show can change this in Title style. The rules always decide what's allowed: never the top, never over a face,
+        always readable. Cards you already have don't change until they're laid out again, and every button that lays out
+        cards says how many AI requests it will send first.
+        {st.shows_using_ai > 0 && <> {st.shows_using_ai} {st.shows_using_ai === 1 ? "show uses" : "shows use"} the AI model now.</>}
+      </p>
+      <ErrorLine text={error} />
+    </div>
+  );
+}
+
 // -- new episodes: automatic layout and the Plex webhook ------------------------------
 
 type WebhookSettings = {
@@ -768,6 +835,7 @@ export function NewEpisodesForm() {
   const [base, setBase] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [placement, setPlacement] = useState<PlacementSettings | null>(null);
 
   const load = () =>
     api.get<WebhookSettings>("/api/settings/plex-webhook").then((s) => {
@@ -776,6 +844,7 @@ export function NewEpisodesForm() {
     });
   useEffect(() => {
     load();
+    api.get<PlacementSettings>("/api/settings/placement").then(setPlacement, () => undefined);
   }, []);
 
   const save = async (body: Partial<{ on: boolean; base_url: string; auto_layout: boolean }>) => {
@@ -807,6 +876,13 @@ export function NewEpisodesForm() {
             When Plex has a new episode of a show you've already laid out, it gets a card in that show's style and goes to
             Review (or straight to Plex if the library has auto-apply on). Episodes without a real title yet wait for it.
           </span>
+          {placement && placement.shows_using_ai > 0 && (
+            <span className="text-xs text-stale">
+              {placement.shows_using_ai} {placement.shows_using_ai === 1 ? "show uses" : "shows use"} AI placement: each new
+              episode of {placement.shows_using_ai === 1 ? "it" : "them"} sends one request to your AI model
+              {placement.model ? ` (${placement.model})` : ""}.
+            </span>
+          )}
         </div>
         <Toggle label="Lay out new episodes automatically" checked={st.auto_layout} onChange={(on) => save({ auto_layout: on })} />
       </div>
