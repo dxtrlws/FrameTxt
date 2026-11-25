@@ -12,11 +12,13 @@ import {
   CHECK_HINT,
   checkFlags,
   flagText,
+  placementWhyNot,
   plexImage,
   type CardCheck,
   type CardDetail,
   type CardDraft,
   type CardStyle,
+  type PlacementSettings,
   type ShowDetailResponse,
   type StyleOverrides,
 } from "../api";
@@ -384,13 +386,33 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     onGo(id);
   };
 
-  const relayout = async (opts: { refresh_tmdb?: boolean } = {}) => {
+  const relayout = async (opts: { refresh_tmdb?: boolean; ai?: boolean } = {}) => {
     if (!detail || !confirmLeave()) return;
-    const ok = await run("relayout", () => api.post(`/api/episodes/${detail.episode.id}/layout`, opts));
+    const ok = await run(opts.ai ? "ai" : "relayout", () => api.post(`/api/episodes/${detail.episode.id}/layout`, opts));
     if (ok !== undefined) {
       await load();
       onChanged?.();
     }
+  };
+
+  /** Lay this card out again with the AI model picking the still and spot, whatever the show's setting. */
+  const askAi = async () => {
+    if (!detail) return;
+    let info: PlacementSettings;
+    try {
+      info = await api.get<PlacementSettings>("/api/settings/placement");
+    } catch {
+      setError("Couldn't check the AI model.");
+      return;
+    }
+    const whyNot = placementWhyNot(info);
+    if (whyNot) {
+      setError(`${whyNot} (Settings → AI models)`);
+      return;
+    }
+    const msg = `Ask ${info.model ?? "your AI model"} to pick this card's still and where the text goes? That's 1 request, which costs tokens.`;
+    if (!window.confirm(msg)) return;
+    await relayout({ ai: true });
   };
 
   /** Download the episode's stills from TMDB again and put a TMDB still on the card in place of
@@ -766,6 +788,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           onFrames={videoFrames}
           onUpload={uploadStill}
           onRelayout={() => relayout()}
+          onAskAi={askAi}
         />
       )}
 
@@ -989,6 +1012,7 @@ function StillStrip({
   onFrames,
   onUpload,
   onRelayout,
+  onAskAi,
 }: {
   stills: CardDetail["stills"];
   inUse: number | null;
@@ -1002,6 +1026,7 @@ function StillStrip({
   onFrames: () => void;
   onUpload: (file: File) => void;
   onRelayout: () => void;
+  onAskAi: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   return (
@@ -1052,7 +1077,17 @@ function StillStrip({
               if (file) onUpload(file);
             }}
           />
-          <Button variant="ghost" onClick={onRelayout} disabled={disabled} className="px-2.5 py-1.5 text-xs" title="Lay out again with the built-in rules (L)">
+          <Button
+            variant="ghost"
+            onClick={onAskAi}
+            busy={busy === "ai"}
+            disabled={disabled}
+            className="px-2.5 py-1.5 text-xs"
+            title="Lay out again with your AI model picking the still and where the text goes (1 request)"
+          >
+            Ask AI
+          </Button>
+          <Button variant="ghost" onClick={onRelayout} disabled={disabled} className="px-2.5 py-1.5 text-xs" title="Lay out again the way this show is set up (L)">
             Lay out again
           </Button>
         </div>

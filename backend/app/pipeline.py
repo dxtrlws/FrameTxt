@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from . import (
     assets,
     events,
+    placement,
     plex_service,
     settings_store,
     stills,
@@ -215,12 +216,69 @@ def existing_art(db, card: Card, title: str, sample_id: int, label: str | None =
     return None
 
 
+MAX_OPTIONS_PER_STILL = 3  # so the contact sheet shows several stills, not five spots on one
+
+
+def _ai_options(analysed: list[_Analysed], build_at) -> list[tuple[_Analysed, str, layout.LayoutResult]]:
+    """Every still x spot the rules allow (clear of faces, readable at full contrast), best first."""
+    found = []
+    for a in analysed:
+        for z, sc in a.scores.items():
+            if not sc.eligible:
+                continue
+            res = build_at(a, z)
+            if res.contrast >= layout.TARGET_CONTRAST and "covers_face" not in res.flags:
+                found.append((a, z, res))
+    found.sort(key=lambda o: -_combined(o[0].cand, o[0].scores[o[1]]))
+    out, per_still = [], {}
+    for o in found:
+        n = per_still.get(o[0].cand.still_id, 0)
+        if n < MAX_OPTIONS_PER_STILL:
+            per_still[o[0].cand.still_id] = n + 1
+            out.append(o)
+    return out[: placement.MAX_CANDIDATES]
+
+
+def _ai_pick(analysed, build_at, cfg, model_name, why_not, show_title, title, card_id, flags, say, render_one):
+    """AI placement: (pick or None, reason or None, a note when the rules pick instead).
+    Adds a flag whenever the rules pick instead, so a fallback is never silent."""
+    if cfg is None:
+        if why_not == "ai_model_cannot_read_images":
+            flags.append(why_not)
+            return None, None, f"AI placement: {model_name} can't read images, so the rules picked."
+        flags.append("ai_no_model")
+        return None, None, "AI placement: there's no default AI model in Settings, so the rules picked."
+    options = _ai_options(analysed, build_at)
+    if not options:
+        flags.append("ai_nothing_to_pick")
+        return None, None, "AI placement: no spot on any still was clear of faces and readable, so the rules picked."
+    if len(options) == 1:
+        z = options[0][1]
+        return options[0], f"Rules: {zone_name(z)} is the only spot clear of faces and readable, so the AI model wasn't asked.", None
+    say(f"Asking {model_name} where the text goes ({len(options)} options)")
+    sheet = placement.contact_sheet([placement.Option(o, render_one(o[0], o[2])) for o in options])
+    try:
+        choice = placement.ask(cfg, sheet, show_title, title, len(options))
+    except AIError as exc:
+        flags.append("ai_failed")
+        with session_scope() as db:
+            events.log(db, "card", "placement_asked", card_id, model=model_name, ok=False, error=str(exc)[:200])
+        return None, None, f"AI placement failed ({exc}), so the rules picked."
+    with session_scope() as db:
+        events.log(db, "card", "placement_asked", card_id, model=model_name, ok=True, options=len(options), pick=choice.index + 1)
+    z = options[choice.index][1]
+    why = choice.reason or "It picked this one."
+    who = choice.answered_by or model_name
+    return options[choice.index], f"AI ({who}): {zone_name(z)}, option {choice.index + 1} of {len(options)}. {why}", None
+
+
 def run_card(
     card_id: int,
     *,
     refresh_stills: bool | set[str] = False,
     still_id: int | None = None,
     draw_art: bool | str = False,
+    ai: bool = False,
     progress=None,
 ) -> int:
     """Lay out the card and return the new version id. Raises PipelineError.
@@ -230,6 +288,8 @@ def run_card(
     draw_art: draw new title art if the show uses title art and this episode has none that
         matches its title and the show's sample (only set from the Title style window).
         "redraw" draws it again even if it has matching art.
+    ai: ask the AI model to pick the still and spot whatever the show's setting ("Ask AI" in the
+        editor). Otherwise it's asked only when the show uses AI placement (placement.uses_ai).
     progress: optional callback(str) for the Queue screen.
     """
     fonts = get_registry()
@@ -276,7 +336,9 @@ def run_card(
             why = " · ".join(_NOTES.get(n, n) for n in gathered.notes) or "no source returned an image"
             raise PipelineError(f"No usable still found ({why})", "no_still")
         asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in all_candidates}
-        model_cfg, model_name, _ = default_model_config(db)  # checks the title art's spelling
+        model_cfg, model_name, model_why_not = default_model_config(db)  # also checks the title art's spelling
+        use_ai = ai or placement.uses_ai(db, style)
+        show_name = show.title
 
         # Title art (see title_art.py): reuse this episode's art, or draw it when asked.
         art_state = (theme_row.label_style or {}).get("art") or {}
@@ -328,6 +390,8 @@ def run_card(
     flags: list[str] = [] if detector else ["no_face_detection"]
     position = style.get("text_position", "auto")
     allowed = zones.ZONES if position in ("auto", *zones.ZONES) else (*zones.ZONES, position)
+    if use_ai:
+        allowed = zones.ALL_ZONES  # the AI may pick any spot the rules allow, bottom centre included
 
     def analyse(cands: list[_Candidate]) -> list[_Analysed]:
         out = []
@@ -343,10 +407,17 @@ def run_card(
             art=art_img, art_asset_id=art_asset_id, art_label=art_label,
         )
 
-    analysed = analyse(candidates if position == "auto" else all_candidates)
+    analysed = analyse(candidates if position == "auto" and not use_ai else all_candidates)
     picked: tuple[_Analysed, str, layout.LayoutResult] | None = None
     position_note = None
-    if position != "auto":
+    ai_reason: str | None = None  # set when the AI model's pick (or the only option) is used
+    ai_note: str | None = None  # why the rules picked when the AI was meant to
+    if use_ai:
+        picked, ai_reason, ai_note = _ai_pick(
+            analysed, build_at, model_cfg, model_name, model_why_not, show_name, title, card_id, flags, say,
+            render_one=lambda a, res: render.render(res.doc, a.img, fonts, load_art=lambda _id: art_img),
+        )
+    if picked is None and position != "auto":
         # The show's style names one spot: find a still where the text follows the rules there
         # (no face in the way, readable). If none does, pull new stills from TMDB and Plex.
         where = zone_name(position)
@@ -391,19 +462,23 @@ def run_card(
     #    show's style names it. Font, colour and size are the show's style (plus this episode's own changes).
     chosen, zone, result = picked
     cand, img, faces, scores = chosen.cand, chosen.img, chosen.faces, chosen.scores
-    source = "rules"
+    source = "vision_model" if ai_reason and ai_reason.startswith("AI") else "rules"
     z = scores[zone]
     readable_here = result.contrast >= layout.TARGET_CONTRAST
     why = "clear of faces" if z.eligible else "the spot with the least face overlap"
     name = zone_name(zone)
-    if position == zone:
+    if ai_reason is not None:
+        reason = ai_reason
+    elif position == zone:
         reason = f"Rules: {name} is the show's text position, and it's clear of faces on this still."
     elif readable_here:
         reason = f"Rules: {name} is {why}, readable, and the calmest background (busyness {z.busy:.2f})."
     else:
         reason = f"Rules: {name} is {why}; no spot gives full contrast on this still, so the letters get a shadow."
-    if position_note:
+    if position_note and ai_reason is None:
         reason = f"{reason} {position_note}"
+    if ai_note:
+        reason = f"{reason} {ai_note}"
 
     say("Rendering")
     flags.extend(result.flags)
@@ -441,7 +516,7 @@ def run_card(
                 "still_source": cand.source,
             },
             layout_source=source,
-            model_used=model_name if any(f.startswith("ai_") for f in flags) else None,
+            model_used=model_name if source == "vision_model" or any(f.startswith("ai_") for f in flags) else None,
             reason=reason,
             flags=sorted(set(flags)),
             render_asset_id=render_asset.id,

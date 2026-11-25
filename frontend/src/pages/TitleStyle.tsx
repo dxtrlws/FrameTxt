@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, flagText, type ArtSample, type StylePreview, type TextPosition, type TitleArt, type TitleStyle } from "../api";
+import {
+  aiCostText,
+  api,
+  ApiError,
+  flagText,
+  placementWhyNot,
+  type ArtSample,
+  type LayoutCount,
+  type PlacementSettings,
+  type StylePreview,
+  type TextPosition,
+  type TitleArt,
+  type TitleStyle,
+} from "../api";
 import { Banner, Button, cx, Spinner } from "../ui";
 
 const field =
@@ -54,6 +67,46 @@ const POSITION_NAMES = Object.fromEntries(POSITIONS) as Record<TextPosition, str
 // Laid out like the card: the middle spots on the top row (Automatic between them), the bottom ones below.
 const GRID: TextPosition[] = ["middle_left", "auto", "middle_right", "bottom_left", "bottom_center", "bottom_right"];
 
+/** With Automatic: who picks each card's still and spot. */
+function PlacementPicker({ value, info, onChange }: {
+  value: "default" | "rules" | "ai";
+  info: PlacementSettings | null;
+  onChange: (v: "default" | "rules" | "ai") => void;
+}) {
+  const whyNot = info ? placementWhyNot(info) : null;
+  const def = info?.mode === "ai" ? "AI model" : "built-in rules";
+  const options: { v: "default" | "rules" | "ai"; label: string; off?: boolean }[] = [
+    { v: "default", label: `Use the default (${def})` },
+    { v: "rules", label: "Built-in rules" },
+    { v: "ai", label: info?.model ? `AI model (${info.model})` : "AI model", off: !!whyNot && value !== "ai" },
+  ];
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs font-semibold text-muted">Who picks the spot</span>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Who picks the spot">
+        {options.map((o) => (
+          <button
+            key={o.v}
+            type="button"
+            role="radio"
+            aria-checked={value === o.v}
+            disabled={o.off}
+            title={o.off ? whyNot ?? undefined : undefined}
+            onClick={() => onChange(o.v)}
+            className={cx(
+              "rounded-lg border px-2.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-40",
+              value === o.v ? "border-accent bg-accent/10 text-text" : "border-line text-muted hover:text-text",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      {whyNot && value === "ai" && <span className="text-[11px] text-stale">{whyNot} Until then the rules pick, and the card says so.</span>}
+    </div>
+  );
+}
+
 /** Where the text goes: Automatic, or one of the spots drawn on a small card. */
 function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v: TextPosition) => void }) {
   const dot: Record<Exclude<TextPosition, "auto">, string> = {
@@ -79,7 +132,7 @@ function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v
         >
           <span className="relative block aspect-video w-12 rounded-sm border border-line bg-ground">
             {key === "auto" ? (
-              <span className="absolute inset-0 flex items-center justify-center text-[10px] text-muted">rules</span>
+              <span className="absolute inset-0 flex items-center justify-center text-[10px] text-muted">auto</span>
             ) : (
               <span className={cx("absolute h-1.5 w-4 rounded-[1px]", value === key ? "bg-accent" : "bg-muted", dot[key])} />
             )}
@@ -239,6 +292,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const [editTick, setEditTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [customFormat, setCustomFormat] = useState(false);
+  const [placementInfo, setPlacementInfo] = useState<PlacementSettings | null>(null);
   const styleRef = useRef<TitleStyle | null>(null);
   const previewSeq = useRef(0);
   styleRef.current = style;
@@ -257,6 +311,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
       () => setError("Couldn't load this show's style."),
     );
     api.get<{ fonts: string[] }>("/api/fonts").then((r) => setFonts(r.fonts), () => undefined);
+    api.get<PlacementSettings>("/api/settings/placement").then(setPlacementInfo, () => undefined);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -345,6 +400,15 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const drawMissing = async (all = false) => {
     setBusy("draw");
     try {
+      if (savedUsesAi) {
+        // These cards are laid out again too, and the show uses AI placement: say what that costs first.
+        const n = await api.post<{ episodes: number }>(`/api/shows/${showId}/style/art/draw`, { all, count_only: true });
+        const cost = aiCostText(n.episodes, placementInfo?.model ?? null);
+        if (cost && !window.confirm(`Drawing title art lays out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} again. ${cost} Continue?`)) {
+          setBusy("");
+          return;
+        }
+      }
       const r = await api.post<{ queued: number }>(`/api/shows/${showId}/style/art/draw`, { all });
       onApplied(all ? `${r.queued} episodes queued to be redrawn from the sample.` : `${r.queued} episodes queued to get title art.`);
       onClose();
@@ -357,10 +421,27 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const artChanged = useArt !== (art?.on ?? false) || (useArt && !!art?.pending);
   const artReady = !useArt || !!art?.pending || !!art?.sample_url;
 
+  const aiFor = (s: TitleStyle | null) => {
+    const who = s?.placement ?? "default";
+    return (s?.text_position ?? "auto") === "auto" && (who === "default" ? placementInfo?.mode === "ai" : who === "ai");
+  };
+  const picker = style?.placement ?? "default";
+  const usesAi = aiFor(style);
+  const savedUsesAi = aiFor(saved); // drawing title art lays out with the saved style
+
   const apply = async () => {
     if (!style) return;
     setBusy("apply");
     try {
+      if (usesAi) {
+        // Say what it costs before sending AI requests (one per card).
+        const n = await api.get<LayoutCount>(`/api/shows/${showId}/layout/count?force=true`);
+        const cost = aiCostText(n.episodes, n.model ?? placementInfo?.model ?? null);
+        if (cost && !window.confirm(`Use for all episodes lays out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${showTitle} again. ${cost} Continue?`)) {
+          setBusy("");
+          return;
+        }
+      }
       const r = await api.put<{ queued: { queued: number } | number | null; notes: string[] }>(`/api/shows/${showId}/style`, {
         style,
         apply: true,
@@ -511,12 +592,21 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
 
               <div className="flex flex-col gap-2">
                 <p className="text-xs font-semibold tracking-wider text-muted uppercase">Adjust by hand</p>
-              <Section title="Where the text goes" summary={POSITION_NAMES[style.text_position ?? "auto"]}>
+              <Section title="Where the text goes" summary={`${POSITION_NAMES[style.text_position ?? "auto"]}${usesAi ? " · AI model" : ""}`}>
                 <PositionPicker value={style.text_position ?? "auto"} onChange={(v) => set("text_position", v)} />
+                {(style.text_position ?? "auto") === "auto" && (
+                  <PlacementPicker
+                    value={picker}
+                    info={placementInfo}
+                    onChange={(v) => set("placement", v)}
+                  />
+                )}
                 <span className="text-[11px] text-muted/80">
-                  {(style.text_position ?? "auto") === "auto"
-                    ? "The rules pick the clearest spot on each episode."
-                    : "Every episode puts the text here. If a face is in the way on an episode's still, a new still is pulled from TMDB or Plex; if none has room, the rules pick another spot and the card says so."}
+                  {(style.text_position ?? "auto") !== "auto"
+                    ? "Every episode puts the text here. If a face is in the way on an episode's still, a new still is pulled from TMDB or Plex; if none has room, the rules pick another spot and the card says so."
+                    : usesAi
+                      ? "For each episode, the AI model picks the best still and spot among the ones the rules allow: one request per card, only when cards are laid out. Previews here show the rules' pick and are free."
+                      : "The rules pick the clearest spot on each episode."}
                 </span>
               </Section>
               <Section

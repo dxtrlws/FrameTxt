@@ -17,6 +17,7 @@ type Stats = {
   sent_to_plex: number;
   avg_layout_seconds: number | null;
   ai_requests: number;
+  ai_placement_requests: number;
   failed_layouts: number;
   all_time: { cards: number; versions: number; title_art: number };
 };
@@ -205,7 +206,10 @@ function StatsRow({ stats }: { stats: Stats }) {
     { value: num(stats.laid_out), label: "cards laid out" },
     { value: num(stats.sent_to_plex), label: "sent to Plex" },
     { value: stats.avg_layout_seconds == null ? "–" : `${stats.avg_layout_seconds}s`, label: "average layout time" },
-    { value: num(stats.ai_requests), label: "AI requests" },
+    {
+      value: num(stats.ai_requests),
+      label: stats.ai_placement_requests ? `AI requests (${num(stats.ai_placement_requests)} for placement)` : "AI requests",
+    },
     { value: num(stats.failed_layouts), label: "failed layouts", bad: stats.failed_layouts > 0 },
   ];
   const a = stats.all_time;

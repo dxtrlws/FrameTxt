@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, cardImage, epLabel, type EpisodeRow, type ShowDetailResponse, type Status } from "../api";
+import { aiCostText, api, ApiError, cardImage, epLabel, type EpisodeRow, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { TitleStyleDialog } from "./TitleStyle";
@@ -183,9 +183,20 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const byAi = all.filter((e) => e.layout_source === "vision_model").length;
   const caps = status?.capabilities;
 
+  const placement = data.placement;
   const layout = async (force: boolean, refreshTmdb = false) => {
     setBusy(true);
     try {
+      if (placement.ai) {
+        // Say what it costs before sending AI requests (one per card).
+        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?force=${force || refreshTmdb}`);
+        const cost = aiCostText(n.ai_requests, n.model);
+        const what = refreshTmdb ? "Laying out with fresh TMDB stills" : force ? "Redo all" : "Laying out";
+        if (cost && !window.confirm(`${what} lays out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${show.title}. ${cost} Continue?`)) {
+          setBusy(false);
+          return;
+        }
+      }
       const r = await api.post<{ queued: number; skipped_waiting_title: number }>(`/api/shows/${show.id}/layout`, {
         force,
         refresh_tmdb: refreshTmdb,
@@ -221,8 +232,16 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               {show.tmdb_id ? <Pill tone="review">TMDB {show.tmdb_id}</Pill> : <Pill tone="stale">No TMDB match yet</Pill>}
             </div>
             <p className="text-xs text-muted">
-              Placement: <span className="text-text">built-in rules</span>
-              {byAi > 0 && <> · {byAi} older cards placed by AI (Redo to use the rules)</>}
+              Where the text goes:{" "}
+              <span className="text-text">
+                {placement.fixed
+                  ? "the show's fixed spot"
+                  : placement.ai
+                    ? `AI model${placement.model ? ` (${placement.model})` : ""}, one request per card`
+                    : "built-in rules"}
+              </span>
+              {placement.mode === "default" && !placement.fixed && <> · the default from Settings</>}
+              {!placement.ai && byAi > 0 && <> · {byAi} cards placed by AI (Redo to use the rules)</>}
             </p>
           </div>
         </div>
