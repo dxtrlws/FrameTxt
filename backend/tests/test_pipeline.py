@@ -189,6 +189,56 @@ def test_clear_failed_jobs_and_the_review_count(client, fake_plex):
     assert client.post("/api/queue/clear", json={}).json()["cleared"] == 0
 
 
+def test_grab_video_frames_by_hand(client, fake_plex, tmp_path, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from app import media
+    from app.config import get_settings
+    from app.db import session_scope
+    from app.models import Episode
+
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    ep = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"][0]
+    root = tmp_path / "media"
+    monkeypatch.setenv("FRAMETXT_MEDIA", str(root))
+    get_settings.cache_clear()
+    url = f"/api/episodes/{ep['id']}/stills/frames"
+
+    assert "didn't say where" in client.post(url).json()["reason"]  # no file path from Plex
+    with session_scope() as db:
+        db.get(Episode, ep["id"]).file_path = "/srv/tv/Harbor Lights/S01E01.mkv"
+    assert "Nothing is mounted" in client.post(url).json()["reason"]
+
+    (root / "Harbor Lights").mkdir(parents=True)
+    (root / "Other").mkdir()
+    res = client.post(url).json()
+    assert res["added"] == [] and "can't find the video file" in res["reason"] and "/srv/tv/Harbor Lights/S01E01.mkv" in res["reason"]
+
+    # The file is there (a different library root than any prefix): frames come from it.
+    (root / "Harbor Lights" / "S01E01.mkv").write_bytes(b"video")
+    shades = iter(range(40, 250, 9))
+
+    def frame(path, seconds, timeout=60):
+        img = Image.new("RGB", (1920, 1080), (next(shades), 120, 90))
+        for x in range(0, 1920, 64):  # some detail, so it isn't "flat"
+            img.paste((250, 250, 250), (x, 500, x + 20, 600))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG")
+        return buf.getvalue()
+
+    monkeypatch.setattr(media, "tools_available", lambda: True)
+    monkeypatch.setattr(media, "probe_duration", lambda path, timeout=30: 1800.0)
+    monkeypatch.setattr(media, "grab_frame", frame)
+    first = client.post(url).json()
+    assert len(first["added"]) == 5 and first["reason"] is None
+    assert {s["source"] for s in first["stills"] if s["id"] in first["added"]} == {"frame"}
+    again = client.post(url).json()  # other moments the second time
+    assert len(again["added"]) == 5 and len(again["frames"]) == 10
+
+
 def test_status_explains_unusable_ai_model(client, fake_plex):
     _setup(client, fake_plex)
     with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (200, {"choices": [{"message": {"content": '{"zone": "x"}'}}]})}) as llm:

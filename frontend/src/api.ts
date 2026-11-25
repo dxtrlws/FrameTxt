@@ -226,6 +226,8 @@ export type MediaSettings = {
   frames: boolean;
   ffmpeg: boolean;
   sample: { plex_path: string | null; container_path: string | null; found: boolean };
+  /** Per library: of a few episodes picked at random, how many video files FrameTxt can reach. */
+  libraries: { id: number; title: string; checked: number; found: number; missing_example: string | null }[];
 };
 
 export type Box = { x: number; y: number; w: number; h: number; score?: number };
