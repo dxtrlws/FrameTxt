@@ -54,7 +54,10 @@ def test_layout_a_show_with_rules(client, fake_plex):
     card = client.get(f"/api/cards/{done[0]['card_id']}").json()
     v = card["version"]
     assert v["layout_source"] == "rules"
-    assert "no_face_detection" in v["flags"]
+    # The Docker image ships the face model; a dev machine may not have it.
+    from app.imaging.faces import get_detector
+
+    assert ("no_face_detection" in v["flags"]) == (get_detector() is None)
     assert v["layers"]["zone"] in ("bottom_left", "bottom_right", "middle_left", "middle_right")
     assert v["analysis"]["still_source"] == "plex"
     assert card["stills"] and card["stills"][0]["chosen"] in (True, False)
