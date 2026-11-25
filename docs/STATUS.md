@@ -536,6 +536,26 @@ cards waiting to go to Plex.
 Test: `test_cards_ready_to_send_across_shows`. Checked in the browser with fake Plex: approving the last card
 shows the list, Send for one show, the Library filter, and the Kometa warning in Send all.
 
+### Video frames by hand, libraries in other folders (Nov 25, branch `video-frames`)
+
+Dexter mounted his media: frames came for some episodes and not others, with no way to see why or ask for them.
+Two causes: frames are only grabbed during layout when TMDB and Plex have no good still (and never for an episode
+that already has stills), and the media mapping swapped one Plex prefix, so a library in another folder was missed.
+
+1. **`media.locate`**: tries the prefix swap, then the end of Plex's path under /media (folder + file at least),
+   so several libraries mounted under /media are all found. Used by layout and the editor.
+2. **Editor → "Video frames"** (`POST /api/episodes/{id}/stills/frames`, `stills.grab_frames`): grabs frames now,
+   even with frame grabs off in Settings; the clearest new one goes on the card. Each click samples other moments.
+   When it can't, it says why: no path from Plex, nothing mounted, the file isn't under /media (with Plex's path),
+   ffmpeg missing, or ffmpeg's error.
+3. **Queue:** a layout that grabs frames shows "Grabbing frames from the video".
+4. **Settings → Stills → Media folder:** per library, how many of 8 random episodes' files were found, with one
+   that wasn't, and how to mount a missing library.
+
+Tests: `test_locate_finds_files_in_other_library_folders`, `test_grab_video_frames_by_hand`. Checked in the browser
+(no ffmpeg on the dev PC): the per-library check and the editor's "can't find the video file" message. Not tried:
+real frame grabs in Docker.
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
