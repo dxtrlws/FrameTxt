@@ -652,6 +652,36 @@ def plex_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     return {"added": added, "plex": plex_ids, "reason": reason, "stills": _stills_out(db, ep.id)}
 
 
+@router.post("/episodes/{episode_id}/stills/frames")
+def frame_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Grab frames from the episode's video file under /media (asked for by hand, so it works even
+    with frame grabs switched off). Returns the new ones (`added`), all the episode's frames
+    (`frames`), and why there's none (`reason`)."""
+    ep = db.get(Episode, episode_id)
+    if ep is None:
+        raise HTTPException(404, "Episode not found")
+    src = pipeline.still_sources(db, ep.show, None, None)
+    db.commit()  # short write transactions: ffmpeg can take a while
+    before = {s["id"] for s in _stills_out(db, ep.id)}
+    got = stills.grab_frames(db, ep, src)
+    root = src.media_root
+    reason = {
+        None: None,
+        "no_path": "Plex didn't say where this episode's video file is. Sync with Plex and try again.",
+        "not_mounted": f"Nothing is mounted at {root}. Add your media folder as a volume in docker-compose.yml.",
+        "not_found": f"FrameTxt can't find the video file. Plex has it at {ep.file_path}, and it isn't under {root}. "
+        "Check the media volume in docker-compose.yml, or the Plex path in Settings → Stills.",
+        "ffmpeg_missing": "ffmpeg isn't in the container, so frames can't be grabbed.",
+        "ffmpeg": f"ffmpeg couldn't read the video file ({got.detail}).",
+    }[got.problem]
+    if not reason and not got.added:
+        reason = "The frames from those moments are too dark or too flat to use, or you deleted them before."
+    added = [s.id for s in got.added if s.id not in before]
+    events.log(db, "episode", "stills_fetched", ep.id, source="frame", added=len(added), problem=got.problem)
+    db.commit()
+    return {"added": added, "frames": [s.id for s in got.stills], "reason": reason if not added else None, "stills": _stills_out(db, ep.id)}
+
+
 MAX_UPLOAD = 25 * 1024 * 1024
 _REJECTED = {
     "not_an_image": "That file isn't an image FrameTxt can read (use JPG, PNG or WebP).",

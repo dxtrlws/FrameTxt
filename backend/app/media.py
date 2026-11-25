@@ -42,6 +42,26 @@ def map_path(plex_path: str | None, plex_prefix: str | None, media_root: Path) -
     return media_root.joinpath(*parts) if parts else None
 
 
+def locate(plex_path: str | None, plex_prefix: str | None, media_root: Path) -> Path | None:
+    """The video file in the container, or None if it can't be found.
+
+    Swaps the prefix first. When that file isn't there (a library in another folder, such as
+    /data/anime next to /data/tv, both mounted under /media), it tries the end of Plex's path
+    under /media: "Show/Season 1/S01E01.mkv", then "tv/Show/Season 1/S01E01.mkv" and so on.
+    The file name alone is never enough (two shows may both have "S01E01.mkv")."""
+    if not plex_path:
+        return None
+    mapped = map_path(plex_path, plex_prefix, media_root)
+    if mapped is not None and mapped.is_file():
+        return mapped
+    parts = split_path(plex_path)
+    for i in range(len(parts) - 2, -1, -1):  # shortest tail with a folder first
+        candidate = media_root.joinpath(*parts[i:])
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def detect_prefix(plex_paths: list[str], media_root: Path) -> str | None:
     """Find the Plex-side prefix that, swapped for `media_root`, points at real files."""
     votes: Counter[str] = Counter()
@@ -89,8 +109,9 @@ def grab_frame(path: Path, seconds: float, timeout: float = 60) -> bytes:
     return out.stdout
 
 
-def frame_times(duration: float, spoiler_safe: bool) -> list[float]:
+def frame_times(duration: float, spoiler_safe: bool, offset: float = 0.0) -> list[float]:
     """Where to sample: skip the opening (cold open / titles) and the credits.
-    Spoiler-safe keeps to the first third of the episode."""
+    Spoiler-safe keeps to the first third of the episode. `offset` (a share of the
+    episode) moves every point along, for a different set of frames."""
     fractions = [0.10, 0.16, 0.22, 0.29] if spoiler_safe else [0.12, 0.22, 0.34, 0.46, 0.58]
-    return [duration * f for f in fractions]
+    return [duration * (f + offset) for f in fractions]

@@ -40,6 +40,21 @@ def test_detect_prefix(tmp_path):
     assert media.detect_prefix(["/nowhere/x.mkv"], root) is None
 
 
+def test_locate_finds_files_in_other_library_folders(tmp_path):
+    root = tmp_path / "media"
+    (root / "tv" / "Show A" / "Season 1").mkdir(parents=True)
+    (root / "anime" / "Show B").mkdir(parents=True)
+    (root / "tv" / "Show A" / "Season 1" / "e1.mkv").write_bytes(b"x")
+    (root / "anime" / "Show B" / "e1.mkv").write_bytes(b"x")
+    # The prefix was detected from the TV library ("/data" -> /media): that works as before.
+    assert media.locate("/data/tv/Show A/Season 1/e1.mkv", "/data", root) == root / "tv" / "Show A" / "Season 1" / "e1.mkv"
+    # Another library somewhere else on the Plex side, mounted under /media too: found by the end of its path.
+    assert media.locate("/mnt/disk2/anime/Show B/e1.mkv", "/data", root) == root / "anime" / "Show B" / "e1.mkv"
+    # A file name alone isn't enough (both shows have an "e1.mkv").
+    assert media.locate("/mnt/disk2/elsewhere/e1.mkv", "/data", root) is None
+    assert media.locate(None, "/data", root) is None
+
+
 def test_frame_times_spoiler_safe_first_third():
     assert all(t <= 1800 / 3 for t in media.frame_times(1800, spoiler_safe=True))
     assert max(media.frame_times(1800, spoiler_safe=False)) < 1800 * 0.7

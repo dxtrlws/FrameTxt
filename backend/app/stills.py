@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,6 +58,7 @@ class StillSources:
     frames_enabled: bool = True
     use_plex: bool = True  # Settings: "Use Plex's current thumbnails"
     prefer: str = "tmdb"  # "tmdb" or "plex"
+    say: Callable[[str], None] | None = None  # progress for the Queue screen
 
     def allowed(self, source: str) -> bool:
         if source == "plex":
@@ -158,6 +160,44 @@ def _store(db: Session, episode: Episode, source: str, data: bytes, prefer: str 
     return still
 
 
+@dataclass
+class FrameGrab:
+    stills: list[Still]  # every frame still of the episode, new ones included
+    added: list[Still]
+    problem: str | None = None  # no_path / not_mounted / not_found / ffmpeg_missing / ffmpeg
+    detail: str | None = None
+
+
+def grab_frames(db: Session, episode: Episode, src: StillSources) -> FrameGrab:
+    """Grab frames from the episode's video file now (asked for by hand, so even with frame
+    grabs switched off in Settings). Each time it's asked again it samples other moments."""
+    def frames() -> list[Still]:
+        return list(db.scalars(select(Still).where(Still.episode_id == episode.id, Still.source == "frame", Still.hidden.is_(False))))
+
+    have = frames()
+    if not episode.file_path:
+        return FrameGrab(have, [], "no_path")
+    if not (src.media_root.is_dir() and any(src.media_root.iterdir())):
+        return FrameGrab(have, [], "not_mounted")
+    path = media.locate(episode.file_path, src.plex_prefix, src.media_root)
+    if path is None:
+        return FrameGrab(have, [], "not_found")
+    if not media.tools_available():
+        return FrameGrab(have, [], "ffmpeg_missing")
+    rounds = len(db.scalars(select(Still.id).where(Still.episode_id == episode.id, Still.source == "frame")).all()) // 4
+    offset = (0.0, 0.05, 0.025, 0.075)[rounds % 4]
+    added: list[Still] = []
+    try:
+        duration = (episode.duration_ms or 0) / 1000 or media.probe_duration(path)
+        for t in media.frame_times(duration, src.spoiler_safe, offset):
+            s = _store(db, episode, "frame", media.grab_frame(path, t), src.prefer)
+            if s and s.id not in {x.id for x in have} and s not in added:
+                added.append(s)
+    except media.MediaError as exc:
+        return FrameGrab(frames(), added, "ffmpeg", str(exc))
+    return FrameGrab(frames(), added)
+
+
 def _best(stills: list[Still]) -> float:
     return max((s.quality_score or 0.0 for s in stills), default=0.0)
 
@@ -236,13 +276,15 @@ def gather(
         if last_resort and "frames_off" in notes:
             notes.remove("frames_off")  # tried anyway; the reason it gave nothing follows
         before = len(out)
-        path = media.map_path(episode.file_path, src.plex_prefix, src.media_root)
-        if path is None or not path.is_file():
+        path = media.locate(episode.file_path, src.plex_prefix, src.media_root)
+        if path is None:
             notes.append("video_file_not_in_media")
             return
         if not media.tools_available():
             notes.append("ffmpeg_missing")
             return
+        if src.say:
+            src.say("Grabbing frames from the video")
         try:
             duration = (episode.duration_ms or 0) / 1000 or media.probe_duration(path)
             for t in media.frame_times(duration, src.spoiler_safe):

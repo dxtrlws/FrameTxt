@@ -634,17 +634,53 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
         </Button>
       </div>
       {m.sample.plex_path && (
-        <div className="flex flex-col gap-1 rounded-lg bg-raised px-3.5 py-2.5 font-mono text-[11px] text-muted">
+        <div className="flex flex-col gap-1 rounded-lg bg-raised px-3.5 py-2.5 font-mono text-[11px] break-all text-muted">
           <span>Plex: {m.sample.plex_path}</span>
           <span className={m.sample.found ? "text-approved" : "text-stale"}>
             {m.sample.found ? "✓ " : "✕ "}FrameTxt: {m.sample.container_path ?? "not under that folder"}
           </span>
         </div>
       )}
+      {m.mounted && m.libraries.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs text-muted">Video files FrameTxt can reach, from a few episodes of each library</span>
+          <div className="flex flex-col rounded-lg border border-line">
+            {m.libraries.map((lib) => {
+              const ok = lib.checked > 0 && lib.found === lib.checked;
+              const none = lib.checked > 0 && lib.found === 0;
+              return (
+                <div key={lib.id} className="flex flex-col gap-0.5 border-t border-line px-3.5 py-2.5 first:border-t-0">
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span>{lib.title}</span>
+                    <span className={cx("text-xs", ok ? "text-approved" : none ? "text-failed" : "text-stale")}>
+                      {lib.checked === 0 ? "No file paths from Plex yet" : `${ok ? "✓ " : ""}${lib.found} of ${lib.checked} found`}
+                    </span>
+                  </div>
+                  {lib.missing_example && (
+                    <span className="truncate font-mono text-[11px] text-muted" title={lib.missing_example}>
+                      Not found: {lib.missing_example}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {m.libraries.some((l) => l.found < l.checked) && (
+            <span className="text-xs leading-5 break-words text-muted">
+              A library whose files aren't found is probably in a folder that isn't mounted. Mount that folder under {m.media_root} too,
+              keeping the folder name Plex uses (if Plex has it at <span className="font-mono">/mnt/disk2/anime</span>, mount it as{" "}
+              <span className="font-mono">{m.media_root}/anime</span>). FrameTxt finds each file by the end of its Plex path.
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">
           <span className="text-sm">Grab frames from video files</span>
-          <span className="text-xs text-muted">Used when Plex and TMDB have no good still. {m.ffmpeg ? "" : "ffmpeg isn't available."}</span>
+          <span className="text-xs text-muted">
+            Used automatically when Plex and TMDB have no good still. You can always grab frames for one episode with "Video frames" in
+            the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
+          </span>
         </div>
         <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
       </div>
