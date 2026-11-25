@@ -428,6 +428,23 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     } else setNotice(`${r.reason ?? "Plex has no other thumbnails for this episode."} You can upload your own still instead.`);
   };
 
+  /** Frames grabbed from the episode's video file under /media: the best new one goes on the card. */
+  const videoFrames = async () => {
+    if (!detail || !doc) return;
+    const r = await run("frames", () =>
+      api.post<{ added: number[]; frames: number[]; reason: string | null; stills: CardDetail["stills"] }>(`/api/episodes/${detail.episode.id}/stills/frames`),
+    );
+    if (!r) return;
+    setDetail((d) => (d ? { ...d, stills: r.stills } : d));
+    if (r.added.length) {
+      const score = (id: number) => r.stills.find((s) => s.id === id)?.quality ?? 0;
+      const best = [...r.added].sort((a, b) => score(b) - score(a))[0];
+      await draft({ still_id: best, zone: "auto" });
+      const n = r.added.length;
+      setNotice(`${n} new frame${n === 1 ? "" : "s"} from the video in the strip; the clearest is on the card now. Save to keep it, or click "Video frames" again for other moments.`);
+    } else setNotice(r.reason ?? "No new frames came from the video.");
+  };
+
   /** Your own still: added to the episode and put on the card. */
   const uploadStill = async (file: File) => {
     if (!detail) return;
@@ -746,6 +763,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           onDelete={deleteStill}
           onFresh={freshTmdb}
           onPlex={plexStills}
+          onFrames={videoFrames}
           onUpload={uploadStill}
           onRelayout={() => relayout()}
         />
@@ -968,6 +986,7 @@ function StillStrip({
   onDelete,
   onFresh,
   onPlex,
+  onFrames,
   onUpload,
   onRelayout,
 }: {
@@ -980,6 +999,7 @@ function StillStrip({
   onDelete: (id: number) => void;
   onFresh: () => void;
   onPlex: () => void;
+  onFrames: () => void;
   onUpload: (file: File) => void;
   onRelayout: () => void;
 }) {
@@ -1002,6 +1022,15 @@ function StillStrip({
             title="Get every thumbnail Plex has for this episode, apart from ones apps uploaded (those have text on them)"
           >
             Plex stills
+          </Button>
+          <Button
+            onClick={onFrames}
+            busy={busy === "frames"}
+            disabled={disabled}
+            className="px-3 py-1.5 text-xs"
+            title="Grab frames from the episode's video file (needs your media folder mounted at /media). Click again for other moments."
+          >
+            {busy === "frames" ? "Grabbing frames…" : "Video frames"}
           </Button>
           <Button
             onClick={() => fileRef.current?.click()}

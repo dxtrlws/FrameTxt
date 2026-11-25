@@ -249,6 +249,7 @@ def run_card(
         plex = plex_service.client_for(db, server) if server else None
         tmdb_key = settings_store.get(db, settings_store.TMDB_KEY)
         src = still_sources(db, show, plex, tmdb_key)
+        src.say = say
         theme_row = ensure_theme(db, show, plex)
         db.commit()
         # The show's style, plus anything changed by hand for this one episode (kept on every re-layout).

@@ -6,10 +6,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import crypto, events, media, settings_store, title_art
+from . import crypto, events, media, plex_service, settings_store, title_art
 from .ai.image_gen import (
     DEFAULT_IMAGE_MODELS,
     IMAGE_PROVIDERS,
@@ -28,7 +28,7 @@ from .config import get_settings
 from .db import get_db
 from .fonts import get_registry
 from .imaging.faces import get_detector
-from .models import AIModel, Episode
+from .models import AIModel, Episode, Library, Show
 from .tmdb import TMDB, TMDBError
 
 router = APIRouter(prefix="/api")
@@ -368,7 +368,7 @@ def _media_out(db: Session) -> dict[str, Any]:
     settings = get_settings()
     prefix = settings_store.get(db, settings_store.MEDIA_PREFIX_KEY)
     sample = db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(1)).first()
-    mapped = media.map_path(sample, prefix, settings.media_dir) if sample else None
+    mapped = (media.locate(sample, prefix, settings.media_dir) or media.map_path(sample, prefix, settings.media_dir)) if sample else None
     return {
         "media_root": str(settings.media_dir),
         "mounted": settings.media_dir.is_dir() and any(settings.media_dir.iterdir()),
@@ -376,7 +376,31 @@ def _media_out(db: Session) -> dict[str, Any]:
         "frames": settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",
         "ffmpeg": media.tools_available(),
         "sample": {"plex_path": sample, "container_path": str(mapped) if mapped else None, "found": bool(mapped and mapped.is_file())},
+        "libraries": _library_check(db, prefix, settings.media_dir),
     }
+
+
+def _library_check(db: Session, prefix: str | None, root) -> list[dict[str, Any]]:
+    """For each library FrameTxt reads: of a few episodes picked at random, how many video files it can reach,
+    and one it couldn't (so a library in another folder shows up)."""
+    server = plex_service.current_server(db)
+    if server is None or not root.is_dir():
+        return []
+    out = []
+    libs = db.scalars(select(Library).where(Library.server_id == server.id, Library.enabled.is_(True)).order_by(Library.title))
+    for lib in libs:
+        paths = list(
+            db.scalars(
+                select(Episode.file_path)
+                .join(Show, Show.id == Episode.show_id)
+                .where(Show.library_id == lib.id, Episode.file_path.is_not(None))
+                .order_by(func.random())
+                .limit(8)
+            )
+        )
+        missing = [p for p in paths if media.locate(p, prefix, root) is None]
+        out.append({"id": lib.id, "title": lib.title, "checked": len(paths), "found": len(paths) - len(missing), "missing_example": missing[0] if missing else None})
+    return out
 
 
 @router.get("/settings/media")
