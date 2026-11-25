@@ -264,6 +264,7 @@ def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, An
 
 class DrawBody(BaseModel):
     all: bool = False  # redraw every episode from the sample, not just the ones without art
+    count_only: bool = False  # just say how many episodes would be laid out (for the AI cost warning)
 
 
 @router.post("/shows/{show_id}/style/art/draw")
@@ -277,7 +278,10 @@ def draw_missing_art(show_id: int, body: DrawBody | None = None, db: Session = D
     if title_art.image_model_config(db) is None:
         raise HTTPException(409, "Add an image model in Settings first")
     sample_id = art["sample_asset_id"]
+    count_only = body is not None and body.count_only
     if body is not None and body.all:
+        if count_only:
+            return {"episodes": worker.layout_count(list(show.episodes), force=True)}
         events.log(db, "show", "title_art_redraw_all", show.id)
         return worker.enqueue_layout(db, list(show.episodes), force=True, draw_art="redraw")
     fmt = effective_style(row, get_registry())["label_format"]
@@ -290,6 +294,8 @@ def draw_missing_art(show_id: int, body: DrawBody | None = None, db: Session = D
             and existing_art(db, e.card, e.title, sample_id, style_mod.format_label(fmt, e.season, e.number)) is not None
         )
     ]
+    if count_only:
+        return {"episodes": worker.layout_count(eps, force=True)}
     return worker.enqueue_layout(db, eps, force=True, draw_art=True)
 
 

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, storage, worker
+from . import assets, placement, storage, worker
 from .api import iso
 from .db import get_db
 from .fonts import get_registry
@@ -27,6 +27,7 @@ class LayoutBody(BaseModel):
     refresh_tmdb: bool = False  # fetch fresh stills from TMDB only
     still_id: int | None = None  # use this still (episode layout only)
     season: int | None = None
+    ai: bool = False  # "Ask AI" in the editor: the AI model picks whatever the show's setting (episode layout only)
 
     def refresh(self) -> bool | list[str]:
         return True if self.refresh_stills else (["tmdb"] if self.refresh_tmdb else False)
@@ -52,7 +53,22 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
         still = db.get(Still, body.still_id)
         if still is None or still.episode_id != ep.id or still.hidden:
             raise HTTPException(404, "That still doesn't belong to this episode")
-    return worker.enqueue_layout(db, [ep], force=True, refresh_stills=body.refresh(), still_id=body.still_id)
+    return worker.enqueue_layout(db, [ep], force=True, refresh_stills=body.refresh(), still_id=body.still_id, ai=body.ai)
+
+
+@router.get("/shows/{show_id}/layout/count")
+def layout_show_count(
+    show_id: int, force: bool = False, season: int | None = None, db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """How many episodes a layout would queue, and whether each would send an AI placement request,
+    so the buttons can say so first."""
+    show = db.get(Show, show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    eps = [e for e in show.episodes if season is None or e.season == season]
+    n = worker.layout_count(eps, force=force)
+    info = placement.show_info(db, show)
+    return {"episodes": n, "ai_requests": n if info["ai"] else 0, "model": info["model"]}
 
 
 # -- cards -------------------------------------------------------------------------

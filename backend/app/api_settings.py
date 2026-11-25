@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import crypto, events, media, plex_service, settings_store, title_art
+from . import crypto, events, media, placement, plex_service, settings_store, title_art
 from .ai.image_gen import (
     DEFAULT_IMAGE_MODELS,
     IMAGE_PROVIDERS,
@@ -49,7 +49,7 @@ def capabilities(db: Session) -> dict[str, Any]:
         # The default model is used for layout if it passed the image test (Claude and Gemini always).
         "ai_model": default.name if usable else None,
         "ai_model_problem": (
-            f"{default.name} couldn't read the test image, so layouts use the built-in rules"
+            f"{default.name} couldn't read the test image, so it can't be used for title styles or AI placement"
             if default and not usable
             else None
         ),
@@ -59,6 +59,7 @@ def capabilities(db: Session) -> dict[str, Any]:
         "ffmpeg": media.tools_available(),
         "fonts": len(get_registry().names()),
         "image_model": (cfg.name if (cfg := title_art.image_model_config(db)) else None),
+        "placement": placement.global_mode(db),  # the default for every show: "rules" or "ai"
     }
 
 
@@ -460,3 +461,42 @@ def put_stills(body: StillsBody, db: Session = Depends(get_db)) -> dict[str, Any
     settings_store.put(db, settings_store.STILLS_USE_PLEX_KEY, "1" if body.use_plex else "0")
     events.log(db, "settings", "still_sources_saved", prefer=body.prefer, use_plex=body.use_plex)
     return _stills_out(db)
+
+
+# -- where the text goes (AI placement) ---------------------------------------------
+
+
+class PlacementBody(BaseModel):
+    mode: str  # "rules" or "ai"
+
+
+def _placement_out(db: Session) -> dict[str, Any]:
+    from .models import Show
+
+    counts = {"default": 0, "rules": 0, "ai": 0}
+    using_ai = 0
+    for show in db.scalars(select(Show)):
+        if show.theme is None:
+            counts["default"] += 1
+            using_ai += placement.global_mode(db) == "ai"
+            continue
+        style = placement.show_style(show)
+        counts[placement.show_mode(style)] += 1
+        using_ai += placement.uses_ai(db, style)
+    return {"mode": placement.global_mode(db), **placement.model_status(db), "shows": counts, "shows_using_ai": using_ai}
+
+
+@router.get("/settings/placement")
+def get_placement(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _placement_out(db)
+
+
+@router.put("/settings/placement")
+def put_placement(body: PlacementBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    if body.mode not in placement.MODES:
+        raise HTTPException(400, "Choose the built-in rules or the AI model")
+    if body.mode == "ai" and not placement.model_status(db)["usable"]:
+        raise HTTPException(400, "Add a default AI model that can read images first")
+    settings_store.put(db, settings_store.PLACEMENT_KEY, body.mode)
+    events.log(db, "settings", "placement_saved", None, mode=body.mode)
+    return _placement_out(db)
