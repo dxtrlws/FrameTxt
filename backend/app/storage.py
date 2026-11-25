@@ -23,7 +23,7 @@ from .models import Asset, Card, CardVersion, Event, Job, Still, Theme, utcnow
 
 log = logging.getLogger(__name__)
 
-AI_ACTIONS = ("style_designed", "title_art_sample", "title_art_drawn", "title_art_failed")
+AI_ACTIONS = ("style_designed", "title_art_sample", "title_art_drawn", "title_art_failed", "placement_asked")
 DAYS = 30
 
 
@@ -251,6 +251,7 @@ def stats(db: Session, days: int = DAYS) -> dict[str, Any]:
         "sent_to_plex": count_events("card_applied"),
         "avg_layout_seconds": round(sum(secs) / len(secs), 1) if secs else None,
         "ai_requests": count_events(*AI_ACTIONS),
+        "ai_placement_requests": count_events("placement_asked"),
         "failed_layouts": failed,
         "all_time": {
             "cards": db.scalar(select(func.count()).select_from(Card).where(Card.current_version_id.is_not(None))) or 0,

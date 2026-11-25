@@ -8,7 +8,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 
 - `backend/app/`: FastAPI + SQLAlchemy 2 + Alembic, SQLite (WAL, `busy_timeout` 30 s).
   - `pipeline.py` lays out one card (`run_card`): stills, show theme/title style, faces/zones,
-    readability per spot, rules pick the spot (no AI), render, save `CardVersion`.
+    readability per spot, rules pick the spot, render, save `CardVersion`. If the show uses AI placement
+    (`placement.py`, opt-in per show with a Settings default), the AI picks the still and spot among the options the
+    rules allow (one contact sheet, one request per card); the rules take over, flagged, when it can't.
   - `worker.py`: DB-polled job threads (`FRAMETXT_WORKERS`, default 2); options in `job.message` as `opts:{json}`.
   - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames.
   - `style.py`, `style_auto.py`, `ai/style_ai.py`, `gfonts.py`: per-show title style. The AI reads the
@@ -59,7 +61,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - Keep write transactions short: commit before any network call (TMDB, Plex, AI), or SQLite locks.
 - Layer docs use fractions of a 1920×1080 canvas; layers are `bg` / `scrim` / `label` / `title`.
 - Text only goes in five spots: `bottom_left`, `bottom_right`, `middle_left`, `middle_right`, and `bottom_center`. The
-  automatic layout picks from the first four; `bottom_center` only when the show's style (`text_position`) or the editor asks. Never the top.
+  automatic layout picks from the first four; `bottom_center` only when the show's style (`text_position`), the editor
+  or AI placement picks it. Never the top.
+- Any button that sends AI requests says how many first (e.g. Redo all with AI placement on).
 - The scrim never escalates into a band or big shadow. It is the lightest that reaches ~5:1 contrast;
   otherwise the layout picks another spot, or flags `low_contrast` and adds a soft letter shadow. Its type is the
   show's `scrim_style` (default `soft`, "Soft side"); a strength picked in Title style (`scrim_strength`) is used as is.

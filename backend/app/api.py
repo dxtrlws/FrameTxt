@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, events, plex_service, settings_store, sync, worker
+from . import __version__, events, placement, plex_service, settings_store, sync, worker
 from .config import get_settings
 from .db import get_db
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show
@@ -408,6 +408,7 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             "library_title": show.library.title,
         },
         "seasons": [{"season": n, "episodes": eps} for n, eps in ordered],
+        "placement": placement.show_info(db, show),
     }
 
 

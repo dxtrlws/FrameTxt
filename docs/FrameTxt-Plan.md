@@ -178,6 +178,64 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 4. **Plex apply and log** — apply with backup/restore, Plex thumbnail locks, Series review, History, About + TMDB credit. Gate: locked thumbnails survive a full Plex metadata refresh. ✓ Done, gate checked by Dexter on his Plex server, merged Nov 21, 2026.
 5. **Polish and release** — settings polish, PSD export, font library, docs, Docker release. ✓ Done, tested by Dexter, merged Nov 21, 2026 (the image is published when the first version tag is pushed; see `docs/RELEASE.md`).
 
+## AI placement (agreed with Dexter Nov 25, 2026; built the same day, branch `ai-placement-plan`)
+
+An option for the AI model to choose each card's still and where the text goes. The built-in rules stay the
+default and stay in charge of what's allowed: the AI only chooses among the options the rules accept. This partly
+reverses the Nov 21 change to rules-only placement, as an opt-in.
+
+**The setting**
+- A global default in Settings → AI models: "Where the text goes: Built-in rules (default) / AI model".
+- Each show can override it in Title style → "Where the text goes": Use the default, Automatic (built-in rules),
+  Automatic (AI model), or one fixed spot (as now).
+- "AI model" needs a default AI model that passes the image test; otherwise the choice is greyed out and says why.
+
+**What the AI decides, for each episode**
+- Both the still and the spot, in one request per card.
+- The rules first build the candidates: each of the episode's stills (up to 8) × each spot the rules allow on it.
+  Allowed means: never the top; clear of faces; readable at ~5:1 contrast with the show's shadow. Any of the five
+  spots is allowed, bottom centre included.
+- Each candidate is drawn small with the show's style and numbered. They go to the AI as one contact sheet (one
+  image, cheaper than many). The AI answers with the number of the best one and a short reason.
+- The card shows the AI badge, the model's name and its reason ("AI: the hallway on the left is empty…").
+
+**Falling back to the rules (always flagged, never silent)**
+- No candidate at all (faces in every spot of every still): the rules do what they do today, including pulling
+  new stills.
+- The AI fails, times out, or answers a number that isn't on the sheet: the rules' best candidate, flagged
+  `ai_failed` or `ai_choice_overridden`, shown on the card and in review.
+
+**What wins**
+1. A hand edit in the editor. Never redone by AI.
+2. A still picked by hand in the editor: it's kept; the AI only picks the spot on it.
+3. The show's fixed text position: the AI isn't asked; the rules pick the still, as now.
+4. The AI's pick, among the candidates the rules allow.
+5. The rules' best candidate.
+
+**When it runs**
+- Only when a card is laid out: Lay out N episodes, Redo all, "Use for all episodes" in Title style, Lay out with
+  fresh TMDB stills, and new episodes from a sync or the Plex webhook.
+- Editor: an "Ask AI" button lays out one card with the AI, whatever the show's setting.
+- Never: on a hand edit, while dragging, for previews, or for Title style samples. Cards already laid out don't
+  change until they're laid out again.
+
+**Cost: always say so first**
+- Any button that would send AI requests says how many, and to which model, before it starts. For example: "Redo
+  all lays out 466 episodes. With AI placement on, that's 466 requests to your AI model (Claude Haiku). Continue?"
+  This covers Redo all, Lay out N episodes, Use for all episodes, Lay out with fresh TMDB stills, and Ask AI.
+- New episodes laid out automatically: one request each. Settings → New episodes says so next to the automatic
+  layout switch.
+- Storage and stats already counts AI requests over 30 days; it should split out placement requests.
+
+**Decided when building**
+- Up to 12 tiles on one sheet (4 across), at most 3 per still so several stills are shown, best first by still
+  quality and calm background; more than that are left off. With only one candidate, it's used without asking.
+- "Readable" means the full contrast target (`layout.TARGET_CONTRAST`) with the show's own shadow; a candidate that
+  only works with the low-contrast letter shadow isn't offered.
+- Only the drawn candidates are sent, not the plain stills.
+- No monthly limit yet; the cost is said before every button that lays out cards.
+- Fallback flags: `ai_no_model` (or `ai_model_cannot_read_images`), `ai_nothing_to_pick`, `ai_failed`.
+
 ## Decisions (locked Nov 20, 2026; Phase 2 additions the same day)
 
 | Decision | Choice |
@@ -220,6 +278,7 @@ Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDr
 | Show page buttons | "Title style", "Lay out with fresh TMDB stills" (always shown; "Redo with fresh TMDB stills" once cards exist), "Redo all" once cards exist, and "Lay out N episodes". Lay out places text with the built-in rules only (changed Nov 21, 2026; was: the AI model picked each card's spot) |
 | Title art (changed Nov 20, 2026) | Optional, per show. A separate **image model** in Settings (OpenAI gpt-image-1 or Google Gemini image, the API key can be reused from a saved AI model; or local: Ollama image models such as x/z-image-turbo, or any server with an OpenAI-style /v1/images/generations). Local models are text-to-image only, so the AI model first describes the logo's lettering in words (once per show, kept with the show's art) and every episode is drawn from that description with a fixed per-show seed. The AI model (vision) is for looking at images: reading the poster, checking spelling; only the image model draws draws the episode title in the graphic style of the logo on the show's own poster (never a season poster, so every season matches), like a designer in Photoshop. Only from the Title style window: "Drawn like the logo" → "Draw a sample" → "Use for all episodes" (one image request per episode). Each episode is an edit of the approved sample (sample first, show poster second, OpenAI `input_fidelity: high` where the model takes it; Google gets the same sample-first edit; Ollama and OpenAI-style local servers get the sample as an input image when they accept one, otherwise the same description and per-show seed), swapping only the words, so the show's art stays consistent; "Redraw every episode from this sample" redoes them all, or "Draw title art for N episodes" for new ones. Lay out never calls the image model: it reuses an episode's art while the title and sample are unchanged, otherwise uses the typed title and flags `title_art_missing`. The AI model reads the art back; a misspelt title is drawn once more, then the card falls back to the typed title with `title_art_failed`. The art includes the season/episode line ("S01 · E01", wording unchanged) drawn in the same style above or below the title (Nov 21, 2026), and the spelling check covers it; the typed label layer is hidden. The art is stored as a transparent PNG asset and drawn as an `art` layer; the typed title stays in the document as a hidden layer (still editable, used if the art file is missing). Without an image model everything works as before |
 | Layout decision (changed Nov 21, 2026) | Rules only: they rank the four spots (faces rule a spot out; then readable, calm, unremarkable, dark) and take the top one. Was: the AI model picked among them. Only this first placement follows the rules: a hand edit in the editor always saves, even off the rules (margins, top limit, width, faces); the editor says which rules it breaks, and one that covers a face is flagged `covers_face` for review. Only a card with no title can't be saved |
+| AI placement (Nov 25, 2026) | Optional, per show, with a global default; the built-in rules stay the default. Per episode, the AI picks the still and the spot from the candidates the rules allow (one request per card), and the rules take over, flagged, when it can't. A hand edit, a hand-picked still and a show's fixed spot come first. Every button that would send AI requests says how many first. See "AI placement" |
 | Text position (Nov 22, 2026) | Title style can name one spot for every episode (`text_position`), including bottom centre. It still follows the rules: a still with a face in that spot is swapped for one that's clear (new stills pulled from TMDB and Plex if needed); if none is, the rules pick the spot and the card says so. Automatic (the default) is the rules as before, four spots. |
 
 **Phase 4 checklist**

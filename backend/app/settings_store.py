@@ -22,6 +22,7 @@ IMAGE_MODEL_KEY = "image.model"
 IMAGE_BASE_URL_KEY = "image.base_url"
 IMAGE_QUALITY_KEY = "image.quality"  # OpenAI: low / medium (default) / high
 IMAGE_API_KEY = "image.api_key"  # secret; blank reuses the key of a saved AI model from the same provider
+PLACEMENT_KEY = "placement.default"  # "rules" (default) or "ai": who picks each card's still and spot
 AUTO_LAYOUT_KEY = "sync.auto_layout"  # "1" (default) or "0": lay out new episodes of shows that have cards
 WEBHOOK_ON_KEY = "webhook.on"  # "1" or "0" (default): accept Plex webhooks
 WEBHOOK_CODE_KEY = "webhook.code"  # secret; the code in the webhook address
