@@ -600,7 +600,8 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 
 - [ ] **Upgrading an existing install:** migration 0006 on the real database; the app is locked until the account
       is made, then the library, cards and settings are all still there.
-- [ ] **The Docker image:** builds with `argon2-cffi`; `docker exec -it frametxt frametxt reset-password` works and
+- [ ] **The Docker image:** builds with `argon2-cffi` (done Nov 25: it built on Dexter's Mac and the sign-in tests
+      passed in it); `docker exec -it frametxt frametxt reset-password` works and
       signs every browser out; uvicorn starts with `--no-proxy-headers`.
 - [ ] **The Plex webhook with sign-in on:** a new episode in real Plex still starts a sync (the webhook is open, with
       its own code, and doesn't need the `X-FrameTxt` header).
@@ -642,13 +643,16 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 
 - [ ] The last-resort frame grab with frame grabs switched off (no /media in the tests; the Plex fallback is tested).
 - [ ] Season posters via Plex `/library/metadata/{show}/children` (only a fallback when a show has no poster).
+- [x] Face detection works in Docker against a real Plex (checked by Dexter, Nov 25).
 - [ ] The face detector on defocused or side-on faces (lowering the YuNet threshold was considered, not done), and a
       recorded face check on ~50 episodes.
 - [ ] Editor speed on a slow machine: dragging redraws the whole card.
 
 ### Docker and release
 
-- [ ] The full test suite inside Docker (it passes outside Docker: Windows, Python 3.14).
+- [x] The full test suite inside Docker (Nov 25, on Dexter's Mac, Python 3.12): 201 of 202 passed. The one failure
+      was the test expecting "no face detection", but the image has the face model; the test now checks against
+      whether the model is there, and all 202 pass in Docker.
 - [ ] The pixel test inside Docker (Chromium isn't in the image; it runs on the dev PC).
 - [ ] Google Fonts download from the container (needs internet).
 - [ ] The release workflow on GitHub (nothing has been tagged) and the arm64 build.
