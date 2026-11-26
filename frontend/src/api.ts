@@ -240,7 +240,14 @@ export type AIModel = {
   used_for_layout: boolean;
 };
 
-export type StillSettings = { prefer: "tmdb" | "plex"; use_plex: boolean; tmdb_configured: boolean };
+export type StillSettings = {
+  /** What a layout tries first: TMDB stills, Plex's thumbnails or frames from the video file. */
+  prefer: "tmdb" | "plex" | "frame";
+  use_plex: boolean;
+  tmdb_configured: boolean;
+  media_mounted: boolean;
+  media_root: string;
+};
 
 export type ModelTest = {
   ok: boolean;
@@ -260,6 +267,8 @@ export type MediaSettings = {
   mounted: boolean;
   plex_prefix: string | null;
   frames: boolean;
+  /** "Video frames" is picked under Still sources → Try first. */
+  frames_first: boolean;
   ffmpeg: boolean;
   sample: { plex_path: string | null; container_path: string | null; found: boolean };
   /** Per library: of a few episodes picked at random, how many video files FrameTxt can reach. */

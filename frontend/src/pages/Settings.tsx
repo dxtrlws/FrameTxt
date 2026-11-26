@@ -86,16 +86,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         label: "Stills",
         title: "Stills",
         subtitle: "Where the pictures behind the text come from.",
-        page: ({ onChanged }) => (
-          <>
-            <Card label="Still sources">
-              <StillsForm />
-            </Card>
-            <Card label="Media folder">
-              <MediaForm onSaved={onChanged} />
-            </Card>
-          </>
-        ),
+        page: ({ onChanged }) => <StillsPage onChanged={onChanged} />,
       },
       {
         slug: "placement",
@@ -161,6 +152,28 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 ];
 
 const ALL = GROUPS.flatMap((g) => g.sections);
+
+/** Still sources and the media folder change each other ("Video frames" first turns frame grabs on, and back). */
+function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
+  const [stillsRev, setStillsRev] = useState(0);
+  const [mediaRev, setMediaRev] = useState(0);
+  return (
+    <>
+      <Card label="Still sources">
+        <StillsForm rev={stillsRev} onSaved={() => setMediaRev((n) => n + 1)} />
+      </Card>
+      <Card label="Media folder">
+        <MediaForm
+          rev={mediaRev}
+          onSaved={() => {
+            setStillsRev((n) => n + 1);
+            void onChanged();
+          }}
+        />
+      </Card>
+    </>
+  );
+}
 
 export function Card({ label, children }: { label?: string; children: ReactNode }) {
   return (

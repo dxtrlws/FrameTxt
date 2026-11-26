@@ -242,6 +242,172 @@ def test_grab_video_frames_by_hand(client, fake_plex, tmp_path, monkeypatch):
     assert len(again["added"]) == 5 and len(again["frames"]) == 10
 
 
+def _fake_frames(monkeypatch, calls=None):
+    """ffmpeg stand-in: a detailed 1920x1080 frame per call (a new shade each time)."""
+    import io
+
+    from PIL import Image
+
+    from app import media
+
+    shades = iter(range(40, 250, 3))
+
+    def frame(path, seconds, timeout=60):
+        if calls is not None:
+            calls.append(seconds)
+        img = Image.new("RGB", (1920, 1080), (next(shades), 120, 90))
+        for x in range(0, 1920, 64):
+            img.paste((250, 250, 250), (x, 500, x + 20, 600))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG")
+        return buf.getvalue()
+
+    monkeypatch.setattr(media, "tools_available", lambda: True)
+    monkeypatch.setattr(media, "probe_duration", lambda path, timeout=30: 1800.0)
+    monkeypatch.setattr(media, "grab_frame", frame)
+
+
+def _mount(monkeypatch, root, file_path=None):
+    """Point /media at `root`, holding the episode's video file when `file_path` is given."""
+    from app.config import get_settings
+
+    (root / "Other").mkdir(parents=True, exist_ok=True)
+    if file_path:
+        (root / file_path).parent.mkdir(parents=True, exist_ok=True)
+        (root / file_path).write_bytes(b"video")
+    monkeypatch.setenv("FRAMETXT_MEDIA", str(root))
+    get_settings.cache_clear()
+
+
+def _stills_of(card_id):
+    from app.db import session_scope
+    from app.models import Card, Still
+
+    with session_scope() as db:
+        ep_id = db.get(Card, card_id).episode_id
+        return sorted(s.source for s in db.query(Still).filter(Still.episode_id == ep_id, Still.hidden.is_(False)))
+
+
+def test_video_frames_first_setting(client, fake_plex, tmp_path, monkeypatch):
+    from app.config import get_settings
+
+    _setup(client, fake_plex)
+    monkeypatch.setenv("FRAMETXT_MEDIA", str(tmp_path / "nothing"))
+    get_settings.cache_clear()
+    assert client.get("/api/settings/stills").json()["media_mounted"] is False
+    r = client.put("/api/settings/stills", json={"prefer": "frame", "use_plex": True})
+    assert r.status_code == 409 and "Mount your TV folders" in r.json()["detail"]
+
+    _mount(monkeypatch, tmp_path / "media")
+    client.put("/api/settings/media", json={"plex_prefix": None, "frames": False})
+    st = client.put("/api/settings/stills", json={"prefer": "frame", "use_plex": True}).json()
+    assert st["prefer"] == "frame" and st["media_mounted"] is True
+    media_out = client.get("/api/settings/media").json()
+    assert media_out["frames"] is True and media_out["frames_first"] is True  # picking it turned frame grabs on
+
+    # Turning frame grabs off goes back to TMDB stills first.
+    media_out = client.put("/api/settings/media", json={"plex_prefix": None, "frames": False}).json()
+    assert media_out["frames"] is False and media_out["frames_first"] is False
+    assert client.get("/api/settings/stills").json()["prefer"] == "tmdb"
+    assert client.put("/api/settings/stills", json={"prefer": "video", "use_plex": True}).status_code == 422
+
+
+def test_video_frames_first_layout(client, fake_plex, tmp_path, monkeypatch):
+    from app import stills
+    from app.db import session_scope
+    from app.models import Episode
+
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    eps = [e for e in client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"] if e["title"] != "Episode 3"]
+    first, second = eps[0], eps[1]
+    with session_scope() as db:
+        db.get(Episode, first["id"]).file_path = "/srv/tv/Harbor Lights/S01E01.mkv"
+        db.get(Episode, second["id"]).file_path = "/srv/tv/Harbor Lights/S01E02.mkv"  # not in /media
+    _mount(monkeypatch, tmp_path / "media", "Harbor Lights/S01E01.mkv")
+    calls: list[float] = []
+    _fake_frames(monkeypatch, calls)
+    monkeypatch.setattr(stills, "GOOD_ENOUGH", 0.0)  # any frame counts as good here
+    client.put("/api/settings/media", json={"plex_prefix": "/srv/tv", "frames": False})
+    client.put("/api/settings/stills", json={"prefer": "frame", "use_plex": True})
+
+    client.post(f"/api/shows/{harbor['id']}/layout", json={})
+    _drain()
+    assert client.get("/api/queue").json()["summary"]["failed"] == 0
+    eps = {e["id"]: e for e in client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]}
+
+    # The file is reachable: frames only, and Plex isn't asked (a good frame was found).
+    card = client.get(f"/api/cards/{eps[first['id']]['card_id']}").json()
+    assert card["version"]["analysis"]["still_source"] == "frame"
+    assert not any(f.endswith("_fallback") for f in card["version"]["flags"])
+    assert set(_stills_of(card["card"]["id"])) == {"frame"}
+    assert len(calls) == 5
+
+    # No file in /media: falls back to Plex's thumbnail.
+    other = client.get(f"/api/cards/{eps[second['id']]['card_id']}").json()
+    assert other["version"]["analysis"]["still_source"] == "plex"
+
+
+def test_video_frames_first_adds_frames_to_episodes_with_stills(client, fake_plex, tmp_path, monkeypatch):
+    """Stills fetched before the switch (or by a Title style preview) don't stop frames being tried."""
+    from app.db import session_scope
+    from app.models import Episode
+
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    ep = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"][0]
+    client.post(f"/api/episodes/{ep['id']}/layout", json={})
+    _drain()
+    card_id = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"][0]["card_id"]
+    assert _stills_of(card_id) == ["plex"]
+
+    with session_scope() as db:
+        db.get(Episode, ep["id"]).file_path = "/srv/tv/Harbor Lights/S01E01.mkv"
+    _mount(monkeypatch, tmp_path / "media", "Harbor Lights/S01E01.mkv")
+    calls: list[float] = []
+    _fake_frames(monkeypatch, calls)
+    client.put("/api/settings/media", json={"plex_prefix": "/srv/tv", "frames": True})
+    client.put("/api/settings/stills", json={"prefer": "frame", "use_plex": True})
+
+    # Spoiler-safe: frames come from the first third only, and Plex's thumbnail is left out.
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "spoiler_safe": True}]})
+    client.post(f"/api/episodes/{ep['id']}/layout", json={})
+    _drain()
+    v = client.get(f"/api/cards/{card_id}").json()["version"]
+    assert v["version_no"] == 2 and v["analysis"]["still_source"] == "frame"
+    assert "frame" in _stills_of(card_id)
+    assert calls and max(calls) <= 1800 / 3
+
+    # Laid out again: the frames it has are reused, not grabbed again.
+    n = len(calls)
+    client.post(f"/api/episodes/{ep['id']}/layout", json={})
+    _drain()
+    assert len(calls) == n
+
+
+def test_title_style_preview_stills_respect_spoiler_safe(client, fake_plex):
+    """The Title style window fetches stills the way a layout does: never Plex's thumbnail for a spoiler-safe show."""
+    from app.api_style import _still_for
+    from app.db import session_scope
+    from app.models import Episode, Show
+
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "spoiler_safe": True}]})
+    with session_scope() as db:
+        show = db.get(Show, harbor["id"])
+        ep = db.query(Episode).filter(Episode.show_id == show.id).first()
+        assert _still_for(db, ep, show) == (None, None)  # no TMDB key or /media here, and Plex is off limits
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True, "spoiler_safe": False}]})
+    with session_scope() as db:
+        show = db.get(Show, harbor["id"])
+        ep = db.query(Episode).filter(Episode.show_id == show.id).first()
+        img, _ = _still_for(db, ep, show)
+        assert img is not None
+
+
 def test_status_explains_unusable_ai_model(client, fake_plex):
     _setup(client, fake_plex)
     with FakeHTTP({("POST", "/v1/chat/completions"): lambda r: (200, {"choices": [{"message": {"content": '{"zone": "x"}'}}]})}) as llm:

@@ -612,10 +612,46 @@ Tests: `tests/test_style_defaults.py` (only the allowed fields and values are ke
 style, settings round trip, new shows follow them while saved styles and episode edits win, saving queues no
 layout, sample card on the made-up picture and on a still with no AI request).
 
+### Video frames first (Nov 26, branch `video-frames-first`)
+
+Settings → Stills → Still sources → **Try first** has a third choice, **Video frames**, next to TMDB stills and
+Plex's thumbnails (stored as `stills.prefer` = `frame`).
+
+1. **What a layout does** (`stills.gather`): frames are grabbed from the episode's video file first. TMDB, then
+   Plex, are only asked when no file was reachable (no path from Plex, not under /media, no ffmpeg) or no frame
+   scored as good (`GOOD_ENOUGH`). New frames get the "preferred source" bonus, so they win over a slightly sharper
+   TMDB or Plex still. The usual last resort still applies when nothing gave a still.
+2. **Episodes that already have stills** but no frames (stills fetched before the switch, or by a Title style
+   preview) get frames on their next layout (Lay out, Redo all, new episodes). Frames it already has are reused, not
+   grabbed again. Frames grabbed before the switch keep the score they were stored with.
+3. **The "Grab frames from video files" toggle**: picking Video frames turns it on; turning it off while Video frames
+   is picked goes back to TMDB stills first (`PUT /api/settings/media`). The toggle's hint says so. The two cards on
+   the Stills page reload each other.
+4. **Not mounted**: the choice is greyed out with "Mount your TV folders at /media first", and the API refuses it
+   (409).
+5. **Spoiler-safe shows** are unchanged: frames come from the first third of the episode, and Plex's thumbnail is
+   never used, even as the fallback.
+6. **Title style previews** now fetch stills with the same settings as a layout (`pipeline.still_sources`). Before,
+   they built their own sources and ignored a spoiler-safe show (Plex's thumbnail could be used) and the frame-grab
+   toggle. They still only fetch stills for an episode that has none, for up to 3 sample episodes, and save no card.
+
+Tests: `tests/test_pipeline.py` (`test_video_frames_first_*`: the setting and the toggle, frames first with no Plex
+request when a frame is good, Plex fallback when the file isn't in /media, frames added to an episode that had Plex
+stills, spoiler-safe frame times, no second grab; `test_title_style_preview_stills_respect_spoiler_safe`).
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
 they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.
+
+### Video frames first (branch `video-frames-first`)
+
+- [ ] **Pick Video frames** with your real /media: a show laid out again uses frames from the files; an episode whose
+      file isn't reachable still gets a TMDB or Plex still. How long does a whole show take with ffmpeg?
+- [ ] **Are the frames good enough** as the first choice (sharpness, faces, black or blurry moments), compared with
+      TMDB stills on the same show?
+- [ ] **A spoiler-safe show** with Video frames first: only frames from the first third, never Plex's thumbnail.
+- [ ] **Turn "Grab frames" off** while Video frames is picked: Try first goes back to TMDB stills.
 
 ### Default title style (branch `default-title-style`)
 
