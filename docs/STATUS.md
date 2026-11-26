@@ -3,7 +3,7 @@
 ## Where things stand
 
 - **Phase 1 (foundations):** done, tested by Dexter, merged to `main`.
-- **Phase 2 (stills + AI layout + title art):** done. Dexter tested every round through Nov 21 (AI badges,
+- **Phase 2 (stills + AI layout + title art):** done (title art was taken out again on Nov 26). Dexter tested every round through Nov 21 (AI badges,
   poster-matched styles, gentle shadows, title art with OpenAI including the S/E line) and approved it;
   `phase-2-stills-layout` merged to `main` on Nov 21. The roadmap's 50-episode face gate wasn't recorded as a
   separate check; Dexter accepted the phase from his own testing.
@@ -612,17 +612,79 @@ Tests: `tests/test_style_defaults.py` (only the allowed fields and values are ke
 style, settings round trip, new shows follow them while saved styles and episode edits win, saving queues no
 layout, sample card on the made-up picture and on a still with no AI request).
 
-### Fonts moved into Settings (Nov 26, branch `fonts-in-settings`)
+### Video frames first (Nov 26, branch `video-frames-first`)
 
-The Fonts page is now part of Settings → Cards → **Fonts and placement** (was "Placement and fonts", which only
-showed face detection and linked to the Fonts page). It has two cards: Face detection, and Fonts (the same font
-library: sample text, upload, delete). Fonts is no longer in the sidebar. Old addresses still work: `/fonts` and
-`/settings/placement` go to `/settings/fonts`. Frontend only; no API change.
+Settings → Stills → Still sources → **Try first** has a third choice, **Video frames**, next to TMDB stills and
+Plex's thumbnails (stored as `stills.prefer` = `frame`).
+
+1. **What a layout does** (`stills.gather`): frames are grabbed from the episode's video file first. TMDB, then
+   Plex, are only asked when no file was reachable (no path from Plex, not under /media, no ffmpeg) or no frame
+   scored as good (`GOOD_ENOUGH`). New frames get the "preferred source" bonus, so they win over a slightly sharper
+   TMDB or Plex still. The usual last resort still applies when nothing gave a still.
+2. **Episodes that already have stills** but no frames (stills fetched before the switch, or by a Title style
+   preview) get frames on their next layout (Lay out, Redo all, new episodes). Frames it already has are reused, not
+   grabbed again. Frames grabbed before the switch keep the score they were stored with.
+3. **The "Grab frames from video files" toggle**: picking Video frames turns it on; turning it off while Video frames
+   is picked goes back to TMDB stills first (`PUT /api/settings/media`). The toggle's hint says so. The two cards on
+   the Stills page reload each other.
+4. **Not mounted**: the choice is greyed out with "Mount your TV folders at /media first", and the API refuses it
+   (409).
+5. **Spoiler-safe shows** are unchanged: frames come from the first third of the episode, and Plex's thumbnail is
+   never used, even as the fallback.
+6. **Title style previews** now fetch stills with the same settings as a layout (`pipeline.still_sources`). Before,
+   they built their own sources and ignored a spoiler-safe show (Plex's thumbnail could be used) and the frame-grab
+   toggle. They still only fetch stills for an episode that has none, for up to 3 sample episodes, and save no card.
+
+Tests: `tests/test_pipeline.py` (`test_video_frames_first_*`: the setting and the toggle, frames first with no Plex
+request when a frame is good, Plex fallback when the file isn't in /media, frames added to an episode that had Plex
+stills, spoiler-safe frame times, no second grab; `test_title_style_preview_stills_respect_spoiler_safe`).
+### Title art taken out (Nov 26, branch `remove-title-art`)
+
+Dexter: the image model hasn't been reliable, so the title art feature is gone.
+
+1. **Settings → AI models:** the "Image model (title art)" card is gone, and the copy no longer mentions title
+   art (page subtitle, the AI model card, a model's "Used to…" line, setup step 5).
+2. **Title style:** the "Title lettering" box ("Typed in a font" / "Drawn like the logo", Draw a sample, Draw title
+   art for N episodes, Redraw every episode) and the art sample preview are gone. "Use for all episodes" just lays
+   the show out again.
+3. **Card editor:** the Typed / Title art switch is gone. A card that already shows title art says "Old title art";
+   moving the text keeps it, and any other change (spot, still, shadow, text, style) uses the typed title.
+4. **Backend:** removed `title_art.py`, `ai/image_gen.py`, `/api/settings/image-model*`, `/api/shows/{id}/style/art/*`,
+   `/api/title-art/{id}`, `art` in `GET/PUT /api/shows/{id}/style` (an old client sending it is ignored), the
+   `image_model` capability and the `draw_art` job option (an old queued job carrying it just lays out).
+5. **Old cards (decision):** the renderers keep drawing what's saved. A version with an `art` layer looks the same in
+   the editor, in Review, as the JPG and in Plex, and `/api/art/{id}` still serves its PNG; `imaging/render.py` and
+   `card/render.ts` are unchanged (so is `imaging/layout.py`, whose art support the pixel test uses to build its
+   title art cases). Laying the card out again (Redo all, Use for all episodes, new episodes, an editor draft)
+   uses the typed title, even if the show had title art on. No migration: the old `image.*` settings (including an
+   encrypted image API key, if one was saved) and `label_style["art"]` stay in the database unused. Settings →
+   Storage can still free title art files no card uses, and the all-time count of title art drawings shows only
+   when it isn't 0.
+
+Tests: `tests/test_title_art.py` removed. `tests/test_old_title_art.py`: a card saved with an art layer still
+renders it (JPG, `/api/art`, the editor check); an editor draft and a re-layout use the typed title with no
+title art flags; the removed routes are gone.
 
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
 they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.
+
+### Video frames first (branch `video-frames-first`)
+
+- [ ] **Pick Video frames** with your real /media: a show laid out again uses frames from the files; an episode whose
+      file isn't reachable still gets a TMDB or Plex still. How long does a whole show take with ffmpeg?
+- [ ] **Are the frames good enough** as the first choice (sharpness, faces, black or blurry moments), compared with
+      TMDB stills on the same show?
+- [ ] **A spoiler-safe show** with Video frames first: only frames from the first third, never Plex's thumbnail.
+- [ ] **Turn "Grab frames" off** while Video frames is picked: Try first goes back to TMDB stills.
+### Title art taken out (branch `remove-title-art`)
+
+- [ ] **Settings → AI models** shows only the AI model and Where the text goes; nothing mentions title art.
+- [ ] **A show that had title art on:** Title style has no title art options; "Use for all episodes" lays it out
+      with the typed title.
+- [ ] **A card that shows title art:** it still looks the same in Review, the editor and Plex; moving the text keeps
+      the art; changing the spot or the still switches to the typed title.
 
 ### Default title style (branch `default-title-style`)
 
@@ -639,8 +701,8 @@ they're checked. Automated tests cover all of these against fakes; what's missin
       contact sheet and pick sensibly; are its reasons useful; how long a card takes.
 - [ ] **How often it's asked at all** on real stills: if few spots reach full contrast, most cards say "No spot
       passed the rules for the AI" and the rules pick.
-- [ ] **The cost warnings** on Redo all, Lay out N, fresh TMDB stills, Use for all episodes, drawing title art and
-      Ask AI, and the New episodes note in Settings.
+- [ ] **The cost warnings** on Redo all, Lay out N, fresh TMDB stills, Use for all episodes and Ask AI, and the
+      New episodes note in Settings.
 - [ ] **A model that fails** (no key, rate limit): the card is flagged "AI model failed, used rules".
 
 ### Sign-in and security (PR #23, branch `sign-in`)
@@ -675,16 +737,6 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 - [ ] **Per-episode style** clicked through in the editor (tested through the API only).
 - [ ] **Uploaded fonts** in Docker, and reading the poster with your own fonts using a real AI model.
 - [ ] **"Reply didn't contain valid JSON"** fix with the real model that failed on 1883.
-
-### Title art and AI
-
-- [ ] Title art with a real image model (only tested against a fake server): how close the lettering is to the
-      logo, clean edges after the background is removed (Google), cost and speed per episode, and whether the art
-      looks the same across a season.
-- [ ] Ollama image generation against a real server. The request fields (`width`, `height`, `options.seed`) and the
-      reply field (`image`) come from community reports, not official docs; the API is experimental. How well a
-      local model matches a logo from a description alone is unknown.
-- [ ] Whether Ollama image models accept an input image (`images`); FrameTxt retries text-only if not.
 
 ### Stills and layout
 
