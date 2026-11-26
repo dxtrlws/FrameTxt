@@ -584,7 +584,7 @@ export function AiModelList() {
 
 // -- media folder ----------------------------------------------------------------------
 
-export function MediaForm({ onSaved }: { onSaved?: () => void }) {
+export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: number }) {
   const [m, setM] = useState<MediaSettings | null>(null);
   const [prefix, setPrefix] = useState("");
   const [busy, setBusy] = useState<"detect" | "save" | null>(null);
@@ -595,8 +595,9 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
     setPrefix(r.plex_prefix ?? "");
   };
   useEffect(() => {
-    api.get<MediaSettings>("/api/settings/media").then(apply);
-  }, []);
+    // A change under Still sources (rev > 0) only refreshes the toggle: keep a folder being typed.
+    api.get<MediaSettings>("/api/settings/media").then(rev ? setM : apply);
+  }, [rev]);
 
   const detect = async () => {
     setBusy("detect");
@@ -691,8 +692,10 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
         <div className="flex flex-col gap-0.5">
           <span className="text-sm">Grab frames from video files</span>
           <span className="text-xs text-muted">
-            Used automatically when Plex and TMDB have no good still. You can always grab frames for one episode with "Video frames" in
-            the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
+            {m.frames_first
+              ? 'Tried first, because "Video frames" is picked under Still sources. Turning this off goes back to TMDB stills first.'
+              : "Used automatically when Plex and TMDB have no good still."}{" "}
+            You can always grab frames for one episode with "Video frames" in the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
           </span>
         </div>
         <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
@@ -705,41 +708,59 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
 
 // -- still sources -----------------------------------------------------------------------
 
-export function StillsForm() {
+export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: number }) {
   const [st, setSt] = useState<StillSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     api.get<StillSettings>("/api/settings/stills").then(setSt);
-  }, []);
+  }, [rev]);
   const save = async (next: Partial<StillSettings>) => {
     if (!st) return;
-    setSt(await api.put<StillSettings>("/api/settings/stills", { prefer: next.prefer ?? st.prefer, use_plex: next.use_plex ?? st.use_plex }));
+    setError(null);
+    try {
+      setSt(await api.put<StillSettings>("/api/settings/stills", { prefer: next.prefer ?? st.prefer, use_plex: next.use_plex ?? st.use_plex }));
+      onSaved?.();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+    }
   };
   if (!st) return <Spinner className="text-muted" />;
+  const choices = [
+    ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them.", null],
+    ["plex", "Plex's thumbnails", "Whatever Plex shows today, which other apps may have changed.", null],
+    [
+      "frame",
+      "Video frames",
+      "Moments picked from the episode's own video file. TMDB and Plex only when no file or no good frame.",
+      st.media_mounted ? null : `Mount your TV folders at ${st.media_root} first (see Media folder below)`,
+    ],
+  ] as const;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <span className="text-xs text-muted">Try first</span>
-        <div className="grid grid-cols-2 gap-2">
-          {(
-            [
-              ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them."],
-              ["plex", "Plex's thumbnails", "Whatever Plex shows today, which other apps may have changed."],
-            ] as const
-          ).map(([id, label, sub]) => (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {choices.map(([id, label, sub, whyNot]) => (
             <button
               key={id}
               onClick={() => save({ prefer: id })}
+              disabled={!!whyNot && st.prefer !== id}
+              title={whyNot ?? undefined}
               className={cx(
-                "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left",
-                st.prefer === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line hover:bg-raised",
+                "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-50",
+                st.prefer === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line enabled:hover:bg-raised",
               )}
             >
               <span className="text-sm font-medium">{label}</span>
-              <span className="text-[11px] leading-4 text-muted">{sub}</span>
+              <span className="text-[11px] leading-4 text-muted [overflow-wrap:anywhere]">{whyNot ?? sub}</span>
             </button>
           ))}
         </div>
         {!st.tmdb_configured && <span className="text-xs text-stale">Add a TMDB key above to use TMDB stills.</span>}
+        {st.prefer === "frame" && (
+          <span className="text-xs text-muted">Frame grabs (Media folder below) stay on while video frames come first.</span>
+        )}
+        <ErrorLine text={error} />
       </div>
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">
