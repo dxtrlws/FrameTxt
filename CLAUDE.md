@@ -12,7 +12,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     (`placement.py`, opt-in per show with a Settings default), the AI picks the still and spot among the options the
     rules allow (one contact sheet, one request per card); the rules take over, flagged, when it can't.
   - `worker.py`: DB-polled job threads (`FRAMETXT_WORKERS`, default 2); options in `job.message` as `opts:{json}`.
-  - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames.
+  - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames. Settings → Stills → Try first can put Plex first, or
+    video frames first (`stills.prefer` = `frame`: frames, then TMDB / Plex only when no file or no good frame).
   - `style.py`, `style_auto.py`, `ai/style_ai.py`, `gfonts.py`: per-show title style. The AI reads the
     lettering off the show's own poster (not season posters) only when asked in the Title style window (never during layout), and Google Fonts are fetched on demand to `/config/fonts/google`.
   - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`. `effective_style` puts the user's

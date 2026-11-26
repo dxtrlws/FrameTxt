@@ -274,9 +274,10 @@ def _media_out(db: Session) -> dict[str, Any]:
     mapped = (media.locate(sample, prefix, settings.media_dir) or media.map_path(sample, prefix, settings.media_dir)) if sample else None
     return {
         "media_root": str(settings.media_dir),
-        "mounted": settings.media_dir.is_dir() and any(settings.media_dir.iterdir()),
+        "mounted": _mounted(),
         "plex_prefix": prefix,
         "frames": settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",
+        "frames_first": settings_store.get(db, settings_store.STILLS_PREFER_KEY) == "frame",
         "ffmpeg": media.tools_available(),
         "sample": {"plex_path": sample, "container_path": str(mapped) if mapped else None, "found": bool(mapped and mapped.is_file())},
         "libraries": _library_check(db, prefix, settings.media_dir),
@@ -315,6 +316,9 @@ def get_media(db: Session = Depends(get_db)) -> dict[str, Any]:
 def put_media(body: MediaBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     settings_store.put(db, settings_store.MEDIA_PREFIX_KEY, (body.plex_prefix or "").strip() or None)
     settings_store.put(db, settings_store.FRAMES_KEY, "1" if body.frames else "0")
+    if not body.frames and settings_store.get(db, settings_store.STILLS_PREFER_KEY) == "frame":
+        # Frame grabs off: video frames can't be what's tried first any more.
+        settings_store.put(db, settings_store.STILLS_PREFER_KEY, "tmdb")
     events.log(db, "settings", "media_settings_saved", prefix=body.plex_prefix, frames=body.frames)
     return _media_out(db)
 
@@ -340,8 +344,13 @@ def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 class StillsBody(BaseModel):
-    prefer: str = Field(default="tmdb", pattern="^(tmdb|plex)$")
+    prefer: str = Field(default="tmdb", pattern="^(tmdb|plex|frame)$")
     use_plex: bool = True
+
+
+def _mounted() -> bool:
+    root = get_settings().media_dir
+    return root.is_dir() and any(root.iterdir())
 
 
 def _stills_out(db: Session) -> dict[str, Any]:
@@ -349,6 +358,8 @@ def _stills_out(db: Session) -> dict[str, Any]:
         "prefer": settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
         "use_plex": settings_store.get(db, settings_store.STILLS_USE_PLEX_KEY, "1") == "1",
         "tmdb_configured": bool(settings_store.get(db, settings_store.TMDB_KEY)),
+        "media_mounted": _mounted(),
+        "media_root": str(get_settings().media_dir),
     }
 
 
@@ -359,6 +370,10 @@ def get_stills(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 @router.put("/settings/stills")
 def put_stills(body: StillsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    if body.prefer == "frame":
+        if not _mounted():
+            raise HTTPException(409, f"Mount your TV folders at {get_settings().media_dir} first (see Media folder)")
+        settings_store.put(db, settings_store.FRAMES_KEY, "1")  # video frames first needs frame grabs on
     settings_store.put(db, settings_store.STILLS_PREFER_KEY, body.prefer)
     settings_store.put(db, settings_store.STILLS_USE_PLEX_KEY, "1" if body.use_plex else "0")
     events.log(db, "settings", "still_sources_saved", prefer=body.prefer, use_plex=body.use_plex)

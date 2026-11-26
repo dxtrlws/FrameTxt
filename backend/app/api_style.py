@@ -36,7 +36,6 @@ from .models import Asset, CardVersion, Episode, Show, Still
 from .pipeline import default_model_config, rules_layout
 from .theme import effective_style, ensure_theme, reset_style, save_style, title_scale
 from .titles import is_placeholder_title
-from .tmdb import TMDB
 
 log = logging.getLogger("frametxt.style")
 router = APIRouter(prefix="/api")
@@ -89,16 +88,11 @@ def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None
                 return assets.open_image(db.get(Asset, st.asset_id)), (v.layers or {}).get("zone")
     have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False))), key=lambda s: -(s.quality_score or 0))
     if not have:
+        # The same sources a layout uses (Settings → Stills, spoiler-safe shows), so the stills
+        # fetched here are the ones the show's cards get later.
         server = plex_service.current_server(db)
-        key = settings_store.get(db, settings_store.TMDB_KEY)
-        src = stills.StillSources(
-            plex=plex_service.client_for(db, server) if server else None,
-            tmdb=TMDB(key) if key else None,
-            plex_prefix=settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
-            media_root=get_settings().media_dir,
-            use_plex=settings_store.get(db, settings_store.STILLS_USE_PLEX_KEY, "1") == "1",
-            prefer=settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
-        )
+        plex = plex_service.client_for(db, server) if server else None
+        src = still_sources(db, show, plex, settings_store.get(db, settings_store.TMDB_KEY))
         have = sorted(stills.gather(db, ep, show, src).stills, key=lambda s: -(s.quality_score or 0))
     for st in have:
         if st.asset_id:
