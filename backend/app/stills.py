@@ -1,12 +1,16 @@
 """Collect candidate stills for an episode.
 
-Sources, in the order they're tried:
+Sources, in the order they're tried by default:
 1. TMDB episode stills (needs a TMDB key). Tried first by default: Plex thumbnails
    are sometimes replaced by other apps (or, later, by FrameTxt itself).
 2. Plex's current thumbnail, unless switched off in Settings or the library is
    spoiler-safe (Plex may have picked any frame of the episode).
 3. Frames grabbed from the video file with ffmpeg (needs /media mapped), only when
    1-2 gave nothing good, since it's the slowest.
+Settings → Stills → "Try first" can put Plex ahead of TMDB, or video frames first: then
+frames are grabbed before anything else (even with frame grabs switched off) and TMDB /
+Plex are only asked when no file was reachable or no frame was good. An episode that
+already has stills but no frames gets frames on its next layout.
 Last resort, when all of that gave no still at all (e.g. an episode TMDB doesn't
 list, such as one only released on DVD): frames are grabbed even if frame grabs are
 switched off, then Plex's thumbnail is used even if "Use Plex's current thumbnails"
@@ -57,8 +61,13 @@ class StillSources:
     spoiler_safe: bool = False
     frames_enabled: bool = True
     use_plex: bool = True  # Settings: "Use Plex's current thumbnails"
-    prefer: str = "tmdb"  # "tmdb" or "plex"
+    prefer: str = "tmdb"  # "tmdb", "plex" or "frame" (Settings: "Try first")
     say: Callable[[str], None] | None = None  # progress for the Queue screen
+
+    @property
+    def frames_on(self) -> bool:
+        """Frame grabs are on in Settings, or video frames are what to try first."""
+        return self.frames_enabled or self.prefer == "frame"
 
     def allowed(self, source: str) -> bool:
         if source == "plex":
@@ -209,7 +218,10 @@ def gather(
     a set like {"tmdb"} re-fetches just those sources and keeps the rest."""
     refresh_set: set[str] = set(SOURCES) if refresh is True else set(refresh or ())
     have = [s for s in db.scalars(select(Still).where(Still.episode_id == episode.id, Still.hidden.is_(False))) if src.allowed(s.source)]
-    if not refresh_set and have:
+    # With video frames first, an episode that has stills but no frames yet (e.g. stills fetched
+    # before the setting changed, or by a Title style preview) gets frames now.
+    wants_frames = src.prefer == "frame" and bool(episode.file_path) and not any(s.source == "frame" for s in have)
+    if not refresh_set and have and not wants_frames:
         return Gathered(have)
 
     out: list[Still] = [s for s in have if s.source not in refresh_set]
@@ -270,7 +282,7 @@ def gather(
             notes.append(f"plex: {exc}")
 
     def fetch_frames(last_resort: bool = False) -> None:
-        if not src.frames_enabled and not last_resort:
+        if not src.frames_on and not last_resort:
             notes.append("frames_off")
             return
         if last_resort and "frames_off" in notes:
@@ -293,20 +305,29 @@ def gather(
                     out.append(s)
         except media.MediaError as exc:
             notes.append(f"frames: {exc}")
-        if last_resort and len(out) > before and not src.frames_enabled:
+        if last_resort and len(out) > before and not src.frames_on:
             fallback.add("frame")
 
     fetchers = {"tmdb": fetch_tmdb, "plex": fetch_plex}
-    for source in ("tmdb", "plex") if src.prefer == "tmdb" else ("plex", "tmdb"):
-        if source in refresh_set or not any(s.source == source for s in out):
-            fetchers[source]()
-    has_frames = any(s.source == "frame" for s in out)
-    if "frame" in refresh_set or (_best(out) < GOOD_ENOUGH and not has_frames):
-        fetch_frames()
+    if src.prefer == "frame":
+        # Frames first; TMDB and Plex only when no file was reachable or no frame was good.
+        if "frame" in refresh_set or not any(s.source == "frame" for s in out):
+            fetch_frames()
+        for source in ("tmdb", "plex"):
+            good = bool(out) and _best(out) >= GOOD_ENOUGH
+            if source in refresh_set or (not good and not any(s.source == source for s in out)):
+                fetchers[source]()
+    else:
+        for source in ("tmdb", "plex") if src.prefer == "tmdb" else ("plex", "tmdb"):
+            if source in refresh_set or not any(s.source == source for s in out):
+                fetchers[source]()
+        has_frames = any(s.source == "frame" for s in out)
+        if "frame" in refresh_set or (_best(out) < GOOD_ENOUGH and not has_frames):
+            fetch_frames()
 
     # Last resort: nothing at all yet (e.g. TMDB doesn't list the episode). Frames first,
     # since a Plex thumbnail may already carry another app's text.
-    if not out and not src.frames_enabled:
+    if not out and not src.frames_on:
         fetch_frames(last_resort=True)
     if not out and not src.allowed("plex") and src.last_resort("plex"):
         fetch_plex(last_resort=True)

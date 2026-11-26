@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Status } from "../api";
-import { Link, navigate, usePath } from "../router";
-import { AiModelList, ImageModelForm, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
+import { Link, usePath } from "../router";
+import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { cx, PageHeader } from "../ui";
 import { Fonts } from "./Fonts";
 import { PlexSettings } from "./SettingsPlex";
@@ -39,22 +39,19 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         slug: "ai",
         label: "AI models",
         title: "AI models",
-        subtitle: "Optional. Used for title styles, title art and, if you turn it on, where the text goes.",
-        page: ({ onChanged }) => (
+        subtitle: "Optional. Used for title styles and, if you turn it on, where the text goes.",
+        page: () => (
           <>
             <Card label="AI model">
               <p className="text-xs text-muted">
-                Used to <span className="text-text">look at</span> images, not to draw them: it reads the title lettering off a
-                show's poster (Title style), checks the spelling of title art and, if you turn it on below, picks where the
-                text goes. A small, cheap vision model is enough. Claude, GPT, Gemini and Ollama vision models all work.
+                Used to look at images: it reads the title lettering off a show's poster (Title style) and, if you turn it on
+                below, picks where the text goes. A small, cheap vision model is enough. Claude, GPT, Gemini and Ollama vision
+                models all work.
               </p>
               <AiModelList />
             </Card>
             <Card label="Where the text goes">
               <PlacementForm />
-            </Card>
-            <Card label="Image model (title art)">
-              <ImageModelForm onSaved={onChanged} />
             </Card>
           </>
         ),
@@ -87,16 +84,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         label: "Stills",
         title: "Stills",
         subtitle: "Where the pictures behind the text come from.",
-        page: ({ onChanged }) => (
-          <>
-            <Card label="Still sources">
-              <StillsForm />
-            </Card>
-            <Card label="Media folder">
-              <MediaForm onSaved={onChanged} />
-            </Card>
-          </>
-        ),
+        page: ({ onChanged }) => <StillsPage onChanged={onChanged} />,
       },
       {
         slug: "fonts",
@@ -163,6 +151,28 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 const ALL = GROUPS.flatMap((g) => g.sections);
 /** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement". */
 const MOVED: Record<string, string> = { placement: "fonts" };
+
+/** Still sources and the media folder change each other ("Video frames" first turns frame grabs on, and back). */
+function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
+  const [stillsRev, setStillsRev] = useState(0);
+  const [mediaRev, setMediaRev] = useState(0);
+  return (
+    <>
+      <Card label="Still sources">
+        <StillsForm rev={stillsRev} onSaved={() => setMediaRev((n) => n + 1)} />
+      </Card>
+      <Card label="Media folder">
+        <MediaForm
+          rev={mediaRev}
+          onSaved={() => {
+            setStillsRev((n) => n + 1);
+            void onChanged();
+          }}
+        />
+      </Card>
+    </>
+  );
+}
 
 export function Card({ label, children }: { label?: string; children: ReactNode }) {
   return (

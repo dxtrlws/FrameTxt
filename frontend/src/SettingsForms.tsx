@@ -7,8 +7,6 @@ import {
   placementWhyNot,
   timeAgo,
   type AIModel,
-  type ImageModelSettings,
-  type ImageProvider,
   type MediaSettings,
   type ModelTest,
   type PlacementSettings,
@@ -35,151 +33,6 @@ function ErrorLine({ text }: { text: string | null }) {
     <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text">
       {text}
     </p>
-  );
-}
-
-// -- Image model (title art) -------------------------------------------------------------
-
-/** The model that draws title art in the style of each show's logo. Optional: without it,
- * titles are typed in a font. Only used from a show's Title style window. */
-export function ImageModelForm({ onSaved }: { onSaved?: () => void }) {
-  const [state, setState] = useState<ImageModelSettings | null>(null);
-  const [provider, setProvider] = useState<ImageProvider>("openai");
-  const [model, setModel] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [quality, setQuality] = useState<"low" | "medium" | "high">("medium");
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
-
-  const load = (s: ImageModelSettings) => {
-    setState(s);
-    if (s.configured && s.provider) {
-      setProvider(s.provider);
-      setModel(s.model ?? "");
-      setBaseUrl(s.base_url ?? "");
-      setQuality(s.quality ?? "medium");
-    }
-  };
-
-  useEffect(() => {
-    api.get<ImageModelSettings>("/api/settings/image-model").then(load).catch(() => setState({ configured: false, defaults: {} }));
-  }, []);
-
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    setResult(null);
-    try {
-      const r = await api.put<ImageModelSettings>("/api/settings/image-model", { provider, model, quality, api_key: key || null, base_url: local ? baseUrl || null : null });
-      load(r);
-      setResult(r.test ?? null);
-      setKey("");
-      onSaved?.();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save the image model.");
-    }
-    setBusy(false);
-  };
-
-  const remove = async () => {
-    const r = await fetch("/api/settings/image-model", { method: "DELETE", headers: FRAMETXT_HEADER });
-    if (r.ok) {
-      load(await r.json());
-      setResult(null);
-      onSaved?.();
-    }
-  };
-
-  const fallback = state?.defaults?.[provider] ?? "";
-  const local = provider === "ollama" || provider === "openai_local";
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="text-xs text-muted">
-        This is the only model that <span className="text-text">draws</span> anything: it draws each episode title in the
-        style of the show's logo, like a designer would in Photoshop. Optional: without it, titles are typed in a font. It's
-        only used when you ask for it in a show's Title style, and each episode is one image request.
-      </p>
-      {state?.configured && (
-        <div className="flex items-center gap-3 rounded-lg border border-approved/30 bg-approved/5 px-3.5 py-2.5 text-sm">
-          <span className="text-approved">✓ {state.name}</span>
-          <span className="font-mono text-xs text-muted">
-            {state.api_key ?? (state.key_from_ai_model ? "using your AI model's key" : state.local ? state.base_url ?? "localhost" : "no key")}
-          </span>
-          <button className="ml-auto text-xs text-muted hover:text-text" onClick={remove}>
-            Remove
-          </button>
-        </div>
-      )}
-      <div className="flex flex-wrap items-start gap-3">
-        <Field label="Company">
-          <select className={field} value={provider} onChange={(e) => setProvider(e.target.value as ImageProvider)}>
-            <option value="openai">OpenAI</option>
-            <option value="google">Google (Gemini)</option>
-            <option value="ollama">Ollama (local)</option>
-            <option value="openai_local">Other local server (OpenAI-style)</option>
-          </select>
-        </Field>
-        <Field label="Model" hint={fallback ? `Blank uses ${fallback}` : "As named on your server"}>
-          <input className={field} value={model} onChange={(e) => setModel(e.target.value)} placeholder={fallback} spellCheck={false} />
-        </Field>
-        {provider === "openai" && (
-          <Field label="Quality" hint="Higher costs more">
-            <select className={field} value={quality} onChange={(e) => setQuality(e.target.value as "low" | "medium" | "high")}>
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-            </select>
-          </Field>
-        )}
-      </div>
-      {local && (
-        <>
-          <p className="rounded-lg border border-line bg-raised/50 px-3.5 py-2.5 text-xs text-muted">
-            Local models can't look at the poster, so your AI model first describes the logo's lettering in words (once per
-            show) and the local model draws from that description. The match is usually looser than with OpenAI or Google.
-            {provider === "ollama" && (
-              <>
-                {" "}
-                Ollama's image generation is experimental: pull an image model first, e.g.{" "}
-                <span className="font-mono text-text">ollama pull x/z-image-turbo</span>.
-              </>
-            )}
-          </p>
-          <Field
-            label="Server address"
-            hint={
-              provider === "ollama"
-                ? "Where Ollama runs, as seen from the FrameTxt container, e.g. http://192.168.1.20:11434. Blank uses http://localhost:11434."
-                : "Base address of a server with /v1/images/generations (LocalAI, ComfyUI or Stable Diffusion wrappers), e.g. http://192.168.1.20:8080/v1"
-            }
-          >
-            <input className={field} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://192.168.1.20:11434" spellCheck={false} />
-          </Field>
-        </>
-      )}
-      <div className="flex items-end gap-3">
-        {provider !== "ollama" && (
-          <Field
-            label={state?.configured && state.api_key ? "Replace API key" : local ? "API key (if your server needs one)" : "API key"}
-            hint={local ? undefined : "Leave blank to use the key of an AI model you saved from the same company."}
-          >
-            <input className={field} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="paste it here" />
-          </Field>
-        )}
-        <Button onClick={save} busy={busy} className="mb-[22px]">
-          Check and save
-        </Button>
-      </div>
-      {result && (
-        <p className={cx("text-sm", result.ok ? "text-approved" : "text-stale")}>
-          {result.ok ? "✓ " : ""}
-          {result.message}
-        </p>
-      )}
-      <ErrorLine text={error} />
-    </div>
   );
 }
 
@@ -512,7 +365,7 @@ export function AiModelList() {
               </span>
               <span className={cx("text-xs", m.used_for_layout ? "text-approved" : "text-stale")}>
                 {m.used_for_layout
-                  ? "✓ Used to read the poster for Title style, to check title art and, if it's on, for AI placement"
+                  ? "✓ Used to read the poster for Title style and, if it's on, for AI placement"
                   : !m.supports_vision
                     ? "Not used: it couldn't read the test image. Test again, or pick a model that supports images."
                     : "Not used: only the default model is used"}
@@ -584,7 +437,7 @@ export function AiModelList() {
 
 // -- media folder ----------------------------------------------------------------------
 
-export function MediaForm({ onSaved }: { onSaved?: () => void }) {
+export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: number }) {
   const [m, setM] = useState<MediaSettings | null>(null);
   const [prefix, setPrefix] = useState("");
   const [busy, setBusy] = useState<"detect" | "save" | null>(null);
@@ -595,8 +448,9 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
     setPrefix(r.plex_prefix ?? "");
   };
   useEffect(() => {
-    api.get<MediaSettings>("/api/settings/media").then(apply);
-  }, []);
+    // A change under Still sources (rev > 0) only refreshes the toggle: keep a folder being typed.
+    api.get<MediaSettings>("/api/settings/media").then(rev ? setM : apply);
+  }, [rev]);
 
   const detect = async () => {
     setBusy("detect");
@@ -691,8 +545,10 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
         <div className="flex flex-col gap-0.5">
           <span className="text-sm">Grab frames from video files</span>
           <span className="text-xs text-muted">
-            Used automatically when Plex and TMDB have no good still. You can always grab frames for one episode with "Video frames" in
-            the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
+            {m.frames_first
+              ? 'Tried first, because "Video frames" is picked under Still sources. Turning this off goes back to TMDB stills first.'
+              : "Used automatically when Plex and TMDB have no good still."}{" "}
+            You can always grab frames for one episode with "Video frames" in the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
           </span>
         </div>
         <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
@@ -705,41 +561,59 @@ export function MediaForm({ onSaved }: { onSaved?: () => void }) {
 
 // -- still sources -----------------------------------------------------------------------
 
-export function StillsForm() {
+export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: number }) {
   const [st, setSt] = useState<StillSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     api.get<StillSettings>("/api/settings/stills").then(setSt);
-  }, []);
+  }, [rev]);
   const save = async (next: Partial<StillSettings>) => {
     if (!st) return;
-    setSt(await api.put<StillSettings>("/api/settings/stills", { prefer: next.prefer ?? st.prefer, use_plex: next.use_plex ?? st.use_plex }));
+    setError(null);
+    try {
+      setSt(await api.put<StillSettings>("/api/settings/stills", { prefer: next.prefer ?? st.prefer, use_plex: next.use_plex ?? st.use_plex }));
+      onSaved?.();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+    }
   };
   if (!st) return <Spinner className="text-muted" />;
+  const choices = [
+    ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them.", null],
+    ["plex", "Plex's thumbnails", "Whatever Plex shows today, which other apps may have changed.", null],
+    [
+      "frame",
+      "Video frames",
+      "Moments picked from the episode's own video file. TMDB and Plex only when no file or no good frame.",
+      st.media_mounted ? null : `Mount your TV folders at ${st.media_root} first (see Media folder below)`,
+    ],
+  ] as const;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <span className="text-xs text-muted">Try first</span>
-        <div className="grid grid-cols-2 gap-2">
-          {(
-            [
-              ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them."],
-              ["plex", "Plex's thumbnails", "Whatever Plex shows today, which other apps may have changed."],
-            ] as const
-          ).map(([id, label, sub]) => (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {choices.map(([id, label, sub, whyNot]) => (
             <button
               key={id}
               onClick={() => save({ prefer: id })}
+              disabled={!!whyNot && st.prefer !== id}
+              title={whyNot ?? undefined}
               className={cx(
-                "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left",
-                st.prefer === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line hover:bg-raised",
+                "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-50",
+                st.prefer === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line enabled:hover:bg-raised",
               )}
             >
               <span className="text-sm font-medium">{label}</span>
-              <span className="text-[11px] leading-4 text-muted">{sub}</span>
+              <span className="text-[11px] leading-4 text-muted [overflow-wrap:anywhere]">{whyNot ?? sub}</span>
             </button>
           ))}
         </div>
         {!st.tmdb_configured && <span className="text-xs text-stale">Add a TMDB key above to use TMDB stills.</span>}
+        {st.prefer === "frame" && (
+          <span className="text-xs text-muted">Frame grabs (Media folder below) stay on while video frames come first.</span>
+        )}
+        <ErrorLine text={error} />
       </div>
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">

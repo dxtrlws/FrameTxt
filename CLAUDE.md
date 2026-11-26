@@ -12,7 +12,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     (`placement.py`, opt-in per show with a Settings default), the AI picks the still and spot among the options the
     rules allow (one contact sheet, one request per card); the rules take over, flagged, when it can't.
   - `worker.py`: DB-polled job threads (`FRAMETXT_WORKERS`, default 2); options in `job.message` as `opts:{json}`.
-  - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames.
+  - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames. Settings → Stills → Try first can put Plex first, or
+    video frames first (`stills.prefer` = `frame`: frames, then TMDB / Plex only when no file or no good frame).
   - `style.py`, `style_auto.py`, `ai/style_ai.py`, `gfonts.py`: per-show title style. The AI reads the
     lettering off the show's own poster (not season posters) only when asked in the Title style window (never during layout), and Google Fonts are fetched on demand to `/config/fonts/google`.
   - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`. `effective_style` puts the user's
@@ -20,10 +21,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     `api_style_defaults.py`: those defaults and the Settings sample card (rules only, no AI).
   - `imaging/layout.py` (text block, scrim, contrast), `imaging/render.py` (Pillow renderer), `imaging/zones.py`, `imaging/faces.py` (YuNet).
   - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py` (JSON helpers + model Test), `ai/default.py`.
-  - `title_art.py` + `ai/image_gen.py`: optional title art drawn by an image model (OpenAI / Google with the poster as a
-    reference; Ollama or an OpenAI-style local server from a text description of the logo) in the style of the
-    show's logo, cut out to a transparent PNG and drawn as an `art` layer. Only triggered from the Title style window
-    (`draw_art` job option); layout reuses existing art and never calls the image model itself.
+  - Title art (an image model drawing the title like the show's logo) was taken out on Nov 26, 2026. Both renderers
+    still draw an `art` layer saved on an older card (`/api/art/{id}` serves the PNG); any new layout or editor draft
+    uses the typed title. Old `image.*` settings and `label_style["art"]` stay in the database unused.
   - `sync.py`: Plex → DB, then `queue_new_episodes` lays out new episodes of shows that have cards (`sync.auto_layout`).
     `api_webhook.py`: the Plex webhook (`/api/plex/webhook?code=…`, Plex Pass) starts a sync; Settings → New episodes.
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
@@ -76,8 +76,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - A show's style is: built-in style < Settings → Default title style < the show's saved Title style < an episode's
   hand edits. Changing the defaults never lays cards out again by itself; font and colour aren't defaults.
 - The AI styles the lettering only; the label wording stays `S02 · E01` unless the user changes it.
-- The still is never AI-generated. Title art is the only AI-drawn part, it's opt-in per show, and the typed title stays
-  in the layer doc (hidden) as the fallback.
+- Nothing on a card is AI-generated: the still is real and the title is typed in a font. The AI model only looks at
+  images (reads the poster, AI placement).
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
 - A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out.
 - UI copy: short, plain English, no jargon.

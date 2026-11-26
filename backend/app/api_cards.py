@@ -1,5 +1,5 @@
 """Card editor and review API: drafts, rule checks, saved versions, approval, the review list,
-and the files the browser preview needs (fonts, stills at card size, title art)."""
+and the files the browser preview needs (fonts, stills at card size, title art on older cards)."""
 
 from __future__ import annotations
 
@@ -273,7 +273,6 @@ class DraftBody(BaseModel):
     zone: str | None = None  # default: the current spot; "auto" lets the rules choose
     title: str | None = Field(default=None, max_length=300)  # default: the episode title
     label: str | None = Field(default=None, max_length=60)  # default: the show's "S01 · E01" format
-    use_art: bool | None = None  # default: title art if the current version shows it
     scrim: str | None = None  # vignette / gradient / soft / none; default: automatic
     # This episode's own title style changes (theme.OVERRIDE_KEYS); default: the ones saved on the card.
     # {} = back to the show's style.
@@ -312,25 +311,15 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
     if not title:
         raise HTTPException(422, "The title can't be empty")
 
-    # Title art only fits the episode's own title (and S/E line, when the art has one).
-    art_img = art_id = None
-    art_label = False
-    cur_art = next((ly for ly in cur_doc.get("layers", []) if ly.get("type") == "art"), None)
-    want_art = body.use_art if body.use_art is not None else bool(cur_art and not cur_art.get("hidden"))
-    if want_art and cur_art and title == (cur_art.get("text") or ep.title):
-        row = db.get(Asset, cur_art.get("asset_id"))
-        if row is not None and assets.abs_path(row).exists() and (not cur_art.get("label") or cur_art["label"] == label):
-            art_img, art_id, art_label = assets.open_rgba(row), row.id, bool(cur_art.get("label"))
-
     img = assets.open_image(asset)
     faces = list(_faces_for(asset.sha256, str(assets.abs_path(asset))))
     zone = body.zone or cur_doc.get("zone") or "auto"
     common = {
         "title": title, "label": label, "theme": theme, "fonts": fonts, "title_scale": scale, "faces": faces,
-        "art": art_img, "art_asset_id": art_id, "art_label": art_label, "scrim_style": body.scrim or None,
+        "scrim_style": body.scrim or None,
     }
     if zone == "auto":
-        block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
+        block = layout.measure(title, label, theme, fonts, scale)
         scores = zones.analyse(img, faces, block=block)
         top = zones.best_zone(scores)
         trial = {z: layout.build(img, zone=z, **common) for z, sc in scores.items() if sc.eligible or not top.eligible}
@@ -340,15 +329,6 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
         result = layout.build(img, zone=zone, **common)
     doc = result.doc
     doc["layers"][0]["still_id"] = still.id
-    if cur_art and art_id is not None:
-        for ly in doc["layers"]:
-            if ly.get("type") == "art":
-                ly["sample_asset_id"] = cur_art.get("sample_asset_id")
-    if cur_art and art_id is None and cur_art.get("asset_id"):
-        # Keep the art in the document (hidden) so switching back doesn't need a redraw.
-        kept = copy.deepcopy(cur_art)
-        kept["hidden"] = True
-        doc["layers"].append(kept)
     return {"doc": doc, "still_id": still.id, "flags": result.flags, "check": _check(db, card, doc), "style_overrides": overrides}
 
 
