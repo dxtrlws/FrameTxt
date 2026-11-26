@@ -15,7 +15,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `stills.py`: TMDB → Plex thumb (optional) → ffmpeg frames.
   - `style.py`, `style_auto.py`, `ai/style_ai.py`, `gfonts.py`: per-show title style. The AI reads the
     lettering off the show's own poster (not season posters) only when asked in the Title style window (never during layout), and Google Fonts are fetched on demand to `/config/fonts/google`.
-  - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`.
+  - `theme.py`: show theme row; the style lives in `theme.label_style["style"]`. `effective_style` puts the user's
+    defaults (Settings → Default title style, setting `style.defaults`, fields in `style.DEFAULT_KEYS`) under it.
+    `api_style_defaults.py`: those defaults and the Settings sample card (rules only, no AI).
   - `imaging/layout.py` (text block, scrim, contrast), `imaging/render.py` (Pillow renderer), `imaging/zones.py`, `imaging/faces.py` (YuNet).
   - `ai/providers.py` (OpenAI-compatible / Anthropic / Google), `ai/layout_ai.py` (JSON helpers + model Test), `ai/default.py`.
   - `title_art.py` + `ai/image_gen.py`: optional title art drawn by an image model (OpenAI / Google with the poster as a
@@ -71,6 +73,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   `max_width`, 30–80%) instead of shrinking. Only a title too wide even for that shrinks, flagged `title_shrunk`.
 - The title colour, font and size are the same on every episode of a show, unless one episode was changed by hand
   in the editor (`card.style_overrides`, merged by `theme.card_style`; kept on every re-layout).
+- A show's style is: built-in style < Settings → Default title style < the show's saved Title style < an episode's
+  hand edits. Changing the defaults never lays cards out again by itself; font and colour aren't defaults.
 - The AI styles the lettering only; the label wording stays `S02 · E01` unless the user changes it.
 - The still is never AI-generated. Title art is the only AI-drawn part, it's opt-in per show, and the typed title stays
   in the layer doc (hidden) as the fallback.
