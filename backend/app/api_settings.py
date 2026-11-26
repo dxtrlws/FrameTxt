@@ -9,7 +9,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import crypto, events, media, placement, plex_service, settings_store
+from . import (
+    crypto,
+    events,
+    local_thumbs,
+    media,
+    placement,
+    plex_service,
+    settings_store,
+)
 from .ai.layout_ai import test_model
 from .ai.providers import (
     PROVIDERS,
@@ -22,7 +30,7 @@ from .config import get_settings
 from .db import get_db
 from .fonts import get_registry
 from .imaging.faces import get_detector
-from .models import AIModel, Episode, Library, Show
+from .models import AIModel, Episode, Job, Library, Show
 from .tmdb import TMDB, TMDBError
 
 router = APIRouter(prefix="/api")
@@ -378,6 +386,74 @@ def put_stills(body: StillsBody, db: Session = Depends(get_db)) -> dict[str, Any
     settings_store.put(db, settings_store.STILLS_USE_PLEX_KEY, "1" if body.use_plex else "0")
     events.log(db, "settings", "still_sources_saved", prefer=body.prefer, use_plex=body.use_plex)
     return _stills_out(db)
+
+
+# -- other media servers (cards saved next to the video) ---------------------------------
+
+
+class LocalThumbsBody(BaseModel):
+    on: bool
+
+
+def _local_out(db: Session) -> dict[str, Any]:
+    settings = get_settings()
+    root = settings.media_dir
+    prefix = settings_store.get(db, settings_store.MEDIA_PREFIX_KEY)
+    sample = db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(1)).first()
+    video = media.locate(sample, prefix, root) if sample else None
+    job = local_thumbs.running_job(db)
+    last = db.scalars(
+        select(Job).where(Job.type == local_thumbs.JOB_TYPE, Job.status.in_(("succeeded", "failed"))).order_by(Job.id.desc())
+    ).first()
+    return {
+        "on": local_thumbs.enabled(db),
+        "media_root": str(root),
+        "mounted": local_thumbs.mounted(root),
+        "writable": local_thumbs.writable(root),
+        "example": {"video": video.name, "thumb": local_thumbs.thumb_for(video).name} if video else None,
+        **local_thumbs.counts(db),
+        "job": {"id": job.id, "mode": job.message if job.message in ("save", "remove") else None, "progress": job.progress}
+        if job
+        else None,
+        "last_job": {"error": last.error, "finished_at": last.finished_at.isoformat() if last.finished_at else None} if last else None,
+    }
+
+
+@router.get("/settings/local-thumbs")
+def get_local_thumbs(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _local_out(db)
+
+
+@router.put("/settings/local-thumbs")
+def put_local_thumbs(body: LocalThumbsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    root = get_settings().media_dir
+    if body.on and not local_thumbs.mounted(root):
+        raise HTTPException(409, f"Mount your TV folders at {root} first (see Stills → Media folder)")
+    if body.on and not local_thumbs.writable(root):
+        raise HTTPException(409, local_thumbs.READ_ONLY)
+    settings_store.put(db, settings_store.LOCAL_THUMBS_KEY, "1" if body.on else "0")
+    events.log(db, "settings", "local_thumbs_saved", on=body.on)
+    return _local_out(db)
+
+
+@router.post("/settings/local-thumbs/save")
+def save_local_thumbs(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Save every card that's on Plex next to its video (for cards sent before this was on)."""
+    if not local_thumbs.enabled(db):
+        raise HTTPException(409, "Turn on saving cards next to the video first")
+    if not local_thumbs.writable():
+        raise HTTPException(409, local_thumbs.READ_ONLY)
+    db.commit()  # the job thread opens its own sessions
+    local_thumbs.start("save")
+    return _local_out(db)
+
+
+@router.post("/settings/local-thumbs/remove")
+def remove_local_thumbs(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Take away every file FrameTxt saved next to a video, putting back what was there before."""
+    db.commit()
+    local_thumbs.start("remove")
+    return _local_out(db)
 
 
 # -- where the text goes (AI placement) ---------------------------------------------
