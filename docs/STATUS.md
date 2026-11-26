@@ -3,7 +3,7 @@
 ## Where things stand
 
 - **Phase 1 (foundations):** done, tested by Dexter, merged to `main`.
-- **Phase 2 (stills + AI layout + title art):** done. Dexter tested every round through Nov 21 (AI badges,
+- **Phase 2 (stills + AI layout + title art):** done (title art was taken out again on Nov 26). Dexter tested every round through Nov 21 (AI badges,
   poster-matched styles, gentle shadows, title art with OpenAI including the S/E line) and approved it;
   `phase-2-stills-layout` merged to `main` on Nov 21. The roadmap's 50-episode face gate wasn't recorded as a
   separate check; Dexter accepted the phase from his own testing.
@@ -612,10 +612,45 @@ Tests: `tests/test_style_defaults.py` (only the allowed fields and values are ke
 style, settings round trip, new shows follow them while saved styles and episode edits win, saving queues no
 layout, sample card on the made-up picture and on a still with no AI request).
 
+### Title art taken out (Nov 26, branch `remove-title-art`)
+
+Dexter: the image model hasn't been reliable, so the title art feature is gone.
+
+1. **Settings → AI models:** the "Image model (title art)" card is gone, and the copy no longer mentions title
+   art (page subtitle, the AI model card, a model's "Used to…" line, setup step 5).
+2. **Title style:** the "Title lettering" box ("Typed in a font" / "Drawn like the logo", Draw a sample, Draw title
+   art for N episodes, Redraw every episode) and the art sample preview are gone. "Use for all episodes" just lays
+   the show out again.
+3. **Card editor:** the Typed / Title art switch is gone. A card that already shows title art says "Old title art";
+   moving the text keeps it, and any other change (spot, still, shadow, text, style) uses the typed title.
+4. **Backend:** removed `title_art.py`, `ai/image_gen.py`, `/api/settings/image-model*`, `/api/shows/{id}/style/art/*`,
+   `/api/title-art/{id}`, `art` in `GET/PUT /api/shows/{id}/style` (an old client sending it is ignored), the
+   `image_model` capability and the `draw_art` job option (an old queued job carrying it just lays out).
+5. **Old cards (decision):** the renderers keep drawing what's saved. A version with an `art` layer looks the same in
+   the editor, in Review, as the JPG and in Plex, and `/api/art/{id}` still serves its PNG; `imaging/render.py` and
+   `card/render.ts` are unchanged (so is `imaging/layout.py`, whose art support the pixel test uses to build its
+   title art cases). Laying the card out again (Redo all, Use for all episodes, new episodes, an editor draft)
+   uses the typed title, even if the show had title art on. No migration: the old `image.*` settings (including an
+   encrypted image API key, if one was saved) and `label_style["art"]` stay in the database unused. Settings →
+   Storage can still free title art files no card uses, and the all-time count of title art drawings shows only
+   when it isn't 0.
+
+Tests: `tests/test_title_art.py` removed. `tests/test_old_title_art.py`: a card saved with an art layer still
+renders it (JPG, `/api/art`, the editor check); an editor draft and a re-layout use the typed title with no
+title art flags; the removed routes are gone.
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
 they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.
+
+### Title art taken out (branch `remove-title-art`)
+
+- [ ] **Settings → AI models** shows only the AI model and Where the text goes; nothing mentions title art.
+- [ ] **A show that had title art on:** Title style has no title art options; "Use for all episodes" lays it out
+      with the typed title.
+- [ ] **A card that shows title art:** it still looks the same in Review, the editor and Plex; moving the text keeps
+      the art; changing the spot or the still switches to the typed title.
 
 ### Default title style (branch `default-title-style`)
 
@@ -632,8 +667,8 @@ they're checked. Automated tests cover all of these against fakes; what's missin
       contact sheet and pick sensibly; are its reasons useful; how long a card takes.
 - [ ] **How often it's asked at all** on real stills: if few spots reach full contrast, most cards say "No spot
       passed the rules for the AI" and the rules pick.
-- [ ] **The cost warnings** on Redo all, Lay out N, fresh TMDB stills, Use for all episodes, drawing title art and
-      Ask AI, and the New episodes note in Settings.
+- [ ] **The cost warnings** on Redo all, Lay out N, fresh TMDB stills, Use for all episodes and Ask AI, and the
+      New episodes note in Settings.
 - [ ] **A model that fails** (no key, rate limit): the card is flagged "AI model failed, used rules".
 
 ### Sign-in and security (PR #23, branch `sign-in`)
@@ -668,16 +703,6 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 - [ ] **Per-episode style** clicked through in the editor (tested through the API only).
 - [ ] **Uploaded fonts** in Docker, and reading the poster with your own fonts using a real AI model.
 - [ ] **"Reply didn't contain valid JSON"** fix with the real model that failed on 1883.
-
-### Title art and AI
-
-- [ ] Title art with a real image model (only tested against a fake server): how close the lettering is to the
-      logo, clean edges after the background is removed (Google), cost and speed per episode, and whether the art
-      looks the same across a season.
-- [ ] Ollama image generation against a real server. The request fields (`width`, `height`, `options.seed`) and the
-      reply field (`image`) come from community reports, not official docs; the API is experimental. How well a
-      local model matches a logo from a description alone is unknown.
-- [ ] Whether Ollama image models accept an input image (`images`); FrameTxt retries text-only if not.
 
 ### Stills and layout
 

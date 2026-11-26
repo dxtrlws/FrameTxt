@@ -17,8 +17,6 @@ from . import (
     plex_service,
     settings_store,
     stills,
-    style_auto,
-    title_art,
 )
 from .ai.default import default_model_config
 from .ai.providers import AIError
@@ -138,7 +136,7 @@ def _more_stills(card_id: int, src: stills.StillSources, known: set[int]) -> lis
 
 
 def rules_layout(
-    img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None, art=None, art_label=False,
+    img, *, title: str, label: str, theme, fonts, scale: float, zone: str | None = None,
     position: str = "auto", others=None,
 ):
     """Lay out one still with the built-in rules (used for style previews: no AI calls).
@@ -150,9 +148,8 @@ def rules_layout(
     detector = get_detector()
     faces = detector.detect(img) if detector else []
     if zone is None and position != "auto":
-        block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
-        common = {"title": title, "label": label, "zone": position, "theme": theme, "fonts": fonts, "title_scale": scale, "art": art,
-                  "art_label": art_label}
+        block = layout.measure(title, label, theme, fonts, scale)
+        common = {"title": title, "label": label, "zone": position, "theme": theme, "fonts": fonts, "title_scale": scale}
         if zones.analyse(img, faces, allowed=(position,), block=block)[position].eligible:
             return layout.build(img, faces=faces, **common)
         for other in (others() if others else []):
@@ -166,13 +163,12 @@ def rules_layout(
         res.flags.append("position_needs_still")
         return res
     if zone is None:
-        block = layout.measure(title, label, theme, fonts, scale, art=art, art_label=art_label)
+        block = layout.measure(title, label, theme, fonts, scale)
         scores = zones.analyse(img, faces, block=block)
         top = zones.best_zone(scores)
         trial = {
             z: layout.build(
-                img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces, art=art,
-                art_label=art_label,
+                img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=faces,
             )
             for z, sc in scores.items()
             if sc.eligible or not top.eligible
@@ -180,7 +176,7 @@ def rules_layout(
         best = sorted(trial, key=lambda z: (not scores[z].eligible, trial[z].contrast < layout.TARGET_CONTRAST, -scores[z].score))[0]
         return trial[best]
     return layout.build(
-        img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces, art=art, art_label=art_label
+        img, title=title, label=label, zone=zone, theme=theme, fonts=fonts, title_scale=scale, faces=faces
     )
 
 
@@ -197,23 +193,6 @@ def still_sources(db, show, plex, tmdb_key: str | None) -> stills.StillSources:
         use_plex=settings_store.get(db, settings_store.STILLS_USE_PLEX_KEY, "1") == "1",
         prefer=settings_store.get(db, settings_store.STILLS_PREFER_KEY, "tmdb") or "tmdb",
     )
-
-
-def existing_art(db, card: Card, title: str, sample_id: int, label: str | None = None):
-    """(asset, has S/E line) from this card's current version, if the art spells this title (and this
-    S/E line, when it has one) and was drawn from the show's current sample (so a new sample, a
-    renamed episode or a new label format redraws it)."""
-    if not card.current_version_id:
-        return None
-    v = db.get(CardVersion, card.current_version_id)
-    for layer in (v.layers or {}).get("layers", []) if v else []:
-        if layer.get("type") == "art" and layer.get("text") == title and layer.get("sample_asset_id") == sample_id:
-            if layer.get("label") and label is not None and layer["label"] != label:
-                continue
-            row = db.get(assets.Asset, layer.get("asset_id"))
-            if row is not None and assets.abs_path(row).exists():
-                return row, bool(layer.get("label"))
-    return None
 
 
 MAX_OPTIONS_PER_STILL = 3  # so the contact sheet shows several stills, not five spots on one
@@ -277,7 +256,6 @@ def run_card(
     *,
     refresh_stills: bool | set[str] = False,
     still_id: int | None = None,
-    draw_art: bool | str = False,
     ai: bool = False,
     progress=None,
 ) -> int:
@@ -285,9 +263,6 @@ def run_card(
 
     refresh_stills: True (all sources) or a set such as {"tmdb"} to fetch fresh stills.
     still_id: use exactly this still (picked by hand in the preview).
-    draw_art: draw new title art if the show uses title art and this episode has none that
-        matches its title and the show's sample (only set from the Title style window).
-        "redraw" draws it again even if it has matching art.
     ai: ask the AI model to pick the still and spot whatever the show's setting ("Ask AI" in the
         editor). Otherwise it's asked only when the show uses AI placement (placement.uses_ai).
     progress: optional callback(str) for the Queue screen.
@@ -336,56 +311,13 @@ def run_card(
             why = " · ".join(_NOTES.get(n, n) for n in gathered.notes) or "no source returned an image"
             raise PipelineError(f"No usable still found ({why})", "no_still")
         asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in all_candidates}
-        model_cfg, model_name, model_why_not = default_model_config(db)  # also checks the title art's spelling
+        model_cfg, model_name, model_why_not = default_model_config(db)
         use_ai = ai or placement.uses_ai(db, style)
         show_name = show.title
 
-        # Title art (see title_art.py): reuse this episode's art, or draw it when asked.
-        art_state = (theme_row.label_style or {}).get("art") or {}
-        sample_id = art_state.get("sample_asset_id") if art_state.get("on") else None
-        art_img, art_asset_id, art_flags, art_note, art_label = None, None, [], None, False
-        to_draw = None
-        if sample_id:
-            existing = None if draw_art == "redraw" else existing_art(db, card, title, sample_id, label)
-            if existing is not None:
-                art_img, art_asset_id, art_label = assets.open_rgba(existing[0]), existing[0].id, existing[1]
-            elif draw_art:
-                img_cfg = title_art.image_model_config(db)
-                sample_row = db.get(assets.Asset, sample_id)
-                if img_cfg is None:
-                    art_flags.append("title_art_failed")
-                    art_note = "Title art: no image model in Settings, so the typed title is used."
-                elif sample_row is not None:
-                    say("Reading the poster for the title art")
-                    posters = style_auto.posters(show, plex) if img_cfg.takes_references else []
-                    to_draw = (img_cfg, assets.open_rgba(sample_row), posters, show.title, theme.title_color)
-            else:
-                art_flags.append("title_art_missing")
-
-    if to_draw is not None:
-        img_cfg, sample_img, poster_imgs, show_title, title_color = to_draw
-        say(f"Drawing the title art with {img_cfg.name}")
-        try:
-            drawn = title_art.draw(
-                img_cfg, text=title, show_title=show_title, posters=poster_imgs, sample=sample_img, check=model_cfg,
-                title_color=title_color, description=art_state.get("description"), seed=art_state.get("seed"),
-                sample_text=art_state.get("sample_text"), label=label, label_position=theme.label_position,
-                sample_label=art_state.get("sample_label"),
-            )
-            with session_scope() as db:
-                row = assets.save_png(db, "title_art", title_art.to_png(drawn.art))
-                art_img, art_asset_id, art_label = drawn.art, row.id, drawn.label is not None
-                art_flags.extend(drawn.flags)
-                events.log(db, "card", "title_art_drawn", card_id, model=img_cfg.name, tries=drawn.tries, flags=drawn.flags)
-        except (title_art.TitleArtError, AIError) as exc:
-            art_flags.append("title_art_failed")
-            art_note = f"Title art failed ({exc}); the typed title is used."
-            with session_scope() as db:
-                events.log(db, "card", "title_art_failed", card_id, model=img_cfg.name, error=str(exc)[:200])
-
     # 2. Pick the still with the best mix of quality and free space.
     say("Finding faces and open space")
-    block = layout.measure(title, label, theme, fonts, scale, art=art_img, art_label=art_label)
+    block = layout.measure(title, label, theme, fonts, scale)
     detector = get_detector()
     flags: list[str] = [] if detector else ["no_face_detection"]
     position = style.get("text_position", "auto")
@@ -404,7 +336,6 @@ def run_card(
     def build_at(a: _Analysed, z: str) -> layout.LayoutResult:
         return layout.build(
             a.img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=a.faces,
-            art=art_img, art_asset_id=art_asset_id, art_label=art_label,
         )
 
     analysed = analyse(candidates if position == "auto" and not use_ai else all_candidates)
@@ -415,7 +346,7 @@ def run_card(
     if use_ai:
         picked, ai_reason, ai_note = _ai_pick(
             analysed, build_at, model_cfg, model_name, model_why_not, show_name, title, card_id, flags, say,
-            render_one=lambda a, res: render.render(res.doc, a.img, fonts, load_art=lambda _id: art_img),
+            render_one=lambda a, res: render.render(res.doc, a.img, fonts),
         )
     if picked is None and position != "auto":
         # The show's style names one spot: find a still where the text follows the rules there
@@ -482,17 +413,11 @@ def run_card(
 
     say("Rendering")
     flags.extend(result.flags)
-    flags.extend(art_flags)
-    if art_note:
-        reason = f"{reason} {art_note}"
     if cand.source in gathered.fallback:
         flags.append(f"{cand.source}_still_fallback")
         reason = f"{reason} {_FALLBACK_NOTES[cand.source]}"
     result.doc["layers"][0]["still_id"] = cand.still_id
-    for layer in result.doc["layers"]:
-        if layer.get("type") == "art":
-            layer["sample_asset_id"] = sample_id
-    jpeg = render.to_jpeg(render.render(result.doc, img, fonts, load_art=lambda _id: art_img))
+    jpeg = render.to_jpeg(render.render(result.doc, img, fonts))
 
     # 4. Save the version.
     with session_scope() as db:

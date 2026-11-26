@@ -21,8 +21,7 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
   outside the rules, with a note).
 - **Title style:** colour, font and size come from the show poster and are the same on every
   episode, new ones included. You can still change one episode by hand in the editor, or use that
-  change for the whole show. Your AI model can copy the lettering off the poster. Optional **title art** draws each
-  title like the show's logo with an image model.
+  change for the whole show. Your AI model can copy the lettering off the poster.
 - **Review:** an editor per episode (drag the text, change the still, wording, shadow; undo; versions),
   a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all".
 - **Send to Plex:** backs up the original, uploads the card and locks the thumbnail so Plex's
@@ -145,7 +144,7 @@ API docs: <http://localhost:8789/api/docs>. Releases: [docs/RELEASE.md](docs/REL
 ```
 backend/app/          FastAPI app, models, Plex client, sync, layout pipeline, worker, Plex apply
 backend/app/imaging/  stills quality, faces, spots, layout rules, renderer, rule checks, export
-backend/app/ai/       bring-your-own model adapters (layout, title style, title art)
+backend/app/ai/       bring-your-own model adapters (title style, AI placement)
 backend/fonts/        bundled title fonts (SIL OFL) + fonts fetched at build time
 backend/app/migrations/  database schema versions (applied on start)
 backend/tests/        pytest suite with a fake Plex server
