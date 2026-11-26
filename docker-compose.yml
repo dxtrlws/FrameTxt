@@ -18,8 +18,10 @@ services:
     volumes:
       - ./data/config:/config   # database + secret.key (back these up together)
       - ./data/assets:/assets   # stills, renders, backed-up original thumbnails
-      # Your TV folders, read-only, for frame grabs when Plex/TMDB have no good still.
+      # Your TV folders, for frame grabs when Plex/TMDB have no good still.
       # Uncomment and point it at the folders Plex uses, e.g. "D:/Media/TV:/media:ro",
       # then use Settings -> Media folder -> Detect.
+      # To also save cards next to the videos for Jellyfin/Emby/Kodi (Settings -> Other media servers),
+      # leave off ":ro" so FrameTxt can write there, e.g. "D:/Media/TV:/media".
       # - /path/to/tv:/media:ro
     restart: unless-stopped

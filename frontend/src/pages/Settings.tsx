@@ -4,6 +4,7 @@ import { Link, navigate, usePath } from "../router";
 import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { cx, PageHeader } from "../ui";
 import { Fonts } from "./Fonts";
+import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
 import { StorageSettings } from "./SettingsStorage";
@@ -23,6 +24,17 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         title: "Plex",
         subtitle: "The server FrameTxt reads episodes from and sends cards to, and which libraries it looks at.",
         page: (p) => <PlexSettings {...p} />,
+      },
+      {
+        slug: "media-servers",
+        label: "Other media servers",
+        title: "Other media servers",
+        subtitle: "Save each card next to the video too, for Jellyfin, Emby or Kodi.",
+        page: () => (
+          <Card>
+            <LocalThumbsSettings />
+          </Card>
+        ),
       },
       {
         slug: "tmdb",

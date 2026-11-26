@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, auth, worker
+from . import __version__, auth, local_thumbs, worker
 from .api import router
 from .api_auth import router as auth_router
 from .api_cards import router as cards_router
@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
     init_engine()
     recover_interrupted_jobs()
     worker.recover()
+    local_thumbs.recover_interrupted()
     scheduler = SyncScheduler(float(os.environ.get("FRAMETXT_SYNC_HOURS", "6")))
     scheduler.start()
     pool = worker.WorkerPool()

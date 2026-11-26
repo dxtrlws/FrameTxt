@@ -54,6 +54,28 @@ def save_image(db: Session, kind: str, data: bytes, *, subdir: str | None = None
     return asset
 
 
+def save_bytes(db: Session, kind: str, data: bytes, *, ext: str, subdir: str) -> Asset:
+    """Store a file byte for byte (a thumbnail found next to a video, put back exactly on Restore)."""
+    sha = hashlib.sha256(data).hexdigest()
+    rel = Path(kind) / subdir / f"{sha}{ext}"
+    existing = db.scalars(select(Asset).where(Asset.sha256 == sha, Asset.path == rel.as_posix())).first()
+    if existing is not None and abs_path(existing).exists():
+        return existing
+    dest = root() / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            width, height = img.width, img.height
+    except Exception:  # noqa: BLE001 - kept even if it isn't a picture Pillow reads
+        width = height = None
+    asset = existing or Asset(kind=kind, path=rel.as_posix(), sha256=sha)
+    asset.width, asset.height, asset.bytes = width, height, len(data)
+    db.add(asset)
+    db.flush()
+    return asset
+
+
 def save_png(db: Session, kind: str, data: bytes) -> Asset:
     """Store PNG bytes as they are (keeps transparency; used for title art)."""
     sha = hashlib.sha256(data).hexdigest()

@@ -54,7 +54,7 @@ To build from source instead: clone the repository and run `docker compose up -d
 | --- | --- | --- |
 | `/config` | database, `secret.key`, your own fonts (`/config/fonts`, uploaded on the Fonts page or copied in) | Yes, together: the key unlocks the saved Plex sign-in and API keys |
 | `/assets` | stills, rendered cards, the backed-up original Plex thumbnails | Yes (the originals are what Restore puts back) |
-| `/media` | your TV folders, **read-only**, only for frame grabs | No |
+| `/media` | your TV folders: read-only for frame grabs; read-write if FrameTxt saves cards next to the videos (below) | No |
 
 ### Unraid
 
@@ -65,6 +65,15 @@ Use the template in [docker/unraid-frametxt.xml](docker/unraid-frametxt.xml) (co
 - `/config` → `/mnt/user/appdata/frametxt/config`, `/assets` → `/mnt/user/appdata/frametxt/assets`.
 - Optional `/media` → your TV share, **read-only** (e.g. `/mnt/user/media/tv`). Then
   **Settings → Media folder → Detect** so FrameTxt learns how Plex's paths map to `/media`.
+  Set it to Read/Write instead if you want cards saved next to the videos (see below).
+
+### Jellyfin, Emby and Kodi
+
+FrameTxt can also save each card next to the episode's video, as `<video name>-thumb.jpg`, the name Jellyfin,
+Emby and Kodi read as the episode thumbnail. Mount `/media` read-write (no `:ro`), then turn on
+**Settings → Other media servers**. Every card sent to Plex is saved there too; Restore takes it away. A thumbnail
+that was already there is copied into `/assets` first and put back on Restore; a file FrameTxt didn't write is never
+deleted. "Save N cards now" does the cards already on Plex. Then refresh the episode images in the other server.
 
 ### Tips
 

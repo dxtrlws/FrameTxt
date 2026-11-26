@@ -156,7 +156,7 @@ States for every screen: empty, loading, in-progress, error, stale.
 2. **Bulk lay out and review:** Library filter "Has missing episodes" → Lay out all → Series review per show → approve by season or series → "Apply N to Plex" (each upload locked).
 3. **Fine-tune one episode:** preset or drag → inspector tweaks with live contrast → swap still or re-run AI layout → Approve → Apply.
 4. **New episode arrives:** Plex webhook (Plex Pass) or scheduled sync → skipped while the title is a placeholder ("Episode 5", "TBD") → retries TMDB for a few days before frame grab → queued with locked theme → Review (or straight to Plex if the library has auto-apply on).
-5. **Restore:** re-upload backed-up original, unlock; card returns to approved.
+5. **Restore:** re-upload backed-up original, unlock; card returns to approved. A card saved next to the video is removed (or the file that was there before is put back).
 
 Mobbin references: Copilot "Connecting to Drive", Spellbook "Connecting to OneDrive", Literal "Connecting to Goodreads" (setup); Midjourney "Edit Your Images", VEED Projects, Canva All projects (library/bulk); Midjourney editor, Givingli Customize, VEED image editor, Canva edit image (editor).
 
@@ -245,7 +245,8 @@ reverses the Nov 21 change to rules-only placement, as an opt-in.
 | Image source | TMDB still → Plex thumbnail (optional) → video frame; fresh TMDB stills and hand-picked stills per card; the still is never AI-generated (nor is anything else on the card since title art was removed, Nov 26, 2026). Last resort (Nov 21, 2026), for episodes TMDB doesn't list (e.g. released only on DVD): when nothing else gave a still, a frame is grabbed even if frame grabs are off, then Plex's thumbnail is used even if Plex thumbnails are off (never for a spoiler-safe show). The card is flagged (`plex_still_fallback` / `frame_still_fallback`) and says why. A failed card lists every source that was skipped and why |
 | What the AI does | Designs layout: title + S/E label placement, size, font, colour, scrim; avoids faces and key scene parts |
 | AI model | Bring your own: cloud API key or local model |
-| Deployment | Docker; media mounted read-only |
+| Deployment | Docker; media mounted read-only (read-write only to save cards next to the videos) |
+| Other media servers | Optional (Nov 26, 2026): each card sent to Plex is also saved next to the video as `<video>-thumb.jpg` for Jellyfin, Emby and Kodi; Restore removes it; a thumbnail already there is backed up and put back; a file FrameTxt didn't write is never deleted |
 | Review | Review first by default; Series review for whole shows |
 | Spoilers | Spoiler-safe stills setting (per library, per-show override) |
 | Plex overwrites | Lock thumbnails; nightly check re-applies changes |
