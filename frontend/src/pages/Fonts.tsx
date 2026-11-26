@@ -41,13 +41,14 @@ function Sample({ family, text }: { family: Family; text: string }) {
   if (failed) return <span className="text-xs text-failed">Couldn't load this font</span>;
   if (!font) return <Spinner className="text-muted" />;
   return (
-    <span className="truncate text-[34px] leading-tight text-text" style={{ fontFamily: `"${font.css}"`, fontWeight: font.weight }}>
+    <span className="block truncate text-[34px] leading-tight text-text" style={{ fontFamily: `"${font.css}"`, fontWeight: font.weight }}>
       {family.uppercase ? text.toUpperCase() : text}
     </span>
   );
 }
 
-export function Fonts() {
+/** The font library. `embedded`: inside Settings → Fonts and placement (no page title or page margins). */
+export function Fonts({ embedded = false }: { embedded?: boolean }) {
   const [families, setFamilies] = useState<Family[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("The Long Way Home");
@@ -117,11 +118,15 @@ export function Fonts() {
   const groups = (["bundled", "google", "yours"] as const).map((src) => ({ src, items: (families ?? []).filter((f) => f.source === src) }));
 
   return (
-    <div className="flex flex-col gap-7 px-10 py-9">
-      <PageHeader
-        title="Fonts"
-        subtitle="The title fonts FrameTxt can use. A show's font is chosen in Title style; it's the same on every episode."
-      />
+    <div className={cx("flex flex-col", embedded ? "gap-5" : "gap-7 px-10 py-9")}>
+      {embedded ? (
+        <p className="text-xs text-muted">A show's font is chosen in Title style; it's the same on every episode.</p>
+      ) : (
+        <PageHeader
+          title="Fonts"
+          subtitle="The title fonts FrameTxt can use. A show's font is chosen in Title style; it's the same on every episode."
+        />
+      )}
       <div className="flex flex-wrap items-center gap-4">
         <input
           value={text}
@@ -181,7 +186,7 @@ export function Fonts() {
                     </span>
                     {f.genres.length > 0 && <span className="truncate text-[11px] text-muted">For {f.genres.slice(0, 4).join(", ")}</span>}
                   </div>
-                  <div className={cx("min-w-0 flex-1")}>
+                  <div className="min-w-0 flex-1 overflow-hidden">
                     <Sample family={f} text={text || f.name} />
                   </div>
                   {src === "yours" && (
