@@ -266,7 +266,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const artShown = !!artLayer && !artLayer.hidden;
 
   /** Lay the card out again with the built-in rules (no AI call), keeping the other choices. */
-  const draft = async (opts: { zone?: string; still_id?: number; use_art?: boolean; scrim?: string; style?: StyleOverrides }) => {
+  const draft = async (opts: { zone?: string; still_id?: number; scrim?: string; style?: StyleOverrides }) => {
     if (!doc) return;
     if (opts.scrim) setScrimChoice(opts.scrim);
     const t = titleText.trim();
@@ -274,7 +274,6 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     const body = {
       zone: opts.zone ?? doc.zone ?? "auto",
       still_id: opts.still_id ?? stillOf(doc) ?? undefined,
-      use_art: opts.use_art ?? artShown,
       scrim: opts.scrim ?? scrimChoice,
       title: t && t !== initial.current.title ? t : undefined,
       label: l && l !== initial.current.label ? l : undefined,
@@ -737,22 +736,10 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               Letter shadow
             </label>
           )}
-          {artLayer && (
-            <div className="flex items-center gap-1" role="group" aria-label="Title">
-              {[
-                { art: false, label: "Typed" },
-                { art: true, label: "Title art" },
-              ].map((o) => (
-                <button
-                  key={o.label}
-                  onClick={() => draft({ use_art: o.art })}
-                  disabled={!!busy || artShown === o.art}
-                  className={cx("rounded-md px-2.5 py-1.5 text-xs", artShown === o.art ? "bg-text font-semibold text-ground" : "border border-line text-text hover:bg-raised")}
-                >
-                  {o.label}
-                </button>
-              ))}
-            </div>
+          {artShown && (
+            <span className="text-xs text-muted" title="Title art was taken out of FrameTxt. Moving the text keeps it; any other change uses the typed title.">
+              Old title art
+            </span>
           )}
           <span
             className={cx(
@@ -954,7 +941,7 @@ function EpisodeStyle({
       )}
       {row("label_color", "Season and episode colour", color("label_color"))}
       <p className="text-[11px] leading-5 text-muted">
-        {artShown && "Title art isn't changed by these; switch to the typed title to see them. "}
+        {artShown && "Changing these replaces this card's old title art with the typed title. "}
         Everything else, and the style every new episode gets, is in{" "}
         <Link href={`/shows/${showId}`} className="text-text underline">
           Title style
@@ -1279,7 +1266,6 @@ function MoreSettings({
           <Button onClick={onApplyText} busy={busy === "draft"} className="px-3 py-1.5 text-xs">
             Use this text
           </Button>
-          <span className="text-[11px] text-muted">A changed title uses the typed font, not the title art.</span>
         </div>
         {detail.style ? (
           <EpisodeStyle

@@ -218,7 +218,8 @@ function StatsRow({ stats }: { stats: Stats }) {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="label-caps">Last {stats.days} days</span>
         <span className="text-xs text-muted">
-          All time: {plural(a.cards, "card")} · {plural(a.versions, "version")} · {plural(a.title_art, "title art drawing")}
+          All time: {plural(a.cards, "card")} · {plural(a.versions, "version")}
+          {a.title_art > 0 && ` · ${plural(a.title_art, "title art drawing")}`}
         </span>
       </div>
       <div className="grid grid-cols-2 gap-y-4 sm:grid-cols-5">

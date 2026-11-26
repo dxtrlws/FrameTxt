@@ -90,7 +90,6 @@ export type Capabilities = {
   media_prefix: string | null;
   ffmpeg: boolean;
   fonts: number;
-  image_model: string | null;
   placement: PlacementMode; // the default for every show
 };
 
@@ -410,6 +409,7 @@ export const FLAG_TEXT: Record<string, string> = {
   scrim_strengthened: "Stronger shadow for contrast",
   low_contrast: "Low contrast",
   covers_face: "Text may touch a face",
+  // Title art was taken out on Nov 26, 2026; older versions can still carry these.
   title_art_failed: "Title art failed, typed title used",
   title_art_missing: "No title art yet",
   title_art_unchecked: "Title art spelling not checked",
@@ -431,7 +431,6 @@ export const CHECK_HINT: Record<string, string> = {
   title_shrunk: "The title is smaller here than on the other episodes, to fit.",
   title_three_lines: "The title needed three lines. Check it still reads well.",
   title_too_long: "The title is very long. Check it all fits.",
-  title_art_failed: "The title art couldn't be drawn, so the typed title is used.",
   title_art_unchecked: "The title art's spelling wasn't checked. Make sure it's right.",
   frame_still_fallback: "TMDB has no still for this episode, so a frame from the video was used. Check it's a good picture.",
 };
@@ -522,40 +521,6 @@ export type TitleStyle = {
   reason: string | null;
   /** The AI model that read the poster (when source is "ai"). */
   model?: string | null;
-};
-
-export type TitleArt = {
-  on: boolean;
-  sample_url: string | null;
-  pending: { asset_id: number; text: string; episode_id: number; url: string } | null;
-  image_model: string | null;
-  missing: number;
-  local: boolean;
-  description: string | null;
-};
-
-export type ArtSample = {
-  art: TitleArt;
-  preview: { episode_id: number; season: number; number: number | null; title: string; url: string; flags: string[] } | null;
-  flags: string[];
-  tries: number;
-  checked: boolean;
-};
-
-export type ImageProvider = "openai" | "google" | "ollama" | "openai_local";
-
-export type ImageModelSettings = {
-  configured: boolean;
-  provider?: ImageProvider;
-  model?: string | null;
-  base_url?: string | null;
-  quality?: "low" | "medium" | "high";
-  api_key?: string | null;
-  key_from_ai_model?: boolean;
-  local?: boolean;
-  name?: string | null;
-  defaults: Record<string, string>;
-  test?: { ok: boolean; message: string };
 };
 
 export type StylePreview = {
