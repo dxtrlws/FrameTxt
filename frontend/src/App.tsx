@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, SIGNED_OUT_EVENT, type AuthStatus, type Status } from "./api";
 import { About } from "./pages/About";
 import { EditorPage } from "./pages/CardEditor";
-import { Fonts } from "./pages/Fonts";
 import { History } from "./pages/History";
 import { Library } from "./pages/Library";
 import { Queue } from "./pages/Queue";
@@ -68,6 +67,11 @@ export function App() {
     return () => window.clearTimeout(timer.current);
   }, [status, running, refresh, signedIn]);
 
+  // Fonts moved into Settings; old links still work.
+  useEffect(() => {
+    if (path.startsWith("/fonts")) navigate("/settings/fonts", true);
+  }, [path]);
+
   // First run: send people to setup until a server and at least one library are chosen.
   useEffect(() => {
     if (status && !status.setup_complete && path !== "/setup") navigate("/setup", true);
@@ -103,7 +107,6 @@ export function App() {
   if (seriesMatch) page = <SeriesReview id={Number(seriesMatch[1])} />;
   else if (showMatch) page = <ShowDetail id={Number(showMatch[1])} status={status} />;
   else if (path.startsWith("/about")) page = <About status={status} />;
-  else if (path.startsWith("/fonts")) page = <Fonts />;
   else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
   else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;
   else if (path.startsWith("/history")) page = <History />;

@@ -612,6 +612,13 @@ Tests: `tests/test_style_defaults.py` (only the allowed fields and values are ke
 style, settings round trip, new shows follow them while saved styles and episode edits win, saving queues no
 layout, sample card on the made-up picture and on a still with no AI request).
 
+### Fonts moved into Settings (Nov 26, branch `fonts-in-settings`)
+
+The Fonts page is now part of Settings → Cards → **Fonts and placement** (was "Placement and fonts", which only
+showed face detection and linked to the Fonts page). It has two cards: Face detection, and Fonts (the same font
+library: sample text, upload, delete). Fonts is no longer in the sidebar. Old addresses still work: `/fonts` and
+`/settings/placement` go to `/settings/fonts`. Frontend only; no API change.
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
