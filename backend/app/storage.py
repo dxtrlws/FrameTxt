@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import assets, events
+from . import assets, backups, events
 from .config import get_settings
 from .models import Asset, Card, CardVersion, Event, Job, Still, Theme, utcnow
 
@@ -133,6 +133,7 @@ def measure(db: Session) -> dict[str, Any]:
     unused_art_bytes, unused_art_files = _sizes(_unused_art(db))
 
     db_bytes = sum(_size(p) for p in _db_files())
+    copies = backups.listing()
     wal_bytes = _size(_db_files()[1])
     versions = db.scalar(select(func.count()).select_from(CardVersion)) or 0
     history = db.scalar(select(func.count()).select_from(Event)) or 0
@@ -193,6 +194,14 @@ def measure(db: Session) -> dict[str, Any]:
             "bytes": db_bytes,
             "files": None,
             "detail": {"versions": versions, "history": history, "jobs": jobs, "wal_bytes": wal_bytes},
+            "free": None,
+        },
+        {
+            "key": "backups",
+            "name": "Database backups",
+            "bytes": sum(b.size for b in copies),
+            "files": len(copies),
+            "detail": {"newest": copies[0].out() if copies else None},
             "free": None,
         },
         {

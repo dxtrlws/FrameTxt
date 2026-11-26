@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, auth, local_thumbs, worker
+from . import __version__, auth, backups, local_thumbs, worker
 from .api import router
 from .api_auth import router as auth_router
 from .api_cards import router as cards_router
@@ -42,6 +42,7 @@ _PLEX_STATUS = {"not_configured": 409, "not_found": 404}
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     log.info("FrameTxt %s starting; config=%s assets=%s", __version__, settings.config_dir, settings.assets_dir)
+    backups.before_migrations()  # a copy of the database before an update changes it
     run_migrations()
     init_engine()
     recover_interrupted_jobs()
@@ -49,11 +50,14 @@ async def lifespan(_app: FastAPI):
     local_thumbs.recover_interrupted()
     scheduler = SyncScheduler(float(os.environ.get("FRAMETXT_SYNC_HOURS", "6")))
     scheduler.start()
+    daily = backups.BackupScheduler()
+    daily.start()
     pool = worker.WorkerPool()
     pool.start()
     yield
     pool.stop()
     scheduler.stop()
+    daily.stop()
 
 
 app = FastAPI(title="FrameTxt", version=__version__, lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
