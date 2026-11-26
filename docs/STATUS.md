@@ -1,4 +1,4 @@
-# FrameTxt: status (Nov 25, 2026)
+# FrameTxt: status (Nov 26, 2026)
 
 ## Where things stand
 
@@ -581,10 +581,50 @@ with a global default; the built-in rules stay the default and decide what's all
 Tests: `tests/test_placement.py` (contact sheet and replies, rules stay the default, AI pick per card, per-show
 off and fixed spot, bad answer, no model, Ask AI). Previews in Title style stay free (rules only).
 
+### Default title style (Nov 26, branch `default-title-style`)
+
+A new show starts with your own defaults instead of the built-in ones: Settings → Cards → **Default title style**.
+
+1. **What it covers** (`style.DEFAULT_KEYS`): where the text goes (Automatic or one of the five spots, never the
+   top), the title's text size (% of the card height) and widest title (`max_width`, 30–80%), the shadow behind the
+   text (type, default Soft side, and strength, default automatic), and the S/E line: format (`S02 · E01` stays the
+   built-in default), text size, weight and what's bold (nothing, the season number or the episode number).
+   The title font and colour are not part of it: they still come from each show's poster and genres (or the poster
+   reading in Title style).
+2. **How it applies** (`theme.effective_style`): the built-in style, then your defaults, then the show's saved
+   style, then an episode's hand edits (`card.style_overrides`). So:
+   - a show with no style of its own follows the defaults, and "Reset to automatic" in Title style goes
+     back to them (not the built-in ones);
+   - a show whose style was saved in Title style (by hand or from the poster) keeps the values it was saved with,
+     including these fields: reading the poster may set the S/E weight, the rest is taken from the defaults at
+     the time;
+   - saving the defaults lays nothing out again and sends no AI request. Cards change only the next time they're
+     laid out (Lay out, Redo all, new episodes).
+3. **Stored** as `style.defaults` (JSON, only the values that differ from the built-in ones, checked by
+   `style.clean_defaults`). API: `GET/PUT/DELETE /api/settings/title-style` (`api_style_defaults.py`).
+4. **Sample card**: laid out on the server by the built-in rules (`POST /api/settings/title-style/sample`, nothing
+   saved, no AI request) and drawn in the browser by the card renderer (`CardStage`). It uses a made-up picture
+   (`GET /api/settings/title-style/sample.jpg`, drawn by Pillow, no bundled file) or, with "Try one of your
+   stills", the stills of your latest cards. You can type the sample title to see how a long one wraps. The
+   sample uses the built-in title font and colour. The renderer itself is unchanged.
+
+Tests: `tests/test_style_defaults.py` (only the allowed fields and values are kept, defaults over the built-in
+style, settings round trip, new shows follow them while saved styles and episode edits win, saving queues no
+layout, sample card on the made-up picture and on a still with no AI request).
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
 they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.
+
+### Default title style (branch `default-title-style`)
+
+- [ ] **The sample card on your library**: does it look like the real cards with "Try one of your stills"; is the
+      made-up picture good enough to judge sizes and the shadow.
+- [ ] **A new show** (or one reset in Title style) lays out with your defaults; a show you styled before keeps
+      its look; nothing changes on existing cards until they're laid out again.
+- [ ] **New episodes** of a show with no style of its own, after the defaults changed: they follow the new
+      defaults, so they can differ from the show's older cards until Redo all. Decide if that's what you want.
 
 ### AI placement (branch `ai-placement-plan`)
 

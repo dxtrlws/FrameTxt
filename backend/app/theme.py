@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import json
 import logging
 
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
+from . import settings_store
 from . import style as style_mod
 from .fonts import FontRegistry, get_registry
 from .imaging.color import OFF_WHITE, extract_palette, pick_title_color
@@ -71,9 +73,35 @@ def ensure_theme(db: Session, show: Show, client: PlexClient | None, *, refresh:
     return row
 
 
+def user_defaults(db: Session | None, fonts: FontRegistry) -> dict:
+    """The user's default title style (Settings -> Default title style): only the fields that differ
+    from the built-in ones (style.DEFAULT_KEYS). Empty when none are set."""
+    if db is None:
+        return {}
+    raw = settings_store.get(db, settings_store.STYLE_DEFAULTS_KEY)
+    if not raw:
+        return {}
+    try:
+        return style_mod.clean_defaults(json.loads(raw), fonts)
+    except (ValueError, TypeError, AttributeError):
+        return {}
+
+
+def put_user_defaults(db: Session, values: dict, fonts: FontRegistry) -> dict:
+    clean = style_mod.clean_defaults(values, fonts)
+    if clean:
+        settings_store.put(db, settings_store.STYLE_DEFAULTS_KEY, json.dumps(clean))
+    else:
+        settings_store.delete(db, settings_store.STYLE_DEFAULTS_KEY)
+    return clean
+
+
 def effective_style(row: ThemeRow, fonts: FontRegistry) -> dict:
-    """The show's full title style: saved style (AI or hand-made) over the automatic one."""
-    base = style_mod.defaults(row.title_font if fonts.has(row.title_font) else fonts.for_genres([]), row.title_color or OFF_WHITE, fonts)
+    """The show's full title style: saved style (AI or hand-made) over the automatic one. The
+    automatic one is the built-in style with the user's defaults on top (Settings -> Default title
+    style), so a show with no saved style of its own follows them; a saved style keeps its own values."""
+    user = user_defaults(object_session(row), fonts)
+    base = style_mod.defaults(row.title_font if fonts.has(row.title_font) else fonts.for_genres([]), row.title_color or OFF_WHITE, fonts, user)
     saved = (row.label_style or {}).get("style")
     return style_mod.normalize(saved, base, fonts) if saved else base
 
@@ -112,11 +140,7 @@ def layout_theme_for(style: dict, overrides: dict | None = None) -> Theme:
 
 
 def title_scale(row: ThemeRow) -> float:
-    saved = (row.label_style or {}).get("style") or {}
-    try:
-        return float(saved.get("title_scale", 0.15))
-    except (TypeError, ValueError):
-        return 0.15
+    return effective_style(row, get_registry())["title_scale"]
 
 
 def to_layout_theme(row: ThemeRow, fonts: FontRegistry) -> Theme:
