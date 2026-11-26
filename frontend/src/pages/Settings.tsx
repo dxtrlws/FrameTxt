@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { Status } from "../api";
 import { Link, usePath } from "../router";
-import { AiModelList, ImageModelForm, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
+import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { cx, PageHeader } from "../ui";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
@@ -38,22 +38,19 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         slug: "ai",
         label: "AI models",
         title: "AI models",
-        subtitle: "Optional. Used for title styles, title art and, if you turn it on, where the text goes.",
-        page: ({ onChanged }) => (
+        subtitle: "Optional. Used for title styles and, if you turn it on, where the text goes.",
+        page: () => (
           <>
             <Card label="AI model">
               <p className="text-xs text-muted">
-                Used to <span className="text-text">look at</span> images, not to draw them: it reads the title lettering off a
-                show's poster (Title style), checks the spelling of title art and, if you turn it on below, picks where the
-                text goes. A small, cheap vision model is enough. Claude, GPT, Gemini and Ollama vision models all work.
+                Used to look at images: it reads the title lettering off a show's poster (Title style) and, if you turn it on
+                below, picks where the text goes. A small, cheap vision model is enough. Claude, GPT, Gemini and Ollama vision
+                models all work.
               </p>
               <AiModelList />
             </Card>
             <Card label="Where the text goes">
               <PlacementForm />
-            </Card>
-            <Card label="Image model (title art)">
-              <ImageModelForm onSaved={onChanged} />
             </Card>
           </>
         ),
