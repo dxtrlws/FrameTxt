@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 from sqlalchemy import select
 
-from . import assets, events, plex_service, storage
+from . import assets, events, local_thumbs, plex_service, storage
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Library, Show, utcnow
 from .plex.client import PlexError
@@ -78,7 +78,7 @@ def apply_card(card_id: int, progress=None) -> None:
             raise ApplyError("This card has no render to send", "not_found")
         ep = card.episode
         library = db.get(Library, db.get(Show, ep.show_id).library_id)
-        rating_key, section = ep.rating_key, library.plex_key
+        rating_key, section, episode_id = ep.rating_key, library.plex_key, ep.id
         version_id = version.id
         jpeg = render.read_bytes()
 
@@ -105,6 +105,8 @@ def apply_card(card_id: int, progress=None) -> None:
         version = db.get(CardVersion, version_id)
         events.log(db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=True)
 
+    local_thumbs.after_apply(episode_id, jpeg, say)  # other media servers: never undoes the Plex send
+
 
 def restore_card(card_id: int, progress=None) -> None:
     say = progress or (lambda _m: None)
@@ -114,7 +116,7 @@ def restore_card(card_id: int, progress=None) -> None:
             raise ApplyError("Card no longer exists", "not_found")
         ep = card.episode
         library = db.get(Library, db.get(Show, ep.show_id).library_id)
-        rating_key, section = ep.rating_key, library.plex_key
+        rating_key, section, episode_id = ep.rating_key, library.plex_key, ep.id
         row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
         original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
         client = _client(db)
@@ -134,6 +136,8 @@ def restore_card(card_id: int, progress=None) -> None:
         ep.plex_thumb_url = thumb
         ep.thumb_locked = False
         events.log(db, "card", "card_restored", card.id, episode_id=ep.id, had_backup=original is not None)
+
+    local_thumbs.after_restore(episode_id, say)
 
 
 # -- noticing changes ---------------------------------------------------------------
