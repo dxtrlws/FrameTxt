@@ -33,7 +33,7 @@ from .db import get_db
 from .fonts import get_registry
 from .imaging import render
 from .models import Asset, CardVersion, Episode, Show, Still
-from .pipeline import default_model_config, rules_layout
+from .pipeline import default_model_config, rules_layout, still_sources
 from .theme import effective_style, ensure_theme, reset_style, save_style, title_scale
 from .titles import is_placeholder_title
 
