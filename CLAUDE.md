@@ -83,6 +83,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - Nothing on a card is AI-generated: the still is real and the title is typed in a font. The AI model only looks at
   images (reads the poster, AI placement).
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
+- Migrations run with foreign keys off (`migrations/env.py`): a batch table rebuild with them on deletes every row
+  pointing at that table. A new migration needs `test_upgrading_keeps_cards` to cover its revision.
 - A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out.
 - UI copy: short, plain English, no jargon.
 - Git: work on a feature branch; Dexter tests before merging to `main`. End commit messages with a

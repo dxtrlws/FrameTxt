@@ -20,18 +20,24 @@ _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
 
-def _on_connect(dbapi_conn, _record) -> None:
-    cur = dbapi_conn.cursor()
-    cur.execute("PRAGMA journal_mode=WAL")
-    cur.execute("PRAGMA foreign_keys=ON")
-    cur.execute("PRAGMA busy_timeout=30000")
-    cur.execute("PRAGMA synchronous=NORMAL")
-    cur.close()
+def _pragmas(foreign_keys: bool):
+    def on_connect(dbapi_conn, _record) -> None:
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute(f"PRAGMA foreign_keys={'ON' if foreign_keys else 'OFF'}")
+        cur.execute("PRAGMA busy_timeout=30000")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.close()
+
+    return on_connect
 
 
-def make_engine(url: str, **kwargs) -> Engine:
+def make_engine(url: str, *, foreign_keys: bool = True, **kwargs) -> Engine:
+    """`foreign_keys=False` is only for migrations. SQLite changes a table by copying it and dropping
+    the old one; with foreign keys on, that drop also deletes every row pointing at it (ON DELETE
+    CASCADE), e.g. every card and card version when the episode table gets a new column."""
     engine = create_engine(url, connect_args={"check_same_thread": False}, **kwargs)
-    event.listen(engine, "connect", _on_connect)
+    event.listen(engine, "connect", _pragmas(foreign_keys))
     return engine
 
 
