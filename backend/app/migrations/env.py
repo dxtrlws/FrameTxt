@@ -26,7 +26,9 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     url = config.get_main_option("sqlalchemy.url")
     assert url
-    engine = make_engine(url, poolclass=pool.NullPool)
+    # Foreign keys off while migrating: a table rebuilt in batch mode would otherwise take every row
+    # that points at it with it (v1.1.0 deleted all cards when upgrading a v1.0.0 database).
+    engine = make_engine(url, foreign_keys=False, poolclass=pool.NullPool)
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True)
         with context.begin_transaction():

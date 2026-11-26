@@ -14,7 +14,8 @@
   survived "Refresh All Metadata". `phase-4-plex-apply` merged to `main` on Nov 21.
 - **Phase 5 (polish and release):** done. Dexter tested it and approved it; `phase-5-release` merged to `main` on
   Nov 21. `v1.0.0` was tagged and its image built on Nov 21 (no GitHub release written); the first published
-  release is `v1.1.0` (Nov 26), with everything merged up to #35.
+  release is `v1.1.0` (Nov 26), with everything merged up to #35. **`v1.1.0` deleted every card when upgrading an
+  older database** (see "Upgrades deleted cards" below); `v1.1.1` fixes it the same day.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -695,7 +696,29 @@ Tests: `tests/test_local_thumbs.py` (fake Plex, temp `/media`): off by default; 
 Restore; an existing file backed up and put back byte for byte; a changed file left alone; a missing video doesn't
 stop the send; Save now / Remove for cards already on Plex; read-only and nothing-mounted messages.
 
+### Upgrades deleted cards (Nov 26, v1.1.1, branch `fix-migration-cascade`)
+
+Dexter updated a test install from 1.0.0 to 1.1.0: every card was gone, though the files in `/assets` were there.
+
+1. **Cause:** migrations ran with `PRAGMA foreign_keys=ON` (`migrations/env.py` used `db.make_engine`). SQLite batch
+   mode changes a table by copying it and dropping the old one, and that drop cascaded (`ON DELETE CASCADE`):
+   0005 rebuilt `card` (taking `card_version` and card jobs), 0007 rebuilt `episode` (taking `still`, `card`, and
+   through it everything else). Every earlier upgrade that rebuilt a table (0002, 0003, 0004) did the same.
+2. **Fix:** `make_engine(url, foreign_keys=False)` for migrations only; the app still runs with foreign keys on.
+3. **Not recoverable from the database:** the image's SQLite has `secure_delete` on, so `.recover` finds nothing.
+   What survives: shows, episodes (with the backed-up original Plex thumbnail), themes (title styles), events and
+   every file in `/assets`. A copy of `/config/frametxt.db` (with `-wal`) from before the update, started on 1.1.1,
+   brings everything back; without one, lay the shows out again.
+
+Tests: `test_database.py::test_upgrading_keeps_cards` upgrades a database with a card from every earlier revision
+and checks no row is lost (fails on 1.1.0's `env.py`).
+
 ## Still to test
+
+### Upgrades (v1.1.1)
+
+- [ ] **Restore the test install's pre-update database** (if there is a copy) and start 1.1.1: the cards are back.
+- [ ] **Before every release that adds a migration,** upgrade a copy of a real database and check the card count.
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
 they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.

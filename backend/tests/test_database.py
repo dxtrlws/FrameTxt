@@ -135,3 +135,59 @@ def test_two_workers_making_the_same_theme(database):
         assert row.show_id == show.id
     with dbmod.session_scope() as db:
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
+
+
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006"])
+def test_upgrading_keeps_cards(tmp_path, start):
+    """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
+    (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
+    deleted every card, card version and still (v1.1.0 on a v1.0.0 database)."""
+    import sqlite3
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    path = tmp_path / "old.db"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(dbmod.__file__).parent / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.upgrade(cfg, start)
+
+    con = sqlite3.connect(path)
+
+    def insert(table, **values):
+        for _, name, typ, notnull, default, pk in con.execute(f"pragma table_info({table})"):
+            if pk or name in values or not notnull or default is not None:
+                continue
+            t = (typ or "").upper()
+            values[name] = (
+                0 if any(k in t for k in ("INT", "BOOL", "FLOAT")) else
+                "2026-11-21 00:00:00" if "DATE" in t else "{}" if "JSON" in t else "x"
+            )
+        cols = ",".join(values)
+        return con.execute(f"insert into {table} ({cols}) values ({','.join('?' * len(values))})", list(values.values())).lastrowid
+
+    tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+    server = insert("plex_server")
+    lib = insert("library", server_id=server)
+    show = insert("show", library_id=lib)
+    ep = insert("episode", show_id=show, rating_key="101")
+    insert("theme", show_id=show)
+    if "still" in tables:
+        insert("still", episode_id=ep, source="tmdb")
+    card = insert("card", episode_id=ep, status="applied")
+    if "card_version" in tables:
+        insert("card_version", card_id=card, version_no=1)
+    insert("job", card_id=card, type="layout", status="succeeded")
+    con.commit()
+
+    def counts():
+        return {t: con.execute(f"select count(*) from {t}").fetchone()[0] for t in sorted(tables)}
+
+    before = counts()
+    con.close()
+    dbmod.run_migrations(f"sqlite:///{path}")
+    con = sqlite3.connect(path)
+    assert counts() == before
+    assert con.execute("pragma foreign_key_check").fetchall() == []
