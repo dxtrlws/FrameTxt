@@ -24,7 +24,6 @@ from . import (
     settings_store,
     stills,
     style_auto,
-    title_art,
     worker,
 )
 from . import style as style_mod
@@ -34,7 +33,7 @@ from .db import get_db
 from .fonts import get_registry
 from .imaging import render
 from .models import Asset, CardVersion, Episode, Show, Still
-from .pipeline import default_model_config, existing_art, rules_layout
+from .pipeline import default_model_config, rules_layout
 from .theme import effective_style, ensure_theme, reset_style, save_style, title_scale
 from .titles import is_placeholder_title
 from .tmdb import TMDB
@@ -124,44 +123,7 @@ def get_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         "style": effective_style(row, get_registry()),
         "presets": style_mod.LABEL_PRESETS,
         "last_attempt": (row.label_style or {}).get("style_attempt"),  # set when reading the poster failed
-        "art": _art_out(db, show, row),
     }
-
-
-# -- title art (drawn by the image model; see title_art.py) -------------------------
-
-
-def _art_out(db: Session, show: Show, row) -> dict[str, Any]:
-    ls = row.label_style or {}
-    art = ls.get("art") or {}
-    pending = ls.get("art_pending") or {}
-    cfg = title_art.image_model_config(db)
-    sample_id = art.get("sample_asset_id")
-    missing = 0
-    if art.get("on") and sample_id:
-        for ep in show.episodes:
-            if is_placeholder_title(ep.title) or not ep.card or not ep.card.current_version_id:
-                continue
-            label = style_mod.format_label(effective_style(row, get_registry())["label_format"], ep.season, ep.number)
-            if existing_art(db, ep.card, ep.title, sample_id, label) is None:
-                missing += 1
-    return {
-        "on": bool(art.get("on")),
-        "description": (pending or art).get("description"),
-        "local": bool(cfg and cfg.is_local),
-        "sample_url": f"/api/title-art/{sample_id}" if sample_id else None,
-        "pending": {**pending, "url": f"/api/title-art/{pending['asset_id']}"} if pending.get("asset_id") else None,
-        "image_model": cfg.name if cfg else None,
-        "missing": missing,
-    }
-
-
-@router.get("/title-art/{asset_id}")
-def get_title_art(asset_id: int, db: Session = Depends(get_db)):
-    row = db.get(Asset, asset_id)
-    if row is None or row.kind != "title_art" or not assets.abs_path(row).exists():
-        raise HTTPException(404, "Title art not found")
-    return FileResponse(assets.abs_path(row), media_type="image/png")
 
 
 @router.post("/shows/{show_id}/style/label-icon")
@@ -201,102 +163,6 @@ def get_label_icon(
         dest.parent.mkdir(parents=True, exist_ok=True)
         assets.open_rgba(row).resize((w, h), Image.Resampling.LANCZOS).save(dest, "PNG")
     return FileResponse(dest, media_type="image/png", headers=cache)
-
-
-@router.post("/shows/{show_id}/style/art/sample")
-def draw_art_sample(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Draw one episode's title as art (one paid image request, two if the spelling is off)
-    and show it on that episode's still. Nothing changes on the cards yet."""
-    show = _show_or_404(db, show_id)
-    server = plex_service.current_server(db)
-    plex = plex_service.client_for(db, server) if server else None
-    row = ensure_theme(db, show, plex)
-    cfg = title_art.image_model_config(db)
-    if cfg is None:
-        raise HTTPException(409, "Add an image model in Settings first")
-    samples = _samples(db, show, 1)
-    if not samples:
-        raise HTTPException(409, "This show has no episodes with a real title yet")
-    ep = samples[0]
-    img, zone = _still_for(db, ep, show)
-    fonts = get_registry()
-    style = effective_style(row, fonts)
-    check, _, _ = default_model_config(db)
-    posters = style_auto.posters(show, plex)
-    db.commit()  # nothing pending while the image model works
-    label = style_mod.format_label(style["label_format"], ep.season, ep.number)
-    description = None
-    if not cfg.takes_references:  # local models can't see the poster: describe it in words first
-        description = title_art.describe_logo(check, posters, style)
-    seed = show.id * 1009 + 7
-    try:
-        drawn = title_art.draw(
-            cfg, text=ep.title, show_title=show.title, posters=posters, check=check, title_color=style["title_color"],
-            description=description, seed=seed, label=label, label_position=style["label_position"],
-        )
-    except title_art.TitleArtError as exc:
-        events.log(db, "show", "title_art_failed", show.id, model=cfg.name, error=str(exc)[:200])
-        db.commit()
-        raise HTTPException(502, f"Title art failed: {exc}") from exc
-    except AIError as exc:
-        events.log(db, "show", "title_art_failed", show.id, model=cfg.name, error=str(exc)[:200])
-        db.commit()
-        raise HTTPException(502, f"The image model failed: {exc}") from exc
-    asset = assets.save_png(db, "title_art", title_art.to_png(drawn.art))
-    pending = {
-        "asset_id": asset.id, "text": ep.title, "label": label, "episode_id": ep.id, "description": description, "seed": seed,
-    }
-    row.label_style = {**(row.label_style or {}), "art_pending": pending}
-    events.log(db, "show", "title_art_sample", show.id, model=cfg.name, tries=drawn.tries, flags=drawn.flags)
-    preview = None
-    if img is not None:
-        theme = style_mod.to_theme(style)
-        res = rules_layout(
-            img, title=ep.title, label=label, theme=theme, fonts=fonts, scale=style["title_scale"], zone=zone, art=drawn.art,
-            art_label=drawn.label is not None,
-        )
-        name = f"{uuid.uuid4().hex}.jpg"
-        jpeg = render.to_jpeg(render.render(res.doc, img, fonts, load_art=lambda _id: drawn.art), quality=85)
-        (_preview_dir() / name).write_bytes(jpeg)
-        preview = {"episode_id": ep.id, "season": ep.season, "number": ep.number, "title": ep.title, "url": f"/api/previews/{name}", "flags": res.flags}
-    return {"art": _art_out(db, show, row), "preview": preview, "flags": drawn.flags, "tries": drawn.tries, "checked": check is not None}
-
-
-class DrawBody(BaseModel):
-    all: bool = False  # redraw every episode from the sample, not just the ones without art
-    count_only: bool = False  # just say how many episodes would be laid out (for the AI cost warning)
-
-
-@router.post("/shows/{show_id}/style/art/draw")
-def draw_missing_art(show_id: int, body: DrawBody | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Draw title art for the episodes that don't have it yet, or for all of them (one image request each)."""
-    show = _show_or_404(db, show_id)
-    row = show.theme
-    art = ((row.label_style or {}).get("art") or {}) if row else {}
-    if not art.get("on") or not art.get("sample_asset_id"):
-        raise HTTPException(409, "Turn on title art for this show first")
-    if title_art.image_model_config(db) is None:
-        raise HTTPException(409, "Add an image model in Settings first")
-    sample_id = art["sample_asset_id"]
-    count_only = body is not None and body.count_only
-    if body is not None and body.all:
-        if count_only:
-            return {"episodes": worker.layout_count(list(show.episodes), force=True)}
-        events.log(db, "show", "title_art_redraw_all", show.id)
-        return worker.enqueue_layout(db, list(show.episodes), force=True, draw_art="redraw")
-    fmt = effective_style(row, get_registry())["label_format"]
-    eps = [
-        e
-        for e in show.episodes
-        if not (
-            e.card
-            and e.card.current_version_id
-            and existing_art(db, e.card, e.title, sample_id, style_mod.format_label(fmt, e.season, e.number)) is not None
-        )
-    ]
-    if count_only:
-        return {"episodes": worker.layout_count(eps, force=True)}
-    return worker.enqueue_layout(db, eps, force=True, draw_art=True)
 
 
 class PreviewBody(BaseModel):
@@ -371,7 +237,6 @@ def get_preview(name: str):
 class SaveBody(BaseModel):
     style: dict[str, Any]
     apply: bool = True  # lay out every episode again with it
-    art: bool | None = None  # True: use title art (the sample just drawn); False: the typed title; None: unchanged
 
 
 @router.put("/shows/{show_id}/style")
@@ -385,32 +250,8 @@ def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> di
     style = style_mod.normalize(raw, effective_style(row, fonts), fonts)
     save_style(row, style)
     events.log(db, "show", "style_saved", show.id, source=style.get("source"), font=style["title_font"], color=style["title_color"])
-    ls = dict(row.label_style or {})
-    if body.art is True:
-        if title_art.image_model_config(db) is None:
-            raise HTTPException(409, "Add an image model in Settings first")
-        pending = ls.pop("art_pending", None) or {}
-        sample_id = pending.get("asset_id") or (ls.get("art") or {}).get("sample_asset_id")
-        if not sample_id:
-            raise HTTPException(409, "Make a title art sample first")
-        old = ls.get("art") or {}
-        ls["art"] = {
-            "on": True,
-            "sample_asset_id": sample_id,
-            "description": pending.get("description") if pending else old.get("description"),
-            "seed": pending.get("seed") if pending else old.get("seed"),
-            "sample_text": pending.get("text") if pending else old.get("sample_text"),
-            "sample_label": pending.get("label") if pending else old.get("sample_label"),
-        }
-        events.log(db, "show", "title_art_on", show.id, sample_asset_id=sample_id)
-    elif body.art is False:
-        ls["art"] = {**(ls.get("art") or {}), "on": False}
-        ls.pop("art_pending", None)
-        events.log(db, "show", "title_art_off", show.id)
-    row.label_style = ls
-    db.flush()
-    queued = worker.enqueue_layout(db, list(show.episodes), force=True, draw_art=bool(body.art)) if body.apply else None
-    return {"style": style, "notes": notes, "queued": queued, "art": _art_out(db, show, row)}
+    queued = worker.enqueue_layout(db, list(show.episodes), force=True) if body.apply else None
+    return {"style": style, "notes": notes, "queued": queued}
 
 
 @router.delete("/shows/{show_id}/style")

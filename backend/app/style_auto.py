@@ -26,7 +26,7 @@ log = logging.getLogger("frametxt.style")
 
 
 def posters(show: Show, client: PlexClient | None) -> list[Image.Image]:
-    """The show's own poster, so a show's title style and title art are the same in every season.
+    """The show's own poster, so a show's title style is the same in every season.
     Only if the show has no poster is the latest season's poster used instead."""
     if client is None:
         return []

@@ -134,7 +134,7 @@ export function Setup({
         {step === "ai" && (
           <OptionalStep n={5} title="Bring your own AI model" onBack={() => setStep("tmdb")} onNext={() => setStep("media")}>
             <p className="text-sm leading-[21px] text-muted">
-              FrameTxt uses it to read the title lettering off a show's poster, and to check title art. Any model that can
+              FrameTxt uses it to read the title lettering off a show's poster. Any model that can
               read images works. Where the text goes is decided by the built-in rules unless you turn on AI placement later in
               Settings.
             </p>
