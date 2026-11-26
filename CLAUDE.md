@@ -41,6 +41,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     bypass, `frametxt reset-password`). `main.guard` locks every /api route except `OPEN`; changes need the
     `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
     Tests run with `auth.ENFORCE` off except `test_auth.py`.
+  - `backups.py`: copies of the database in `/config/backups` (SQLite backup API): one at start-up before migrations
+    when the database is behind (`update`), one a day (`daily`, `BackupScheduler`), and "Back up now" (`manual`) in
+    Settings → Storage and stats; the newest 5 / 7 / 5 are kept. Restoring is by hand (stop, copy, start).
   - `storage.py`: Settings → Storage and stats (sizes on disk, freeing space, 30-day counts). Freed files keep their
     `asset` row; an older card picture is drawn again on demand (`storage.render_path`), so read renders through it.
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).

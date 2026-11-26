@@ -52,7 +52,7 @@ To build from source instead: clone the repository and run `docker compose up -d
 
 | In the container | What's in it | Back it up? |
 | --- | --- | --- |
-| `/config` | database, `secret.key`, your own fonts (`/config/fonts`, uploaded on the Fonts page or copied in) | Yes, together: the key unlocks the saved Plex sign-in and API keys |
+| `/config` | database, `secret.key`, database backups (`/config/backups`), your own fonts (`/config/fonts`, uploaded on the Fonts page or copied in) | Yes, together: the key unlocks the saved Plex sign-in and API keys |
 | `/assets` | stills, rendered cards, the backed-up original Plex thumbnails | Yes (the originals are what Restore puts back) |
 | `/media` | your TV folders: read-only for frame grabs; read-write if FrameTxt saves cards next to the videos (below) | No |
 
@@ -74,6 +74,14 @@ Emby and Kodi read as the episode thumbnail. Mount `/media` read-write (no `:ro`
 **Settings → Other media servers**. Every card sent to Plex is saved there too; Restore takes it away. A thumbnail
 that was already there is copied into `/assets` first and put back on Restore; a file FrameTxt didn't write is never
 deleted. "Save N cards now" does the cards already on Plex. Then refresh the episode images in the other server.
+
+### Database backups
+
+FrameTxt copies its database to `/config/backups` before every update that changes it, and once a day. It keeps
+the last 5 from updates, 7 daily ones and 5 made with **Back up now** (Settings → Storage and stats). To put one back:
+stop the container, copy the backup over `/config/frametxt.db`, delete `frametxt.db-wal` and `frametxt.db-shm`,
+and start it again. Keep `secret.key`: the backup needs it. These copies are on the same disk, so still back up
+`/config` and `/assets` somewhere else.
 
 ### Tips
 
