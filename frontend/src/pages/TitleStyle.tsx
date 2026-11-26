@@ -15,20 +15,20 @@ import {
 } from "../api";
 import { Banner, Button, cx, Spinner } from "../ui";
 
-const field =
+export const field =
   "w-full rounded-lg border border-line bg-raised px-3 py-2 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
 
 /** A separator the S/E line's picture can replace: " · ", " | ", " ▸ "… (as on the server). */
 const SEPARATOR = /\s[·•▸▶›»>|/\-–—:]\s/;
 
-const PRESET_NAMES: Record<string, string> = {
+export const PRESET_NAMES: Record<string, string> = {
   short: "S02 · E01",
   words: "SEASON TWO ▸ EPISODE ONE",
   episode: "EPISODE 1",
   season_episode: "SEASON 2 · EPISODE 1",
 };
 
-function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
     <label className="flex flex-col gap-1.5">
       <span className="text-xs font-semibold text-muted">{label}</span>
@@ -63,7 +63,7 @@ const POSITIONS: [TextPosition, string][] = [
   ["middle_left", "Middle left"],
   ["middle_right", "Middle right"],
 ];
-const POSITION_NAMES = Object.fromEntries(POSITIONS) as Record<TextPosition, string>;
+export const POSITION_NAMES = Object.fromEntries(POSITIONS) as Record<TextPosition, string>;
 // Laid out like the card: the middle spots on the top row (Automatic between them), the bottom ones below.
 const GRID: TextPosition[] = ["middle_left", "auto", "middle_right", "bottom_left", "bottom_center", "bottom_right"];
 
@@ -108,7 +108,7 @@ function PlacementPicker({ value, info, onChange }: {
 }
 
 /** Where the text goes: Automatic, or one of the spots drawn on a small card. */
-function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v: TextPosition) => void }) {
+export function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v: TextPosition) => void }) {
   const dot: Record<Exclude<TextPosition, "auto">, string> = {
     bottom_left: "bottom-1 left-1",
     bottom_center: "bottom-1 left-1/2 -translate-x-1/2",
@@ -144,8 +144,8 @@ function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v
   );
 }
 
-const weightName = (w: number) => WEIGHTS.find(([v]) => v === w)?.[1] ?? String(w);
-const SCRIM_NAMES: Record<string, string> = {
+export const weightName = (w: number) => WEIGHTS.find(([v]) => v === w)?.[1] ?? String(w);
+export const SCRIM_NAMES: Record<string, string> = {
   soft: "Soft side",
   vignette: "Soft oval",
   gradient: "Corner gradient",
@@ -237,7 +237,7 @@ function FontPicker({ value, fonts, onChange }: { value: string; fonts: string[]
   );
 }
 
-function Select<T extends string | number>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+export function Select<T extends string | number>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <select className={field} value={String(value)} onChange={(e) => onChange(options.find(([v]) => String(v) === e.target.value)![0])}>
       {options.map(([v, text]) => (
@@ -249,7 +249,7 @@ function Select<T extends string | number>({ value, options, onChange }: { value
   );
 }
 
-const WEIGHTS: [number, string][] = [
+export const WEIGHTS: [number, string][] = [
   [300, "Light"],
   [400, "Regular"],
   [500, "Medium"],

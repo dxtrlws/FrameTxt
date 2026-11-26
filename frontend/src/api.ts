@@ -554,3 +554,28 @@ export type StylePreview = {
   previews: { episode_id: number; season: number; number: number | null; title: string; url: string; flags: string[] }[];
   notes: string[];
 };
+
+/** Settings → Default title style: what a show with no title style of its own starts with. */
+export type StyleDefaults = {
+  text_position: TextPosition;
+  title_scale: number;
+  max_width: number;
+  scrim_style: "soft" | "vignette" | "gradient" | "auto" | "none";
+  scrim_strength: number | null;
+  label_format: string;
+  label_scale: number;
+  label_weight: number;
+  label_bold: "none" | "season" | "episode";
+};
+
+export type StyleDefaultsInfo = {
+  defaults: StyleDefaults;
+  builtin: StyleDefaults;
+  changed: (keyof StyleDefaults)[];
+  presets: Record<string, string>;
+  /** Stills of your latest cards, for the sample card (newest first). */
+  stills: number[];
+  sample_title: string;
+};
+
+export type StyleDefaultsSample = { doc: CardDoc; flags: string[]; background: string };

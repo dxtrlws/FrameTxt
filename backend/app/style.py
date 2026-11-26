@@ -39,6 +39,21 @@ EFFECTS = ("auto", "shadow", "glow", "outline", "none")
 SCRIMS = ("soft", "vignette", "gradient", "auto", "none")
 TEXT_POSITIONS = ("auto", "bottom_left", "bottom_center", "bottom_right", "middle_left", "middle_right")
 
+# The built-in values of the fields Settings -> Default title style can change. A new show (one
+# with no saved style of its own) starts from these, with the user's defaults on top.
+BUILTIN_DEFAULTS: dict[str, Any] = {
+    "text_position": "auto",  # where the text goes: auto (the rules pick per episode) or one spot (TEXT_POSITIONS)
+    "title_scale": 0.15,  # title text size, as a share of the card height
+    "max_width": 0.5,  # the widest a long title may go (share of the card) before it shrinks
+    "scrim_style": "soft",  # the shadow behind the text: soft (side) / vignette / gradient / auto / none
+    "scrim_strength": None,  # 0.1-0.9, or None: the lightest that makes the text readable
+    "label_format": LABEL_PRESETS["short"],
+    "label_scale": LABEL_SCALE,  # S/E line size, as a share of the card height
+    "label_weight": 600,
+    "label_bold": "none",  # none / season / episode: which number of the S/E line is bold
+}
+DEFAULT_KEYS = tuple(BUILTIN_DEFAULTS)
+
 
 def number_word(n: int) -> str:
     if n < 20:
@@ -79,40 +94,55 @@ def _num(value: Any, lo: float, hi: float, fallback: float) -> float:
         return fallback
 
 
-def defaults(title_font: str, title_color: str, fonts: FontRegistry) -> dict[str, Any]:
+def defaults(title_font: str, title_color: str, fonts: FontRegistry, user: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The style of a show with no saved style: the built-in one, with the user's defaults
+    (Settings -> Default title style, already cleaned by clean_defaults) on top."""
     fam = fonts.family(title_font)
     color = title_color or OFF_WHITE
-    return {
+    out = {
         "title_font": fam.name,
         "title_weight": fam.title_weight,
         "title_case": "upper" if fam.uppercase else "as_is",
         "title_color": color,
         "title_tracking": 0.0,
-        "title_scale": 0.15,
-        "label_scale": LABEL_SCALE,  # S/E line size, as a share of the card height
-        "label_format": LABEL_PRESETS["short"],
+        "title_scale": BUILTIN_DEFAULTS["title_scale"],
+        "label_scale": BUILTIN_DEFAULTS["label_scale"],
+        "label_format": BUILTIN_DEFAULTS["label_format"],
         "label_font": fonts.label_family(),
-        "label_weight": 600,
+        "label_weight": BUILTIN_DEFAULTS["label_weight"],
         "label_case": "upper",
         "label_color": rgb_to_hex(mix(hex_to_rgb(color), (255, 255, 255), 0.35)),
         "label_tracking": 0.14,
         "label_position": "above",
-        "label_bold": "none",
+        "label_bold": BUILTIN_DEFAULTS["label_bold"],
         "label_icon": None,  # asset id of a picture in place of the S/E line's separator
         "label_icon_aspect": 1.0,
         "label_icon_size": 1.0,
         "label_icon_tint": True,
         "effect": "auto",
         "effect_color": "#000000",
-        "max_width": 0.5,  # the widest a long title may go (share of the card) before it shrinks
-        "scrim_style": "soft",  # the shadow behind the text: soft (side) / vignette / gradient / auto / none
-        "scrim_strength": None,  # 0.1-0.9, or None: the lightest that makes the text readable
-        "text_position": "auto",  # where the text goes: auto (the rules pick per episode) or one spot (TEXT_POSITIONS)
+        "max_width": BUILTIN_DEFAULTS["max_width"],
+        "scrim_style": BUILTIN_DEFAULTS["scrim_style"],
+        "scrim_strength": BUILTIN_DEFAULTS["scrim_strength"],
+        "text_position": BUILTIN_DEFAULTS["text_position"],
         "placement": "default",  # with auto: who picks the still and spot (default = Settings, rules, ai); placement.py
         "source": "auto",
         "reason": None,
         "model": None,  # the AI model that read the poster (source "ai")
     }
+    out.update({k: v for k, v in (user or {}).items() if k in DEFAULT_KEYS})
+    return out
+
+
+def clean_defaults(raw: dict[str, Any] | None, fonts: FontRegistry) -> dict[str, Any]:
+    """The user's default title style, kept to the fields it may set and to valid values.
+    Only values that differ from the built-in ones are kept, so a reset field follows the built-in value."""
+    raw = {k: v for k, v in (raw or {}).items() if k in DEFAULT_KEYS}
+    if not raw:
+        return {}
+    base = defaults(fonts.for_genres([]), OFF_WHITE, fonts)
+    merged = normalize(raw, base, fonts)
+    return {k: merged[k] for k in DEFAULT_KEYS if k in raw and merged[k] != BUILTIN_DEFAULTS[k]}
 
 
 def normalize(raw: dict[str, Any] | None, base: dict[str, Any], fonts: FontRegistry) -> dict[str, Any]:

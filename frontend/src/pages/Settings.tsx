@@ -6,6 +6,7 @@ import { cx, PageHeader } from "../ui";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
 import { StorageSettings } from "./SettingsStorage";
+import { DefaultTitleStyle } from "./SettingsTitleStyle";
 
 type Props = { status: Status | null; onChanged: () => Promise<void> };
 
@@ -62,6 +63,13 @@ const GROUPS: { name: string; sections: Section[] }[] = [
   {
     name: "Cards",
     sections: [
+      {
+        slug: "title-style",
+        label: "Default title style",
+        title: "Default title style",
+        subtitle: "What a new show's title style starts with, so there's less to change per show.",
+        page: () => <DefaultTitleStyle />,
+      },
       {
         slug: "new-episodes",
         label: "New episodes",
