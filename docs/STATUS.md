@@ -13,7 +13,8 @@
 - **Phase 4 (Plex apply and log):** done. Gate passed on Dexter's server (Nov 21): a locked FrameTxt thumbnail
   survived "Refresh All Metadata". `phase-4-plex-apply` merged to `main` on Nov 21.
 - **Phase 5 (polish and release):** done. Dexter tested it and approved it; `phase-5-release` merged to `main` on
-  Nov 21. The first release isn't tagged or published yet.
+  Nov 21. `v1.0.0` was tagged and its image built on Nov 21 (no GitHub release written); the first published
+  release is `v1.1.0` (Nov 26), with everything merged up to #35.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
@@ -799,8 +800,8 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 
 ## Next steps
 
-1. First release (`docs/RELEASE.md`): set the version, tag `v1.0.0` (publishes the image), make the GHCR package
-   public, write the release notes. Each step needs Dexter's go-ahead.
+1. After `v1.1.0` (Nov 26): make the GHCR package public (GitHub → Packages → frametxt → Package settings) if it
+   isn't yet, so `docker compose pull` and Unraid work without signing in. The image needed signing in on Nov 26.
 2. Decide: should a thumbnail changed in Plex be re-sent automatically? The Decisions table says the check
    "re-applies changes"; the build flags it and offers "Send again" instead (the plan text's "offers to re-apply").
 3. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
