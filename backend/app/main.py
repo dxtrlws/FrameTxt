@@ -21,6 +21,7 @@ from .api_plex import router as plex_router
 from .api_settings import router as settings_router
 from .api_storage import router as storage_router
 from .api_style import router as style_router
+from .api_style_defaults import router as style_defaults_router
 from .api_webhook import router as webhook_router
 from .config import get_settings
 from .crypto import SecretUnreadable
@@ -60,6 +61,7 @@ app.include_router(router)
 app.include_router(settings_router)
 app.include_router(layout_router)
 app.include_router(style_router)
+app.include_router(style_defaults_router)
 app.include_router(cards_router)
 app.include_router(plex_router)
 app.include_router(webhook_router)
