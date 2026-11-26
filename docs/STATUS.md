@@ -665,10 +665,50 @@ Tests: `tests/test_title_art.py` removed. `tests/test_old_title_art.py`: a card 
 renders it (JPG, `/api/art`, the editor check); an editor draft and a re-layout use the typed title with no
 title art flags; the removed routes are gone.
 
+### Cards next to the video, for other media servers (Nov 26, branch `save-cards-next-to-video`)
+
+Dexter: other media services should be able to use the cards. Decisions (Dexter, Nov 26): the file is
+`<video name>-thumb.jpg` (Jellyfin, Emby and Kodi all read it); it's written when a card is sent to Plex and removed
+on Restore; a thumbnail already there is backed up and replaced, and put back on Restore.
+
+1. **Settings → Other media servers** (Connections): "Save cards next to the video" (setting `media.save_thumbs`,
+   off by default), an example file name from your library, whether FrameTxt can write in `/media`, "N of M cards
+   on Plex saved", the last problem, **Save N cards now** (cards already on Plex) and **Remove saved files** (asks
+   first). It can't be turned on when nothing is mounted or `/media` is read-only, and says how to fix it.
+2. **`local_thumbs.py`:** finds the video with `media.locate`, writes through a temporary file in the same folder,
+   and records what it wrote on the episode (`local_thumb_path`, `local_thumb_sha256`, migration 0007). A file that
+   isn't FrameTxt's is copied byte for byte into `/assets/original_thumb/local` (`local_original_asset_id`) before
+   it's replaced. Remove deletes the file only if it is still the one FrameTxt wrote (or puts the copy back); a
+   file something else changed since is left alone (`local_thumb_removed` event, outcome `changed`). A video that
+   was renamed gets its old file tidied up on the next save.
+3. **With Plex:** `apply_card` saves the file after the upload and lock; `restore_card` removes it after the original
+   is back, whether or not the setting is still on. A problem here (no video under `/media`, read-only, permissions)
+   never fails or undoes the Plex job: it's kept on the episode (`local_thumb_error`), logged as
+   `local_thumb_failed`, and shown in Settings. Removing the files doesn't touch Plex.
+4. **Bulk:** `POST /api/settings/local-thumbs/save` and `/remove` run a `local_thumbs` job in a thread (one at a
+   time; a restart marks it stopped). A read-only error stops it at the first file.
+5. **Docker:** `/media` stays read-only by default in docker-compose.yml and the Unraid template; both, the README and
+   the setting say to drop `:ro` (Unraid: Read/Write) for this.
+
+Tests: `tests/test_local_thumbs.py` (fake Plex, temp `/media`): off by default; saved on send and removed on
+Restore; an existing file backed up and put back byte for byte; a changed file left alone; a missing video doesn't
+stop the send; Save now / Remove for cards already on Plex; read-only and nothing-mounted messages.
+
 ## Still to test
 
 Everything built but not yet tried for real, newest first. Tick items off (or move them into their section) as
 they're checked. Automated tests cover all of these against fakes; what's missing is the real thing.
+
+### Cards next to the video (branch `save-cards-next-to-video`)
+
+- [ ] **Mount `/media` read-write** and turn it on: send a card, check `<video>-thumb.jpg` appears beside the video
+      and Jellyfin / Emby / Kodi show it after refreshing the episode's images.
+- [ ] **An episode that already has a `-thumb.jpg`** (e.g. one Jellyfin saved): the card replaces it, Restore puts
+      the old one back.
+- [ ] **Save N cards now** on a whole library: how long it takes, and whether anything fails (permissions on
+      Unraid shares: the container runs as root by default).
+- [ ] **Read-only `/media`:** the setting says so and won't turn on; sending to Plex still works.
+- [ ] Does the other server pick up a changed card by itself, or does it need "Refresh metadata" each time?
 
 ### Video frames first (branch `video-frames-first`)
 

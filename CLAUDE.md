@@ -29,6 +29,10 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
     `check_applied` after each sync (cards changed in Plex go back to review as stale). Jobs `apply` / `restore` run in
     `worker.py` next to `layout`. API in `api_plex.py`.
+  - `local_thumbs.py`: Settings → Other media servers (`media.save_thumbs`, off by default). Each card sent to Plex is
+    also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file
+    FrameTxt didn't write is copied into `/assets` first and put back; one changed since is left alone. Problems never
+    fail the Plex job (`episode.local_thumb_error`). Needs `/media` mounted read-write.
   - `imaging/check.py`: the layout rules (margins, top limit, width: 40%, up to 50% for a long title, faces) and contrast.
     A hand edit is checked against them and always saved; the editor only shows what it breaks.
   - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,

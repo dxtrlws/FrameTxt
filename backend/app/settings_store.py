@@ -13,6 +13,7 @@ CLIENT_ID_KEY = "plex.client_identifier"
 ACCOUNT_TOKEN_KEY = "plex.account_token"
 TMDB_KEY = "tmdb.key"  # secret
 MEDIA_PREFIX_KEY = "media.plex_prefix"  # Plex-side path that maps to /media
+LOCAL_THUMBS_KEY = "media.save_thumbs"  # "1" or "0" (default): save each card sent to Plex next to the video
 FRAMES_KEY = "media.frames"  # "1" (default) or "0": grab frames from video files
 QUEUE_PAUSED_KEY = "queue.paused"  # "1" while paused
 STILLS_PREFER_KEY = "stills.prefer"  # "tmdb" (default), "plex" or "frame" (video frames first)
