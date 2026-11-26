@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Status } from "../api";
-import { Link, usePath } from "../router";
+import { Link, navigate, usePath } from "../router";
 import { AiModelList, ImageModelForm, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { cx, PageHeader } from "../ui";
+import { Fonts } from "./Fonts";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
 import { StorageSettings } from "./SettingsStorage";
@@ -98,25 +99,24 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         ),
       },
       {
-        slug: "placement",
-        label: "Placement and fonts",
-        title: "Placement and fonts",
-        subtitle: "What the built-in layout rules can use.",
+        slug: "fonts",
+        label: "Fonts and placement",
+        title: "Fonts and placement",
+        subtitle: "The title fonts FrameTxt can use, and what the built-in layout rules can see.",
         page: ({ status }) => (
-          <Card>
-            <div className="flex flex-col gap-1.5 text-sm">
-              <span className={status?.capabilities.face_detection ? "text-approved" : "text-stale"}>
-                {status?.capabilities.face_detection ? "✓ Face detection is on" : "Face detection is off: the model file is missing from the image"}
-              </span>
-              <span className="text-xs text-muted">
-                {status?.capabilities.fonts} title fonts available.{" "}
-                <Link href="/fonts" className="text-text underline">
-                  See the fonts
-                </Link>{" "}
-                and upload your own.
-              </span>
-            </div>
-          </Card>
+          <>
+            <Card label="Face detection">
+              <div className="flex flex-col gap-1.5 text-sm">
+                <span className={status?.capabilities.face_detection ? "text-approved" : "text-stale"}>
+                  {status?.capabilities.face_detection ? "✓ Face detection is on" : "Face detection is off: the model file is missing from the image"}
+                </span>
+                <span className="text-xs text-muted">The layout rules never put text over a face.</span>
+              </div>
+            </Card>
+            <Card label="Fonts">
+              <Fonts embedded />
+            </Card>
+          </>
         ),
       },
     ],
@@ -161,6 +161,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 ];
 
 const ALL = GROUPS.flatMap((g) => g.sections);
+/** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement". */
+const MOVED: Record<string, string> = { placement: "fonts" };
 
 export function Card({ label, children }: { label?: string; children: ReactNode }) {
   return (
@@ -182,8 +184,12 @@ function TmdbLogo() {
 
 export function Settings(props: Props) {
   const path = usePath();
-  const slug = path.split("/")[2] || "plex";
+  const asked = path.split("/")[2] || "plex";
+  const slug = MOVED[asked] ?? asked;
   const section = ALL.find((s) => s.slug === slug) ?? ALL[0];
+  useEffect(() => {
+    if (MOVED[asked]) navigate(`/settings/${MOVED[asked]}`, true);
+  }, [asked]);
 
   return (
     <div className="flex min-h-screen">
