@@ -36,6 +36,7 @@ const COLOURS: Record<string, string> = {
   originals: "#8FBF7F",
   title_art: "#C08A5A",
   database: "#EDE6DA",
+  backups: "#B8B0A3",
   fonts: "#8A847B",
   cache: "#4A433C",
   other: "#332E29",
@@ -76,6 +77,10 @@ function describe(row: Row): string {
       return row.free?.files ? `${plural(row.files ?? 0, "drawing")} · ${num(row.free.files)} no longer used` : plural(row.files ?? 0, "drawing");
     case "database":
       return `frametxt.db: ${plural(d.versions, "card version")}, ${plural(d.history, "history entry", "history entries")}`;
+    case "backups":
+      return d.newest
+        ? `${plural(row.files ?? 0, "copy", "copies")} of the database · newest ${timeAgo(d.newest.made_at)}`
+        : "None yet: one is made before each update and once a day";
     case "fonts":
       return `Google Fonts ${formatBytes(d.google_bytes)} · yours ${formatBytes(d.upload_bytes)}`;
     case "cache":
@@ -87,6 +92,7 @@ function describe(row: Row): string {
 
 function action(row: Row): string | null {
   if (row.key === "database") return "Compact";
+  if (row.key === "backups") return "Back up now";
   if (row.key === "cache") return row.bytes > 0 ? "Clear" : null;
   if (row.free && row.free.bytes > 0) return `Free ${formatBytes(row.free.bytes)}`;
   return null;
@@ -97,6 +103,7 @@ export function StorageSettings() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
+  const [backupsRev, setBackupsRev] = useState(0);
 
   const load = async () => {
     setLoading(true);
@@ -111,6 +118,19 @@ export function StorageSettings() {
   useEffect(() => {
     load();
   }, []);
+
+  const backUp = async () => {
+    setBusy("backups");
+    try {
+      const r = await api.post<{ made: Backup }>("/api/storage/backups");
+      setMessage({ tone: "info", text: `Backed up the database (${formatBytes(r.made.bytes)}).` });
+      setBackupsRev((n) => n + 1);
+      setData(await api.get<Storage>("/api/storage"));
+    } catch (e) {
+      setMessage({ tone: "error", text: e instanceof ApiError ? e.message : "Couldn't back up the database." });
+    }
+    setBusy(null);
+  };
 
   const free = async (row: Row) => {
     setBusy(row.key);
@@ -180,7 +200,7 @@ export function StorageSettings() {
                   <span className="flex w-28 shrink-0 justify-end">
                     {label && (
                       <button
-                        onClick={() => free(r)}
+                        onClick={() => (r.key === "backups" ? backUp() : free(r))}
                         disabled={!!busy}
                         className="flex items-center gap-2 text-sm font-semibold text-accent hover:brightness-110 disabled:opacity-50"
                       >
@@ -193,6 +213,8 @@ export function StorageSettings() {
               );
             })}
           </div>
+
+          <BackupList rev={backupsRev} />
 
           <StatsRow stats={data.stats} />
         </>
@@ -230,6 +252,63 @@ function StatsRow({ stats }: { stats: Stats }) {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+type Backup = { name: string; kind: "update" | "daily" | "manual"; made_at: string; revision: string | null; bytes: number };
+type Backups = { folder: string; backups: Backup[]; keep: Record<Backup["kind"], number> };
+
+const KIND: Record<Backup["kind"], string> = { update: "Before an update", daily: "Daily", manual: "Made by hand" };
+
+/** Copies of the database, and how to put one back (by hand: FrameTxt can't replace its own database while running). */
+function BackupList({ rev }: { rev: number }) {
+  const [list, setList] = useState<Backups | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    api.get<Backups>("/api/storage/backups").then(setList, () => setList(null));
+  }, [rev]);
+  if (!list) return null;
+  return (
+    <div className="flex flex-col gap-3 pt-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="label-caps">Database backups</span>
+        <span className="text-xs text-muted">
+          Kept: the last {list.keep.update} before updates, {list.keep.daily} daily, {list.keep.manual} made by hand
+        </span>
+      </div>
+      {list.backups.length === 0 ? (
+        <span className="text-xs text-muted">None yet. FrameTxt makes one before each update and once a day.</span>
+      ) : (
+        <div className="flex flex-col rounded-lg border border-line">
+          {list.backups.map((b) => (
+            <div key={b.name} className="flex items-center gap-4 border-t border-line px-3.5 py-2 text-sm first:border-t-0">
+              <span className="w-36 shrink-0">{KIND[b.kind]}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted" title={b.name}>
+                {b.name}
+              </span>
+              <span className="shrink-0 text-xs text-muted" title={new Date(b.made_at).toLocaleString()}>
+                {timeAgo(b.made_at)}
+              </span>
+              <span className="w-20 shrink-0 text-right font-mono text-xs">{formatBytes(b.bytes)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <button onClick={() => setOpen(!open)} className="self-start text-xs font-semibold text-accent hover:brightness-110">
+        {open ? "Hide" : "How to put a backup back"}
+      </button>
+      {open && (
+        <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs leading-5 text-muted">
+          <li>Stop the FrameTxt container.</li>
+          <li>
+            In your config folder, copy the backup from <span className="font-mono">backups/</span> over{" "}
+            <span className="font-mono">frametxt.db</span>, and delete <span className="font-mono">frametxt.db-wal</span> and{" "}
+            <span className="font-mono">frametxt.db-shm</span> if they're there.
+          </li>
+          <li>Start the container. Keep secret.key as it is: the backup needs it for your Plex sign-in and API keys.</li>
+        </ol>
+      )}
     </div>
   );
 }

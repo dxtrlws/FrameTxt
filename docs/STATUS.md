@@ -713,7 +713,34 @@ Dexter updated a test install from 1.0.0 to 1.1.0: every card was gone, though t
 Tests: `test_database.py::test_upgrading_keeps_cards` upgrades a database with a card from every earlier revision
 and checks no row is lost (fails on 1.1.0's `env.py`).
 
+### Database backups (Nov 26, branch `db-backups`)
+
+After 1.1.0 deleted the cards on Dexter's test install, there was no copy to go back to. Now:
+
+1. **`backups.py`:** copies `/config/frametxt.db` with SQLite's backup API to
+   `/config/backups/frametxt-<kind>-<YYYYmmdd-HHMMSS>-<revision>.db` (written as a hidden temp file, then renamed).
+   - `update`: at start-up, before migrations, when the database's revision is behind this version. A new install
+     (no database or no tables) makes none. A failed copy is logged and start-up goes on.
+   - `daily`: `BackupScheduler` checks a minute after start-up, then every hour; one when the newest is a day old.
+   - `manual`: **Back up now** on Settings → Storage and stats (`POST /api/storage/backups`).
+   - The newest 5 `update`, 7 `daily` and 5 `manual` are kept.
+2. **Settings → Storage and stats:** a "Database backups" row (size, count, newest) with **Back up now**, and a list
+   of backups under the rows with "How to put a backup back" (stop the container, copy it over `frametxt.db`, delete
+   `-wal` / `-shm`, start it; keep `secret.key`). Restoring from the page isn't offered: the running app has the
+   database open.
+3. README: `/config` holds the backups; a "Database backups" section.
+
+Tests: `tests/test_backups.py`: none for a new install; one before an update (with the old revision and the data),
+none once current; only the newest of each kind kept; daily due after a day; Back up now and the Storage row.
+
 ## Still to test
+
+### Database backups (branch `db-backups`)
+
+- [ ] **Update a real install** from 1.1.1 to this: `/config/backups` gets an `update` copy only if the database
+      changed; a day later a `daily` one.
+- [ ] **Put a backup back** following the steps on the Storage page: the cards from that time come back.
+- [ ] **Unraid:** backups in appdata are included in your appdata backup plugin, if you use one.
 
 ### Upgrades (v1.1.1)
 
