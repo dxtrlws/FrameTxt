@@ -614,6 +614,12 @@ Tests: `tests/test_style_defaults.py` (only the allowed fields and values are ke
 style, settings round trip, new shows follow them while saved styles and episode edits win, saving queues no
 layout, sample card on the made-up picture and on a still with no AI request).
 
+### Fonts in Settings (Nov 26, PR #32, branch `fonts-in-settings`)
+
+Fonts no longer has its own page in the sidebar: it's Settings → Cards → **Fonts and placement**, together with
+face detection (the old "Placement and fonts" section). Old `/fonts` links, and the old Settings address, open the
+new section. Nothing about fonts changed: upload, delete, samples and genres work as before.
+
 ### Video frames first (Nov 26, branch `video-frames-first`)
 
 Settings → Stills → Still sources → **Try first** has a third choice, **Video frames**, next to TMDB stills and
@@ -827,6 +833,8 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 - [ ] **Upload a still** and **Fresh TMDB still** clicked through in the editor (tested through the API only).
 - [ ] **Per-episode style** clicked through in the editor (tested through the API only).
 - [ ] **Uploaded fonts** in Docker, and reading the poster with your own fonts using a real AI model.
+- [ ] **Fonts in Settings** (Nov 26): Settings → Fonts and placement shows, uploads and deletes fonts; an old
+      `/fonts` bookmark opens it.
 - [ ] **"Reply didn't contain valid JSON"** fix with the real model that failed on 1883.
 
 ### Stills and layout
@@ -842,22 +850,26 @@ they're checked. Automated tests cover all of these against fakes; what's missin
 
 - [x] The full test suite inside Docker (Nov 25, on Dexter's Mac, Python 3.12): 201 of 202 passed. The one failure
       was the test expecting "no face detection", but the image has the face model; the test now checks against
-      whether the model is there, and all 202 pass in Docker.
+      whether the model is there, and all 202 pass in Docker. Again on Nov 26 in WSL (Ubuntu, Docker Engine) on
+      `main` after #34: 193 passed, none skipped.
 - [ ] The pixel test inside Docker (Chromium isn't in the image; it runs on the dev PC).
 - [ ] Google Fonts download from the container (needs internet).
-- [ ] The release workflow on GitHub (nothing has been tagged) and the arm64 build.
+- [x] The release workflow on GitHub: `v1.0.0`, `v1.1.0` and `v1.1.1` built and published (amd64 and arm64);
+      `v1.1.0` and `v1.1.1` have GitHub releases.
+- [ ] The arm64 image on a real arm64 machine.
 - [ ] The Unraid template on a real Unraid server.
 
 ## Next steps
 
 1. After `v1.1.0` (Nov 26): make the GHCR package public (GitHub → Packages → frametxt → Package settings) if it
-   isn't yet, so `docker compose pull` and Unraid work without signing in. The image needed signing in on Nov 26.
+   isn't yet, so `docker compose pull` and Unraid work without signing in. Still private when checked late on Nov 26
+   (ghcr.io refused an anonymous pull).
 2. Decide: should a thumbnail changed in Plex be re-sent automatically? The Decisions table says the check
    "re-applies changes"; the build flags it and offers "Send again" instead (the plan text's "offers to re-apply").
 3. Known bug from Phase 2: two workers laying out the same new show at once can both create its theme
    (`UNIQUE constraint failed: theme.show_id`); Retry fixes the card. Not fixed in Phase 3.
-4. Still open from Phase 2 (see "Still to test"): Ollama image generation against a real server, and a
-   recorded face check on ~50 episodes.
+4. Still open from Phase 2 (see "Still to test"): a recorded face check on ~50 episodes. (Ollama image generation
+   no longer applies: title art was taken out on Nov 26.)
 
 ## Dexter's preferences (from feedback)
 
