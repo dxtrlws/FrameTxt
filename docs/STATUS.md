@@ -1,4 +1,4 @@
-# FrameTxt: status (Nov 26, 2026)
+# FrameTxt: status (Nov 27, 2026)
 
 ## Where things stand
 
@@ -16,6 +16,9 @@
   Nov 21. `v1.0.0` was tagged and its image built on Nov 21 (no GitHub release written); the first published
   release is `v1.1.0` (Nov 26), with everything merged up to #35. **`v1.1.0` deleted every card when upgrading an
   older database** (see "Upgrades deleted cards" below); `v1.1.1` fixes it the same day.
+- **`v1.4.0` (Nov 27):** a Logs page (`/logs`, `/config/logs/frametxt.log`) and an end to the loop where another
+  app (Kometa, Title Card Maker…) kept replacing sent cards: replaced again after a re-send, a card is "Replaced by
+  another app" (`taken_over`) and stays out of Review (#42).
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
