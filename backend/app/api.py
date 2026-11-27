@@ -439,7 +439,7 @@ def plex_image(
 # Groups for the History filter.
 EVENT_KINDS: dict[str, tuple[str, ...]] = {
     "plex": (
-        "card_applied", "card_restored", "plex_changed", "card_apply_failed", "card_restore_failed",
+        "card_applied", "card_restored", "plex_changed", "plex_taken_over", "card_apply_failed", "card_restore_failed",
         "original_backed_up", "card_auto_approved", "plex_check",
     ),
     "review": (

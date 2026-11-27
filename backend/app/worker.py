@@ -114,17 +114,19 @@ def enqueue_layout(
     return {"queued": queued, "skipped_waiting_title": skipped_title, "skipped_done": skipped_done, "skipped_busy": skipped_busy}
 
 
-def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False) -> dict:
+def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, taken_over: bool = False) -> dict:
     """Queue sending cards to Plex (approved ones, or stale ones already on Plex), or putting
-    the originals back (only cards FrameTxt applied)."""
+    the originals back (only cards FrameTxt applied). Cards another app keeps replacing
+    ("taken_over") are only sent when asked for one by one (`taken_over=True`)."""
     queued = skipped = 0
+    resend = ("stale", "taken_over") if taken_over else ("stale",)
     kind = "restore" if restore else "apply"
     for card in cards:
         if restore:
             ok = card.applied_version_id is not None and card.status not in BUSY_STATUSES
         else:
             ok = card.current_version_id is not None and (
-                card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
+                card.status == "approved" or (card.status in resend and card.applied_version_id is not None)
             )
         if not ok:
             skipped += 1

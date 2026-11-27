@@ -10,6 +10,7 @@ const BUSY = ["queued", "generating", "applying", "restoring"];
 const DOT: Record<string, string> = {
   needs_review: "bg-review",
   stale: "bg-stale",
+  taken_over: "bg-stale",
   approved: "bg-approved",
   applied: "bg-approved",
   failed: "bg-failed",
@@ -17,6 +18,7 @@ const DOT: Record<string, string> = {
 const STATUS_TEXT: Record<string, string> = {
   needs_review: "Ready to review",
   stale: "Changed in Plex",
+  taken_over: "Replaced by another app",
   approved: "Approved",
   applied: "On Plex",
   failed: "Failed",

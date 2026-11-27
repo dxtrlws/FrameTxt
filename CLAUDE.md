@@ -27,7 +27,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `sync.py`: Plex → DB, then `queue_new_episodes` lays out new episodes of shows that have cards (`sync.auto_layout`).
     `api_webhook.py`: the Plex webhook (`/api/plex/webhook?code=…`, Plex Pass) starts a sync; Settings → New episodes.
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
-    `check_applied` after each sync (cards changed in Plex go back to review as stale). Jobs `apply` / `restore` run in
+    `check_applied` after each sync (cards changed in Plex go back to review as stale; one replaced again after being
+    sent again is `taken_over`: out of Review, not checked or sent in bulk, only sent again one by one). `what_replaced`
+    reads which Plex picture is selected (another app's upload, media folder, agent). Jobs `apply` / `restore` run in
     `worker.py` next to `layout`. API in `api_plex.py`.
   - `local_thumbs.py`: Settings → Other media servers (`media.save_thumbs`, off by default). Each card sent to Plex is
     also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file

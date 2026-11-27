@@ -15,11 +15,11 @@ import logging
 
 import numpy as np
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from . import assets, events, local_thumbs, plex_service, storage
 from .db import session_scope
-from .models import Asset, Card, CardVersion, Episode, Library, Show, utcnow
+from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
 from .plex.client import PlexError
 
 log = logging.getLogger("frametxt.plex_apply")
@@ -169,14 +169,58 @@ def same_picture(a: bytes, b: bytes) -> bool:
     return diff is not None and diff < SAME_PICTURE
 
 
+CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")
+
+
+def what_replaced(client, rating_key: str) -> dict:
+    """Which of Plex's pictures for the episode is selected now, as {"source", "provider"}:
+    `another_app` (an upload, e.g. Kometa or another card maker), `media_folder` (a picture
+    next to the video), `plex_agent` (Plex's metadata agent), or `unknown`."""
+    try:
+        selected = next((c for c in client.thumb_choices(rating_key) if c["selected"]), None)
+    except PlexError as exc:
+        log.info("Plex item %s: couldn't read its picture list (%s)", rating_key, exc)
+        return {"source": "unknown", "provider": ""}
+    if selected is None:
+        return {"source": "unknown", "provider": ""}
+    provider = selected.get("provider") or ""
+    if selected["uploaded"]:
+        source = "another_app"
+    elif "local" in provider or selected["url"].startswith(("file://", "media://")):
+        source = "media_folder"
+    elif provider:
+        source = "plex_agent"
+    else:
+        source = "unknown"
+    return {"source": source, "provider": provider}
+
+
+def last_change(db, card_id: int) -> dict | None:
+    """The latest time something else replaced this card on Plex (for the editor)."""
+    ev = db.scalars(
+        select(Event)
+        .where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS))
+        .order_by(Event.id.desc())
+    ).first()
+    if ev is None:
+        return None
+    d = ev.details or {}
+    return {"source": d.get("source", "unknown"), "provider": d.get("provider", ""), "times": d.get("times", 1)}
+
+
 def check_applied(client=None) -> dict:
     """Compare every card on Plex with what Plex shows now (uses the thumbnail paths the last
     sync read). If another app or a person replaced it, the card goes back to review as
     "stale" with a `plex_changed` event, ready to apply again.
 
+    If it is replaced again after being sent again, something keeps replacing it (another app
+    that makes episode thumbnails): the card becomes "taken_over" (`plex_taken_over` event),
+    which stays out of Review and isn't checked or sent in bulk again, so the two apps don't
+    take turns forever. Sending that one card by hand still works.
+
     A card is only sent back when FrameTxt could compare both pictures and they differ: if
     its own picture or Plex's can't be read, the card stays on Plex and the log says why."""
-    changed = checked = moved = skipped = 0
+    changed = checked = moved = skipped = taken = 0
     with session_scope() as db:
         rows = [
             (c.id, e.id, e.rating_key, e.plex_thumb_url, c.applied_thumb_url, c.applied_version_id)
@@ -214,6 +258,7 @@ def check_applied(client=None) -> dict:
             skipped += 1
             continue
         diff = picture_diff(current, mine)
+        replaced = what_replaced(client, rating_key) if diff is not None and diff >= SAME_PICTURE else None
         with session_scope() as db:
             card = db.get(Card, card_id)
             if card is None or card.status != "applied":
@@ -227,12 +272,34 @@ def check_applied(client=None) -> dict:
                 moved += 1
                 log.info("Card %s: same picture under a new path (difference %.1f, limit %.1f); still on Plex", card_id, diff, SAME_PICTURE)
                 continue
-            card.status = "stale"
             changed += 1
-            log.warning(
-                "Card %s (Plex item %s): Plex now shows a different picture (difference %.1f, limit %.1f); back to review",
-                card_id, rating_key, diff, SAME_PICTURE,
-            )
-            events.log(db, "card", "plex_changed", card_id, episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1))
-    log.info("Plex check done: %d checked, %d changed, %d same picture under a new path, %d couldn't be checked", checked, changed, moved, skipped)
-    return {"checked": checked, "changed": changed}
+            earlier = db.scalar(
+                select(func.count(Event.id)).where(
+                    Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS)
+                )
+            ) or 0
+            who = replaced or {"source": "unknown", "provider": ""}
+            details = dict(episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1), times=earlier + 1, **who)
+            if earlier:
+                card.status = "taken_over"
+                taken += 1
+                log.warning(
+                    "Card %s (Plex item %s): replaced on Plex again (%d times; selected picture: %s %s, difference %.1f). "
+                    "Something keeps replacing it, so FrameTxt stops sending it back to review",
+                    card_id, rating_key, earlier + 1, who["source"], who["provider"], diff,
+                )
+                events.log(db, "card", "plex_taken_over", card_id, **details)
+            else:
+                card.status = "stale"
+                log.warning(
+                    "Card %s (Plex item %s): Plex now shows a different picture "
+                    "(selected picture: %s %s, difference %.1f, limit %.1f); back to review",
+                    card_id, rating_key, who["source"], who["provider"], diff, SAME_PICTURE,
+                )
+                events.log(db, "card", "plex_changed", card_id, **details)
+    log.info(
+        "Plex check done: %d checked, %d changed (%d taken over by another app), %d same picture under a new path, "
+        "%d couldn't be checked",
+        checked, changed, taken, moved, skipped,
+    )
+    return {"checked": checked, "changed": changed, "taken_over": taken}

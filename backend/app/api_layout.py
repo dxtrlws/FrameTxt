@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, placement, storage, worker
+from . import assets, placement, plex_apply, storage, worker
 from .api import iso
 from .db import get_db
 from .fonts import get_registry
@@ -103,6 +103,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         "card": {
             "id": card.id, "status": card.status, "current_version_id": card.current_version_id,
             "applied_version_id": card.applied_version_id, "applied_at": iso(card.applied_at),
+            "plex_change": plex_apply.last_change(db, card.id) if card.status in ("stale", "taken_over") else None,
         },
         "episode": {
             "id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number,
