@@ -766,7 +766,7 @@ def review_list(show_id: int | None = None, season: int | None = None, db: Sessi
             "version_id": card.current_version_id,
             "status": card.status,
             "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.plex_thumb_url},
-            "show": {"id": show.id, "title": show.title},
+            "show": {"id": show.id, "title": show.title, "year": show.year, "poster": show.poster_path},
             "flags": v.flags if v else [],
             "layout_source": v.layout_source if v else None,
             "custom_style": bool(card.style_overrides),
