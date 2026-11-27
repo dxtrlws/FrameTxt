@@ -739,7 +739,31 @@ After 1.1.0 deleted the cards on Dexter's test install, there was no copy to go 
 Tests: `tests/test_backups.py`: none for a new install; one before an update (with the old revision and the data),
 none once current; only the newest of each kind kept; daily due after a day; Back up now and the Storage row.
 
+### PUID and PGID (Nov 26, branch `puid-pgid`)
+
+Dexter asked for the usual `PUID` / `PGID` settings, so the files FrameTxt writes belong to you, not root.
+
+1. `docker/entrypoint.sh` (the image's ENTRYPOINT): with `PUID` set, it runs the app as `PUID:PGID` (`PGID`
+   defaults to `PUID`) with `setpriv`. It first gives `/config` and `/assets` to that user, but only when something
+   in them belongs to someone else (the first start after an update from a version that ran as root). `/media` is
+   never changed. Without `PUID` it runs as root, as before. A value that isn't a number stops the start with a
+   message.
+2. `frametxt reset-password` goes through the same script, so it never leaves root-owned files in `/config`.
+3. `docker-compose.yml` sets `PUID=1000` / `PGID=1000`; the Unraid template has `PUID` 99 and `PGID` 100.
+4. The test command in Docker is now `docker compose run --rm --no-deps -e PUID= frametxt sh -c "…"` so `pip install`
+   still runs as root.
+
+Checked in Docker (WSL): root-owned files in /assets handed to 1000:1000 on start, the app and the CLI run as 1000,
+health OK; no PUID runs as root; `PUID=abc` refuses to start; 211 tests passed, 1 skipped.
+
 ## Still to test
+
+### PUID and PGID (branch `puid-pgid`)
+
+- [ ] **Update a real install** that ran as root: the first start hands `/config` and `/assets` over (it may take a
+      moment on a big library), and everything still works.
+- [ ] **Unraid** with 99:100, and saving cards next to the videos when the TV share is writable by that user.
+- [ ] **Docker Desktop on Windows/macOS**: bind mounts there don't keep Linux owners, so it should simply work.
 
 ### Database backups (branch `db-backups`)
 
