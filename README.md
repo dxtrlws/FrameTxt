@@ -128,7 +128,7 @@ Database changes apply themselves when the container starts.
 | `FRAMETXT_PLEX_TIMEOUT` | `15` | Seconds to wait for Plex |
 | `FRAMETXT_LOG_LEVEL` | `INFO` | `DEBUG` for more detail in `docker logs frametxt` |
 | `PUID` / `PGID` | | The user and group FrameTxt runs as (1000 / 1000 in `docker-compose.yml`, 99 / 100 on Unraid); unset runs as root |
-| `TZ` | | Your time zone, for the History page |
+| `TZ` | | Your time zone, for the times in `docker logs frametxt` (the History page uses your browser's own time zone) |
 
 Every one of these is already in `docker-compose.yml` (the ones at their default are commented out: remove the `#`
 to change one) and in the Unraid template under **Show more settings**, except `FRAMETXT_PORT` on Unraid, where you

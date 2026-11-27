@@ -190,7 +190,7 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
     base_url = body.base_url.strip().rstrip("/")
     if not re.match(r"^https?://", base_url):
         base_url = "http://" + base_url
-    client = PlexClient(base_url, body.token.strip(), settings_store.client_identifier(db), timeout=8)
+    client = PlexClient(base_url, body.token.strip(), settings_store.client_identifier(db), timeout=get_settings().plex_timeout)
     ident = client.identity()
     name = client.server_name()  # fails with 401 if the token is wrong
     return _finish_connect(

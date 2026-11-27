@@ -24,5 +24,5 @@
   <Config Name="Trusted proxies" Target="FRAMETXT_TRUSTED_PROXIES" Default="127.0.0.1,::1" Mode="" Description="Your reverse proxy's address (comma-separated), so FrameTxt sees each browser's real address. Leave as is without a proxy." Type="Variable" Display="advanced" Required="false" Mask="false">127.0.0.1,::1</Config>
   <Config Name="Plex timeout (seconds)" Target="FRAMETXT_PLEX_TIMEOUT" Default="15" Mode="" Description="Seconds to wait for Plex before giving up; raise it for a slow or remote server" Type="Variable" Display="advanced" Required="false" Mask="false">15</Config>
   <Config Name="Log level" Target="FRAMETXT_LOG_LEVEL" Default="INFO" Mode="" Description="DEBUG for more detail in the container log, WARNING for less" Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
-  <Config Name="Time zone" Target="TZ" Default="" Mode="" Description="For times on the History page, e.g. America/New_York" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Time zone" Target="TZ" Default="" Mode="" Description="For the times in the container log, e.g. America/New_York (the History page uses your browser's time zone)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 </Container>
