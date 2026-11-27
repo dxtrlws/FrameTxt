@@ -15,11 +15,11 @@ import logging
 
 import numpy as np
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from . import assets, events, local_thumbs, plex_service, storage
 from .db import session_scope
-from .models import Asset, Card, CardVersion, Episode, Library, Show, utcnow
+from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
 from .plex.client import PlexError
 
 log = logging.getLogger("frametxt.plex_apply")
@@ -88,10 +88,12 @@ def apply_card(card_id: int, progress=None) -> None:
     with session_scope() as db:
         client = _client(db)
     say("Uploading to Plex")
+    log.info("Card %s: uploading version %s to Plex item %s (%d bytes)", card_id, version_id, rating_key, len(jpeg))
     client.upload_thumb(rating_key, jpeg)
     say("Locking the thumbnail")
     client.set_thumb_lock(section, rating_key, True)
     thumb = client.episode_thumb(rating_key)
+    log.info("Card %s: on Plex and locked; Plex's thumbnail path is now %s", card_id, thumb)
 
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -126,6 +128,7 @@ def restore_card(card_id: int, progress=None) -> None:
     say("Unlocking the thumbnail")
     client.set_thumb_lock(section, rating_key, False)
     thumb = client.episode_thumb(rating_key)
+    log.info("Card %s: Plex item %s restored (%s) and unlocked; thumbnail path %s", card_id, rating_key, "original put back" if original else "no backup", thumb)
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
@@ -143,50 +146,160 @@ def restore_card(card_id: int, progress=None) -> None:
 # -- noticing changes ---------------------------------------------------------------
 
 
-def same_picture(a: bytes, b: bytes) -> bool:
-    """True when two images look the same (Plex may re-encode or resize an upload)."""
+SAME_PICTURE = 8.0  # mean difference (0-255, small greyscale copies) below which two images match
+
+
+def picture_diff(a: bytes, b: bytes) -> float | None:
+    """How different two images look (0 = identical; Plex may re-encode or resize an upload).
+    None if either can't be read."""
 
     def small(data: bytes) -> np.ndarray:
         img = Image.open(io.BytesIO(data)).convert("L").resize((64, 36), Image.Resampling.BILINEAR)
         return np.asarray(img, dtype=np.float32)
 
     try:
-        return float(np.abs(small(a) - small(b)).mean()) < 8.0
+        return float(np.abs(small(a) - small(b)).mean())
     except Exception:  # noqa: BLE001
-        return False
+        return None
+
+
+def same_picture(a: bytes, b: bytes) -> bool:
+    """True when two images look the same (Plex may re-encode or resize an upload)."""
+    diff = picture_diff(a, b)
+    return diff is not None and diff < SAME_PICTURE
+
+
+CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")
+
+
+def what_replaced(client, rating_key: str) -> dict:
+    """Which of Plex's pictures for the episode is selected now, as {"source", "provider"}:
+    `another_app` (an upload, e.g. Kometa or another card maker), `media_folder` (a picture
+    next to the video), `plex_agent` (Plex's metadata agent), or `unknown`."""
+    try:
+        selected = next((c for c in client.thumb_choices(rating_key) if c["selected"]), None)
+    except PlexError as exc:
+        log.info("Plex item %s: couldn't read its picture list (%s)", rating_key, exc)
+        return {"source": "unknown", "provider": ""}
+    if selected is None:
+        return {"source": "unknown", "provider": ""}
+    provider = selected.get("provider") or ""
+    if selected["uploaded"]:
+        source = "another_app"
+    elif "local" in provider or selected["url"].startswith(("file://", "media://")):
+        source = "media_folder"
+    elif provider:
+        source = "plex_agent"
+    else:
+        source = "unknown"
+    return {"source": source, "provider": provider}
+
+
+def last_change(db, card_id: int) -> dict | None:
+    """The latest time something else replaced this card on Plex (for the editor)."""
+    ev = db.scalars(
+        select(Event)
+        .where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS))
+        .order_by(Event.id.desc())
+    ).first()
+    if ev is None:
+        return None
+    d = ev.details or {}
+    return {"source": d.get("source", "unknown"), "provider": d.get("provider", ""), "times": d.get("times", 1)}
 
 
 def check_applied(client=None) -> dict:
     """Compare every card on Plex with what Plex shows now (uses the thumbnail paths the last
     sync read). If another app or a person replaced it, the card goes back to review as
-    "stale" with a `plex_changed` event, ready to apply again."""
-    changed = checked = 0
+    "stale" with a `plex_changed` event, ready to apply again.
+
+    If it is replaced again after being sent again, something keeps replacing it (another app
+    that makes episode thumbnails): the card becomes "taken_over" (`plex_taken_over` event),
+    which stays out of Review and isn't checked or sent in bulk again, so the two apps don't
+    take turns forever. Sending that one card by hand still works.
+
+    A card is only sent back when FrameTxt could compare both pictures and they differ: if
+    its own picture or Plex's can't be read, the card stays on Plex and the log says why."""
+    changed = checked = moved = skipped = taken = 0
     with session_scope() as db:
         rows = [
-            (c.id, e.id, e.plex_thumb_url, c.applied_thumb_url, c.applied_version_id)
+            (c.id, e.id, e.rating_key, e.plex_thumb_url, c.applied_thumb_url, c.applied_version_id)
             for c, e in db.execute(select(Card, Episode).join(Episode, Episode.id == Card.episode_id).where(Card.status == "applied"))
         ]
         if rows and client is None:
             client = _client(db)
-    for card_id, ep_id, now, ours, version_id in rows:
+    log.info("Checking %d cards on Plex for changes", len(rows))
+    for card_id, ep_id, rating_key, now, ours, version_id in rows:
         checked += 1
-        if not now or now == ours:
+        if not now:
+            log.info("Card %s (Plex item %s): Plex has no thumbnail path for it; left as sent", card_id, rating_key)
+            skipped += 1
             continue
+        if now == ours:
+            log.debug("Card %s (Plex item %s): thumbnail path unchanged (%s)", card_id, rating_key, now)
+            continue
+        log.info("Card %s (Plex item %s): thumbnail path changed from %s to %s; comparing pictures", card_id, rating_key, ours, now)
         try:
             current = client.image(now).content
-            with session_scope() as db:
-                v = db.get(CardVersion, version_id) if version_id else None
-                render = db.get(Asset, v.render_asset_id) if v and v.render_asset_id else None
-                mine = assets.abs_path(render).read_bytes() if render is not None else None
-        except (PlexError, OSError) as exc:
-            log.info("Couldn't check card %s: %s", card_id, exc)
+        except PlexError as exc:
+            log.warning("Card %s: couldn't download Plex's thumbnail %s (%s); left as sent", card_id, now, exc)
+            skipped += 1
             continue
+        try:
+            with session_scope() as db:
+                render = storage.render_path(db, db.get(CardVersion, version_id) if version_id else None)
+                mine = render.read_bytes() if render is not None else None
+        except OSError as exc:
+            log.warning("Card %s: couldn't read FrameTxt's own picture (%s); left as sent", card_id, exc)
+            skipped += 1
+            continue
+        if mine is None:
+            log.warning("Card %s: the version sent to Plex (%s) has no picture to compare with; left as sent", card_id, version_id)
+            skipped += 1
+            continue
+        diff = picture_diff(current, mine)
+        replaced = what_replaced(client, rating_key) if diff is not None and diff >= SAME_PICTURE else None
         with session_scope() as db:
             card = db.get(Card, card_id)
-            if mine is not None and same_picture(current, mine):
-                card.applied_thumb_url = now  # same picture under a new path: still ours
+            if card is None or card.status != "applied":
+                continue  # changed while we were downloading
+            if diff is None:
+                log.warning("Card %s: Plex's thumbnail %s couldn't be read as a picture; left as sent", card_id, now)
+                skipped += 1
                 continue
-            card.status = "stale"
+            if diff < SAME_PICTURE:
+                card.applied_thumb_url = now  # same picture under a new path: still ours
+                moved += 1
+                log.info("Card %s: same picture under a new path (difference %.1f, limit %.1f); still on Plex", card_id, diff, SAME_PICTURE)
+                continue
             changed += 1
-            events.log(db, "card", "plex_changed", card_id, episode_id=ep_id, thumb=now)
-    return {"checked": checked, "changed": changed}
+            earlier = db.scalar(
+                select(func.count(Event.id)).where(
+                    Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS)
+                )
+            ) or 0
+            who = replaced or {"source": "unknown", "provider": ""}
+            details = dict(episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1), times=earlier + 1, **who)
+            if earlier:
+                card.status = "taken_over"
+                taken += 1
+                log.warning(
+                    "Card %s (Plex item %s): replaced on Plex again (%d times; selected picture: %s %s, difference %.1f). "
+                    "Something keeps replacing it, so FrameTxt stops sending it back to review",
+                    card_id, rating_key, earlier + 1, who["source"], who["provider"], diff,
+                )
+                events.log(db, "card", "plex_taken_over", card_id, **details)
+            else:
+                card.status = "stale"
+                log.warning(
+                    "Card %s (Plex item %s): Plex now shows a different picture "
+                    "(selected picture: %s %s, difference %.1f, limit %.1f); back to review",
+                    card_id, rating_key, who["source"], who["provider"], diff, SAME_PICTURE,
+                )
+                events.log(db, "card", "plex_changed", card_id, **details)
+    log.info(
+        "Plex check done: %d checked, %d changed (%d taken over by another app), %d same picture under a new path, "
+        "%d couldn't be checked",
+        checked, changed, taken, moved, skipped,
+    )
+    return {"checked": checked, "changed": changed, "taken_over": taken}

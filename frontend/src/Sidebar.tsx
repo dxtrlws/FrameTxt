@@ -9,6 +9,7 @@ const NAV: NavItem[] = [
   { href: "/review", label: "Review", icon: "review" },
   { href: "/queue", label: "Queue", icon: "queue" },
   { href: "/history", label: "History", icon: "history" },
+  { href: "/logs", label: "Logs", icon: "logs" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 

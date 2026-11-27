@@ -1,0 +1,115 @@
+"""The app log: everything FrameTxt's code logs, kept in /config/logs/frametxt.log (rotated,
+2 MB x 5) as well as `docker logs`. The Logs page reads it back (`read`), newest first.
+
+History (`events.py`) is the short, user-facing record; this is the detailed one, so it says
+why something happened (e.g. why a card on Plex went back to review)."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from .config import get_settings
+
+FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+MAX_BYTES = 2 * 1024 * 1024
+BACKUPS = 5
+LEVELS = {"debug": 10, "info": 20, "warning": 30, "error": 40}
+# Request lines (the browser polls every few seconds) would bury everything else.
+QUIET = ("uvicorn.access",)
+
+_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}) (DEBUG|INFO|WARNING|ERROR|CRITICAL) ([^:\s]+): (.*)$")
+
+
+class _Quiet(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not record.name.startswith(QUIET)
+
+
+def log_path() -> Path:
+    return get_settings().config_dir / "logs" / "frametxt.log"
+
+
+def configure() -> None:
+    """Log to the console (docker logs) at FRAMETXT_LOG_LEVEL. Safe to call more than once."""
+    root = logging.getLogger()
+    root.setLevel(os.environ.get("FRAMETXT_LOG_LEVEL", "INFO").upper())
+    if not any(getattr(h, "_frametxt", "") == "console" for h in root.handlers):
+        console = logging.StreamHandler()
+        console.setFormatter(logging.Formatter(FORMAT))
+        console._frametxt = "console"  # type: ignore[attr-defined]
+        root.addHandler(console)
+
+
+def start_file() -> Path | None:
+    """Also write the log to /config/logs (called at start-up, once the config folder is known).
+    Replaces an earlier file handler, so tests with their own /config each get their own file."""
+    root = logging.getLogger()
+    for h in [h for h in root.handlers if getattr(h, "_frametxt", "") == "file"]:
+        root.removeHandler(h)
+        h.close()
+    path = log_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(path, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8")
+    except OSError as exc:
+        logging.getLogger("frametxt").warning("Can't write the log file %s: %s", path, exc)
+        return None
+    handler.setFormatter(logging.Formatter(FORMAT))
+    handler.addFilter(_Quiet())
+    handler._frametxt = "file"  # type: ignore[attr-defined]
+    root.addHandler(handler)
+    return path
+
+
+def files() -> list[Path]:
+    """The log files, oldest first."""
+    path = log_path()
+    rotated = [path.with_name(f"{path.name}.{i}") for i in range(BACKUPS, 0, -1)]
+    return [p for p in [*rotated, path] if p.exists()]
+
+
+def _entries(path: Path) -> list[dict]:
+    out: list[dict] = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        m = _LINE.match(line)
+        if m:
+            ts, level, name, message = m.groups()
+            out.append({"ts": ts.replace(",", "."), "level": level.lower(), "logger": name, "message": message})
+        elif out and line.strip():
+            out[-1]["message"] += "\n" + line  # a traceback or a multi-line message
+    return out
+
+
+def read(level: str = "info", q: str = "", limit: int = 500) -> dict:
+    """The newest `limit` entries at `level` or above that contain `q` (any case), newest first."""
+    floor = LEVELS.get(level, 20)
+    needle = q.strip().lower()
+    entries: list[dict] = []
+    for path in files():
+        entries.extend(_entries(path))
+    picked = [
+        e
+        for e in entries
+        if LEVELS.get(e["level"], 40) >= floor
+        and (not needle or needle in e["message"].lower() or needle in e["logger"].lower())
+    ]
+    picked.reverse()
+    return {"entries": picked[:limit], "total": len(picked), "more": len(picked) > limit}
+
+
+def full_text() -> str:
+    parts = []
+    for path in files():
+        try:
+            parts.append(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return "".join(parts)

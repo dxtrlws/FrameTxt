@@ -3,7 +3,7 @@ import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
 import { navigate } from "../router";
 import { Banner, Button, Spinner, Toggle } from "../ui";
 
-type Summary = { on_plex: number; locked: number; changed: number };
+type Summary = { on_plex: number; locked: number; changed: number; taken_over?: number };
 type Field = "enabled" | "spoiler_safe" | "auto_apply";
 
 const COLUMNS: { field: Field; label: string; hint: string }[] = [
@@ -123,6 +123,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
                 </span>
               )}
               {plex.changed > 0 && <span className="text-stale"> · {plex.changed} changed in Plex</span>}
+              {!!plex.taken_over && <span className="text-stale"> · {plex.taken_over} replaced by another app</span>}
             </span>
             <button onClick={checkPlex} disabled={checking} className="flex items-center gap-2 font-semibold text-accent hover:brightness-110 disabled:opacity-50">
               {checking && <Spinner />}
