@@ -4,6 +4,7 @@ import { About } from "./pages/About";
 import { EditorPage } from "./pages/CardEditor";
 import { History } from "./pages/History";
 import { Library } from "./pages/Library";
+import { Logs } from "./pages/Logs";
 import { Queue } from "./pages/Queue";
 import { ReviewPage } from "./pages/Review";
 import { SeriesReview } from "./pages/SeriesReview";
@@ -110,6 +111,7 @@ export function App() {
   else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
   else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;
   else if (path.startsWith("/history")) page = <History />;
+  else if (path.startsWith("/logs")) page = <Logs />;
   else if (path.startsWith("/queue")) page = <Queue onChanged={refresh} />;
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;
   else page = <Library status={status} onSync={refresh} />;

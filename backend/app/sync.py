@@ -238,6 +238,7 @@ def run_sync(job_id: int) -> None:
                 )
             ]
             events.log(db, "job", "sync_started", job_id, libraries=[t for _, _, t in libs])
+            log.info("Sync %s: reading %d libraries from %s", job_id, len(libs), server.name)
 
         stamp = utcnow()
         total = max(len(libs), 1)
@@ -247,9 +248,11 @@ def run_sync(job_id: int) -> None:
             _update_job(job_id, progress=(i + 0.4) / total, message=f"Reading episodes in {title}")
             episodes = list(client.episodes(key))
             _update_job(job_id, progress=(i + 0.8) / total, message=f"Saving {title}")
+            before = counts.new_episodes
             with session_scope() as db:
                 upsert_library(db, lib_id, shows, episodes, stamp, counts)
             counts.libraries.append(title)
+            log.info("Sync %s: %s has %d shows and %d episodes (%d new)", job_id, title, len(shows), len(episodes), counts.new_episodes - before)
 
         with session_scope() as db:
             prune(db, [lib_id for lib_id, _, _ in libs], stamp, counts)
@@ -270,6 +273,7 @@ def run_sync(job_id: int) -> None:
             }
             if auto_layout_on(db):
                 auto = queue_new_episodes(db, counts.fresh)
+                log.info("Sync %s: %d new or newly titled episodes, %d queued for layout", job_id, len(counts.fresh), auto["queued"])
                 summary["auto_layout"] = auto["queued"]
                 if auto["queued"]:
                     events.log(db, "job", "auto_layout", job_id, episodes=auto["queued"], shows=auto["shows"])
@@ -289,6 +293,7 @@ def run_sync(job_id: int) -> None:
             if result["changed"]:
                 with session_scope() as db:
                     events.log(db, "job", "plex_check", job_id, **result)
+            log.info("Sync %s: checked %d cards on Plex, %d changed", job_id, result["checked"], result["changed"])
         except Exception:  # noqa: BLE001 - the check never fails a sync
             log.exception("Checking the cards on Plex failed")
     except PlexError as exc:

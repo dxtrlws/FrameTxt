@@ -79,7 +79,7 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "card_restored":
       return { title: "Original put back in Plex", note: d.had_backup ? "thumbnail unlocked" : "no original to put back; thumbnail unlocked" };
     case "plex_changed":
-      return { title: "Changed in Plex by something else", note: "back in review" };
+      return { title: "Changed in Plex by something else", note: d.difference != null ? `back in review · picture difference ${d.difference}` : "back in review" };
     case "card_apply_failed":
       return { title: "Couldn't send to Plex", note: d.error };
     case "card_restore_failed":
