@@ -9,6 +9,10 @@ services:
       - "8789:8789"
     environment:
       - TZ=America/New_York
+      # The user and group FrameTxt runs as, so its files in /config, /assets and /media are yours.
+      # `id` on the host shows yours (often 1000; Unraid uses 99 and 100). Remove both to run as root.
+      - PUID=1000
+      - PGID=1000
       # Hours between automatic syncs with Plex (0 turns them off).
       - FRAMETXT_SYNC_HOURS=6
       # Cards laid out at the same time.
