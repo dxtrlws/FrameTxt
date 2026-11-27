@@ -363,7 +363,7 @@ export type ReviewItem = {
   version_id: number;
   status: string;
   episode: { id: number; title: string; season: number; number: number | null; thumb: string | null };
-  show: { id: number; title: string };
+  show: { id: number; title: string; year?: number | null; poster?: string | null };
   flags: string[];
   layout_source: string | null;
   /** This episode has its own title style changes. */
