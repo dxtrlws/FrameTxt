@@ -88,10 +88,12 @@ def apply_card(card_id: int, progress=None) -> None:
     with session_scope() as db:
         client = _client(db)
     say("Uploading to Plex")
+    log.info("Card %s: uploading version %s to Plex item %s (%d bytes)", card_id, version_id, rating_key, len(jpeg))
     client.upload_thumb(rating_key, jpeg)
     say("Locking the thumbnail")
     client.set_thumb_lock(section, rating_key, True)
     thumb = client.episode_thumb(rating_key)
+    log.info("Card %s: on Plex and locked; Plex's thumbnail path is now %s", card_id, thumb)
 
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -126,6 +128,7 @@ def restore_card(card_id: int, progress=None) -> None:
     say("Unlocking the thumbnail")
     client.set_thumb_lock(section, rating_key, False)
     thumb = client.episode_thumb(rating_key)
+    log.info("Card %s: Plex item %s restored (%s) and unlocked; thumbnail path %s", card_id, rating_key, "original put back" if original else "no backup", thumb)
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
@@ -143,50 +146,93 @@ def restore_card(card_id: int, progress=None) -> None:
 # -- noticing changes ---------------------------------------------------------------
 
 
-def same_picture(a: bytes, b: bytes) -> bool:
-    """True when two images look the same (Plex may re-encode or resize an upload)."""
+SAME_PICTURE = 8.0  # mean difference (0-255, small greyscale copies) below which two images match
+
+
+def picture_diff(a: bytes, b: bytes) -> float | None:
+    """How different two images look (0 = identical; Plex may re-encode or resize an upload).
+    None if either can't be read."""
 
     def small(data: bytes) -> np.ndarray:
         img = Image.open(io.BytesIO(data)).convert("L").resize((64, 36), Image.Resampling.BILINEAR)
         return np.asarray(img, dtype=np.float32)
 
     try:
-        return float(np.abs(small(a) - small(b)).mean()) < 8.0
+        return float(np.abs(small(a) - small(b)).mean())
     except Exception:  # noqa: BLE001
-        return False
+        return None
+
+
+def same_picture(a: bytes, b: bytes) -> bool:
+    """True when two images look the same (Plex may re-encode or resize an upload)."""
+    diff = picture_diff(a, b)
+    return diff is not None and diff < SAME_PICTURE
 
 
 def check_applied(client=None) -> dict:
     """Compare every card on Plex with what Plex shows now (uses the thumbnail paths the last
     sync read). If another app or a person replaced it, the card goes back to review as
-    "stale" with a `plex_changed` event, ready to apply again."""
-    changed = checked = 0
+    "stale" with a `plex_changed` event, ready to apply again.
+
+    A card is only sent back when FrameTxt could compare both pictures and they differ: if
+    its own picture or Plex's can't be read, the card stays on Plex and the log says why."""
+    changed = checked = moved = skipped = 0
     with session_scope() as db:
         rows = [
-            (c.id, e.id, e.plex_thumb_url, c.applied_thumb_url, c.applied_version_id)
+            (c.id, e.id, e.rating_key, e.plex_thumb_url, c.applied_thumb_url, c.applied_version_id)
             for c, e in db.execute(select(Card, Episode).join(Episode, Episode.id == Card.episode_id).where(Card.status == "applied"))
         ]
         if rows and client is None:
             client = _client(db)
-    for card_id, ep_id, now, ours, version_id in rows:
+    log.info("Checking %d cards on Plex for changes", len(rows))
+    for card_id, ep_id, rating_key, now, ours, version_id in rows:
         checked += 1
-        if not now or now == ours:
+        if not now:
+            log.info("Card %s (Plex item %s): Plex has no thumbnail path for it; left as sent", card_id, rating_key)
+            skipped += 1
             continue
+        if now == ours:
+            log.debug("Card %s (Plex item %s): thumbnail path unchanged (%s)", card_id, rating_key, now)
+            continue
+        log.info("Card %s (Plex item %s): thumbnail path changed from %s to %s; comparing pictures", card_id, rating_key, ours, now)
         try:
             current = client.image(now).content
-            with session_scope() as db:
-                v = db.get(CardVersion, version_id) if version_id else None
-                render = db.get(Asset, v.render_asset_id) if v and v.render_asset_id else None
-                mine = assets.abs_path(render).read_bytes() if render is not None else None
-        except (PlexError, OSError) as exc:
-            log.info("Couldn't check card %s: %s", card_id, exc)
+        except PlexError as exc:
+            log.warning("Card %s: couldn't download Plex's thumbnail %s (%s); left as sent", card_id, now, exc)
+            skipped += 1
             continue
+        try:
+            with session_scope() as db:
+                render = storage.render_path(db, db.get(CardVersion, version_id) if version_id else None)
+                mine = render.read_bytes() if render is not None else None
+        except OSError as exc:
+            log.warning("Card %s: couldn't read FrameTxt's own picture (%s); left as sent", card_id, exc)
+            skipped += 1
+            continue
+        if mine is None:
+            log.warning("Card %s: the version sent to Plex (%s) has no picture to compare with; left as sent", card_id, version_id)
+            skipped += 1
+            continue
+        diff = picture_diff(current, mine)
         with session_scope() as db:
             card = db.get(Card, card_id)
-            if mine is not None and same_picture(current, mine):
+            if card is None or card.status != "applied":
+                continue  # changed while we were downloading
+            if diff is None:
+                log.warning("Card %s: Plex's thumbnail %s couldn't be read as a picture; left as sent", card_id, now)
+                skipped += 1
+                continue
+            if diff < SAME_PICTURE:
                 card.applied_thumb_url = now  # same picture under a new path: still ours
+                moved += 1
+                log.info("Card %s: same picture under a new path (difference %.1f, limit %.1f); still on Plex", card_id, diff, SAME_PICTURE)
                 continue
             card.status = "stale"
             changed += 1
-            events.log(db, "card", "plex_changed", card_id, episode_id=ep_id, thumb=now)
+            log.warning(
+                "Card %s (Plex item %s): Plex now shows a different picture (difference %.1f, limit %.1f); back to review",
+                card_id, rating_key, diff, SAME_PICTURE,
+            )
+            events.log(db, "card", "plex_changed", card_id, episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1))
+    log.info("Plex check done: %d checked, %d changed, %d same picture under a new path, %d couldn't be checked", checked, changed, moved, skipped)
     return {"checked": checked, "changed": changed}

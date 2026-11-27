@@ -155,6 +155,12 @@ export const Icons = {
       <path d="M8 4.8V8l2.2 1.5" />
     </svg>
   ),
+  logs: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 2h5.5L12 4.5V14H4z" />
+      <path d="M6 7h4M6 9.5h4M6 12h2.5" />
+    </svg>
+  ),
   fonts: (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M2.5 13L6 3h.5L10 13M3.7 9.6h5.1" />

@@ -266,6 +266,10 @@ def _claim() -> tuple[int, int | None, dict, str] | None:
 def _finish(
     job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout"
 ) -> None:
+    if error:
+        log.warning("Job %s failed: %s for card %s: %s (%s)", job_id, job_type, card_id, error, kind)
+    else:
+        log.info("Job %s done: %s for card %s", job_id, job_type, card_id)
     with session_scope() as db:
         job = db.get(Job, job_id)
         if job is not None:
@@ -304,6 +308,7 @@ def process_one() -> bool:
     if claimed is None:
         return False
     job_id, card_id, options, job_type = claimed
+    log.info("Job %s started: %s for card %s%s", job_id, job_type, card_id, f" {options}" if options else "")
 
     def progress(msg: str) -> None:
         try:  # cosmetic: never let a busy database fail the layout
