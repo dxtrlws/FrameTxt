@@ -5,6 +5,8 @@ episode title and number on it in the show's own colours, keeps the text off fac
 you approve it, sends it to Plex as the episode thumbnail. The original thumbnail is backed up
 first and can always be put back.
 
+![A finished card: the episode number and title in the show's lettering, bottom left, clear of faces](docs/screenshots/card.jpg)
+
 The full plan and the decisions behind it are in [docs/FrameTxt-Plan.md](docs/FrameTxt-Plan.md);
 where things stand is in [docs/STATUS.md](docs/STATUS.md).
 
@@ -33,6 +35,32 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
   something else changed a card in Plex.
 - **History** of everything FrameTxt did (CSV export), and **export** of any card as a layered PSD
   or a ZIP of layers.
+
+## Screenshots
+
+**Library:** your Plex shows, with the cards laid out so far.
+
+![Library page listing three laid-out shows with their episode cards](docs/screenshots/library.png)
+
+**A show:** every episode's card, which are on Plex, and whether the rules or the AI model placed the text.
+
+![Show page for one series with its episode cards in a grid](docs/screenshots/show.png)
+
+**Title style:** the lettering read off the show's poster, previewed on a few episodes before you use it for all.
+
+![Title style window with the poster reading on the left and sample cards on the right](docs/screenshots/title-style.png)
+
+**Editor:** the original thumbnail next to the new card. Pick the spot, the shadow and the still, then approve.
+
+![Card editor with the original and new card side by side, spot buttons and a row of stills](docs/screenshots/editor.png)
+
+**Series review:** a whole show at once, season by season, then send it to Plex.
+
+![Series review with two seasons of cards in a grid](docs/screenshots/series-review.png)
+
+**Settings → Default title style:** what a new show starts with, on a sample card.
+
+![Settings page for the default title style with a sample card](docs/screenshots/settings-title-style.png)
 
 ## Run it with Docker
 
@@ -184,7 +212,7 @@ backend/app/migrations/  database schema versions (applied on start)
 backend/tests/        pytest suite with a fake Plex server
 frontend/src/         React + Tailwind web UI; src/card is the browser copy of the renderer
 docker/               Unraid template
-docs/                 plan, status, release checklist
+docs/                 plan, status, release checklist, README screenshots
 ```
 
 ## Credits
