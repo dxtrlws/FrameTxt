@@ -14,7 +14,7 @@ function confirmText(count: number, kometa: number, where: string) {
   return `Send ${count} approved ${count === 1 ? "card" : "cards"} ${where} to Plex? Each original is backed up first and each thumbnail is locked.${warn}`;
 }
 
-function seasonsText(seasons: number[]) {
+export function seasonsText(seasons: number[]) {
   const named = seasons.map((s) => (s === 0 ? "Specials" : String(s)));
   const regular = seasons.filter((s) => s > 0);
   if (!regular.length) return "Specials";
