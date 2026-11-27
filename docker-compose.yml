@@ -9,12 +9,23 @@ services:
       - "8789:8789"
     environment:
       - TZ=America/New_York
+      # The user and group FrameTxt runs as, so its files in /config, /assets and /media are yours.
+      # `id` on the host shows yours (often 1000; Unraid uses 99 and 100). Remove both to run as root.
+      - PUID=1000
+      - PGID=1000
       # Hours between automatic syncs with Plex (0 turns them off).
       - FRAMETXT_SYNC_HOURS=6
       # Cards laid out at the same time.
       - FRAMETXT_WORKERS=2
       # Behind a reverse proxy? Its address, so FrameTxt sees each browser's real address.
       # - FRAMETXT_TRUSTED_PROXIES=172.18.0.2
+      # Seconds to wait for Plex before giving up (raise it for a slow or remote server).
+      # - FRAMETXT_PLEX_TIMEOUT=15
+      # More detail in `docker logs frametxt`: DEBUG. Less: WARNING.
+      # - FRAMETXT_LOG_LEVEL=INFO
+      # Port inside the container. To use another port, change the left side of "ports" above
+      # instead; change this only if something else in the container's network needs 8789.
+      # - FRAMETXT_PORT=8789
     volumes:
       - ./data/config:/config   # database + secret.key (back these up together)
       - ./data/assets:/assets   # stills, renders, backed-up original thumbnails

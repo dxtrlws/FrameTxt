@@ -60,12 +60,18 @@ To build from source instead: clone the repository and run `docker compose up -d
 | `/assets` | stills, rendered cards, the backed-up original Plex thumbnails | Yes (the originals are what Restore puts back) |
 | `/media` | your TV folders: read-only for frame grabs; read-write if FrameTxt saves cards next to the videos (below) | No |
 
+FrameTxt runs as the user and group in `PUID` and `PGID` (1000 in `docker-compose.yml`; `id` on the host shows
+yours), so what it writes belongs to you. On start it gives `/config` and `/assets` to that user if anything in them
+belongs to someone else, such as after an update from a version that ran as root. It never changes `/media`: to save
+cards next to the videos, that user needs write access there. Leave out `PUID` to run as root.
+
 ### Unraid
 
 Use the template in [docker/unraid-frametxt.xml](docker/unraid-frametxt.xml) (copy it to
 `/boot/config/plugins/dockerMan/templates-user/`, then Docker → Add container → pick FrameTxt), or set it up by hand:
 
 - Repository: `ghcr.io/dxtrlws/frametxt:latest`, Web UI port `8789`.
+- Variables `PUID` = `99` and `PGID` = `100` (Unraid's nobody and users), already in the template.
 - `/config` → `/mnt/user/appdata/frametxt/config`, `/assets` → `/mnt/user/appdata/frametxt/assets`.
 - Optional `/media` → your TV share, **read-only** (e.g. `/mnt/user/media/tv`). Then
   **Settings → Media folder → Detect** so FrameTxt learns how Plex's paths map to `/media`.
@@ -125,13 +131,20 @@ Database changes apply themselves when the container starts.
 | `FRAMETXT_PORT` | `8789` | Port inside the container |
 | `FRAMETXT_PLEX_TIMEOUT` | `15` | Seconds to wait for Plex |
 | `FRAMETXT_LOG_LEVEL` | `INFO` | `DEBUG` for more detail in `docker logs frametxt` |
-| `TZ` | | Your time zone, for the History page |
+| `PUID` / `PGID` | | The user and group FrameTxt runs as (1000 / 1000 in `docker-compose.yml`, 99 / 100 on Unraid); unset runs as root |
+| `TZ` | | Your time zone, for the times in `docker logs frametxt` (the History page uses your browser's own time zone) |
+
+Every one of these is already in `docker-compose.yml` (the ones at their default are commented out: remove the `#`
+to change one) and in the Unraid template under **Show more settings**, except `FRAMETXT_PORT` on Unraid, where you
+change the port mapping instead.
 
 ## Tests
 
 ```bash
-docker compose run --rm --no-deps frametxt sh -c "pip install -q pytest httpx && pytest -q"
+docker compose run --rm --no-deps -e PUID= frametxt sh -c "pip install -q pytest httpx && pytest -q"
 ```
+
+(`-e PUID=` runs the tests as root, so `pip install` can add the test tools.)
 
 The tests use a built-in fake Plex server, so they never touch your real one. The preview-vs-render
 pixel test runs on a development machine: `cd frontend && npx playwright install chromium && npm run test:pixels`.

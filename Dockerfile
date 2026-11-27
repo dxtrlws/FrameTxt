@@ -28,8 +28,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./
 COPY --from=web /web/dist ./static
-# `docker exec -it frametxt frametxt reset-password` when the password is forgotten.
-RUN printf '#!/bin/sh\ncd /app && exec python -m app.cli "$@"\n' > /usr/local/bin/frametxt && chmod +x /usr/local/bin/frametxt
+# Runs the app as PUID:PGID when they're set (see docker/entrypoint.sh).
+COPY docker/entrypoint.sh /usr/local/bin/frametxt-entrypoint
+RUN sed -i 's/\r$//' /usr/local/bin/frametxt-entrypoint && chmod +x /usr/local/bin/frametxt-entrypoint
+# `docker exec -it frametxt frametxt reset-password` when the password is forgotten. It runs as
+# the same user as the app, so it never leaves files in /config that the app can't write.
+RUN printf '#!/bin/sh\ncd /app && exec frametxt-entrypoint python -m app.cli "$@"\n' > /usr/local/bin/frametxt && chmod +x /usr/local/bin/frametxt
 
 # Extra title fonts (SIL OFL, from github.com/google/fonts), the YuNet face-detection
 # model (OpenCV Zoo, MIT) and TMDB's logo for the About credit. A failed download only
@@ -44,6 +48,7 @@ VOLUME ["/config", "/assets"]
 EXPOSE 8789
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8789/api/health', timeout=4)" || exit 1
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ.get('FRAMETXT_PORT', '8789'), timeout=4)" || exit 1
 
+ENTRYPOINT ["frametxt-entrypoint"]
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${FRAMETXT_PORT} --no-proxy-headers"]
