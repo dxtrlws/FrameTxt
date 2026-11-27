@@ -184,7 +184,7 @@ class Card(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), unique=True, nullable=False)
-    # none / queued / generating / needs_review / approved / applied / failed / stale
+    # none / queued / generating / needs_review / approved / applied / failed / stale / taken_over
     status: Mapped[str] = mapped_column(String(20), default="none", nullable=False, index=True)
     current_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_version_id: Mapped[int | None] = mapped_column(Integer)

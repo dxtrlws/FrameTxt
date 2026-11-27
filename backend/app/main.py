@@ -12,11 +12,12 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, auth, backups, local_thumbs, worker
+from . import __version__, applog, auth, backups, local_thumbs, worker
 from .api import router
 from .api_auth import router as auth_router
 from .api_cards import router as cards_router
 from .api_layout import router as layout_router
+from .api_logs import router as logs_router
 from .api_plex import router as plex_router
 from .api_settings import router as settings_router
 from .api_storage import router as storage_router
@@ -29,10 +30,7 @@ from .db import init_engine, run_migrations, session_scope
 from .plex.client import PlexError
 from .sync import SyncScheduler, recover_interrupted_jobs
 
-logging.basicConfig(
-    level=os.environ.get("FRAMETXT_LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+applog.configure()
 log = logging.getLogger("frametxt")
 
 _PLEX_STATUS = {"not_configured": 409, "not_found": 404}
@@ -41,6 +39,7 @@ _PLEX_STATUS = {"not_configured": 409, "not_found": 404}
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings = get_settings()
+    applog.start_file()
     log.info("FrameTxt %s starting; config=%s assets=%s", __version__, settings.config_dir, settings.assets_dir)
     backups.before_migrations()  # a copy of the database before an update changes it
     run_migrations()
@@ -71,6 +70,7 @@ app.include_router(cards_router)
 app.include_router(plex_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)
+app.include_router(logs_router)
 
 
 # -- signing in and browser hardening --------------------------------------------------

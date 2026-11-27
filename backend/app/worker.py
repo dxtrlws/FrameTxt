@@ -114,17 +114,19 @@ def enqueue_layout(
     return {"queued": queued, "skipped_waiting_title": skipped_title, "skipped_done": skipped_done, "skipped_busy": skipped_busy}
 
 
-def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False) -> dict:
+def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, taken_over: bool = False) -> dict:
     """Queue sending cards to Plex (approved ones, or stale ones already on Plex), or putting
-    the originals back (only cards FrameTxt applied)."""
+    the originals back (only cards FrameTxt applied). Cards another app keeps replacing
+    ("taken_over") are only sent when asked for one by one (`taken_over=True`)."""
     queued = skipped = 0
+    resend = ("stale", "taken_over") if taken_over else ("stale",)
     kind = "restore" if restore else "apply"
     for card in cards:
         if restore:
             ok = card.applied_version_id is not None and card.status not in BUSY_STATUSES
         else:
             ok = card.current_version_id is not None and (
-                card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
+                card.status == "approved" or (card.status in resend and card.applied_version_id is not None)
             )
         if not ok:
             skipped += 1
@@ -266,6 +268,10 @@ def _claim() -> tuple[int, int | None, dict, str] | None:
 def _finish(
     job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout"
 ) -> None:
+    if error:
+        log.warning("Job %s failed: %s for card %s: %s (%s)", job_id, job_type, card_id, error, kind)
+    else:
+        log.info("Job %s done: %s for card %s", job_id, job_type, card_id)
     with session_scope() as db:
         job = db.get(Job, job_id)
         if job is not None:
@@ -304,6 +310,7 @@ def process_one() -> bool:
     if claimed is None:
         return False
     job_id, card_id, options, job_type = claimed
+    log.info("Job %s started: %s for card %s%s", job_id, job_type, card_id, f" {options}" if options else "")
 
     def progress(msg: str) -> None:
         try:  # cosmetic: never let a busy database fail the layout

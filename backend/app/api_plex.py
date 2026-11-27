@@ -28,7 +28,7 @@ def _card(db: Session, card_id: int) -> Card:
 def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Send one approved card to Plex (backs up the original first, then locks the thumbnail)."""
     card = _card(db, card_id)
-    res = worker.enqueue_apply(db, [card])
+    res = worker.enqueue_apply(db, [card], taken_over=True)
     if not res["queued"]:
         raise HTTPException(409, "Approve the card first" if card.status in ("needs_review", "stale") else "This card can't be sent right now")
     db.commit()
@@ -95,7 +95,8 @@ def plex_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
         .where(Card.applied_version_id.is_not(None), Episode.thumb_locked.is_(True))
     ) or 0
     changed = db.scalar(select(func.count(Card.id)).where(Card.applied_version_id.is_not(None), Card.status == "stale")) or 0
-    return {"on_plex": on_plex, "locked": locked, "changed": changed}
+    taken = db.scalar(select(func.count(Card.id)).where(Card.applied_version_id.is_not(None), Card.status == "taken_over")) or 0
+    return {"on_plex": on_plex, "locked": locked, "changed": changed, "taken_over": taken}
 
 
 @router.post("/plex/check")

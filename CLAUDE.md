@@ -27,7 +27,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `sync.py`: Plex → DB, then `queue_new_episodes` lays out new episodes of shows that have cards (`sync.auto_layout`).
     `api_webhook.py`: the Plex webhook (`/api/plex/webhook?code=…`, Plex Pass) starts a sync; Settings → New episodes.
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
-    `check_applied` after each sync (cards changed in Plex go back to review as stale). Jobs `apply` / `restore` run in
+    `check_applied` after each sync (cards changed in Plex go back to review as stale; one replaced again after being
+    sent again is `taken_over`: out of Review, not checked or sent in bulk, only sent again one by one). `what_replaced`
+    reads which Plex picture is selected (another app's upload, media folder, agent). Jobs `apply` / `restore` run in
     `worker.py` next to `layout`. API in `api_plex.py`.
   - `local_thumbs.py`: Settings → Other media servers (`media.save_thumbs`, off by default). Each card sent to Plex is
     also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file
@@ -44,6 +46,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `backups.py`: copies of the database in `/config/backups` (SQLite backup API): one at start-up before migrations
     when the database is behind (`update`), one a day (`daily`, `BackupScheduler`), and "Back up now" (`manual`) in
     Settings → Storage and stats; the newest 5 / 7 / 5 are kept. Restoring is by hand (stop, copy, start).
+  - `applog.py` + `api_logs.py`: the app log (Logs page, `/logs`). Everything logged goes to `docker logs` and
+    `/config/logs/frametxt.log` (2 MB × 5, no request lines); every `events.log` is also a log line with its details.
+    History is the short record; log *why* there (e.g. `check_applied` logs each card's path and picture difference).
   - `storage.py`: Settings → Storage and stats (sizes on disk, freeing space, 30-day counts). Freed files keep their
     `asset` row; an older card picture is drawn again on demand (`storage.render_path`), so read renders through it.
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).

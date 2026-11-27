@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, cardImage, epLabel, fmt, type EventRow, type ShowRow } from "../api";
+import { api, ApiError, cardImage, epLabel, fmt, REPLACED_BY, type EventRow, type ShowRow } from "../api";
 import { Link } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 
@@ -10,6 +10,7 @@ const DOT: Record<string, string> = {
   card_applied: "var(--color-approved)",
   card_restored: "var(--color-review)",
   plex_changed: "var(--color-stale)",
+  plex_taken_over: "var(--color-stale)",
   card_apply_failed: "var(--color-failed)",
   card_restore_failed: "var(--color-failed)",
   card_failed: "var(--color-failed)",
@@ -79,7 +80,12 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "card_restored":
       return { title: "Original put back in Plex", note: d.had_backup ? "thumbnail unlocked" : "no original to put back; thumbnail unlocked" };
     case "plex_changed":
-      return { title: "Changed in Plex by something else", note: "back in review" };
+      return { title: "Changed in Plex by something else", note: [d.source ? REPLACED_BY[d.source] : null, "back in review"].filter(Boolean).join(" · ") };
+    case "plex_taken_over":
+      return {
+        title: `Replaced on Plex again (${d.times} times)`,
+        note: [d.source ? REPLACED_BY[d.source] : null, "no longer sent back to review"].filter(Boolean).join(" · "),
+      };
     case "card_apply_failed":
       return { title: "Couldn't send to Plex", note: d.error };
     case "card_restore_failed":

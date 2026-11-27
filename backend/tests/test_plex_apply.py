@@ -234,11 +234,95 @@ def test_history_filters_and_csv(client, fake_plex):
 
 def test_plex_summary_and_check(client, fake_plex):
     show, eps = _setup(client, fake_plex)
-    assert client.get("/api/plex/summary").json() == {"on_plex": 0, "locked": 0, "changed": 0}
+    assert client.get("/api/plex/summary").json() == {"on_plex": 0, "locked": 0, "changed": 0, "taken_over": 0}
     client.post(f"/api/cards/{eps[0]['card_id']}/approve")
     client.post(f"/api/cards/{eps[0]['card_id']}/apply")
     _drain()
-    assert client.get("/api/plex/summary").json() == {"on_plex": 1, "locked": 1, "changed": 0}
+    assert client.get("/api/plex/summary").json() == {"on_plex": 1, "locked": 1, "changed": 0, "taken_over": 0}
     fake_plex.change_thumb(_rating_key(eps[0]), jpeg(31))
     client.post("/api/plex/check")
     assert client.get("/api/plex/summary").json()["changed"] == 1
+
+
+def test_change_check_never_sends_back_a_card_it_cant_compare(client, fake_plex, monkeypatch):
+    """If FrameTxt can't read its own picture, the card stays on Plex (it used to go back to review)."""
+    from app import storage
+
+    show, eps = _setup(client, fake_plex)
+    card_id = eps[0]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+
+    fake_plex.change_thumb(_rating_key(eps[0]), jpeg(77))
+    monkeypatch.setattr(storage, "render_path", lambda db, version: None)
+    client.post("/api/sync")
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "applied"
+    assert "plex_changed" not in _actions(client)
+    logged = client.get("/api/logs", params={"level": "warning", "q": f"card {card_id}"}).json()["entries"]
+    assert any("no picture to compare" in e["message"] for e in logged)
+
+
+def test_logs_say_what_happened(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    card_id = eps[0]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    fake_plex.change_thumb(_rating_key(eps[0]), jpeg(77))
+    client.post("/api/sync")
+
+    page = client.get("/api/logs").json()
+    text = [e["message"] for e in page["entries"]]
+    assert page["entries"][0]["ts"] >= page["entries"][-1]["ts"]  # newest first
+    assert any(m.startswith("card_applied: card") for m in text)  # every History event is in the log
+    assert any("Plex now shows a different picture" in m and "back to review" in m for m in text)
+    assert any(m.startswith("Plex check done: ") for m in text)
+
+    warnings = client.get("/api/logs", params={"level": "warning"}).json()["entries"]
+    assert warnings and all(e["level"] in ("warning", "error", "critical") for e in warnings)
+    assert client.get("/api/logs", params={"q": "no such words anywhere"}).json()["entries"] == []
+
+    download = client.get("/api/logs/download")
+    assert download.status_code == 200 and "attachment" in download.headers["content-disposition"]
+    assert "Plex check done" in download.text
+    events = client.get("/api/events").json()["events"]
+    changed = next(e for e in events if e["action"] == "plex_changed")
+    assert changed["details"]["difference"] >= 8.0
+
+
+def test_card_another_app_keeps_replacing_stops_coming_back(client, fake_plex):
+    """Another app replaces the card, it's sent again, the app replaces it again: the card is
+    "taken over" and stays out of Review, so the two apps don't take turns forever."""
+    show, eps = _setup(client, fake_plex)
+    card_id, rk = eps[0]["card_id"], _rating_key(eps[0])
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+
+    fake_plex.change_thumb(rk, jpeg(77))
+    client.post("/api/sync")
+    detail = client.get(f"/api/cards/{card_id}").json()["card"]
+    assert detail["status"] == "stale"
+    assert detail["plex_change"] == {"source": "another_app", "provider": "", "times": 1}
+
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    fake_plex.change_thumb(rk, jpeg(78))  # the other app does it again
+    client.post("/api/sync")
+    detail = client.get(f"/api/cards/{card_id}").json()["card"]
+    assert detail["status"] == "taken_over" and detail["plex_change"]["times"] == 2
+    assert "plex_taken_over" in _actions(client)
+    assert card_id not in [i["card_id"] for i in client.get("/api/review").json()["items"]]
+    assert client.get("/api/plex/summary").json()["taken_over"] == 1
+
+    # Left alone after that: not checked again, and not sent with the rest of the show.
+    fake_plex.change_thumb(rk, jpeg(79))
+    client.post("/api/sync")
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "taken_over"
+    assert client.post(f"/api/shows/{show['id']}/apply", json={}).json()["queued"] == 0
+
+    # Sending that one card by hand still works.
+    assert client.post(f"/api/cards/{card_id}/apply").status_code == 200
+    _drain()
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "applied"
