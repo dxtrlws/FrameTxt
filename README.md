@@ -15,13 +15,17 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
 - **New episodes:** a new episode of a show you've already laid out gets its card automatically, in that
   show's style, and goes to Review (or straight to Plex with auto-apply).
 - **Stills:** each card starts from a real still: TMDB's episode stills (free TMDB key), Plex's
-  current thumbnail, or a frame from the video file. Never AI-generated.
+  current thumbnail, or a frame from the video file. **Settings → Stills → Try first** picks which comes first.
+  Nothing on a card is AI-generated: the still is real and the title is typed in a font.
 - **Placement:** built-in rules pick the spot: face detection rules out spots that would cover a face, and
-  the text only goes bottom or middle, left or right. You can move it by hand in the editor (it saves even
+  the text only goes bottom or middle, left or right (or bottom centre, if you pick it). Optionally, your AI model
+  picks the still and spot among the ones the rules allow (Settings → AI models, or per show in Title style); every
+  button that would send AI requests says how many first. You can move the text by hand in the editor (it saves even
   outside the rules, with a note).
 - **Title style:** colour, font and size come from the show poster and are the same on every
-  episode, new ones included. You can still change one episode by hand in the editor, or use that
-  change for the whole show. Your AI model can copy the lettering off the poster.
+  episode, new ones included. **Settings → Default title style** sets what a new show starts with (where the text
+  goes, sizes, the shadow, the S/E line), with a sample card. You can still change one episode by hand in the
+  editor, or use that change for the whole show. Your AI model can copy the lettering off the poster.
 - **Review:** an editor per episode (drag the text, change the still, wording, shadow; undo; versions),
   a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all".
 - **Send to Plex:** backs up the original, uploads the card and locks the thumbnail so Plex's
@@ -52,7 +56,7 @@ To build from source instead: clone the repository and run `docker compose up -d
 
 | In the container | What's in it | Back it up? |
 | --- | --- | --- |
-| `/config` | database, `secret.key`, database backups (`/config/backups`), your own fonts (`/config/fonts`, uploaded on the Fonts page or copied in) | Yes, together: the key unlocks the saved Plex sign-in and API keys |
+| `/config` | database, `secret.key`, database backups (`/config/backups`), your own fonts (`/config/fonts`, uploaded in Settings → Fonts and placement, or copied in) | Yes, together: the key unlocks the saved Plex sign-in and API keys |
 | `/assets` | stills, rendered cards, the backed-up original Plex thumbnails | Yes (the originals are what Restore puts back) |
 | `/media` | your TV folders: read-only for frame grabs; read-write if FrameTxt saves cards next to the videos (below) | No |
 
