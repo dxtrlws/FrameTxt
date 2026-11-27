@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   api,
+  REPLACED_BY,
   ApiError,
   cardImage,
   epLabel,
@@ -57,6 +58,7 @@ const STATUS_TEXT: Record<string, string> = {
   generating: "Laying out",
   failed: "Failed",
   stale: "Changed in Plex",
+  taken_over: "Replaced by another app",
   applying: "Sending to Plex",
   restoring: "Restoring the original",
 };
@@ -566,7 +568,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const original = ep?.has_original ? `/api/episodes/${ep.id}/original?w=960` : ep?.thumb ? plexImage(ep.thumb, 960, 540) : undefined;
   const status = detail.card.status;
   const onPlex = detail.card.applied_version_id != null;
-  const canSend = status === "approved" || (status === "stale" && onPlex);
+  const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex);
+  const change = detail.card.plex_change;
 
   return (
     <div className="flex flex-col gap-5 px-10 py-8">
@@ -618,6 +621,21 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           </Button>
         </div>
       </div>
+
+      {change && (status === "stale" || status === "taken_over") && (
+        <div className="flex flex-col gap-1 rounded-lg border border-stale/40 bg-stale/10 px-4 py-3">
+          <span className="text-sm font-semibold text-stale">
+            {status === "taken_over" ? `Replaced on Plex ${change.times} times` : "Changed in Plex since it was sent"}
+          </span>
+          <span className="text-xs leading-5 text-text">
+            {REPLACED_BY[change.source] ?? REPLACED_BY.unknown}
+            {change.provider && change.source !== "another_app" ? ` (${change.provider})` : ""}.{" "}
+            {status === "taken_over"
+              ? "FrameTxt stopped sending it back to review so the two apps don't keep taking turns. Turn off episode thumbnails for this show in the other app, then send it again."
+              : "Sending it again puts this card back. If another app keeps replacing it, turn that off in the other app first."}
+          </span>
+        </div>
+      )}
 
       {v && !dirty && checkFlags(v.flags).length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-lg border border-stale/40 bg-stale/10 px-4 py-3">

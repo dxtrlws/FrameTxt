@@ -277,8 +277,25 @@ export type MediaSettings = {
 export type Box = { x: number; y: number; w: number; h: number; score?: number };
 export type ZoneScore = { zone: string; eligible: boolean; face_overlap: number; busy: number; salient: number; brightness: number; score: number };
 
+/** What replaced a card on Plex (from the check after each sync). */
+export type PlexChange = { source: "another_app" | "media_folder" | "plex_agent" | "unknown"; provider: string; times: number };
+
+export const REPLACED_BY: Record<string, string> = {
+  another_app: "another app uploaded its own picture (Kometa, Title Card Maker or similar)",
+  media_folder: "Plex switched to a picture in the media folder",
+  plex_agent: "Plex switched to its metadata agent's picture",
+  unknown: "something else changed it",
+};
+
 export type CardDetail = {
-  card: { id: number; status: string; current_version_id: number | null; applied_version_id: number | null; applied_at: string | null };
+  card: {
+    id: number;
+    status: string;
+    current_version_id: number | null;
+    applied_version_id: number | null;
+    applied_at: string | null;
+    plex_change: PlexChange | null;
+  };
   episode: {
     id: number;
     title: string;

@@ -14,6 +14,7 @@ const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" 
   applying: { text: "Sending to Plex", tone: "muted" },
   restoring: { text: "Restoring", tone: "muted" },
   stale: { text: "Changed in Plex", tone: "stale" },
+  taken_over: { text: "Replaced by another app", tone: "stale" },
   failed: { text: "Failed", tone: "stale" },
 };
 
@@ -135,7 +136,8 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const ready = all.filter((e) => !e.waiting_title && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
 
   const approved = all.filter((e) => e.status === "approved");
-  const onPlex = all.filter((e) => e.status === "applied" || e.status === "stale").length;
+  const onPlex = all.filter((e) => ["applied", "stale", "taken_over"].includes(e.status)).length;
+  const takenOver = all.filter((e) => e.status === "taken_over").length;
 
   const sendAll = async () => {
     const kometa = approved.filter((e) => e.kometa_overlay).length;
@@ -228,6 +230,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               <Pill tone="muted">{all.length} episodes</Pill>
               {done > 0 && <Pill tone="review">{done} laid out</Pill>}
               {working > 0 && <Pill tone="stale">{working} in the queue</Pill>}
+              {takenOver > 0 && <Pill tone="stale">{takenOver} replaced by another app</Pill>}
               {waiting > 0 && <Pill tone="muted">{waiting} waiting for title</Pill>}
               {show.tmdb_id ? <Pill tone="review">TMDB {show.tmdb_id}</Pill> : <Pill tone="stale">No TMDB match yet</Pill>}
             </div>

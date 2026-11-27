@@ -10,7 +10,7 @@ type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "fai
 function tally(s: ShowRow) {
   const n = (k: string) => s.status_counts[k] ?? 0;
   return {
-    laidOut: n("needs_review") + n("approved") + n("applied") + n("stale"),
+    laidOut: n("needs_review") + n("approved") + n("applied") + n("stale") + n("taken_over"),
     toReview: n("needs_review") + n("stale"),
     ready: n("approved"),
     failed: n("failed"),
@@ -339,7 +339,7 @@ function ShowRowView({ show }: { show: ShowRow }) {
 
 function StatusPills({ counts }: { counts: Record<string, number> }) {
   const n = (k: string) => counts[k] ?? 0;
-  const laidOut = n("needs_review") + n("approved") + n("applied") + n("stale");
+  const laidOut = n("needs_review") + n("approved") + n("applied") + n("stale") + n("taken_over");
   const busy = n("queued") + n("generating");
   if (!laidOut && !busy && !n("failed")) return <Pill tone="muted">Not started</Pill>;
   return (
