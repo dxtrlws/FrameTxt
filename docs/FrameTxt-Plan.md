@@ -134,7 +134,7 @@ Plus a small `setting` key-value table (secrets encrypted with a key in the conf
 
 ## UI plan
 
-Nine screens, left sidebar (Library · Review · Queue · History · Settings), dark theme. Navigation: Library (shows) → Show detail (seasons/episodes) → Editor (one episode).
+Nine screens, left sidebar (Library: All shows · Not laid out · Laid out; Review: Queue · History · Logs; Settings), dark Graphite theme (Dec 1, 2026), with the show page tinted in its poster's colour. Navigation: Library (shows) → Show detail (seasons/episodes) → Editor (one episode).
 
 | Screen | What's on it | Key interactions |
 | --- | --- | --- |
