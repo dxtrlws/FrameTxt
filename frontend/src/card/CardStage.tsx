@@ -100,7 +100,7 @@ export function CardStage({ doc, sources, faces = [], showFaces = false, onChang
                 width={block.w * W}
                 height={block.h * H}
                 draggable
-                stroke={hover || dragging ? "#f2a23a" : undefined}
+                stroke={hover || dragging ? "#f2f2f3" : undefined}
                 strokeWidth={2 / scale}
                 dash={[8 / scale, 6 / scale]}
                 fill="rgba(0,0,0,0.001)"
