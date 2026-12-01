@@ -38,17 +38,18 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
 
 ## Screenshots
 
-**Library:** your Plex shows, with the cards laid out so far.
+**Library:** your Plex shows as posters, each with how many episodes have cards.
 
-![Library page listing three laid-out shows with their episode cards](docs/screenshots/library.png)
+![Library page with a grid of show posters, each with an episode count and progress bar](docs/screenshots/library.png)
 
-**A show:** every episode's card, which are on Plex, and whether the rules or the AI model placed the text.
+**A show:** every episode's card, which are on Plex, and whether the rules or the AI model placed the text. The page
+takes its colour from the show's poster.
 
-![Show page for one series with its episode cards in a grid](docs/screenshots/show.png)
+![Show page for one series, tinted in the poster's colour, with its poster, buttons and episode cards](docs/screenshots/show.png)
 
 **Title style:** the lettering read off the show's poster, previewed on a few episodes before you use it for all.
 
-![Title style window with the poster reading on the left and sample cards on the right](docs/screenshots/title-style.png)
+![Title style window with the style settings on the left and sample cards on the right](docs/screenshots/title-style.png)
 
 **Editor:** the original thumbnail next to the new card. Pick the spot, the shadow and the still, then approve.
 
