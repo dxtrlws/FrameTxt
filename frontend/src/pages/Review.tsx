@@ -177,14 +177,14 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
               {fmt(items.length)} {items.length === 1 ? "card" : "cards"} in {groups.length} {groups.length === 1 ? "show" : "shows"}.
             </span>
           </div>
-          <div className="flex flex-col rounded-xl border border-line bg-surface">
+          <div className="flex flex-col rounded-2xl bg-surface">
             {groups.map((g) => (
               <ShowRow key={g.show.id} group={g} />
             ))}
           </div>
         </div>
       ) : (
-        <div className="flex flex-col items-start gap-4 rounded-xl border border-line bg-surface px-6 py-6">
+        <div className="flex flex-col items-start gap-4 rounded-2xl bg-surface px-6 py-6">
           <div className="flex flex-col gap-1">
             <span className="text-[15px] font-semibold">{finished ? "All done: nothing left to review" : "Nothing to review"}</span>
             <span className="text-sm text-muted">New cards show up here, from any show, as soon as they're laid out.</span>

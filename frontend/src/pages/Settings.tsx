@@ -188,7 +188,7 @@ function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
 
 export function Card({ label, children }: { label?: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-6">
+    <section className="flex flex-col gap-4 rounded-2xl bg-surface p-6">
       {label && <span className="label-caps">{label}</span>}
       {children}
     </section>
@@ -215,7 +215,7 @@ export function Settings(props: Props) {
 
   return (
     <div className="flex min-h-screen">
-      <nav className="sticky top-0 flex h-screen w-[220px] shrink-0 flex-col gap-7 border-r border-line px-4 pt-9">
+      <nav className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-7 border-x border-line px-4 pt-9">
         <h1 className="px-2.5 font-display text-[26px] leading-none font-extrabold tracking-[-0.03em]">Settings</h1>
         {GROUPS.map((g) => (
           <div key={g.name} className="flex flex-col gap-1">
@@ -225,8 +225,8 @@ export function Settings(props: Props) {
                 key={s.slug}
                 href={`/settings/${s.slug}`}
                 className={cx(
-                  "rounded-lg border-l-2 px-2.5 py-2 text-sm",
-                  s === section ? "border-accent bg-raised font-semibold text-text" : "border-transparent text-muted hover:text-text",
+                  "rounded-full px-3 py-2 text-sm",
+                  s === section ? "bg-raised font-bold text-text" : "text-muted hover:text-text",
                 )}
               >
                 {s.label}

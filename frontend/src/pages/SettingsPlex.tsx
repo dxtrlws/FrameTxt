@@ -89,7 +89,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
 
       <div className="flex flex-col gap-3">
         <span className="label-caps">Server</span>
-        <div className="flex items-center gap-4 rounded-xl border border-line bg-surface px-5 py-4">
+        <div className="flex items-center gap-4 rounded-2xl bg-surface px-5 py-4">
           {server ? (
             <>
               <span className="h-2 w-2 shrink-0 rounded-full bg-approved" />
@@ -157,7 +157,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
         ) : libs.length === 0 ? (
           <p className="px-5 text-sm text-muted">No TV libraries found on this server.</p>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="overflow-hidden rounded-2xl bg-surface">
             {libs.map((lib) => (
               <div key={lib.id} className="flex items-center gap-4 border-t border-line px-5 py-3.5 first:border-t-0">
                 <div className="flex flex-1 flex-col gap-0.5">
