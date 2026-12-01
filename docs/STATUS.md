@@ -1,4 +1,4 @@
-# FrameTxt: status (Nov 27, 2026)
+# FrameTxt: status (Dec 1, 2026)
 
 ## Where things stand
 
@@ -19,6 +19,9 @@
 - **`v1.4.0` (Nov 27):** a Logs page (`/logs`, `/config/logs/frametxt.log`) and an end to the loop where another
   app (Kometa, Title Card Maker…) kept replacing sent cards: replaced again after a re-send, a card is "Replaced by
   another app" (`taken_over`) and stays out of Review (#42).
+- **`v1.5.0` (Dec 1):** the Graphite redesign (#43). Neutral grey theme with white main buttons, a grouped sidebar,
+  the Library as a poster wall with a progress bar per show, and a show page tinted with its poster's main colour
+  (read in the browser from the poster, glowing from the window's top-left corner). Frontend only.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
