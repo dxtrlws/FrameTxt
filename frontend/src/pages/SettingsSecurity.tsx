@@ -84,7 +84,7 @@ function AccountSection({ account, onChanged, setMessage }: { account: Account; 
   return (
     <div className="flex flex-col gap-3">
       <span className={caps}>Your account</span>
-      <div className="flex flex-col rounded-xl border border-line bg-surface">
+      <div className="flex flex-col rounded-2xl bg-surface">
         <div className="flex items-center gap-4 px-5 py-4">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-raised font-display text-[15px] font-extrabold text-accent">
             {account.username.slice(0, 1).toUpperCase()}
@@ -154,7 +154,7 @@ function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: H
   return (
     <div className="flex flex-col gap-3">
       <span className={caps}>Home network</span>
-      <div className="flex flex-col rounded-xl border border-line bg-surface">
+      <div className="flex flex-col rounded-2xl bg-surface">
         <div className="flex items-center gap-4 px-5 py-4">
           <div className="flex flex-1 flex-col gap-1">
             <span className="text-sm font-semibold">Skip sign-in at home</span>
@@ -241,7 +241,7 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
           </button>
         )}
       </div>
-      <div className="flex flex-col rounded-xl border border-line bg-surface">
+      <div className="flex flex-col rounded-2xl bg-surface">
         {account.sessions.length === 0 && <p className="px-5 py-4 text-sm text-muted">No browsers are signed in (you're in through your home network).</p>}
         {account.sessions.map((s) => (
           <div key={s.id} className="flex items-center gap-4 border-t border-line px-5 py-3.5 first:border-t-0">

@@ -31,15 +31,15 @@ type Storage = {
 };
 
 const COLOURS: Record<string, string> = {
-  stills: "#7FA7D6",
-  renders: "#F2A23A",
-  originals: "#8FBF7F",
-  title_art: "#C08A5A",
-  database: "#EDE6DA",
-  backups: "#B8B0A3",
-  fonts: "#8A847B",
-  cache: "#4A433C",
-  other: "#332E29",
+  stills: "#9D9DA6",
+  renders: "#5AA9FF",
+  originals: "#F1C46B",
+  title_art: "#E0A86A",
+  database: "#4CC38A",
+  backups: "#C8C8CC",
+  fonts: "#85858C",
+  cache: "#4A4A50",
+  other: "#2A2A2E",
 };
 
 const SOURCES: Record<string, string> = { tmdb: "from TMDB", plex: "from Plex", frame: "frame grabs", upload: "uploaded" };

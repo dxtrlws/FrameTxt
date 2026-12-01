@@ -175,7 +175,7 @@ export function SeriesReview({ id }: { id: number }) {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-5 rounded-xl border border-line bg-surface px-4 py-3 text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-5 rounded-2xl bg-surface px-4 py-3 text-xs text-muted">
         <div className="flex items-center gap-1" role="group" aria-label="Show">
           {(["new", "plex"] as const).map((v) => (
             <button

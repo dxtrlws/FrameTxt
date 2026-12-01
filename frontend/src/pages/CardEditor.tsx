@@ -696,7 +696,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
       {/* One settings bar */}
       {doc && (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-line bg-surface px-4 py-3">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl bg-surface px-4 py-3">
           <div className="flex items-center gap-1" role="group" aria-label="Where the text goes">
             {ZONES.map((z) => (
               <button
@@ -1246,7 +1246,7 @@ function MoreSettings({
   }, [doc, detail.stills, stillId]);
 
   return (
-    <div className="grid grid-cols-1 gap-6 rounded-xl border border-line bg-surface p-5 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-6 rounded-2xl bg-surface p-5 lg:grid-cols-3">
       <div className="flex flex-col gap-2.5">
         <span className="label-caps">Layers</span>
         {layers

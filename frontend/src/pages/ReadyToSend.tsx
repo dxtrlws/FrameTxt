@@ -82,7 +82,7 @@ export function ReadyToSend({ onChanged }: { onChanged?: () => void }) {
               </Button>
             )}
           </div>
-          <div className="flex flex-col rounded-xl border border-line bg-surface">
+          <div className="flex flex-col rounded-2xl bg-surface">
             {data.shows.map((row) => (
               <ShowRow key={row.show.id} row={row} busy={busy} onSend={() => send(`s${row.show.id}`, `/api/shows/${row.show.id}/apply`, confirmText(row.count, row.kometa, `in ${row.show.title}`))} />
             ))}

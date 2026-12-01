@@ -1,20 +1,26 @@
 @import "tailwindcss";
 
-/* "Darkroom" tokens from the Paper design (00 · Foundations). */
+/* "Graphite" tokens from the Paper design (00 · Foundations). Neutral greys and white;
+   the only colour on a show's page comes from its poster (--color-poster, set per page). */
 @theme {
-  --color-ground: #0e0d0c;
-  --color-surface: #181614;
-  --color-raised: #221f1c;
-  --color-line: #332e29;
-  --color-text: #ede6da;
-  --color-muted: #a39a8d;
-  --color-accent: #f2a23a;
-  --color-on-accent: #1a1208;
-  --color-queued: #8a847b;
-  --color-review: #7fa7d6;
-  --color-approved: #8fbf7f;
-  --color-failed: #e0614f;
-  --color-stale: #c08a5a;
+  --color-ground: #121214;
+  --color-surface: #1c1c1f;
+  --color-raised: #2a2a2e;
+  --color-line: #2e2e33;
+  --color-text: #f2f2f3;
+  --color-muted: #9b9ba1;
+  --color-accent: #f2f2f3;
+  --color-on-accent: #121214;
+  --color-queued: #85858c;
+  --color-review: #5aa9ff;
+  --color-approved: #4cc38a;
+  --color-failed: #e5484d;
+  --color-stale: #e0a86a;
+  --color-subtle: #85858c;
+  --color-gold: #f1c46b;
+  /* Overridden on a show's page with the colour read off its poster. */
+  --color-poster: #f2f2f3;
+  --color-on-poster: #121214;
 
   --font-display: "Inter Tight", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
@@ -28,10 +34,29 @@
     height: 100%;
   }
   body {
+    position: relative;
     background: var(--color-ground);
     color: var(--color-text);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+  }
+  /* A show's poster colour, glowing from the top-left corner of the whole window (sidebar included)
+     and fading back to graphite. The show page sets --page-glow and turns it on; it fades in and out. */
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: max(100vh, 1400px);
+    background-image: var(--page-glow, none);
+    background-repeat: no-repeat;
+    opacity: var(--page-glow-on, 0);
+    transition: opacity 700ms ease;
+    pointer-events: none;
+    z-index: 0;
+  }
+  #root {
+    position: relative;
+    z-index: 1;
   }
   ::selection {
     background: color-mix(in srgb, var(--color-accent) 35%, transparent);
@@ -43,9 +68,9 @@
 }
 
 @utility label-caps {
-  font-family: var(--font-mono);
   font-size: 11px;
-  letter-spacing: 0.14em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--color-muted);
+  color: var(--color-subtle);
 }

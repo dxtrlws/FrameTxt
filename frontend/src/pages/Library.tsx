@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type ShowRow, type ShowsResponse, type Status } from "../api";
-import { Link, navigate } from "../router";
-import { Banner, Button, cx, Icons, PageHeader, Progress, Spinner } from "../ui";
+import { api, ApiError, fmt, plexImage, timeAgo, type ShowRow, type ShowsResponse, type Status } from "../api";
+import { Link, navigate, useSearch } from "../router";
+import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
 
 type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "failed";
@@ -39,8 +39,8 @@ const NONE: Record<Filter, string> = {
 
 function chipClass(on: boolean) {
   return cx(
-    "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs",
-    on ? "bg-text font-semibold text-ground" : "border border-line text-text hover:bg-raised",
+    "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px]",
+    on ? "bg-text text-ground" : "bg-surface text-[#c8c8cc] hover:text-text",
   );
 }
 
@@ -49,7 +49,9 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [libraryId, setLibraryId] = useState<number | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
+  const asked = useSearch().get("filter") as Filter | null;
+  const filter: Filter = FILTERS.some((f) => f.id === asked) ? (asked as Filter) : "all";
+  const setFilter = (f: Filter) => navigate(f === "all" ? "/" : `/?filter=${f}`, true);
   const [sent, setSent] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
 
@@ -90,82 +92,53 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
     setSyncBusy(false);
   };
 
-  const totals = data?.totals;
-  const subtitle = totals ? (
-    <>
-      {fmt(totals.shows)} shows · {fmt(totals.episodes)} episodes
-      {totals.waiting_titles > 0 && <> · {fmt(totals.waiting_titles)} waiting for a title</>}
-      {status?.server?.last_sync_at && <> · synced {timeAgo(status.server.last_sync_at)}</>}
-      {!!status?.review_count && (
-        <>
-          {" · "}
-          <Link href="/review" className="text-review hover:underline">
-            {fmt(status.review_count)} to review
-          </Link>
-        </>
-      )}
-      {!!status?.ready_to_send && (
-        <>
-          {" · "}
-          <button className="text-approved hover:underline" onClick={() => setFilter("ready")}>
-            {fmt(status.ready_to_send)} ready to send
-          </button>
-        </>
-      )}
-    </>
-  ) : null;
+  const libs = data?.libraries ?? [];
+  const heading = filter === "all" ? "All shows" : FILTERS.find((f) => f.id === filter)?.label ?? "All shows";
 
   return (
-    <div className="flex flex-col gap-7 px-10 py-9">
-      <PageHeader
-        title="Library"
-        subtitle={subtitle}
-        actions={
-          <>
-            <label className="flex w-64 items-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-muted focus-within:border-accent">
-              {Icons.search}
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search shows"
-                className="w-full bg-transparent text-sm text-text outline-none placeholder:text-muted"
-              />
-            </label>
-            <Button variant="primary" onClick={syncNow} busy={syncBusy || running} disabled={running}>
-              {!running && !syncBusy && Icons.sync}
-              {running ? "Syncing…" : "Sync with Plex"}
-            </Button>
-          </>
-        }
-      />
-
-      {status && <Capabilities status={status} />}
-      <SyncBanner status={status} onRetry={syncNow} />
-      {error && <Banner tone="error" title="Something went wrong" children={error} />}
-
-      {data && data.shows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Show which shows">
-            {FILTERS.filter((f) => !OPTIONAL.includes(f.id) || counts[f.id] > 0 || filter === f.id).map((f) => (
-              <button key={f.id} onClick={() => setFilter(f.id)} aria-pressed={filter === f.id} className={chipClass(filter === f.id)}>
-                {f.label}
-                <span className={cx("font-mono text-[11px]", filter === f.id ? "text-ground/70" : f.id === "failed" ? "text-failed" : f.id === "ready" ? "text-approved" : "text-muted")}>
-                  {fmt(counts[f.id])}
-                </span>
+    <div className="flex flex-col gap-7 px-8 pt-6 pb-12">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <SyncPill status={status} />
+        </div>
+        {libs.length > 1 ? (
+          <div className="flex gap-1 rounded-full bg-surface p-1.5" role="group" aria-label="Library">
+            {[{ id: null as number | null, title: "All" }, ...libs].map((lib) => (
+              <button
+                key={lib.id ?? "all"}
+                onClick={() => setLibraryId(lib.id)}
+                aria-pressed={libraryId === lib.id}
+                className={cx(
+                  "rounded-full px-4 py-2 text-sm font-semibold",
+                  libraryId === lib.id ? "bg-raised text-text ring-1 ring-text" : "text-muted hover:text-text",
+                )}
+              >
+                {lib.title}
               </button>
             ))}
           </div>
-          {data.libraries.length > 1 && (
-            <div className="flex flex-wrap gap-2 border-l border-line pl-6" role="group" aria-label="Library">
-              {[{ id: null as number | null, title: "All libraries" }, ...data.libraries].map((lib) => (
-                <button key={lib.id ?? "all"} onClick={() => setLibraryId(lib.id)} aria-pressed={libraryId === lib.id} className={chipClass(libraryId === lib.id)}>
-                  {lib.title}
-                </button>
-              ))}
-            </div>
-          )}
+        ) : (
+          <span />
+        )}
+        <div className="flex items-center justify-end gap-2.5">
+          <label className="flex w-56 items-center gap-2 rounded-full bg-surface px-4 py-2.5 text-muted focus-within:ring-1 focus-within:ring-text">
+            {Icons.search}
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search shows"
+              className="w-full bg-transparent text-sm text-text outline-none placeholder:text-subtle"
+            />
+          </label>
+          <Button variant="primary" onClick={syncNow} busy={syncBusy || running} disabled={running}>
+            {!running && !syncBusy && Icons.sync}
+            {running ? "Syncing…" : "Sync with Plex"}
+          </Button>
         </div>
-      )}
+      </div>
+
+      <SyncBanner status={status} onRetry={syncNow} />
+      {error && <Banner tone="error" title="Something went wrong" children={error} />}
 
       {!data && !error ? (
         <div className="flex items-center gap-3 py-16 text-sm text-muted">
@@ -174,9 +147,31 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
       ) : data && data.shows.length === 0 ? (
         <EmptyLibrary running={running} />
       ) : (
-        <div className="flex flex-col">
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <h1 className="flex items-baseline gap-3 font-display text-[28px] leading-8 font-extrabold tracking-[-0.03em]">
+              {heading}
+              <span className="font-sans text-[26px] font-medium tracking-normal text-subtle">{fmt(shows.length)}</span>
+            </h1>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Show which shows">
+              {FILTERS.filter((f) => f.id !== "all" && (!OPTIONAL.includes(f.id) || counts[f.id] > 0 || filter === f.id)).map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setFilter(filter === f.id ? "all" : f.id)}
+                  aria-pressed={filter === f.id}
+                  className={chipClass(filter === f.id)}
+                >
+                  <span className={cx("font-semibold", filter !== f.id && f.id === "failed" && "text-failed", filter !== f.id && f.id === "ready" && "text-approved")}>
+                    {fmt(counts[f.id])}
+                  </span>
+                  {f.label.toLowerCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+          {status && <Capabilities status={status} />}
           {filter === "ready" && !!status?.ready_to_send && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-approved/30 bg-approved/5 px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-5 py-3.5">
               <span className="text-sm text-muted">
                 Approved cards wait here until you send them. Open a show to look them over, or send every show's at once.
               </span>
@@ -184,9 +179,11 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
             </div>
           )}
           {sent && <Banner tone="info" title={sent} />}
-          {shows.map((s) => (
-            <ShowRowView key={s.id} show={s} />
-          ))}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-[18px] gap-y-6">
+            {shows.map((s) => (
+              <PosterCard key={s.id} show={s} />
+            ))}
+          </div>
           {shows.length === 0 && (
             <p className="py-10 text-sm text-muted">
               {inView.length === 0 ? (
@@ -207,6 +204,20 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   );
 }
 
+function SyncPill({ status }: { status: Status | null }) {
+  const job = status?.sync;
+  const running = job?.status === "running" || job?.status === "queued";
+  const failed = job?.status === "failed";
+  const at = status?.server?.last_sync_at;
+  if (!running && !failed && !at) return null;
+  return (
+    <span className="flex items-center gap-2 truncate rounded-full bg-surface px-3.5 py-1.5 text-[13px] text-[#c8c8cc]">
+      <span className={cx("h-2 w-2 shrink-0 rounded-full", failed ? "bg-failed" : running ? "bg-text" : "bg-approved")} />
+      {running ? "Syncing with Plex…" : failed ? "Last sync failed" : `Plex synced ${timeAgo(at!)}`}
+    </span>
+  );
+}
+
 /** What FrameTxt will use for new cards, so it's clear whether the AI model is involved. */
 function Capabilities({ status }: { status: Status }) {
   const c = status.capabilities;
@@ -217,7 +228,7 @@ function Capabilities({ status }: { status: Status }) {
     </span>
   );
   return (
-    <div className="-mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+    <div className="-mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
       {item(true, c.placement === "ai" ? `Placement by AI model${c.ai_model ? ` (${c.ai_model})` : ""}` : "Placement by built-in rules")}
       {item(c.face_detection, c.face_detection ? "Face detection on" : "Face detection off")}
       {item(c.tmdb, c.tmdb ? "TMDB stills" : "No TMDB key")}
@@ -294,62 +305,52 @@ function EmptyLibrary({ running }: { running: boolean }) {
   );
 }
 
-function ShowRowView({ show }: { show: ShowRow }) {
-  const more = show.episode_count - show.strip.length;
+/** One show on the poster wall: the poster, how far its cards have got, and a check once every episode has one. */
+function PosterCard({ show }: { show: ShowRow }) {
+  const [failed, setFailed] = useState(false);
+  const src = plexImage(show.poster, 240, 360);
+  const t = tally(show);
+  const total = Math.max(0, show.episode_count - show.waiting_titles);
+  const done = Math.min(t.laidOut, total);
+  const complete = total > 0 && done >= total;
+  const busy = (show.status_counts.queued ?? 0) + (show.status_counts.generating ?? 0);
   return (
-    <Link
-      href={`/shows/${show.id}`}
-      className="group flex items-center gap-6 border-t border-line py-4 last:border-b hover:bg-surface/60"
-    >
-      <Poster path={show.poster} title={show.title} />
-      <div className="flex w-[260px] shrink-0 flex-col gap-1.5">
-        <span className="truncate text-[15px] font-semibold text-text group-hover:text-accent">
-          {show.title} {show.year && <span className="font-normal text-muted">({show.year})</span>}
-        </span>
-        <span className="font-mono text-[11px] text-muted">
-          {show.season_count} {show.season_count === 1 ? "season" : "seasons"} · {fmt(show.episode_count)} episodes
-          {show.specials > 0 && ` · ${show.specials} specials`}
-        </span>
-        <div className="flex flex-wrap gap-1.5 pt-0.5">
-          <StatusPills counts={show.status_counts} />
-          {show.waiting_titles > 0 && <Pill tone="muted">{show.waiting_titles} waiting for title</Pill>}
-          {show.kometa_overlays > 0 && <Pill tone="stale">{show.kometa_overlays} Kometa overlay</Pill>}
+    <Link href={`/shows/${show.id}`} className="group flex min-w-0 flex-col gap-2">
+      <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text">
+        {src && !failed ? (
+          <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+        ) : (
+          <span className="absolute inset-x-3 bottom-7 font-display text-lg leading-5 font-extrabold text-text">{show.title}</span>
+        )}
+        {t.toReview > 0 && (
+          <span className="absolute top-2 left-2 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-text backdrop-blur-sm">
+            {fmt(t.toReview)} to review
+          </span>
+        )}
+        {busy > 0 && (
+          <span className="absolute top-2 right-2 flex items-center gap-1.5 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] text-text backdrop-blur-sm">
+            <Spinner className="h-2.5 w-2.5" /> {fmt(busy)}
+          </span>
+        )}
+        <div className="absolute inset-x-0 bottom-0 h-[5px] bg-black/45">
+          {done > 0 && <div className={cx("h-full", complete ? "bg-approved" : "bg-text")} style={{ width: `${(done / Math.max(1, total)) * 100}%` }} />}
         </div>
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        {show.strip.map((ep) =>
-          ep.card_id && ep.version_id ? (
-            <img
-              key={ep.id}
-              src={cardImage(ep.card_id, ep.version_id, 112)}
-              title={`${epLabel(ep.season, ep.number)} · ${ep.title}`}
-              alt=""
-              loading="lazy"
-              className="h-[63px] w-[112px] shrink-0 rounded bg-raised object-cover"
-            />
-          ) : (
-            <Thumb key={ep.id} path={ep.thumb} title={`${epLabel(ep.season, ep.number)} · ${ep.title}`} dim={ep.waiting_title} />
-          ),
+      <div className="flex items-start gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[15px] leading-5 font-bold text-text">{show.title}</span>
+          <span className="truncate text-[13px] leading-[18px] text-muted">
+            {fmt(done)}/{fmt(total)} episodes
+            {t.failed > 0 && <span className="text-failed"> · {fmt(t.failed)} failed</span>}
+          </span>
+        </div>
+        {complete && (
+          <svg width="20" height="20" viewBox="0 0 24 24" className="mt-0.5 shrink-0" aria-label="Every episode has a card">
+            <path d="m4 13 5 5L20 6" fill="none" stroke="currentColor" strokeWidth="2.4" />
+          </svg>
         )}
-        {more > 0 && <span className="pl-2 font-mono text-[11px] whitespace-nowrap text-muted">+{fmt(more)}</span>}
       </div>
     </Link>
-  );
-}
-
-function StatusPills({ counts }: { counts: Record<string, number> }) {
-  const n = (k: string) => counts[k] ?? 0;
-  const laidOut = n("needs_review") + n("approved") + n("applied") + n("stale") + n("taken_over");
-  const busy = n("queued") + n("generating");
-  if (!laidOut && !busy && !n("failed")) return <Pill tone="muted">Not started</Pill>;
-  return (
-    <>
-      {laidOut > 0 && <Pill tone="review">{laidOut} laid out</Pill>}
-      {n("needs_review") + n("stale") > 0 && <Pill tone="review">{n("needs_review") + n("stale")} to review</Pill>}
-      {n("approved") > 0 && <Pill tone="approved">{n("approved")} ready to send</Pill>}
-      {busy > 0 && <Pill tone="stale">{busy} in the queue</Pill>}
-      {n("failed") > 0 && <Pill tone="stale">{n("failed")} failed</Pill>}
-    </>
   );
 }
 
@@ -377,11 +378,11 @@ export function Pill({
   );
 }
 
-export function Poster({ path, title, w = 44, h = 64 }: { path: string | null; title: string; w?: number; h?: number }) {
+export function Poster({ path, title, w = 44, h = 64, className }: { path: string | null; title: string; w?: number; h?: number; className?: string }) {
   const [failed, setFailed] = useState(false);
   const src = plexImage(path, w, h);
   return (
-    <div className="shrink-0 overflow-hidden rounded bg-raised" style={{ width: w, height: h }}>
+    <div className={cx("shrink-0 overflow-hidden rounded bg-raised", className)} style={{ width: w, height: h }}>
       {src && !failed ? (
         <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />
       ) : (
