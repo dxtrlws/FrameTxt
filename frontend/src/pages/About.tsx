@@ -31,7 +31,7 @@ export function About({ status }: { status: Status | null }) {
         <span className="font-mono text-xs text-muted">Version {status?.version ?? "?"}</span>
       </div>
 
-      <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-5">
+      <div className="flex flex-col gap-3 rounded-2xl bg-surface p-5">
         <span className="label-caps">Episode stills</span>
         <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" className="self-start">
           <TmdbLogo />

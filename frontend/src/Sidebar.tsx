@@ -1,21 +1,52 @@
 import { api, SIGNED_OUT_EVENT, type Status } from "./api";
-import { Link } from "./router";
+import { Link, useSearch } from "./router";
 import { cx, Icons, Logo, Progress } from "./ui";
 
-type NavItem = { href: string; label: string; icon: keyof typeof Icons; soon?: boolean };
+type SubItem = { href: string; label: string };
+type NavGroup = { href: string; label: string; icon: keyof typeof Icons; items: SubItem[] };
 
-const NAV: NavItem[] = [
-  { href: "/", label: "Library", icon: "library" },
-  { href: "/review", label: "Review", icon: "review" },
-  { href: "/queue", label: "Queue", icon: "queue" },
-  { href: "/history", label: "History", icon: "history" },
-  { href: "/logs", label: "Logs", icon: "logs" },
-  { href: "/settings", label: "Settings", icon: "settings" },
+const GROUPS: NavGroup[] = [
+  {
+    href: "/",
+    label: "Library",
+    icon: "library",
+    items: [
+      { href: "/", label: "All shows" },
+      { href: "/?filter=not_laid_out", label: "Not laid out" },
+      { href: "/?filter=laid_out", label: "Laid out" },
+    ],
+  },
+  {
+    href: "/review",
+    label: "Review",
+    icon: "review",
+    items: [
+      { href: "/queue", label: "Queue" },
+      { href: "/history", label: "History" },
+      { href: "/logs", label: "Logs" },
+    ],
+  },
 ];
 
-function isActive(path: string, href: string) {
-  if (href === "/") return path === "/" || path.startsWith("/shows/") || path.startsWith("/cards/");
-  return path.startsWith(href);
+function inLibrary(path: string) {
+  return path === "/" || path.startsWith("/shows/");
+}
+
+/** The group heading lights up only for its own page; a sub-item lights up for its page. */
+function headActive(path: string, href: string) {
+  if (href === "/") return false;
+  return path.startsWith(href) || path.startsWith("/cards/");
+}
+
+function subActive(path: string, search: string, href: string) {
+  const [p, q = ""] = href.split("?");
+  if (p === "/") {
+    if (!inLibrary(path)) return false;
+    const want = new URLSearchParams(q).get("filter") ?? "all";
+    const have = path === "/" ? (new URLSearchParams(search).get("filter") ?? "all") : "all";
+    return want === have;
+  }
+  return path.startsWith(p);
 }
 
 async function signOut() {
@@ -27,6 +58,7 @@ async function signOut() {
 }
 
 export function Sidebar({ path, status }: { path: string; status: Status | null }) {
+  const search = useSearch().toString();
   const job = status?.sync;
   const running = job && (job.status === "running" || job.status === "queued");
   const failed = job?.status === "failed";
@@ -34,63 +66,42 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
   const laying = q && !running && q.running + q.queued > 0;
 
   return (
-    <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col justify-between border-r border-line bg-surface px-4 pt-6 pb-10">
-      <div className="flex flex-col gap-7">
+    <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-5 px-4 pt-6 pb-6">
+      <div className="flex flex-1 flex-col gap-7">
         <div className="px-2">
           <Logo size={20} />
         </div>
-        <nav className="flex flex-col gap-1">
-          {NAV.map((item) =>
-            item.soon ? (
-              <span
-                key={item.href}
-                title="Arrives in a later update"
-                className="flex cursor-default items-center gap-3 rounded-lg px-2.5 py-2.5 text-sm text-muted/50"
-              >
-                {Icons[item.icon]}
-                <span className="flex-1">{item.label}</span>
-                <span className="font-mono text-[10px] tracking-wider uppercase">soon</span>
-              </span>
-            ) : (
+        <nav className="flex flex-col gap-6">
+          {GROUPS.map((g) => (
+            <div key={g.href} className="flex flex-col gap-1">
               <Link
-                key={item.href}
-                href={item.href}
+                href={g.href}
                 className={cx(
-                  "flex items-center gap-3 rounded-lg px-2.5 py-2.5 text-sm",
-                  isActive(path, item.href) ? "bg-raised font-semibold text-text" : "text-muted hover:text-text",
+                  "flex h-10 items-center gap-3 rounded-lg px-2 text-[15px] font-bold",
+                  headActive(path, g.href) ? "text-text" : "text-text/90 hover:text-text",
                 )}
               >
-                {Icons[item.icon]}
-                <span className="flex-1">{item.label}</span>
-                {item.href === "/review" && !!status?.review_count && (
-                  <span
-                    title={`${status.review_count} ${status.review_count === 1 ? "card is" : "cards are"} waiting for you`}
-                    className="rounded-full bg-review/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-review"
-                  >
-                    {status.review_count > 999 ? "999+" : status.review_count}
-                  </span>
-                )}
-                {item.href === "/review" && !status?.review_count && !!status?.ready_to_send && (
-                  <span
-                    title={`${status.ready_to_send} approved ${status.ready_to_send === 1 ? "card is" : "cards are"} waiting to be sent to Plex`}
-                    className="rounded-full bg-approved/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-approved"
-                  >
-                    {status.ready_to_send > 999 ? "999+" : status.ready_to_send}
-                  </span>
-                )}
+                <span className={cx("flex h-6 w-6 items-center justify-center rounded-md", headActive(path, g.href) && "bg-text text-ground")}>
+                  {Icons[g.icon]}
+                </span>
+                <span className="flex-1">{g.label}</span>
+                {g.href === "/review" && <ReviewBadge status={status} />}
               </Link>
-            ),
-          )}
+              {g.items.map((it) => (
+                <Link
+                  key={it.href}
+                  href={it.href}
+                  className={cx(
+                    "rounded-full py-1.5 pr-2 pl-[44px] text-sm",
+                    subActive(path, search, it.href) ? "bg-raised font-semibold text-text" : "text-[#c8c8cc] hover:text-text",
+                  )}
+                >
+                  {it.label}
+                </Link>
+              ))}
+            </div>
+          ))}
         </nav>
-      </div>
-
-      <div className="absolute bottom-3 left-6 flex gap-4 text-[11px] text-muted/70">
-        <Link href="/about" className="hover:text-text">
-          About FrameTxt
-        </Link>
-        <button className="hover:text-text" onClick={signOut}>
-          Sign out
-        </button>
       </div>
 
       {laying && q && (
@@ -119,6 +130,48 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
           <span className="truncate text-[11px] text-muted">{failed ? "See Library for details" : job.message}</span>
         </div>
       )}
+
+      <div className="flex flex-col gap-3">
+        <Link
+          href="/settings"
+          className={cx(
+            "flex h-10 items-center gap-3 rounded-lg px-2 text-[15px] font-bold",
+            path.startsWith("/settings") ? "text-text" : "text-text/90 hover:text-text",
+          )}
+        >
+          <span className={cx("flex h-6 w-6 items-center justify-center rounded-md", path.startsWith("/settings") && "bg-text text-ground")}>
+            {Icons.settings}
+          </span>
+          Settings
+        </Link>
+        <div className="flex gap-4 px-2 text-[11px] text-subtle">
+          <Link href="/about" className="hover:text-text">
+            About FrameTxt
+          </Link>
+          <button className="hover:text-text" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </div>
     </aside>
+  );
+}
+
+function ReviewBadge({ status }: { status: Status | null }) {
+  const review = status?.review_count ?? 0;
+  const ready = status?.ready_to_send ?? 0;
+  const n = review || ready;
+  if (!n) return null;
+  return (
+    <span
+      title={
+        review
+          ? `${review} ${review === 1 ? "card is" : "cards are"} waiting for you`
+          : `${ready} approved ${ready === 1 ? "card is" : "cards are"} waiting to be sent to Plex`
+      }
+      className={cx("rounded-full px-2 py-0.5 text-[12px] leading-4 font-bold text-ground", review ? "bg-text" : "bg-approved")}
+    >
+      {n > 999 ? "999+" : n}
+    </span>
   );
 }
