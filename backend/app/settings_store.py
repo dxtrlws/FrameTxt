@@ -25,6 +25,7 @@ WEBHOOK_ON_KEY = "webhook.on"  # "1" or "0" (default): accept Plex webhooks
 WEBHOOK_CODE_KEY = "webhook.code"  # secret; the code in the webhook address
 WEBHOOK_BASE_KEY = "webhook.base_url"  # the FrameTxt address the Plex server can reach (shown in Settings)
 WEBHOOK_LAST_KEY = "webhook.last"  # JSON: when the last webhook arrived and what it was about
+SYNC_CHECK_KEY = "sync.last_check"  # JSON: the last check of the cards on Plex (Settings → About)
 
 
 def get(db: Session, key: str, default: str | None = None) -> str | None:
