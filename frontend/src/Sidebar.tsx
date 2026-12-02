@@ -145,7 +145,7 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
           Settings
         </Link>
         <div className="flex gap-4 px-2 text-[11px] text-subtle">
-          <Link href="/about" className="hover:text-text">
+          <Link href="/settings/about" className="hover:text-text">
             About FrameTxt
           </Link>
           <button className="hover:text-text" onClick={signOut}>

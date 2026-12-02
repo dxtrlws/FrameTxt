@@ -11,7 +11,9 @@ placeholder title ("Episode 5") is laid out on the sync where it gets its real t
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Iterable, Sequence
@@ -290,8 +292,9 @@ def run_sync(job_id: int) -> None:
         # Cards on Plex: did another app or a person replace any of them since?
         try:
             result = plex_apply.check_applied(client)
-            if result["changed"]:
-                with session_scope() as db:
+            with session_scope() as db:
+                settings_store.put(db, settings_store.SYNC_CHECK_KEY, json.dumps({"at": iso_now(), **result}))
+                if result["changed"]:
                     events.log(db, "job", "plex_check", job_id, **result)
             log.info("Sync %s: checked %d cards on Plex, %d changed", job_id, result["checked"], result["changed"])
         except Exception:  # noqa: BLE001 - the check never fails a sync
@@ -323,6 +326,18 @@ def recover_interrupted_jobs() -> None:
             job.error = "FrameTxt restarted while this was running"
             job.message = "interrupted"
             job.finished_at = utcnow()
+
+
+def schedule_hours() -> float:
+    """How often the scheduled sync runs (FRAMETXT_SYNC_HOURS; 0 turns it off)."""
+    try:
+        return max(0.0, float(os.environ.get("FRAMETXT_SYNC_HOURS", "6")))
+    except ValueError:
+        return 6.0
+
+
+def iso_now() -> str:
+    return utcnow().isoformat(timespec="seconds") + "Z"
 
 
 class SyncScheduler:

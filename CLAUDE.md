@@ -49,6 +49,11 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `applog.py` + `api_logs.py`: the app log (Logs page, `/logs`). Everything logged goes to `docker logs` and
     `/config/logs/frametxt.log` (2 MB × 5, no request lines); every `events.log` is also a log line with its details.
     History is the short record; log *why* there (e.g. `check_applied` logs each card's path and picture difference).
+  - `about.py` + `api_about.py`: Settings → About (version, folders, database revision, what it runs on, and each
+    background task's last and next run; "Copy for a bug report"). `updates.py` asks GitHub for the latest release
+    once a day (`updates.check`, `FRAMETXT_UPDATE_CHECK=0` turns it off; tests set it to 0; FrameTxt never updates
+    itself). `changelog.py` reads `changelog.md` (an entry per release, docs/RELEASE.md): the "What's new" window
+    after an update lists versions newer than `whats_new.seen` (a new install starts at its own version).
   - `storage.py`: Settings → Storage and stats (sizes on disk, freeing space, 30-day counts). Freed files keep their
     `asset` row; an older card picture is drawn again on demand (`storage.render_path`), so read renders through it.
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).

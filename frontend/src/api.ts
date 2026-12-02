@@ -570,3 +570,53 @@ export type StyleDefaultsInfo = {
 };
 
 export type StyleDefaultsSample = { doc: CardDoc; flags: string[]; background: string };
+
+// -- Settings → About and What's new -----------------------------------------------
+
+export type UpdateState = {
+  current: string;
+  on: boolean;
+  locked_off: boolean;
+  checked_at: string | null;
+  next_at: string | null;
+  latest: string | null;
+  url: string | null;
+  published_at: string | null;
+  error: string | null;
+  newer: boolean;
+};
+
+export type AboutTask = {
+  key: "sync" | "check" | "auto_layout" | "backup" | "webhook" | "updates";
+  name: string;
+  /** "hours:6", "after_sync" or "webhook" */
+  every: string;
+  on: boolean;
+  last_at: string | null;
+  detail: string | null;
+  next_at: string | null;
+  state: "ok" | "failed" | "running" | "warning" | "listening" | "off";
+  note: string | null;
+};
+
+export type AboutConfig = {
+  database: { path: string; bytes: number; revision: string | null; newest: string | null; up_to_date: boolean };
+  log: { path: string; level: string; files: number };
+  backups: { path: string; count: number; keep: { update: number; daily: number; manual: number } };
+  assets: { path: string; writable: boolean };
+  media: { path: string; found: boolean; writable: boolean };
+  fonts: { path: string; families: number };
+  port: number;
+  sign_in: { skip_at_home: boolean };
+  workers: number;
+  sync_hours: number;
+  timezone: { name: string; offset: string };
+  platform: { docker: boolean; system: string; python: string; sqlite: string; user: string | null; arch: string };
+  version: string;
+};
+
+export type AboutInfo = { version: string; update: UpdateState; config: AboutConfig; tasks: AboutTask[] };
+
+export type ChangelogEntry = { version: string; date: string | null; sections: { title: string; items: string[] }[] };
+
+export type WhatsNew = { version: string; since: string | null; show: boolean; entries: ChangelogEntry[] };
