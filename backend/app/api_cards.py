@@ -43,7 +43,6 @@ from .theme import (
     layout_theme_for,
     save_style,
 )
-from .titles import is_placeholder_title
 from .tmdb import TMDBError
 
 router = APIRouter(prefix="/api")
@@ -731,8 +730,6 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
         stmt = stmt.where(Episode.season == body.season)
     approved = 0
     for card, ep in db.execute(stmt):
-        if is_placeholder_title(ep.title):
-            continue
         card.status = "approved"
         approved += 1
         events.log(db, "card", "card_approved", card.id, episode_id=ep.id, bulk=True)
@@ -772,7 +769,6 @@ def review_list(show_id: int | None = None, season: int | None = None, db: Sessi
             "custom_style": bool(card.style_overrides),
         }
         for card, ep, show, v in rows
-        if not is_placeholder_title(ep.title)
     ]
     return {"items": items, "count": len(items)}
 

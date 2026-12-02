@@ -37,6 +37,42 @@ def _drain():
         pass
 
 
+def test_show_named_episode_n_is_laid_out(client, fake_plex):
+    # Some shows really call every episode "Episode N": those are its titles, not placeholders.
+    for ep in fake_plex.episodes:
+        if ep["grandparentRatingKey"] == "100":
+            ep["title"] = f"Episode {ep['index']}"
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    assert harbor["waiting_titles"] == 0
+
+    assert client.get(f"/api/shows/{harbor['id']}/layout/count").json()["episodes"] == 3
+    res = client.post(f"/api/shows/{harbor['id']}/layout", json={}).json()
+    assert res["queued"] == 3 and res["skipped_waiting_title"] == 0
+    _drain()
+    eps = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"]
+    assert all(e["status"] == "needs_review" and not e["waiting_title"] for e in eps)
+
+
+def test_waiting_episode_can_be_laid_out_by_hand(client, fake_plex):
+    # "Episode 3" next to real titles waits for its real one, unless laid out by hand.
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    assert harbor["waiting_titles"] == 1
+    ep3 = next(e for e in client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"] if e["number"] == 3)
+    assert ep3["waiting_title"] and ep3["card_id"] is None
+
+    res = client.post(f"/api/episodes/{ep3['id']}/layout", json={}).json()
+    assert res["queued"] == 1 and res["card_id"]
+    _drain()
+
+    ep3 = next(e for e in client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"] if e["number"] == 3)
+    assert ep3["status"] == "needs_review" and ep3["version_id"] and not ep3["waiting_title"]
+    assert res["card_id"] in [i["card_id"] for i in client.get("/api/review").json()["items"]]
+    # Laying out the whole show again keeps it with the rest.
+    assert client.post(f"/api/shows/{harbor['id']}/layout", json={"force": True}).json()["skipped_waiting_title"] == 0
+
+
 def test_layout_a_show_with_rules(client, fake_plex):
     shows = _setup(client, fake_plex)
     harbor = next(s for s in shows if s["title"] == "Harbor Lights")

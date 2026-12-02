@@ -18,7 +18,7 @@ from .db import get_db
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
-from .titles import is_placeholder_title
+from .titles import waiting_among
 
 
 def capabilities(db: Session) -> dict[str, Any]:
@@ -105,12 +105,12 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 def review_count(db: Session) -> int:
     """Cards waiting for review: the same ones the Review page lists."""
-    titles = db.scalars(
-        select(Episode.title)
-        .join(Card, Card.episode_id == Episode.id)
-        .where(Card.status.in_(("needs_review", "stale")), Card.current_version_id.is_not(None))
+    return (
+        db.scalar(
+            select(func.count(Card.id)).where(Card.status.in_(("needs_review", "stale")), Card.current_version_id.is_not(None))
+        )
+        or 0
     )
-    return sum(1 for t in titles if not is_placeholder_title(t))
 
 
 # -- Plex sign-in ------------------------------------------------------------
@@ -276,7 +276,7 @@ def sync_status(db: Session = Depends(get_db)) -> dict[str, Any]:
 # -- shows -------------------------------------------------------------------
 
 
-def _ep_out(ep: Episode, card: Card | None) -> dict[str, Any]:
+def _ep_out(ep: Episode, card: Card | None, waiting: set[int]) -> dict[str, Any]:
     return {
         "id": ep.id,
         "season": ep.season,
@@ -284,7 +284,7 @@ def _ep_out(ep: Episode, card: Card | None) -> dict[str, Any]:
         "title": ep.title,
         "air_date": iso(ep.air_date),
         "thumb": ep.plex_thumb_url,
-        "waiting_title": is_placeholder_title(ep.title),
+        "waiting_title": _held(ep, card, waiting),
         "kometa_overlay": ep.kometa_overlay,
         "status": card.status if card else "none",
         "card_id": card.id if card else None,
@@ -294,6 +294,11 @@ def _ep_out(ep: Episode, card: Card | None) -> dict[str, Any]:
         "flags": getattr(card, "_flags", None) or [] if card else [],
         "has_original": ep.original_thumb_asset_id is not None,
     }
+
+
+def _held(ep: Episode, card: Card | None, waiting: set[int]) -> bool:
+    """Waiting for its real title and not laid out yet (one laid out by hand anyway counts as the rest)."""
+    return ep.id in waiting and (card is None or card.current_version_id is None)
 
 
 def _with_sources(rows) -> list[tuple[Episode, Card | None]]:
@@ -339,6 +344,7 @@ def list_shows(
         )
         for ep, card in _with_sources(rows):
             episodes_by_show[ep.show_id].append((ep, card))
+    waiting_set = waiting_among((e.id, e.show_id, e.season, e.title) for eps in episodes_by_show.values() for e, _ in eps)
 
     lib_titles = {lib.id: lib.title for lib in libs}
     out = []
@@ -347,7 +353,7 @@ def list_shows(
         eps = episodes_by_show.get(s.id, [])
         regular = [(e, st) for e, st in eps if e.season > 0]
         seasons = sorted({e.season for e, _ in regular})
-        waiting = sum(1 for e, _ in eps if is_placeholder_title(e.title))
+        waiting = sum(1 for e, c in eps if _held(e, c, waiting_set))
         status_counts: dict[str, int] = defaultdict(int)
         for _, card in eps:
             status_counts[card.status if card else "none"] += 1
@@ -370,7 +376,7 @@ def list_shows(
                 "kometa_overlays": sum(1 for e, _ in eps if e.kometa_overlay),
                 "status_counts": dict(status_counts),
                 "strip_season": strip_season,
-                "strip": [_ep_out(e, st) for e, st in strip_eps],
+                "strip": [_ep_out(e, st, waiting_set) for e, st in strip_eps],
             }
         )
     return {
@@ -392,9 +398,11 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         .where(Episode.show_id == show.id)
         .order_by(Episode.season, Episode.number)
     )
+    pairs = _with_sources(rows)
+    waiting = waiting_among((e.id, e.show_id, e.season, e.title) for e, _ in pairs)
     seasons: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for ep, st in _with_sources(rows):
-        seasons[ep.season].append(_ep_out(ep, st))
+    for ep, st in pairs:
+        seasons[ep.season].append(_ep_out(ep, st, waiting))
     ordered = sorted(seasons.items(), key=lambda kv: (kv[0] == 0, kv[0]))  # specials last
     return {
         "show": {

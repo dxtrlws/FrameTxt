@@ -35,7 +35,7 @@ from .imaging import render
 from .models import Asset, CardVersion, Episode, Show, Still
 from .pipeline import default_model_config, rules_layout, still_sources
 from .theme import effective_style, ensure_theme, reset_style, save_style, title_scale
-from .titles import is_placeholder_title
+from .titles import waiting_ids
 
 log = logging.getLogger("frametxt.style")
 router = APIRouter(prefix="/api")
@@ -60,7 +60,8 @@ def _show_or_404(db: Session, show_id: int) -> Show:
 
 def _samples(db: Session, show: Show, count: int = 3) -> list[Episode]:
     """Episodes to preview: ones with a card first (same still and spot), then the first real titles."""
-    eps = [e for e in show.episodes if not is_placeholder_title(e.title) and e.season > 0]
+    waiting = waiting_ids(db, show.episodes)
+    eps = [e for e in show.episodes if e.id not in waiting and e.season > 0]
     with_cards = [e for e in eps if e.card and e.card.current_version_id]
     picked = with_cards[:count]
     for e in eps:

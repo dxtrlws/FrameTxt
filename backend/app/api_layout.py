@@ -16,7 +16,6 @@ from .db import get_db
 from .fonts import get_registry
 from .models import Asset, Card, CardVersion, Episode, Job, Show, Still
 from .theme import clean_overrides, effective_style
-from .titles import is_placeholder_title
 
 router = APIRouter(prefix="/api")
 
@@ -47,13 +46,16 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
     ep = db.get(Episode, episode_id)
     if ep is None:
         raise HTTPException(404, "Episode not found")
-    if is_placeholder_title(ep.title):
-        raise HTTPException(409, "This episode doesn't have a real title yet, so it's skipped until it does")
     if body.still_id is not None:
         still = db.get(Still, body.still_id)
         if still is None or still.episode_id != ep.id or still.hidden:
             raise HTTPException(404, "That still doesn't belong to this episode")
-    return worker.enqueue_layout(db, [ep], force=True, refresh_stills=body.refresh(), still_id=body.still_id, ai=body.ai)
+    # One episode laid out by hand: its title is used as it is, even one that looks like a placeholder.
+    out = worker.enqueue_layout(
+        db, [ep], force=True, refresh_stills=body.refresh(), still_id=body.still_id, ai=body.ai, any_title=True
+    )
+    card_id = db.scalar(select(Card.id).where(Card.episode_id == ep.id))  # a new card isn't on ep.card yet
+    return {**out, "card_id": card_id}
 
 
 @router.get("/shows/{show_id}/layout/count")
@@ -66,7 +68,7 @@ def layout_show_count(
     if show is None:
         raise HTTPException(404, "Show not found")
     eps = [e for e in show.episodes if season is None or e.season == season]
-    n = worker.layout_count(eps, force=force)
+    n = worker.layout_count(db, eps, force=force)
     info = placement.show_info(db, show)
     return {"episodes": n, "ai_requests": n if info["ai"] else 0, "model": info["model"]}
 

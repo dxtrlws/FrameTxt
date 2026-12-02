@@ -54,7 +54,11 @@ function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
   const status = STATUS[ep.status];
   const busy = ep.status in BUSY_TEXT;
   return (
-    <button onClick={onOpen} disabled={!ep.card_id} className="group flex min-w-0 flex-col gap-2.5 text-left disabled:cursor-default">
+    <button
+      onClick={onOpen}
+      disabled={!ep.card_id && !ep.waiting_title}
+      title={ep.waiting_title ? "Lay it out with this title anyway" : undefined}
+      className="group flex min-w-0 flex-col gap-2.5 text-left disabled:cursor-default">
       <div className="relative overflow-hidden rounded-xl ring-poster/0 transition group-enabled:group-hover:ring-2 group-enabled:group-hover:ring-poster">
         {ep.card_id && ep.version_id ? (
           <img src={cardImage(ep.card_id, ep.version_id, 400)} alt="" loading="lazy" className="aspect-video w-full bg-raised object-cover" />
@@ -225,6 +229,20 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     setBusy(false);
   };
 
+  // An episode waiting for its real title: lay it out by hand with the title it has now.
+  const layOutAnyway = async (ep: EpisodeRow) => {
+    const cost = placement.ai ? aiCostText(1, placement.model) : null;
+    const ask = `"${ep.title || "Untitled"}" looks like a placeholder title. Lay this episode out with it anyway?${cost ? ` ${cost}` : ""}`;
+    if (!window.confirm(ask)) return;
+    try {
+      const r = await api.post<{ card_id: number | null }>(`/api/episodes/${ep.id}/layout`, {});
+      if (r.card_id) navigate(`/cards/${r.card_id}`);
+      else await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't queue the layout.");
+    }
+  };
+
   const pageStyle = {
     "--color-poster": color?.accent ?? "var(--color-text)",
   } as CSSProperties;
@@ -363,7 +381,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       {current && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-[18px] gap-y-6">
           {current.episodes.map((ep) => (
-            <EpisodeTile key={ep.id} ep={ep} onOpen={() => ep.card_id && navigate(`/cards/${ep.card_id}`)} />
+            <EpisodeTile key={ep.id} ep={ep} onOpen={() => (ep.waiting_title ? layOutAnyway(ep) : ep.card_id && navigate(`/cards/${ep.card_id}`))} />
           ))}
         </div>
       )}

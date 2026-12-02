@@ -28,7 +28,7 @@ from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
 from .plex.client import PlexError
 from .plex.parse import EpisodeInfo, ShowInfo
-from .titles import is_placeholder_title
+from .titles import is_placeholder_title, waiting_ids
 
 log = logging.getLogger("frametxt.sync")
 
@@ -91,6 +91,7 @@ def upsert_library(
             eps[row.rating_key] = row
 
     fresh: list[Episode] = []
+    seen: list[Episode] = []
     for info in episodes:
         show = by_key.get(info.show_rating_key)
         if show is None:
@@ -115,11 +116,12 @@ def upsert_library(
         row.kometa_overlay = info.has_kometa_overlay
         row.last_seen_at = stamp
         counts.episodes += 1
-        if is_placeholder_title(info.title):
-            counts.waiting_titles += 1
+        seen.append(row)
         if info.has_kometa_overlay:
             counts.kometa_overlays += 1
     db.flush()
+    waiting = waiting_ids(db, seen)
+    counts.waiting_titles += sum(1 for row in seen if row.id in waiting)
     counts.fresh.extend(row.id for row in fresh)
 
 
@@ -144,7 +146,8 @@ def queue_new_episodes(db: Session, episode_ids: list[int]) -> dict:
     if not eps:
         return {"queued": 0, "shows": []}
     result = worker.enqueue_layout(db, eps)
-    shows = sorted({ep.show.title for ep in eps if not is_placeholder_title(ep.title)}) if result["queued"] else []
+    waiting = waiting_ids(db, eps)
+    shows = sorted({ep.show.title for ep in eps if ep.id not in waiting}) if result["queued"] else []
     return {"queued": result["queued"], "shows": shows}
 
 

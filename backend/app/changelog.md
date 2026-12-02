@@ -7,6 +7,12 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.6.1
+
+### Fixed
+- **Shows that call their episodes "Episode 1", "Episode 2"…** can be laid out. FrameTxt only waits on an "Episode 5" title when the rest of the show has real titles.
+- **Lay out a waiting episode anyway.** Click an episode marked "waiting for the real title" on the show page to lay it out with the title it has now.
+
 ## 1.6.0 · Dec 1, 2026
 
 ### New
