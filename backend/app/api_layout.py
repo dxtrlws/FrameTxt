@@ -109,7 +109,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         },
         "episode": {
             "id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number,
-            "thumb": ep.plex_thumb_url, "show_id": ep.show_id, "show_title": ep.show.title,
+            "thumb": ep.server_thumb, "show_id": ep.show_id, "show_title": ep.show.title,
             "kometa_overlay": ep.kometa_overlay, "thumb_locked": ep.thumb_locked,
             "has_original": ep.original_thumb_asset_id is not None,
         },
@@ -190,7 +190,7 @@ def _job_row(db: Session, job: Job) -> dict[str, Any]:
         "finished_at": iso(job.finished_at),
         "card_id": card.id if card else None,
         "version_id": card.current_version_id if card else None,
-        "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.plex_thumb_url} if ep else None,
+        "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.server_thumb} if ep else None,
         "show": {"id": ep.show.id, "title": ep.show.title} if ep else None,
         "needs_fix": (job.message or "") in worker.NO_RETRY_KINDS,
     }

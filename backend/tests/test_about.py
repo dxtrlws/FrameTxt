@@ -99,9 +99,9 @@ def test_fresh_install_starts_with_nothing_new(sample, db):
 
 
 def test_update_from_before_whats_new_shows_this_version(sample, db):
-    from app.models import PlexServer
+    from app.models import MediaServer
 
-    db.add(PlexServer(machine_id="m", name="Living Room", base_url="http://plex", token="t"))
+    db.add(MediaServer(server_uid="m", name="Living Room", base_url="http://plex", token="t"))
     db.flush()
     changelog.note_fresh_install(db)  # an install in use is left alone
     got = changelog.whats_new(db)

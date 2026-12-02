@@ -8,6 +8,7 @@ from typing import Any
 
 import requests
 
+from ..servers.base import ServerError
 from . import base_headers
 from .parse import (
     EpisodeInfo,
@@ -24,14 +25,8 @@ SHOW_TYPE = 2
 EPISODE_TYPE = 4
 
 
-class PlexError(Exception):
+class PlexError(ServerError):
     """Plex couldn't be reached or answered with an error."""
-
-    def __init__(self, message: str, *, status: int | None = None, kind: str = "error") -> None:
-        super().__init__(message)
-        self.status = status
-        # unreachable / unauthorized / not_found / error
-        self.kind = kind
 
 
 @dataclass(frozen=True)

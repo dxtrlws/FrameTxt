@@ -15,7 +15,7 @@ from . import (
     local_thumbs,
     media,
     placement,
-    plex_service,
+    servers,
     settings_store,
 )
 from .ai.layout_ai import test_model
@@ -295,7 +295,7 @@ def _media_out(db: Session) -> dict[str, Any]:
 def _library_check(db: Session, prefix: str | None, root) -> list[dict[str, Any]]:
     """For each library FrameTxt reads: of a few episodes picked at random, how many video files it can reach,
     and one it couldn't (so a library in another folder shows up)."""
-    server = plex_service.current_server(db)
+    server = servers.current_server(db)
     if server is None or not root.is_dir():
         return []
     out = []

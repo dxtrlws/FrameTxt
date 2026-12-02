@@ -45,14 +45,17 @@ class Setting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
 
-class PlexServer(Base):
-    __tablename__ = "plex_server"
+class MediaServer(Base):
+    """The connected media server (one at a time). Was `plex_server` until migration 0008."""
+
+    __tablename__ = "media_server"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), default="plex", server_default="plex", nullable=False)  # servers.KINDS
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     base_url: Mapped[str] = mapped_column(String(500), nullable=False)
     token: Mapped[str] = mapped_column(Text, nullable=False)  # encrypted
-    machine_id: Mapped[str | None] = mapped_column(String(100))
+    server_uid: Mapped[str | None] = mapped_column(String(100))  # the server's own id (Plex: machine identifier)
     version: Mapped[str | None] = mapped_column(String(50))
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
@@ -62,17 +65,17 @@ class PlexServer(Base):
 
 class Library(Base):
     __tablename__ = "library"
-    __table_args__ = (UniqueConstraint("server_id", "plex_key", name="uq_library_server_key"),)
+    __table_args__ = (UniqueConstraint("server_id", "remote_key", name="uq_library_server_key"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    server_id: Mapped[int] = mapped_column(ForeignKey("plex_server.id", ondelete="CASCADE"), nullable=False)
-    plex_key: Mapped[str] = mapped_column(String(50), nullable=False)
+    server_id: Mapped[int] = mapped_column(ForeignKey("media_server.id", ondelete="CASCADE"), nullable=False)
+    remote_key: Mapped[str] = mapped_column(String(100), nullable=False)  # the library's id on the server
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     auto_apply: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     spoiler_safe: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
-    server: Mapped[PlexServer] = relationship(back_populates="libraries")
+    server: Mapped[MediaServer] = relationship(back_populates="libraries")
     shows: Mapped[list[Show]] = relationship(back_populates="library", cascade="all, delete-orphan", passive_deletes=True)
 
 
@@ -81,7 +84,7 @@ class Show(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     library_id: Mapped[int] = mapped_column(ForeignKey("library.id", ondelete="CASCADE"), nullable=False, index=True)
-    rating_key: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    remote_id: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)  # the show's id on the server
     tmdb_id: Mapped[int | None] = mapped_column(Integer)
     tvdb_id: Mapped[int | None] = mapped_column(Integer)
     imdb_id: Mapped[str | None] = mapped_column(String(20))
@@ -109,17 +112,17 @@ class Episode(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     show_id: Mapped[int] = mapped_column(ForeignKey("show.id", ondelete="CASCADE"), nullable=False)
-    rating_key: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    remote_id: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)  # the episode's id on the server
     season: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     number: Mapped[int | None] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     air_date: Mapped[date | None] = mapped_column(Date)
-    plex_thumb_url: Mapped[str | None] = mapped_column(String(500))
-    file_path: Mapped[str | None] = mapped_column(String(1000))  # as Plex sees it
+    server_thumb: Mapped[str | None] = mapped_column(String(500))  # the server's reference to its current picture
+    file_path: Mapped[str | None] = mapped_column(String(1000))  # as the server sees it
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     thumb_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     kometa_overlay: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    # The Plex thumbnail as it was before FrameTxt's first upload (Restore puts it back).
+    # The server's picture as it was before FrameTxt's first upload (Restore puts it back).
     original_thumb_asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
     # The card saved next to the video for other media servers ("<video>-thumb.jpg", local_thumbs.py):
     # the file FrameTxt wrote (container path and its SHA-256), a byte-for-byte copy of a file that

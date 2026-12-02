@@ -36,7 +36,7 @@ from .api_webhook import router as webhook_router
 from .config import get_settings
 from .crypto import SecretUnreadable
 from .db import init_engine, run_migrations, session_scope
-from .plex.client import PlexError
+from .servers.base import ServerError
 from .sync import SyncScheduler, recover_interrupted_jobs, schedule_hours
 
 applog.configure()
@@ -138,8 +138,8 @@ def _secure(path: str, response):
     return response
 
 
-@app.exception_handler(PlexError)
-async def plex_error_handler(_request: Request, exc: PlexError) -> JSONResponse:
+@app.exception_handler(ServerError)
+async def server_error_handler(_request: Request, exc: ServerError) -> JSONResponse:
     return JSONResponse(status_code=_PLEX_STATUS.get(exc.kind, 502), content={"detail": str(exc), "kind": exc.kind})
 
 

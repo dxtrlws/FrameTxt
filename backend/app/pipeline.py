@@ -14,7 +14,7 @@ from . import (
     assets,
     events,
     placement,
-    plex_service,
+    servers,
     settings_store,
     stills,
 )
@@ -26,7 +26,7 @@ from .fonts import get_registry
 from .imaging import layout, render, zones
 from .imaging.faces import get_detector
 from .models import Card, CardVersion, Still
-from .plex.client import PlexError
+from .servers.base import ServerError
 from .style import format_label
 from .theme import card_style, ensure_theme, layout_theme_for
 from .tmdb import TMDB, TMDBError
@@ -122,10 +122,10 @@ def _more_stills(card_id: int, src: stills.StillSources, known: set[int]) -> lis
             got += stills.gather(db, ep, ep.show, src, refresh={"tmdb"}).stills
         except TMDBError as exc:
             log.info("Fresh TMDB stills for card %s failed: %s", card_id, exc)
-        if src.plex is not None and src.allowed("plex") and ep.rating_key:
+        if src.plex is not None and src.allowed("plex") and ep.remote_id:
             try:
                 got += stills.fetch_plex_choices(db, ep, src.plex, src.prefer)[0]
-            except PlexError as exc:
+            except ServerError as exc:
                 log.info("Plex stills for card %s failed: %s", card_id, exc)
         out = []
         for st in sorted(got, key=lambda s: -(s.quality_score or 0.0)):
@@ -280,8 +280,8 @@ def run_card(
         card.status = "generating"
         db.commit()  # keep write transactions short: network work follows
         title, season, number = ep.title, ep.season, ep.number
-        server = plex_service.current_server(db)
-        plex = plex_service.client_for(db, server) if server else None
+        server = servers.current_server(db)
+        plex = servers.client_for(db, server) if server else None
         tmdb_key = settings_store.get(db, settings_store.TMDB_KEY)
         src = still_sources(db, show, plex, tmdb_key)
         src.say = say

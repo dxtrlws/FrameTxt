@@ -1,0 +1,222 @@
+# FrameTxt: Jellyfin, Emby and Tofa (draft plan)
+
+Draft: Dec 2, 2026 · Owner: Dexter · Status: **for discussion, nothing built**
+
+Today FrameTxt only works with Plex. Plex is where it gets the episode list, show posters and one of the still
+sources, and it is the only place cards are sent. Jellyfin, Emby and Kodi get cards only when Settings → Other media
+servers saves `<video>-thumb.jpg` next to each video. This plan adds **Jellyfin, Emby and Tofa as real
+connections**: FrameTxt can read from them, send cards to them, lock the cards, restore the originals and notice
+when something changes a card.
+
+Read with `docs/FrameTxt-Plan.md` (the locked decisions) and the Paper file "FrameTxt" (screens referenced below).
+
+---
+
+## 1. The big decision: one server, or several at once?
+
+Everything else depends on this, so it comes first.
+
+| Option | What it means | Cost |
+| --- | --- | --- |
+| **A. One server, any kind** | Setup asks "Which media server?" (Plex / Jellyfin / Emby / Tofa). FrameTxt works with that one server, as it works with Plex today. | Smallest. Mostly swapping out "Plex" for "your server". |
+| **B. One main server, others also get cards** (recommended) | One server is the **source**: its libraries make up the Library, and its posters and stills are used. Other servers are **destinations**. A card sent from FrameTxt goes to each of them, matched by TMDB/TVDB ID + season + episode (or by file path). | Medium. Card "sent" status becomes per server. Each server has its own backups and change checks. |
+| **C. Fully equal servers** | Libraries from every server are merged into one Library. | Largest. Duplicate shows have to be merged, and you have to decide which server's title or poster wins. Hard to explain in the UI. |
+
+**Decided (Dexter, Dec 2, 2026): A, one server of any kind.** It's built so B can be added later without
+another rewrite: the `episode_link` table in §3 holds one row per episode per server, and with A there is exactly
+one. Many people run Plex *and* Jellyfin on the same files, and B is what they'd want later. C adds a lot of
+confusion for little gain and is off the table.
+
+What A means in practice:
+- Setup connects one server. "Change server" in Settings swaps it, as it does for Plex today. Swapping to a
+  different server keeps the cards and their versions, but they need sending again. The old server's
+  sent state and backups are dropped, after a warning that says how many cards that is.
+- No "+ Add a server", no source/destination labels, no per-server switches in the editor. Every "Plex" in the
+  UI becomes the connected server's kind.
+- Step 4 (several servers) stays on the list as later work, not part of this round.
+
+---
+
+## 2. What each server can do (researched Dec 2, 2026)
+
+| | Plex (today) | Jellyfin | Emby | Tofa (beta, API v0.14) |
+| --- | --- | --- | --- | --- |
+| **Sign-in** | plex.tv PIN, or address + token | Address, then Quick Connect (code), username + password (FrameTxt keeps only the token it gets back), or an API key from Dashboard → API Keys | Address + username/password → token, or an API key | Device code: the user approves a code at app.tofa.tv/link (OAuth device flow, 30-day token + refresh). Or an admin API key (direct connection only, not through tofa's relay) |
+| **Find servers** | From the plex.tv account | Address typed in (local network discovery possible later) | Address typed in | `GET :33333/api/v1/auth/status` gives the server id |
+| **TV libraries** | `/library/sections` | `/Library/VirtualFolders` (type `tvshows`) | Same as Jellyfin, under `/emby` | `GET /api/v1/libraries` |
+| **Shows / episodes, with TMDB/TVDB IDs** | Yes | `/Items?IncludeItemTypes=Episode&Recursive=true&Fields=Path,ProviderIds` (paged) | Same | `/api/v1/media/files?library_id=…` (0.13+), `provider_ids` per item |
+| **File path** (for frame grabs) | Yes | Yes (`Path`) | Yes | **Unconfirmed** |
+| **Read the current episode picture** (backup) | Yes | `GET /Items/{id}/Images/Primary` | Same | `GET /api/v1/media/{id}/artwork`, **episodes unconfirmed** |
+| **Upload a card** | Yes | `POST /Items/{id}/Images/Primary` (base64 body) | Same | `POST /api/v1/media/{id}/artwork/upload`, **episode stills unconfirmed** |
+| **Lock it** | Locks just the thumbnail field | Only the **whole item** (`LockData`), so **FrameTxt doesn't lock** (decided) | Same as Jellyfin: not locked | `POST /api/v1/media/{id}/lock` ("metadata fields"; whether it covers artwork is unconfirmed) |
+| **Notice a change** | Compare pictures (`check_applied`) | Cheap: the `ImageTags.Primary` tag changes whenever the picture does | Same | Unknown; compare pictures |
+| **Other picture choices** (Plex stills today) | `/posters` | `/Items/{id}/RemoteImages?type=Primary` (TMDB/TVDB images the server knows of) | Same | `GET /api/v1/media/{id}/artwork` |
+| **New-episode webhook** | Plex Pass, `library.new` | Needs the Webhook plugin ("Item Added") | Built in (Settings → Webhooks, `library.new`); may need Emby Premiere | Webhooks exist (`/api/v1/notifications/webhooks`). Event list unverified. Also has a WebSocket feed |
+| **Reads `-thumb.jpg` next to the video** | Only with local assets on | Yes (and can *write* one itself if "Save artwork into media folders" is on) | Yes | Yes: `Show S01E01-thumb.jpg`, picked up within a minute, but a choice made in the tofa app wins over the file |
+
+Takeaways:
+
+- **Jellyfin and Emby are one adapter.** Emby is Jellyfin's ancestor, so the API is nearly the same: the paths sit
+  under `/emby` and auth uses the `X-Emby-Token` header. Build Jellyfin first, then make Emby a variant of it.
+- **Jellyfin/Emby: cards aren't locked (decided Dexter, Dec 2, 2026).** These servers can only lock a whole
+  episode, which would also freeze its title. Instead, FrameTxt sends the card and leaves the episode unlocked. It
+  relies on the change check, which is cheap here because the picture's tag changes whenever the picture does.
+  An ordinary metadata refresh only fills in missing pictures, so the card stays. A refresh with "Replace existing
+  images" (or another app) replaces it. The next sync then notices, and the same rules as Plex apply: the card goes
+  back to Review as stale, and if it's replaced again after being sent again it's `taken_over`. Restore puts the
+  original back (or removes the picture if there was none) and has nothing to unlock. Settings → Media servers says
+  in one line: "Jellyfin can't lock just the picture, so FrameTxt checks after each sync and tells you if a card
+  was replaced."
+- **Tofa is the unknown.** Its API is beta, and nothing confirms that episode stills can be uploaded or locked.
+  It does read `-thumb.jpg` files. **Plan: start Tofa on files next to the video plus read-only API (the episode
+  list), then add uploading once tested on a real Tofa server.** Feature-detect with `GET /api/v1/system/info`.
+- **Jellyfin's "Save artwork into media folders"** makes Jellyfin write the card next to the video itself. If
+  FrameTxt also saves `-thumb.jpg` there, the two writes collide. When a server is connected directly, FrameTxt
+  shouldn't also write files for it.
+
+---
+
+## 3. Backend changes
+
+### 3.1 One interface, four adapters
+
+A new package, `backend/app/servers/`:
+
+```
+servers/
+  base.py        MediaServer protocol + Capabilities + shared dataclasses (Library/Show/Episode info)
+  plex.py        wraps today's plex/client.py + plex/account.py (moved, not rewritten)
+  jellyfin.py    Jellyfin + Emby (flavour flag: path prefix, auth header, webhook payload)
+  tofa.py        device-code sign-in, read API; upload behind a capability check
+  registry.py    kind -> adapter; client_for(db, server) replaces plex_service.client_for
+```
+
+What every adapter provides:
+
+| Method | Used by |
+| --- | --- |
+| `identity()` → id, name, version | setup, About, "Change server" |
+| `tv_libraries()`, `shows(lib)`, `episodes(lib)` | `sync.py` |
+| `show_poster(show)` | `style_auto.py`, `theme.py` (poster colour, reading the poster) |
+| `episode_picture(ep)` → bytes, `picture_tag(ep)` | backup, `check_applied` |
+| `picture_choices(ep)` | editor "Plex stills" → "Server stills" |
+| `upload_picture(ep, jpeg)`, `set_lock(ep, bool)`, `clear_picture(ep)` | `plex_apply.py` → `send.py` |
+| `what_replaced(ep)` | taken_over / stale wording |
+| `parse_webhook(body)` | `api_webhook.py` |
+| `capabilities` | UI: can_lock, lock_is_whole_item, has_choices, has_webhook, has_paths, can_upload |
+
+Each adapter's capabilities drive the UI: a button the server can't support is hidden or says why. The UI never
+checks `kind == "plex"` directly.
+
+### 3.2 Database (one migration, foreign keys off, covered by `test_upgrading_keeps_cards`)
+
+| Today | Becomes | Note |
+| --- | --- | --- |
+| `plex_server` | `media_server` + `kind` (`plex`/`jellyfin`/`emby`/`tofa`), `role` (`source`/`destination`, for option B), `auth` (encrypted JSON: token, refresh token, user id, expiry), `path_prefix` | Existing row becomes `kind=plex, role=source` |
+| `library.plex_key` | `library.remote_key` | |
+| `show.rating_key` (unique) | `show.remote_id`, unique per `(server, remote_id)` | |
+| `episode.rating_key`, `plex_thumb_url`, `thumb_locked`, `original_thumb_asset_id` | Move to a new **`episode_link`** table: `episode_id, server_id, remote_id, picture_ref, picture_tag, locked, original_asset_id, sent_version_id, sent_at, state (sent/stale/taken_over/failed), error` | One row per episode per server. With option A there is exactly one; with B, one per destination |
+| `card.applied_version_id / applied_at / applied_thumb_url` | Read from `episode_link` | `card.status` stays as an overall status (`applied` = sent to every connected server it should go to) |
+| `episode.kometa_overlay` | Stays; only Plex fills it | |
+| Settings `plex.*`, `media.plex_prefix`, `stills.use_plex`, `stills.prefer=plex`, `webhook.*` | `server.*` per server where it's per server (prefix, webhook code); `stills.use_server`, `stills.prefer=server` | Old keys read once and migrated |
+| `still.source = "plex"` | `"server"` (+ `server_id`) | Old rows keep `plex`; the label comes from the server's kind |
+
+`Job` types `apply`/`restore` take a `server_id` in `opts`. History events get `server` in `details`.
+
+### 3.3 Module by module
+
+- **`sync.py`**: loops over the source server's enabled libraries through the adapter. `queue_new_episodes` stays.
+  With option B, after the source sync each destination is synced lightly to match episodes (IDs, then path).
+  Unmatched episodes are listed, not guessed.
+- **`plex_apply.py` → `send.py`**: same steps (back up the original → upload → lock → record), per `episode_link`.
+  Restore: put the original back, or `clear_picture` if there was none (Jellyfin/Emby may have had no picture),
+  then unlock. `check_applied` uses the picture tag when the server has one and compares pictures otherwise. The
+  `taken_over` rules are unchanged, per server.
+- **`stills.py` / `pipeline.py`**: "plex" as a source becomes "the source server". Order and fallbacks unchanged.
+  `fetch_plex_choices` → `fetch_server_choices`. The flag text says the server's name ("Jellyfin's thumbnail was
+  used").
+- **`media.py`**: the path prefix is per server (Plex sees `/data/tv`, Jellyfin `/media/tv`). Auto-detect works the
+  same way.
+- **`local_thumbs.py`**: becomes "Files next to the video" (for Kodi, and for any server not connected directly). It
+  skips servers that are connected directly, and warns when Jellyfin's "Save artwork into media folders" is on.
+- **`api_webhook.py`**: `/api/servers/{id}/webhook?code=…`, with `/api/plex/webhook` kept working. Each adapter
+  parses its own payload. The ~20 s wait and the "sync once more" behaviour are unchanged.
+- **`api_plex.py`** → `api_servers.py`: list, connect (per-kind flows), test, change, remove, libraries, check now.
+  `main.OPEN` gets only the new webhook route.
+- **`about.py`**: one line per server (kind, version, address, last sync). "Copy for a bug report" includes them.
+- **Retry failed**: the 401 skip becomes per server ("Jellyfin needs signing in again").
+
+### 3.4 Tests
+
+- `tests/fakejellyfin.py` (with an Emby flavour) and `tests/faketofa.py`, alongside `fakeplex.py`. The existing
+  Plex tests run unchanged against the Plex adapter: that's the gate for step 0.
+- One shared adapter test suite run against each fake: list, back up, upload, lock, restore, notice a change.
+- Migration test: an old database with Plex cards upgrades with every card, version and sent state intact.
+
+---
+
+## 4. UI changes (screens in the Paper file)
+
+General rule: **say the server's kind, not "Plex"**: "Send to Jellyfin", "Jellyfin now", "On Jellyfin". The
+server's own name ("Basement NAS") goes only where it tells servers apart (Settings, About). With option B,
+buttons that send say "Send" and a small line says where to ("to Plex and Jellyfin").
+
+| Screen (Paper artboard) | Today | Change |
+| --- | --- | --- |
+| **Setup** step 2 "Connect Plex" | Plex sign-in or address + token | "Connect your media server": four tiles (Plex, Jellyfin, Emby, Tofa). Each opens its own flow: Plex as today; Jellyfin: address, then Quick Connect code (preferred) or username/password; Emby: address + username/password or API key; Tofa: address, then "Approve this code at app.tofa.tv/link". The password goes straight to the server and is never stored |
+| Setup "Pick your server" | Plex only | Plex only (from the account). Skipped for the others |
+| Setup "Your media folder" | One Plex path prefix | Same, per server. Auto-detected from the server's file paths. Tofa without paths: "Frame grabs need file paths; Tofa doesn't give them yet" |
+| **Settings → Connections → Plex** | One Plex server + libraries table | **"Media servers"**: one card per server (kind icon, name, address, version, status dot, "Change", "Remove"), its TV libraries table (Included / Spoiler-safe / Auto-send) under it, "Check now". Option B adds "+ Add a server" and a Source / Also sends to label per server |
+| **Settings → Other media servers** | Save `-thumb.jpg` toggle | Renamed **"Files next to the video"** ("for Kodi, or a server FrameTxt isn't connected to"). Notes which connected servers it skips |
+| Settings → New episodes | Plex webhook address | One webhook block per server, with setup steps per kind (Jellyfin: install the Webhook plugin; Emby: Settings → Webhooks) |
+| Settings → Stills | "Use Plex's current thumbnails" | "Use the server's current thumbnails" |
+| Settings → About | Plex line | One line per server |
+| **Library** | "Plex synced 28 min ago", "Sync with Plex" | "Jellyfin synced …", "Sync". Option B: library tabs are the source's only |
+| **Show** | "IN PLEX · TV SHOWS", "2 sent to Plex" | "IN JELLYFIN · TV SHOWS", "2 sent". Hover shows per server |
+| **Card editor / Review** | "Send to Plex", "Plex now" inset, "Hide Plex now" | Server name in each. Option B: the "now" inset has a small switch per server; Send sends to all |
+| Ready to send, History, Logs, Queue | "Plex" in copy | Server name; History filter by server (B) |
+| Storage and stats | Originals backed up | Per server count |
+
+New states each screen needs: *server needs signing in again*, *server can't lock* (Jellyfin/Emby wording),
+*server can't take uploads yet* (Tofa → "saved next to the video instead").
+
+---
+
+## 5. Order of work
+
+Each step is its own branch. Dexter tests each one before it merges.
+
+| Step | What | Gate |
+| --- | --- | --- |
+| **0. Plex behind the interface** (built Dec 2, 2026, branch `media-servers-step0`) | `servers/` package (`base.py` interface and records, `plex.py` adapter, `current_server` / `client_for` / `save_server` / `refresh_libraries`; `plex_service.py` removed). Migration 0008: `plex_server` → `media_server` + `kind`, `machine_id` → `server_uid`, `library.plex_key` → `remote_key`, `show`/`episode.rating_key` → `remote_id`, `episode.plex_thumb_url` → `server_thumb`. No visible change. **Left for step 1:** the `episode_link` table (not needed with one server; it comes with step 4), settings keys (`media.plex_prefix`, `stills.use_plex`), `still.source = "plex"`, event names, API routes under `/api/plex/…`, and all wording | Full test suite passes (232, Docker) ✓; a copy of Dexter's database upgraded 0007 → 0008 with every row kept (45 sent cards, 17,819 episodes) ✓; **still to check by Dexter:** run it against his Plex, send a card, Refresh All Metadata |
+| **1. Jellyfin** | Adapter, setup flow (Quick Connect + password + API key), Settings → Media servers, send / lock / restore / change check, webhook plugin | Lay out and send a season on a real Jellyfin (Docker); cards survive an ordinary metadata refresh; after "Replace existing images" the next sync puts those cards back in Review as stale; Restore brings back the original |
+| **2. Emby** | Flavour of the Jellyfin adapter, built-in webhooks | Same gate on a real Emby |
+| **3. Tofa** | Device-code sign-in, read API, cards as files next to the video; upload + lock once confirmed on a real server | Tofa shows the card; Restore puts the original back |
+| **4. Several servers (option B), later, not this round** | Destinations, episode matching, per-server send state, "+ Add a server" | Plex + Jellyfin on the same files: one Send reaches both; one server replacing a card marks only that one stale |
+| **5. Paper + docs** | Paper rounds for Setup and Settings → Media servers before steps 1 and 4; update `FrameTxt-Plan.md` decisions table, README, changelog | |
+
+Rough size: step 0 is the biggest and riskiest because of the migration. Steps 1–2 together are about the same size
+as Phase 4. Step 3 depends on Tofa's API. Step 4 is medium.
+
+---
+
+## 6. Things to decide or check
+
+1. ~~One server or several~~ **Decided Dec 2, 2026: one server of any kind (A)**; several servers is later work (§1).
+2. ~~Locking on Jellyfin/Emby~~ **Decided Dec 2, 2026: don't lock**; the change check after each sync catches
+   replaced cards (§2).
+3. **Test servers**: which of Jellyfin / Emby / Tofa can Dexter run against his library? Docker containers pointed
+   at the same `/media` are enough.
+4. **Tofa**: device code (works through tofa's relay) or admin API key (direct connection only)? Is your Tofa reachable
+   directly from FrameTxt?
+5. **Name and pitch**: "redesigns Plex per-episode thumbnails" → "…for Plex, Jellyfin, Emby and Tofa"? The README
+   and the About page change too.
+6. **Movies?** Out of scope (FrameTxt is episode thumbnails only); noted so it isn't assumed.
+7. **Kometa warning** stays Plex-only.
+
+## Sources
+
+- Tofa API reference and sign-in: https://docs.tofa.tv/api.html, https://docs.tofa.tv/use-the-api.html
+- Tofa local artwork: https://docs.tofa.tv/add-your-own-artwork.html
+- Jellyfin / Emby endpoints: from their published OpenAPI specs; recheck the version-specific details (Emby lock
+  and webhook licensing) on real servers in steps 1–2.

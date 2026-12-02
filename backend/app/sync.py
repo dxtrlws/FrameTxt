@@ -23,11 +23,10 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import events, plex_apply, plex_service, settings_store, worker
+from . import events, plex_apply, servers, settings_store, worker
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
-from .plex.client import PlexError
-from .plex.parse import EpisodeInfo, ShowInfo
+from .servers.base import EpisodeInfo, ServerError, ShowInfo
 from .titles import is_placeholder_title, waiting_ids
 
 log = logging.getLogger("frametxt.sync")
@@ -59,18 +58,18 @@ def upsert_library(
     db: Session, library_id: int, shows: list[ShowInfo], episodes: list[EpisodeInfo], stamp: datetime, counts: SyncCounts
 ) -> None:
     """Write one library's shows and episodes. Pure DB work, so it can be tested without Plex."""
-    show_keys = [s.rating_key for s in shows]
+    show_keys = [s.remote_id for s in shows]
     by_key: dict[str, Show] = {}
     for chunk in _chunks(show_keys):
-        for row in db.scalars(select(Show).where(Show.rating_key.in_(chunk))):
-            by_key[row.rating_key] = row
+        for row in db.scalars(select(Show).where(Show.remote_id.in_(chunk))):
+            by_key[row.remote_id] = row
 
     for info in shows:
-        row = by_key.get(info.rating_key)
+        row = by_key.get(info.remote_id)
         if row is None:
-            row = Show(rating_key=info.rating_key, library_id=library_id, title=info.title)
+            row = Show(remote_id=info.remote_id, library_id=library_id, title=info.title)
             db.add(row)
-            by_key[info.rating_key] = row
+            by_key[info.remote_id] = row
         row.library_id = library_id
         row.title = info.title
         row.sort_title = info.sort_title
@@ -84,23 +83,23 @@ def upsert_library(
     db.flush()
     counts.shows += len(shows)
 
-    ep_keys = [e.rating_key for e in episodes]
+    ep_keys = [e.remote_id for e in episodes]
     eps: dict[str, Episode] = {}
     for chunk in _chunks(ep_keys):
-        for row in db.scalars(select(Episode).where(Episode.rating_key.in_(chunk))):
-            eps[row.rating_key] = row
+        for row in db.scalars(select(Episode).where(Episode.remote_id.in_(chunk))):
+            eps[row.remote_id] = row
 
     fresh: list[Episode] = []
     seen: list[Episode] = []
     for info in episodes:
-        show = by_key.get(info.show_rating_key)
+        show = by_key.get(info.show_remote_id)
         if show is None:
             continue  # episode of a show Plex didn't list (shouldn't happen); skip it
-        row = eps.get(info.rating_key)
+        row = eps.get(info.remote_id)
         if row is None:
-            row = Episode(rating_key=info.rating_key, show_id=show.id)
+            row = Episode(remote_id=info.remote_id, show_id=show.id)
             db.add(row)
-            eps[info.rating_key] = row
+            eps[info.remote_id] = row
             counts.new_episodes += 1
             fresh.append(row)
         elif is_placeholder_title(row.title) and not is_placeholder_title(info.title):
@@ -110,7 +109,7 @@ def upsert_library(
         row.number = info.number
         row.title = info.title
         row.air_date = info.air_date
-        row.plex_thumb_url = info.thumb_path
+        row.server_thumb = info.thumb_ref
         row.file_path = info.file_path
         row.duration_ms = info.duration_ms
         row.kometa_overlay = info.has_kometa_overlay
@@ -231,13 +230,13 @@ def run_sync(job_id: int) -> None:
     _update_job(job_id, status="running", started_at=utcnow(), progress=0.0, message="Connecting to Plex", attempts=1)
     try:
         with session_scope() as db:
-            server = plex_service.current_server(db)
+            server = servers.current_server(db)
             if server is None:
-                raise PlexError("No Plex server is connected yet", kind="not_configured")
-            client = plex_service.client_for(db, server)
-            plex_service.refresh_libraries(db, server, client)
+                raise ServerError("No Plex server is connected yet", kind="not_configured")
+            client = servers.client_for(db, server)
+            servers.refresh_libraries(db, server, client)
             libs = [
-                (lib.id, lib.plex_key, lib.title)
+                (lib.id, lib.remote_key, lib.title)
                 for lib in db.scalars(
                     select(Library).where(Library.server_id == server.id, Library.enabled.is_(True)).order_by(Library.title)
                 )
@@ -261,7 +260,7 @@ def run_sync(job_id: int) -> None:
 
         with session_scope() as db:
             prune(db, [lib_id for lib_id, _, _ in libs], stamp, counts)
-            server = plex_service.current_server(db)
+            server = servers.current_server(db)
             if server is not None:
                 server.last_sync_at = stamp
             summary = {
@@ -302,7 +301,7 @@ def run_sync(job_id: int) -> None:
             log.info("Sync %s: checked %d cards on Plex, %d changed", job_id, result["checked"], result["changed"])
         except Exception:  # noqa: BLE001 - the check never fails a sync
             log.exception("Checking the cards on Plex failed")
-    except PlexError as exc:
+    except ServerError as exc:
         log.warning("Sync %s failed: %s", job_id, exc)
         _fail(job_id, str(exc), exc.kind)
     except Exception as exc:  # noqa: BLE001 - record any crash on the job instead of losing it
@@ -365,7 +364,7 @@ class SyncScheduler:
         while not self._stop.wait(60):
             try:
                 with session_scope() as db:
-                    server = plex_service.current_server(db)
+                    server = servers.current_server(db)
                     if server is None:
                         continue
                     last = server.last_sync_at

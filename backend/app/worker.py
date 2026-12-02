@@ -19,8 +19,8 @@ from .ai.providers import AIError
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
 from .pipeline import PipelineError, run_card
-from .plex.client import PlexError
 from .plex_apply import ApplyError, apply_card, restore_card
+from .servers.base import ServerError
 from .titles import waiting_ids
 from .tmdb import TMDBError
 
@@ -349,7 +349,7 @@ def process_one() -> bool:
         _finish(job_id, card_id, error=str(exc), kind=exc.kind, **fin)
     except TMDBError as exc:
         _finish(job_id, card_id, error=str(exc), kind=f"tmdb_{exc.kind}", **fin)
-    except PlexError as exc:
+    except ServerError as exc:
         _finish(job_id, card_id, error=str(exc), kind=f"plex_{exc.kind}", **fin)
     except AIError as exc:
         _finish(job_id, card_id, error=str(exc), kind=f"ai_{exc.kind}", **fin)

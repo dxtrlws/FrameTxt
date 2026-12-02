@@ -20,7 +20,7 @@ from . import (
     assets,
     events,
     pipeline,
-    plex_service,
+    servers,
     settings_store,
     stills,
     storage,
@@ -33,7 +33,7 @@ from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
 from .models import Asset, Card, CardVersion, Episode, Show, Still, Theme
-from .plex.client import PlexError
+from .servers.base import ServerError
 from .style import format_label
 from .theme import (
     OVERRIDE_KEYS,
@@ -605,17 +605,17 @@ def plex_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     ep = db.get(Episode, episode_id)
     if ep is None:
         raise HTTPException(404, "Episode not found")
-    server = plex_service.current_server(db)
+    server = servers.current_server(db)
     if server is None:
         raise HTTPException(409, "Connect Plex in Settings first")
     src = pipeline.still_sources(db, ep.show, None, None)
     if src.spoiler_safe:
         raise HTTPException(409, "This show is spoiler-safe, so Plex's thumbnails aren't used (they can show any moment).")
-    client = plex_service.client_for(db, server)
+    client = servers.client_for(db, server)
     before = {s["id"] for s in _stills_out(db, ep.id)}
     try:
         got, uploaded = stills.fetch_plex_choices(db, ep, client, src.prefer)
-    except PlexError as exc:
+    except ServerError as exc:
         raise HTTPException(502, f"Plex: {exc}") from exc
     added = [s.id for s in got if s.id not in before]
     plex_ids = [s.id for s in got if not s.hidden]
@@ -762,7 +762,7 @@ def review_list(show_id: int | None = None, season: int | None = None, db: Sessi
             "card_id": card.id,
             "version_id": card.current_version_id,
             "status": card.status,
-            "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.plex_thumb_url},
+            "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.server_thumb},
             "show": {"id": show.id, "title": show.title, "year": show.year, "poster": show.poster_path},
             "flags": v.flags if v else [],
             "layout_source": v.layout_source if v else None,

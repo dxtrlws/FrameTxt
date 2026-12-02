@@ -1,0 +1,57 @@
+"""Plex as a FrameTxt media server: a thin adapter over `plex.client.PlexClient`."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+from ..plex.client import PlexClient
+from .base import Capabilities, EpisodeInfo, Identity, LibraryInfo, Picture, ShowInfo
+
+
+class PlexServerClient:
+    kind = "plex"
+    label = "Plex"
+    capabilities = Capabilities()
+
+    def __init__(self, client: PlexClient) -> None:
+        self.plex = client
+
+    def identity(self, timeout: float | None = None) -> Identity:
+        ident = self.plex.identity(timeout=timeout)
+        return Identity(server_uid=ident.machine_id, version=ident.version)
+
+    def server_name(self) -> str:
+        return self.plex.server_name()
+
+    def tv_libraries(self) -> list[LibraryInfo]:
+        return [LibraryInfo(key=s.key, title=s.title) for s in self.plex.tv_sections()]
+
+    def shows(self, library_key: str) -> Iterator[ShowInfo]:
+        return self.plex.shows(library_key)
+
+    def episodes(self, library_key: str) -> Iterator[EpisodeInfo]:
+        return self.plex.episodes(library_key)
+
+    def season_posters(self, show_remote_id: str) -> dict[int, str]:
+        return self.plex.season_posters(show_remote_id)
+
+    def image(self, ref: str, width: int | None = None, height: int | None = None) -> Picture:
+        resp = self.plex.image(ref, width, height)
+        return Picture(resp.content, resp.headers.get("Content-Type", "image/jpeg"))
+
+    def episode_thumb(self, remote_id: str) -> str | None:
+        return self.plex.episode_thumb(remote_id)
+
+    def thumb_choices(self, remote_id: str) -> list[dict[str, Any]]:
+        return self.plex.thumb_choices(remote_id)
+
+    def choice_image(self, url: str, width: int = 1920, height: int = 1080) -> Picture:
+        resp = self.plex.image_url(url, width, height)
+        return Picture(resp.content, resp.headers.get("Content-Type", "image/jpeg"))
+
+    def upload_thumb(self, remote_id: str, image: bytes) -> None:
+        self.plex.upload_thumb(remote_id, image)
+
+    def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None:
+        self.plex.set_thumb_lock(library_key, remote_id, locked)

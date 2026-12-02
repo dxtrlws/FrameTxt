@@ -21,7 +21,7 @@ from . import (
     auth,
     backups,
     gfonts,
-    plex_service,
+    servers,
     settings_store,
     sync,
     updates,
@@ -159,7 +159,7 @@ def _task(key: str, name: str, *, every: str, on: bool, last_at: str | None = No
 
 def tasks(db: Session) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    server = plex_service.current_server(db)
+    server = servers.current_server(db)
     hours = sync.schedule_hours()
     libraries_on = server is not None and db.scalars(
         select(Library.id).where(Library.server_id == server.id, Library.enabled.is_(True))

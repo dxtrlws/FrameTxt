@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import __version__, settings_store
-from .models import Card, PlexServer
+from .models import Card, MediaServer
 from .updates import version_key
 
 PATH = Path(__file__).with_name("changelog.md")
@@ -69,7 +69,7 @@ def note_fresh_install(db: Session) -> None:
     that already has a Plex server or cards (updated from before "What's new" existed) is left alone."""
     if settings_store.get(db, SEEN_KEY) is not None:
         return
-    used = db.scalar(select(func.count(PlexServer.id))) or db.scalar(select(func.count(Card.id)))
+    used = db.scalar(select(func.count(MediaServer.id))) or db.scalar(select(func.count(Card.id)))
     if not used:
         settings_store.put(db, SEEN_KEY, __version__)
 

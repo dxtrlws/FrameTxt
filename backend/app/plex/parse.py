@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
+
+from ..servers.base import EpisodeInfo, ShowInfo
+
+__all__ = ["EpisodeInfo", "SectionInfo", "ShowInfo"]
 
 
 @dataclass(frozen=True)
@@ -13,37 +17,6 @@ class SectionInfo:
     title: str
     type: str
     uuid: str | None = None
-
-
-@dataclass(frozen=True)
-class ShowInfo:
-    rating_key: str
-    title: str
-    sort_title: str | None
-    year: int | None
-    genres: list[str] = field(default_factory=list)
-    poster_path: str | None = None
-    tmdb_id: int | None = None
-    tvdb_id: int | None = None
-    imdb_id: str | None = None
-
-
-@dataclass(frozen=True)
-class EpisodeInfo:
-    rating_key: str
-    show_rating_key: str
-    season: int
-    number: int | None
-    title: str
-    air_date: date | None
-    thumb_path: str | None
-    labels: list[str] = field(default_factory=list)
-    file_path: str | None = None
-    duration_ms: int | None = None
-
-    @property
-    def has_kometa_overlay(self) -> bool:
-        return any(label.strip().lower() == "overlay" for label in self.labels)
 
 
 def container(payload: dict[str, Any]) -> dict[str, Any]:
@@ -106,7 +79,7 @@ def parse_sections(payload: dict[str, Any]) -> list[SectionInfo]:
 def parse_show(item: dict[str, Any]) -> ShowInfo:
     guids = parse_guids(item)
     return ShowInfo(
-        rating_key=str(item["ratingKey"]),
+        remote_id=str(item["ratingKey"]),
         title=item.get("title") or "",
         sort_title=item.get("titleSort"),
         year=_int(item.get("year")),
@@ -123,13 +96,13 @@ def parse_episode(item: dict[str, Any]) -> EpisodeInfo | None:
     if item.get("ratingKey") is None or show_key is None:
         return None
     return EpisodeInfo(
-        rating_key=str(item["ratingKey"]),
-        show_rating_key=str(show_key),
+        remote_id=str(item["ratingKey"]),
+        show_remote_id=str(show_key),
         season=_int(item.get("parentIndex")) or 0,
         number=_int(item.get("index")),
         title=item.get("title") or "",
         air_date=_date(item.get("originallyAvailableAt")),
-        thumb_path=item.get("thumb"),
+        thumb_ref=item.get("thumb"),
         labels=_tags(item, "Label"),
         file_path=_first_file(item),
         duration_ms=_int(item.get("duration")),

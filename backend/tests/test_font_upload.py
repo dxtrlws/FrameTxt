@@ -121,19 +121,19 @@ def test_reading_the_poster_shows_your_fonts(client, without_anton, monkeypatch)
 
 def test_delete_one_of_your_fonts(client, without_anton, frametxt_dirs):
     from app.db import session_scope
-    from app.models import Library, PlexServer, Show, Theme
+    from app.models import Library, MediaServer, Show, Theme
 
     assert client.post(
         "/api/fonts/upload?name=Anton-Regular.ttf&family=Rookie title", content=ANTON.read_bytes(), headers={"content-type": "font/ttf"}
     ).status_code == 200
     with session_scope() as db:
-        server = PlexServer(name="Fake", base_url="http://x", token="t", machine_id="m")
+        server = MediaServer(name="Fake", base_url="http://x", token="t", server_uid="m")
         db.add(server)
         db.flush()
-        lib = Library(server_id=server.id, plex_key="1", title="TV Shows", enabled=True)
+        lib = Library(server_id=server.id, remote_key="1", title="TV Shows", enabled=True)
         db.add(lib)
         db.flush()
-        show = Show(library_id=lib.id, title="The Rookie", rating_key="9001")
+        show = Show(library_id=lib.id, title="The Rookie", remote_id="9001")
         db.add(show)
         db.flush()
         db.add(Theme(show_id=show.id, label_style={"style": {"title_font": "Rookie title"}}))
