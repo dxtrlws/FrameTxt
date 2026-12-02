@@ -7,7 +7,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
-## 1.6.1
+## 1.6.1 · Dec 1, 2026
 
 ### Fixed
 - **Shows that call their episodes "Episode 1", "Episode 2"…** can be laid out. FrameTxt only waits on an "Episode 5" title when the rest of the show has real titles.
