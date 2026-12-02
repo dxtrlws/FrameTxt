@@ -31,7 +31,6 @@ def capabilities(db: Session) -> dict[str, Any]:
 router = APIRouter(prefix="/api")
 
 # Only episode/show artwork may be proxied, never arbitrary Plex endpoints.
-_IMAGE_PATH = re.compile(r"^/library/metadata/\d+/(thumb|art|poster)(/\d+)?$")
 
 
 def iso(value: datetime | date | None) -> str | None:
@@ -432,10 +431,11 @@ def plex_image(
     h: int | None = Query(default=None, ge=16, le=1920),
     db: Session = Depends(get_db),
 ) -> Response:
-    if not _IMAGE_PATH.match(path):
-        raise HTTPException(400, "Not an artwork path")
     server = _require_server(db)
-    resp = servers.client_for(db, server).image(path, w, h)
+    client = servers.client_for(db, server)
+    if not client.image_ref_ok(path):
+        raise HTTPException(400, "Not an artwork path")
+    resp = client.image(path, w, h)
     return Response(
         content=resp.content,
         media_type=resp.content_type,

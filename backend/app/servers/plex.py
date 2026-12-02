@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import Any
 
 from ..plex.client import PlexClient
 from .base import Capabilities, EpisodeInfo, Identity, LibraryInfo, Picture, ShowInfo
+
+_REF = re.compile(r"^/library/metadata/\d+/(thumb|art|poster)(/\d+)?$")
 
 
 class PlexServerClient:
@@ -36,6 +39,9 @@ class PlexServerClient:
     def season_posters(self, show_remote_id: str) -> dict[int, str]:
         return self.plex.season_posters(show_remote_id)
 
+    def image_ref_ok(self, ref: str) -> bool:
+        return bool(_REF.match(ref))
+
     def image(self, ref: str, width: int | None = None, height: int | None = None) -> Picture:
         resp = self.plex.image(ref, width, height)
         return Picture(resp.content, resp.headers.get("Content-Type", "image/jpeg"))
@@ -52,6 +58,9 @@ class PlexServerClient:
 
     def upload_thumb(self, remote_id: str, image: bytes) -> None:
         self.plex.upload_thumb(remote_id, image)
+
+    def clear_thumb(self, remote_id: str) -> None:
+        """Plex keeps every picture it was given; with no original to put back, the card stays (as before)."""
 
     def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None:
         self.plex.set_thumb_lock(library_key, remote_id, locked)

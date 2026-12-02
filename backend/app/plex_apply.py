@@ -87,13 +87,15 @@ def apply_card(card_id: int, progress=None) -> None:
 
     with session_scope() as db:
         client = _client(db)
-    say("Uploading to Plex")
-    log.info("Card %s: uploading version %s to Plex item %s (%d bytes)", card_id, version_id, remote_id, len(jpeg))
+    say(f"Uploading to {client.label}")
+    log.info("Card %s: uploading version %s to %s item %s (%d bytes)", card_id, version_id, client.label, remote_id, len(jpeg))
     client.upload_thumb(remote_id, jpeg)
-    say("Locking the thumbnail")
-    client.set_thumb_lock(section, remote_id, True)
+    locked = client.capabilities.can_lock  # Jellyfin can't lock just the picture; the change check covers it
+    if locked:
+        say("Locking the thumbnail")
+        client.set_thumb_lock(section, remote_id, True)
     thumb = client.episode_thumb(remote_id)
-    log.info("Card %s: on Plex and locked; Plex's thumbnail path is now %s", card_id, thumb)
+    log.info("Card %s: on %s%s; its thumbnail path is now %s", card_id, client.label, " and locked" if locked else " (not locked)", thumb)
 
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -103,9 +105,9 @@ def apply_card(card_id: int, progress=None) -> None:
         card.applied_at = utcnow()
         card.applied_thumb_url = thumb
         ep.server_thumb = thumb
-        ep.thumb_locked = True
+        ep.thumb_locked = locked
         version = db.get(CardVersion, version_id)
-        events.log(db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=True)
+        events.log(db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=locked)
 
     local_thumbs.after_apply(episode_id, jpeg, say)  # other media servers: never undoes the Plex send
 
@@ -125,10 +127,13 @@ def restore_card(card_id: int, progress=None) -> None:
     if original is not None:
         say("Putting the original back")
         client.upload_thumb(remote_id, original)
-    say("Unlocking the thumbnail")
-    client.set_thumb_lock(section, remote_id, False)
+    else:
+        client.clear_thumb(remote_id)  # nothing there before the card (Plex: keeps it, as before)
+    if client.capabilities.can_lock:
+        say("Unlocking the thumbnail")
+        client.set_thumb_lock(section, remote_id, False)
     thumb = client.episode_thumb(remote_id)
-    log.info("Card %s: Plex item %s restored (%s) and unlocked; thumbnail path %s", card_id, remote_id, "original put back" if original else "no backup", thumb)
+    log.info("Card %s: %s item %s restored (%s); thumbnail path %s", card_id, client.label, remote_id, "original put back" if original else "no backup", thumb)
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode

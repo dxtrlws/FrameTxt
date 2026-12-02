@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any, Protocol
 
 # kind -> the name shown in the app
-KINDS: dict[str, str] = {"plex": "Plex"}
+KINDS: dict[str, str] = {"plex": "Plex", "jellyfin": "Jellyfin"}
 
 
 def label(kind: str | None) -> str:
@@ -105,6 +105,8 @@ class ServerClient(Protocol):
 
     def season_posters(self, show_remote_id: str) -> dict[int, str]: ...
 
+    def image_ref_ok(self, ref: str) -> bool: ...  # a picture reference this server makes (the browser may ask for it)
+
     def image(self, ref: str, width: int | None = None, height: int | None = None) -> Picture: ...
 
     def episode_thumb(self, remote_id: str) -> str | None: ...
@@ -115,4 +117,6 @@ class ServerClient(Protocol):
 
     def upload_thumb(self, remote_id: str, image: bytes) -> None: ...
 
-    def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None: ...
+    def clear_thumb(self, remote_id: str) -> None: ...  # Restore when there was no picture before the card
+
+    def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None: ...  # only if capabilities.can_lock
