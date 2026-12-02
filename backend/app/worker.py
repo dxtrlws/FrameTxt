@@ -21,7 +21,7 @@ from .models import Card, Episode, Job, Library, Show, utcnow
 from .pipeline import PipelineError, run_card
 from .plex.client import PlexError
 from .plex_apply import ApplyError, apply_card, restore_card
-from .titles import is_placeholder_title
+from .titles import waiting_ids
 from .tmdb import TMDBError
 
 log = logging.getLogger("frametxt.worker")
@@ -60,11 +60,13 @@ def _parse_options(message: str | None) -> dict:
     return {"refresh": True} if message == "refresh" else {}
 
 
-def _layout_skip(ep: Episode, force: bool) -> str | None:
-    """Why enqueue_layout would skip this episode ("title", "busy", "done"), or None."""
-    if is_placeholder_title(ep.title):
-        return "title"
+def _layout_skip(ep: Episode, force: bool, waiting: set[int]) -> str | None:
+    """Why enqueue_layout would skip this episode ("title", "busy", "done"), or None.
+    An episode waiting for its real title is skipped until it has a layout (one laid out by hand
+    anyway is treated like the rest)."""
     card = ep.card
+    if ep.id in waiting and (card is None or card.current_version_id is None):
+        return "title"
     if card is not None and card.status in BUSY_STATUSES:
         return "busy"
     if card is not None and card.status in DONE_STATUSES and not force:
@@ -72,9 +74,10 @@ def _layout_skip(ep: Episode, force: bool) -> str | None:
     return None
 
 
-def layout_count(episodes: list[Episode], *, force: bool = False) -> int:
+def layout_count(db: Session, episodes: list[Episode], *, force: bool = False) -> int:
     """How many of these episodes enqueue_layout would queue (for "this will send N AI requests")."""
-    return sum(1 for ep in episodes if _layout_skip(ep, force) is None)
+    waiting = waiting_ids(db, episodes)
+    return sum(1 for ep in episodes if _layout_skip(ep, force, waiting) is None)
 
 
 def enqueue_layout(
@@ -85,12 +88,14 @@ def enqueue_layout(
     refresh_stills: bool | list[str] = False,
     still_id: int | None = None,
     ai: bool = False,
+    any_title: bool = False,
 ) -> dict:
-    """Queue layout for these episodes. Skips placeholder titles, cards already
-    queued/running, and (unless force) cards that already have a layout."""
+    """Queue layout for these episodes. Skips episodes waiting for a real title (unless any_title:
+    one laid out by hand), cards already queued/running, and (unless force) cards that already have a layout."""
     queued = skipped_title = skipped_done = skipped_busy = 0
+    waiting = set() if any_title else waiting_ids(db, episodes)
     for ep in episodes:
-        skip = _layout_skip(ep, force)
+        skip = _layout_skip(ep, force, waiting)
         if skip == "title":
             skipped_title += 1
             continue
