@@ -4,6 +4,7 @@ import { Link, navigate, usePath } from "../router";
 import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { cx, PageHeader } from "../ui";
 import { Fonts } from "./Fonts";
+import { AboutSettings } from "./SettingsAbout";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
@@ -143,18 +144,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         label: "About",
         title: "About",
         subtitle: "",
-        page: ({ status }) => (
-          <Card>
-            <div className="flex flex-col gap-1">
-              <span className="text-sm">FrameTxt {status?.version}</span>
-              <span className="text-xs text-muted">Designed episode thumbnails for Plex. FrameTxt is not affiliated with Plex Inc.</span>
-            </div>
-            <div className="flex items-center gap-5 border-t border-line pt-4">
-              <TmdbLogo />
-              <span className="text-xs text-muted">This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
-            </div>
-          </Card>
-        ),
+        page: () => <AboutSettings />,
       },
     ],
   },
@@ -195,15 +185,6 @@ export function Card({ label, children }: { label?: string; children: ReactNode 
   );
 }
 
-function TmdbLogo() {
-  const [failed, setFailed] = useState(false);
-  return (
-    <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" className="shrink-0 text-sm font-semibold text-review">
-      {failed ? "The Movie Database (TMDB)" : <img src="/tmdb-logo.svg" alt="The Movie Database (TMDB)" className="h-5 w-auto" onError={() => setFailed(true)} />}
-    </a>
-  );
-}
-
 export function Settings(props: Props) {
   const path = usePath();
   const asked = path.split("/")[2] || "plex";
@@ -236,7 +217,7 @@ export function Settings(props: Props) {
         ))}
       </nav>
       <div className="flex min-w-0 max-w-[920px] flex-1 flex-col gap-7 px-10 py-9">
-        {section.slug === "storage" ? (
+        {section.slug === "storage" || section.slug === "about" ? (
           section.page(props)
         ) : (
           <>

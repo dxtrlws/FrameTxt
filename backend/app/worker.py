@@ -369,9 +369,17 @@ def _auto_apply(card_id: int) -> None:
         enqueue_apply(db, [card])
 
 
+def pool_size() -> int:
+    """How many jobs run at once (FRAMETXT_WORKERS)."""
+    try:
+        return max(0, int(os.environ.get("FRAMETXT_WORKERS", "2")))
+    except ValueError:
+        return 2
+
+
 class WorkerPool:
     def __init__(self, size: int | None = None) -> None:
-        self.size = size if size is not None else int(os.environ.get("FRAMETXT_WORKERS", "2"))
+        self.size = size if size is not None else pool_size()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
 

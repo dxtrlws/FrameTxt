@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,8 +11,18 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, applog, auth, backups, local_thumbs, worker
+from . import (
+    __version__,
+    applog,
+    auth,
+    backups,
+    changelog,
+    local_thumbs,
+    updates,
+    worker,
+)
 from .api import router
+from .api_about import router as about_router
 from .api_auth import router as auth_router
 from .api_cards import router as cards_router
 from .api_layout import router as layout_router
@@ -28,7 +37,7 @@ from .config import get_settings
 from .crypto import SecretUnreadable
 from .db import init_engine, run_migrations, session_scope
 from .plex.client import PlexError
-from .sync import SyncScheduler, recover_interrupted_jobs
+from .sync import SyncScheduler, recover_interrupted_jobs, schedule_hours
 
 applog.configure()
 log = logging.getLogger("frametxt")
@@ -44,19 +53,24 @@ async def lifespan(_app: FastAPI):
     backups.before_migrations()  # a copy of the database before an update changes it
     run_migrations()
     init_engine()
+    with session_scope() as db:
+        changelog.note_fresh_install(db)
     recover_interrupted_jobs()
     worker.recover()
     local_thumbs.recover_interrupted()
-    scheduler = SyncScheduler(float(os.environ.get("FRAMETXT_SYNC_HOURS", "6")))
+    scheduler = SyncScheduler(schedule_hours())
     scheduler.start()
     daily = backups.BackupScheduler()
     daily.start()
+    checker = updates.UpdateChecker()
+    checker.start()
     pool = worker.WorkerPool()
     pool.start()
     yield
     pool.stop()
     scheduler.stop()
     daily.stop()
+    checker.stop()
 
 
 app = FastAPI(title="FrameTxt", version=__version__, lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -71,6 +85,7 @@ app.include_router(plex_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)
 app.include_router(logs_router)
+app.include_router(about_router)
 
 
 # -- signing in and browser hardening --------------------------------------------------
