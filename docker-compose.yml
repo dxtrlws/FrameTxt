@@ -8,7 +8,7 @@ services:
     ports:
       - "8789:8789"
     environment:
-      - TZ=America/New_York
+      - TZ=Etc/UTC   # your time zone, e.g. America/New_York or Europe/London
       # The user and group FrameTxt runs as, so its files in /config, /assets and /media are yours.
       # `id` on the host shows yours (often 1000; Unraid uses 99 and 100). Remove both to run as root.
       - PUID=1000
