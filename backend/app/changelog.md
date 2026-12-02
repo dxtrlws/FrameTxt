@@ -7,7 +7,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
-## 1.6.0
+## 1.6.0 · Dec 1, 2026
 
 ### New
 - **About shows how FrameTxt is set up.** Settings → About lists the version, every folder FrameTxt uses, the database, the log, what it runs on, and when each background task last ran and runs next. **Copy for a bug report** copies it all.

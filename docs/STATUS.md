@@ -22,10 +22,10 @@
 - **`v1.5.0` (Dec 1):** the Graphite redesign (#43). Neutral grey theme with white main buttons, a grouped sidebar,
   the Library as a poster wall with a progress bar per show, and a show page tinted with its poster's main colour
   (read in the browser from the poster, glowing from the window's top-left corner). Frontend only.
-- **Next (`feat/about-and-whats-new`, not merged):** Settings → About in the style of Tautulli's: version and a
-  daily GitHub update check, the configuration (folders, database, log, backups, port, workers, time zone, what
-  it runs on) with "Copy for a bug report", the scheduled tasks with last and next run, and the TMDB credit. A
-  "What's new" window after an update, from `backend/app/changelog.md`.
+- **`v1.6.0` (Dec 1):** Settings → About in the style of Tautulli's (#45): version and a daily GitHub update
+  check, the configuration (folders, database, log, backups, port, workers, time zone, what it runs on) with
+  "Copy for a bug report", the scheduled tasks with last and next run, and the TMDB credit. A "What's new"
+  window after an update, from `backend/app/changelog.md` (an entry per release from now on).
 
 ### Latest round (commits `86c8c88` … `452088d`)
 
