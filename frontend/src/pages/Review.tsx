@@ -13,6 +13,7 @@ import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { CardWorkspace, type StripItem } from "./CardEditor";
 import { Poster } from "./Library";
 import { ReadyToSend, seasonsText } from "./ReadyToSend";
+import { server } from "../server";
 
 function order(a: ReviewItem, b: ReviewItem): number {
   return (
@@ -214,7 +215,7 @@ function ShowRow({ group }: { group: ShowGroup }) {
         </span>
         {group.stale > 0 && (
           <span className="text-xs text-muted">
-            {fmt(group.stale)} changed in Plex since {group.stale === 1 ? "it was" : "they were"} sent
+            {fmt(group.stale)} changed in {server().label} since {group.stale === 1 ? "it was" : "they were"} sent
           </span>
         )}
         <Link href={`/shows/${show.id}/series`} className="text-xs text-muted underline-offset-4 hover:text-text hover:underline">

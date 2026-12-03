@@ -6,12 +6,13 @@ import { api, ApiError, cardImage, epLabel, fmt, type ReadyResponse, type ReadyS
 import { Link } from "../router";
 import { Banner, Button, Spinner } from "../ui";
 import { Poster } from "./Library";
+import { server, sendNote } from "../server";
 
 function confirmText(count: number, kometa: number, where: string) {
   const warn = kometa
     ? `\n\n${kometa} of them ${kometa === 1 ? "carries" : "carry"} Kometa's "Overlay" label. Kometa may replace ${kometa === 1 ? "it" : "them"} on its next run.`
     : "";
-  return `Send ${count} approved ${count === 1 ? "card" : "cards"} ${where} to Plex? Each original is backed up first and each thumbnail is locked.${warn}`;
+  return `Send ${count} approved ${count === 1 ? "card" : "cards"} ${where} to ${server().label}?${sendNote(true)}${warn}`;
 }
 
 export function seasonsText(seasons: number[]) {
@@ -44,7 +45,7 @@ export function ReadyToSend({ onChanged }: { onChanged?: () => void }) {
     setBusy(key);
     try {
       const r = await api.post<{ queued: number }>(url, {});
-      setMessage({ tone: "info", text: `${r.queued} ${r.queued === 1 ? "card is" : "cards are"} being sent to Plex. Follow them in the Queue.` });
+      setMessage({ tone: "info", text: `${r.queued} ${r.queued === 1 ? "card is" : "cards are"} being sent to ${server().label}. Follow them in the Queue.` });
       await load();
       onChanged?.();
     } catch (e) {
@@ -70,15 +71,15 @@ export function ReadyToSend({ onChanged }: { onChanged?: () => void }) {
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5">
-              <span className="label-caps">Approved, not on Plex yet</span>
+              <span className="label-caps">Approved, not on {server().label} yet</span>
               <span className="text-sm text-muted">
                 {fmt(data.count)} {data.count === 1 ? "card" : "cards"} in {data.shows.length} {data.shows.length === 1 ? "show" : "shows"}.
-                Nothing goes to Plex until you send it.
+                Nothing goes to {server().label} until you send it.
               </span>
             </div>
             {data.shows.length > 1 && (
               <Button variant="primary" busy={busy === "all"} disabled={!!busy} onClick={() => send("all", "/api/ready/send", confirmText(data.count, kometa, "in every show"))}>
-                Send all {fmt(data.count)} to Plex
+                Send all {fmt(data.count)} to {server().label}
               </Button>
             )}
           </div>
@@ -124,7 +125,7 @@ function ShowRow({ row, busy, onSend }: { row: ReadyShow; busy: string | null; o
         {more > 0 && <span className="pl-2 font-mono text-[11px] whitespace-nowrap text-muted">+{fmt(more)}</span>}
       </div>
       <Button variant="primary" busy={busy === `s${row.show.id}`} disabled={!!busy} onClick={onSend} className="shrink-0">
-        Send {fmt(row.count)} to Plex
+        Send {fmt(row.count)} to {server().label}
       </Button>
     </div>
   );
@@ -143,7 +144,7 @@ export function SendAllButton({ count, onSent }: { count: number; onSent: (text:
         return;
       }
       const r = await api.post<{ queued: number }>("/api/ready/send", {});
-      onSent(`${r.queued} ${r.queued === 1 ? "card is" : "cards are"} being sent to Plex. Follow them in the Queue.`);
+      onSent(`${r.queued} ${r.queued === 1 ? "card is" : "cards are"} being sent to ${server().label}. Follow them in the Queue.`);
     } catch (e) {
       onSent(e instanceof ApiError ? e.message : "Couldn't send the cards.");
     }
@@ -151,7 +152,7 @@ export function SendAllButton({ count, onSent }: { count: number; onSent: (text:
   };
   return (
     <Button variant="primary" busy={busy} onClick={send}>
-      Send all {fmt(count)} to Plex
+      Send all {fmt(count)} to {server().label}
     </Button>
   );
 }

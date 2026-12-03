@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, cardImage, epLabel, fmt, REPLACED_BY, type EventRow, type ShowRow } from "../api";
 import { Link } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
+import { server } from "../server";
 
 const DOT: Record<string, string> = {
   sync_finished: "var(--color-approved)",
@@ -20,7 +21,7 @@ const DOT: Record<string, string> = {
 
 const KINDS = [
   { value: "", label: "Everything" },
-  { value: "plex", label: "Sent to Plex and restored" },
+  { value: "plex", label: "Sent and restored" },
   { value: "review", label: "Layouts, edits and approvals" },
   { value: "sync", label: "Syncs" },
 ];
@@ -36,7 +37,7 @@ function describe(e: EventRow): { title: string; note?: string } {
         note: [
           d.new_episodes ? `${fmt(d.new_episodes)} new episodes` : null,
           d.waiting_titles ? `${fmt(d.waiting_titles)} waiting for a title` : null,
-          d.removed_episodes ? `${fmt(d.removed_episodes)} removed from Plex` : null,
+          d.removed_episodes ? `${fmt(d.removed_episodes)} removed from ${server().label}` : null,
           d.seconds != null ? `${d.seconds} s` : null,
         ]
           .filter(Boolean)
@@ -58,7 +59,7 @@ function describe(e: EventRow): { title: string; note?: string } {
         note: d.enabled === true ? "Switched on" : d.enabled === false ? "Switched off" : undefined,
       };
     case "library_removed_in_plex":
-      return { title: `${d.title} no longer exists in Plex` };
+      return { title: `${d.title} no longer exists in ${server().label}` };
     case "card_laid_out":
       return { title: "Card laid out", note: d.source === "vision_model" ? "by your AI model" : "by the built-in rules" };
     case "card_edited":
@@ -74,20 +75,20 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "show_approved":
       return { title: `Approved ${d.cards} cards`, note: d.season != null ? `season ${d.season}` : "whole show" };
     case "original_backed_up":
-      return { title: "Original Plex thumbnail backed up" };
+      return { title: "Original thumbnail backed up" };
     case "card_applied":
-      return { title: `Sent to Plex (version ${d.version})`, note: "thumbnail locked" };
+      return { title: `Sent to ${server().label} (version ${d.version})`, note: server().canLock ? "thumbnail locked" : undefined };
     case "card_restored":
-      return { title: "Original put back in Plex", note: d.had_backup ? "thumbnail unlocked" : "no original to put back; thumbnail unlocked" };
+      return { title: `Original put back in ${server().label}`, note: d.had_backup ? "thumbnail unlocked" : "no original to put back; thumbnail unlocked" };
     case "plex_changed":
-      return { title: "Changed in Plex by something else", note: [d.source ? REPLACED_BY[d.source] : null, "back in review"].filter(Boolean).join(" · ") };
+      return { title: `Changed in ${server().label} by something else`, note: [d.source ? REPLACED_BY[d.source] : null, "back in review"].filter(Boolean).join(" · ") };
     case "plex_taken_over":
       return {
-        title: `Replaced on Plex again (${d.times} times)`,
+        title: `Replaced on ${server().label} again (${d.times} times)`,
         note: [d.source ? REPLACED_BY[d.source] : null, "no longer sent back to review"].filter(Boolean).join(" · "),
       };
     case "card_apply_failed":
-      return { title: "Couldn't send to Plex", note: d.error };
+      return { title: `Couldn't send to ${server().label}`, note: d.error };
     case "card_restore_failed":
       return { title: "Couldn't put the original back", note: d.error };
     case "card_failed":
@@ -97,7 +98,7 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "still_deleted":
       return { title: "Still deleted" };
     case "plex_check":
-      return { title: `Checked the cards on Plex: ${d.changed} changed` };
+      return { title: `Checked the cards on ${server().label}: ${d.changed} changed` };
     default:
       return { title: e.action.replace(/_/g, " ") };
   }

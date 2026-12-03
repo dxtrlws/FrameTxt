@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, cardImage, epLabel, plexImage, timeAgo, type QueueJob, type QueueResponse } from "../api";
 import { Link, navigate } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
+import { server } from "../server";
 
-const JOB_NAME: Record<string, string> = { layout: "Laying out", apply: "Sending to Plex", restore: "Restoring the original" };
+const JOB_NAME: Record<string, string> = { layout: "Laying out", get apply() { return `Sending to ${server().label}`; }, restore: "Restoring the original" };
 
 function JobThumb({ job }: { job: QueueJob }) {
   const src = job.card_id && job.version_id ? cardImage(job.card_id, job.version_id, 96) : plexImage(job.episode?.thumb ?? null, 96, 54);

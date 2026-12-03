@@ -227,12 +227,12 @@ def _update_job(job_id: int, **fields) -> None:
 def run_sync(job_id: int) -> None:
     started = time.monotonic()
     counts = SyncCounts()
-    _update_job(job_id, status="running", started_at=utcnow(), progress=0.0, message="Connecting to Plex", attempts=1)
+    _update_job(job_id, status="running", started_at=utcnow(), progress=0.0, message="Connecting to the media server", attempts=1)
     try:
         with session_scope() as db:
             server = servers.current_server(db)
             if server is None:
-                raise ServerError("No Plex server is connected yet", kind="not_configured")
+                raise ServerError("No media server is connected yet", kind="not_configured")
             client = servers.client_for(db, server)
             servers.refresh_libraries(db, server, client)
             libs = [

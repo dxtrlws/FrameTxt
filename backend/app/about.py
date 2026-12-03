@@ -180,10 +180,11 @@ def tasks(db: Session) -> list[dict[str, Any]]:
     if hours > 0 and libraries_on:
         last_sync = server.last_sync_at if server else None
         next_sync = _iso(max(last_sync + timedelta(hours=hours), utcnow()) if last_sync else utcnow())
-    note = None if server is not None else "No Plex server yet"
+    who = servers.label(server.kind) if server is not None else "the media server"
+    note = None if server is not None else "No media server yet"
     if server is not None and not libraries_on:
         note = "No libraries turned on"
-    out.append(_task("sync", "Sync with Plex", every=f"hours:{hours:g}", on=hours > 0, last_at=sync_last,
+    out.append(_task("sync", f"Sync with {who}", every=f"hours:{hours:g}", on=hours > 0, last_at=sync_last,
                      detail=sync_detail, next_at=next_sync, state=sync_state, note=note))
 
     # Check the cards on Plex (after every sync)
@@ -192,7 +193,7 @@ def tasks(db: Session) -> list[dict[str, Any]]:
     if check:
         check_detail = f"{check.get('checked', 0)} checked"
         if check.get("changed"):
-            check_detail += f" · {check['changed']} changed in Plex"
+            check_detail += f" · {check['changed']} changed in {who}"
     out.append(_task("check", "Check sent cards", every="after_sync", on=True, last_at=check.get("at"),
                      detail=check_detail, state="warning" if check.get("changed") else "ok"))
 
@@ -214,7 +215,7 @@ def tasks(db: Session) -> list[dict[str, Any]]:
     # Plex webhook (Plex Pass)
     hook_on = settings_store.get(db, settings_store.WEBHOOK_ON_KEY) == "1"
     hook = _json(db, settings_store.WEBHOOK_LAST_KEY)
-    out.append(_task("webhook", "Plex webhook", every="webhook", on=hook_on, last_at=hook.get("at"),
+    out.append(_task("webhook", f"{who} webhook", every="webhook", on=hook_on, last_at=hook.get("at"),
                      detail=hook.get("about"), state="listening"))
 
     # Update check

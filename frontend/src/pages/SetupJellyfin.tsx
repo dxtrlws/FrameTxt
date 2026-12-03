@@ -242,8 +242,16 @@ function QuickConnect({
     <>
       <div className="flex flex-col items-center gap-3.5 rounded-xl bg-ground p-[22px]">
         <span className="label-caps">Your code</span>
-        <span className="font-mono text-[44px] leading-[52px] font-semibold tracking-[0.12em]" aria-live="polite">
-          {code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code}
+        {/* The gap is spacing, not a space: Jellyfin won't find the code if a space is typed or copied with it. */}
+        <span className="flex gap-[0.4em] font-mono text-[44px] leading-[52px] font-semibold tracking-[0.12em]" aria-live="polite">
+          {code.length === 6 ? (
+            <>
+              <span>{code.slice(0, 3)}</span>
+              <span>{code.slice(3)}</span>
+            </>
+          ) : (
+            code
+          )}
         </span>
         <span className="flex items-center gap-2 text-sm text-muted">
           <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
@@ -255,7 +263,7 @@ function QuickConnect({
         <li>
           2. Go to <span className="text-text">your profile → Quick Connect</span>.
         </li>
-        <li>3. Enter the code. This page carries on by itself.</li>
+        <li>3. Enter the six digits (no space). This page carries on by itself.</li>
       </ol>
       <div className="flex items-center gap-[18px]">
         <Button onClick={start}>Get a new code</Button>

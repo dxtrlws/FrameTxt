@@ -34,7 +34,7 @@ class ApplyError(Exception):
 def _client(db):
     server = servers.current_server(db)
     if server is None:
-        raise ApplyError("Plex isn't connected", "plex_unauthorized")
+        raise ApplyError("No media server is connected", "plex_unauthorized")
     return servers.client_for(db, server, timeout=60)
 
 
@@ -57,7 +57,7 @@ def backup_original(card_id: int) -> int | None:
     try:
         Image.open(io.BytesIO(data)).verify()
     except Exception as exc:  # noqa: BLE001
-        raise ApplyError("Plex's current thumbnail couldn't be read, so it wasn't backed up; nothing was sent") from exc
+        raise ApplyError(f"{client.label}'s current thumbnail couldn't be read, so it wasn't backed up; nothing was sent") from exc
     with session_scope() as db:
         row = assets.save_image(db, "original_thumb", data, max_width=4096)
         ep = db.get(Card, card_id).episode
@@ -82,7 +82,7 @@ def apply_card(card_id: int, progress=None) -> None:
         version_id = version.id
         jpeg = render.read_bytes()
 
-    say("Backing up the Plex thumbnail")
+    say("Backing up the original thumbnail")
     backup_original(card_id)  # saved (or known to be absent) before anything is uploaded
 
     with session_scope() as db:

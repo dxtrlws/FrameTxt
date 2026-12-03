@@ -142,7 +142,9 @@ def _secure(path: str, response):
 
 
 @app.exception_handler(ServerError)
-async def server_error_handler(_request: Request, exc: ServerError) -> JSONResponse:
+async def server_error_handler(request: Request, exc: ServerError) -> JSONResponse:
+    # The browser shows the message once; the log keeps it, so "502" in the request log has a reason next to it.
+    log.warning("%s %s: media server problem (%s): %s", request.method, request.url.path, exc.kind or "error", exc)
     return JSONResponse(status_code=_PLEX_STATUS.get(exc.kind, 502), content={"detail": str(exc), "kind": exc.kind})
 
 
@@ -150,7 +152,7 @@ async def server_error_handler(_request: Request, exc: ServerError) -> JSONRespo
 async def secret_error_handler(_request: Request, exc: SecretUnreadable) -> JSONResponse:
     return JSONResponse(
         status_code=500,
-        content={"detail": "FrameTxt's secret.key changed, so saved sign-ins can't be read. Connect Plex again.", "kind": "secret_key"},
+        content={"detail": "FrameTxt's secret.key changed, so saved sign-ins can't be read. Connect your media server again.", "kind": "secret_key"},
     )
 
 

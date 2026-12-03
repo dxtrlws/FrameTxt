@@ -41,7 +41,7 @@ def restore_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     card = _card(db, card_id)
     res = worker.enqueue_apply(db, [card], restore=True)
     if not res["queued"]:
-        raise HTTPException(409, "This card isn't on Plex")
+        raise HTTPException(409, "This card isn't on the media server")
     db.commit()
     return {**res, "card": {"id": card.id, "status": card.status}}
 

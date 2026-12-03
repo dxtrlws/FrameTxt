@@ -3,6 +3,7 @@ import { api, ApiError, fmt, plexImage, timeAgo, type ShowRow, type ShowsRespons
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
+import { server } from "../server";
 
 type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "failed";
 
@@ -132,7 +133,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
           </label>
           <Button variant="primary" onClick={syncNow} busy={syncBusy || running} disabled={running}>
             {!running && !syncBusy && Icons.sync}
-            {running ? "Syncing…" : "Sync with Plex"}
+            {running ? "Syncing…" : `Sync with ${server().label}`}
           </Button>
         </div>
       </div>
@@ -213,7 +214,7 @@ function SyncPill({ status }: { status: Status | null }) {
   return (
     <span className="flex items-center gap-2 truncate rounded-full bg-surface px-3.5 py-1.5 text-[13px] text-[#c8c8cc]">
       <span className={cx("h-2 w-2 shrink-0 rounded-full", failed ? "bg-failed" : running ? "bg-text" : "bg-approved")} />
-      {running ? "Syncing with Plex…" : failed ? "Last sync failed" : `Plex synced ${timeAgo(at!)}`}
+      {running ? `Syncing with ${server().label}…` : failed ? "Last sync failed" : `${server().label} synced ${timeAgo(at!)}`}
     </span>
   );
 }
@@ -249,7 +250,7 @@ function SyncBanner({ status, onRetry }: { status: Status | null; onRetry: () =>
         <div className="flex items-center justify-between text-sm">
           <span className="flex items-center gap-2.5 text-text">
             <span className="h-2 w-2 rounded-full bg-accent" />
-            {job.message || "Syncing with Plex"}
+            {job.message || `Syncing with ${server().label}`}
           </span>
           <span className="font-mono text-xs text-muted">{Math.round(job.progress * 100)}%</span>
         </div>

@@ -336,7 +336,7 @@ def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
     settings = get_settings()
     paths = list(db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(25)))
     if not paths:
-        raise HTTPException(409, "Sync with Plex first so FrameTxt knows where your episodes are")
+        raise HTTPException(409, "Sync first so FrameTxt knows where your episodes are")
     prefix = media.detect_prefix(paths, settings.media_dir)
     if prefix is None:
         raise HTTPException(

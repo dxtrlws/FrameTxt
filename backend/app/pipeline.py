@@ -53,18 +53,18 @@ _NOTES = {
     "tmdb_no_stills": "TMDB has no still for this episode",
     "tmdb_show_not_found": "show not found on TMDB",
     "no_tmdb_key": "no TMDB key in Settings",
-    "plex_thumb_unusable": "Plex thumbnail is a placeholder or too small",
-    "plex_off": "Plex thumbnails are off in Settings",
-    "plex_spoiler_safe": "spoiler-safe show, so Plex's thumbnail isn't used",
-    "plex_no_thumb": "Plex has no thumbnail for this episode",
-    "plex_not_connected": "Plex isn't connected",
+    "plex_thumb_unusable": "{server}'s thumbnail is a placeholder or too small",
+    "plex_off": "{server} thumbnails are off in Settings",
+    "plex_spoiler_safe": "spoiler-safe show, so {server}'s thumbnail isn't used",
+    "plex_no_thumb": "{server} has no thumbnail for this episode",
+    "plex_not_connected": "no media server is connected",
     "frames_off": "frame grabs are off in Settings",
     "ffmpeg_missing": "ffmpeg isn't installed",
 }
 
 # Said on the card when its still came from a source Settings normally skip.
 _FALLBACK_NOTES = {
-    "plex": "TMDB had no still, so Plex's thumbnail was used (it may already carry another app's text).",
+    "plex": "TMDB had no still, so {server}'s thumbnail was used (it may already carry another app's text).",
     "frame": "TMDB had no still, so a frame was grabbed from the video file.",
 }
 
@@ -282,6 +282,7 @@ def run_card(
         title, season, number = ep.title, ep.season, ep.number
         server = servers.current_server(db)
         plex = servers.client_for(db, server) if server else None
+        who = servers.label(server.kind) if server else "the media server"
         tmdb_key = settings_store.get(db, settings_store.TMDB_KEY)
         src = still_sources(db, show, plex, tmdb_key)
         src.say = say
@@ -308,7 +309,7 @@ def run_card(
         ][:MAX_POSITION_STILLS]
         candidates = all_candidates[:3]
         if not candidates:
-            why = " · ".join(_NOTES.get(n, n) for n in gathered.notes) or "no source returned an image"
+            why = " · ".join(_NOTES.get(n, n).format(server=who) for n in gathered.notes) or "no source returned an image"
             raise PipelineError(f"No usable still found ({why})", "no_still")
         asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in all_candidates}
         model_cfg, model_name, model_why_not = default_model_config(db)
@@ -368,11 +369,11 @@ def run_card(
             picked = (fit[0], position, fit[1])
             if any(fit[0] is a for a in pulled):
                 flags.append("position_new_still")
-                origin = {"tmdb": "TMDB", "plex": "Plex", "frame": "the video file"}.get(fit[0].cand.source, fit[0].cand.source)
+                origin = {"tmdb": "TMDB", "plex": who, "frame": "the video file"}.get(fit[0].cand.source, fit[0].cand.source)
                 position_note = f"No still had room for the text at {where}, so a new still was pulled from {origin}."
         else:
             flags.append("position_moved")
-            tried = "this still" if still_id is not None else "any still (new ones from TMDB and Plex included)"
+            tried = "this still" if still_id is not None else f"any still (new ones from TMDB and {who} included)"
             position_note = f"The text would cover a face at {where} on {tried}, so the rules picked another spot."
 
     if picked is None:
@@ -415,7 +416,7 @@ def run_card(
     flags.extend(result.flags)
     if cand.source in gathered.fallback:
         flags.append(f"{cand.source}_still_fallback")
-        reason = f"{reason} {_FALLBACK_NOTES[cand.source]}"
+        reason = f"{reason} {_FALLBACK_NOTES[cand.source].format(server=who)}"
     result.doc["layers"][0]["still_id"] = cand.still_id
     jpeg = render.to_jpeg(render.render(result.doc, img, fonts))
 

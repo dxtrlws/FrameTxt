@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, timeAgo } from "../api";
 import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
+import { server } from "../server";
 
 type Row = {
   key: string;
@@ -42,7 +43,7 @@ const COLOURS: Record<string, string> = {
   other: "#2A2A2E",
 };
 
-const SOURCES: Record<string, string> = { tmdb: "from TMDB", plex: "from Plex", frame: "frame grabs", upload: "uploaded" };
+const SOURCES: Record<string, string> = { tmdb: "from TMDB", get plex() { return `from ${server().label}`; }, frame: "frame grabs", upload: "uploaded" };
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -72,7 +73,7 @@ function describe(row: Row): string {
         ? `${plural(row.files ?? 0, "picture")} · ${formatBytes(row.free.bytes)} is older versions, drawn again if you open one`
         : `${plural(row.files ?? 0, "picture")}, all current`;
     case "originals":
-      return `Backups of ${plural(row.files ?? 0, "Plex thumbnail")}, kept so a card can be taken off Plex`;
+      return `Backups of ${plural(row.files ?? 0, "thumbnail")} from ${server().label}, kept so a card can be taken off again`;
     case "title_art":
       return row.free?.files ? `${plural(row.files ?? 0, "drawing")} · ${num(row.free.files)} no longer used` : plural(row.files ?? 0, "drawing");
     case "database":
@@ -226,7 +227,7 @@ export function StorageSettings() {
 function StatsRow({ stats }: { stats: Stats }) {
   const tiles: { value: string; label: string; bad?: boolean }[] = [
     { value: num(stats.laid_out), label: "cards laid out" },
-    { value: num(stats.sent_to_plex), label: "sent to Plex" },
+    { value: num(stats.sent_to_plex), label: `sent to ${server().label}` },
     { value: stats.avg_layout_seconds == null ? "–" : `${stats.avg_layout_seconds}s`, label: "average layout time" },
     {
       value: num(stats.ai_requests),
@@ -306,7 +307,7 @@ function BackupList({ rev }: { rev: number }) {
             <span className="font-mono">frametxt.db</span>, and delete <span className="font-mono">frametxt.db-wal</span> and{" "}
             <span className="font-mono">frametxt.db-shm</span> if they're there.
           </li>
-          <li>Start the container. Keep secret.key as it is: the backup needs it for your Plex sign-in and API keys.</li>
+          <li>Start the container. Keep secret.key as it is: the backup needs it for your media server sign-in and API keys.</li>
         </ol>
       )}
     </div>

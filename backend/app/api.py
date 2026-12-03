@@ -63,7 +63,7 @@ def _account(db: Session) -> PlexAccount:
 def _require_server(db: Session):
     server = servers.current_server(db)
     if server is None:
-        raise ServerError("No Plex server is connected yet", kind="not_configured")
+        raise ServerError("No media server is connected yet", kind="not_configured")
     return server
 
 

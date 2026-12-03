@@ -1,6 +1,7 @@
 import { api, SIGNED_OUT_EVENT, type Status } from "./api";
 import { Link, useSearch } from "./router";
 import { cx, Icons, Logo, Progress } from "./ui";
+import { server } from "./server";
 
 type SubItem = { href: string; label: string };
 type NavGroup = { href: string; label: string; icon: keyof typeof Icons; items: SubItem[] };
@@ -167,7 +168,7 @@ function ReviewBadge({ status }: { status: Status | null }) {
       title={
         review
           ? `${review} ${review === 1 ? "card is" : "cards are"} waiting for you`
-          : `${ready} approved ${ready === 1 ? "card is" : "cards are"} waiting to be sent to Plex`
+          : `${ready} approved ${ready === 1 ? "card is" : "cards are"} waiting to be sent to ${server().label}`
       }
       className={cx("rounded-full px-2 py-0.5 text-[12px] leading-4 font-bold text-ground", review ? "bg-text" : "bg-approved")}
     >

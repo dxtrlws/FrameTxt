@@ -607,24 +607,25 @@ def plex_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any
         raise HTTPException(404, "Episode not found")
     server = servers.current_server(db)
     if server is None:
-        raise HTTPException(409, "Connect Plex in Settings first")
+        raise HTTPException(409, "Connect a media server in Settings first")
+    who = servers.label(server.kind)
     src = pipeline.still_sources(db, ep.show, None, None)
     if src.spoiler_safe:
-        raise HTTPException(409, "This show is spoiler-safe, so Plex's thumbnails aren't used (they can show any moment).")
+        raise HTTPException(409, f"This show is spoiler-safe, so {who}'s thumbnails aren't used (they can show any moment).")
     client = servers.client_for(db, server)
     before = {s["id"] for s in _stills_out(db, ep.id)}
     try:
         got, uploaded = stills.fetch_plex_choices(db, ep, client, src.prefer)
     except ServerError as exc:
-        raise HTTPException(502, f"Plex: {exc}") from exc
+        raise HTTPException(502, f"{who}: {exc}") from exc
     added = [s.id for s in got if s.id not in before]
     plex_ids = [s.id for s in got if not s.hidden]
     reason = None
     if not plex_ids:
         reason = (
-            f"Plex only has thumbnails that apps uploaded ({uploaded}), and those carry text."
+            f"{who} only has thumbnails that apps uploaded ({uploaded}), and those carry text."
             if uploaded
-            else "Plex has no other thumbnails for this episode."
+            else f"{who} has no other thumbnails for this episode."
         )
     events.log(db, "episode", "stills_fetched", ep.id, source="plex", added=len(added), skipped_uploads=uploaded)
     db.commit()
@@ -644,12 +645,14 @@ def frame_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, An
     before = {s["id"] for s in _stills_out(db, ep.id)}
     got = stills.grab_frames(db, ep, src)
     root = src.media_root
+    current = servers.current_server(db)
+    who = servers.label(current.kind) if current else "The media server"
     reason = {
         None: None,
-        "no_path": "Plex didn't say where this episode's video file is. Sync with Plex and try again.",
+        "no_path": f"{who} didn't say where this episode's video file is. Sync and try again.",
         "not_mounted": f"Nothing is mounted at {root}. Add your media folder as a volume in docker-compose.yml.",
-        "not_found": f"FrameTxt can't find the video file. Plex has it at {ep.file_path}, and it isn't under {root}. "
-        "Check the media volume in docker-compose.yml, or the Plex path in Settings → Stills.",
+        "not_found": f"FrameTxt can't find the video file. {who} has it at {ep.file_path}, and it isn't under {root}. "
+        "Check the media volume in docker-compose.yml, or the server's folder in Settings → Stills.",
         "ffmpeg_missing": "ffmpeg isn't in the container, so frames can't be grabbed.",
         "ffmpeg": f"ffmpeg couldn't read the video file ({got.detail}).",
     }[got.problem]

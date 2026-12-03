@@ -13,6 +13,7 @@ import {
   type StillSettings,
 } from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
+import { server } from "./server";
 
 const field =
   "w-full rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
@@ -485,12 +486,12 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
         ) : (
           <span className="text-stale">
             Nothing is mounted at {m.media_root}. Add your TV folders read-only in docker-compose.yml (e.g.
-            <span className="font-mono"> D:/Media/TV:/media:ro</span>) and restart. Until then FrameTxt uses Plex and TMDB stills only.
+            <span className="font-mono"> D:/Media/TV:/media:ro</span>) and restart. Until then FrameTxt uses {server().label} and TMDB stills only.
           </span>
         )}
       </div>
       <div className="flex items-end gap-3">
-        <Field label="Folder as Plex sees it" hint="This part of each Plex file path is swapped for /media.">
+        <Field label={`Folder as ${server().label} sees it`} hint={`This part of each ${server().label} file path is swapped for /media.`}>
           <input className={field} value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="/data/tv  or  D:\Media\TV" />
         </Field>
         <Button onClick={detect} busy={busy === "detect"} disabled={!m.mounted || !!busy} className="mb-[22px]">
@@ -502,7 +503,7 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
       </div>
       {m.sample.plex_path && (
         <div className="flex flex-col gap-1 rounded-lg bg-raised px-3.5 py-2.5 font-mono text-[11px] break-all text-muted">
-          <span>Plex: {m.sample.plex_path}</span>
+          <span>{server().label}: {m.sample.plex_path}</span>
           <span className={m.sample.found ? "text-approved" : "text-stale"}>
             {m.sample.found ? "✓ " : "✕ "}FrameTxt: {m.sample.container_path ?? "not under that folder"}
           </span>
@@ -520,7 +521,7 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <span>{lib.title}</span>
                     <span className={cx("text-xs", ok ? "text-approved" : none ? "text-failed" : "text-stale")}>
-                      {lib.checked === 0 ? "No file paths from Plex yet" : `${ok ? "✓ " : ""}${lib.found} of ${lib.checked} found`}
+                      {lib.checked === 0 ? `No file paths from ${server().label} yet` : `${ok ? "✓ " : ""}${lib.found} of ${lib.checked} found`}
                     </span>
                   </div>
                   {lib.missing_example && (
@@ -535,8 +536,8 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
           {m.libraries.some((l) => l.found < l.checked) && (
             <span className="text-xs leading-5 break-words text-muted">
               A library whose files aren't found is probably in a folder that isn't mounted. Mount that folder under {m.media_root} too,
-              keeping the folder name Plex uses (if Plex has it at <span className="font-mono">/mnt/disk2/anime</span>, mount it as{" "}
-              <span className="font-mono">{m.media_root}/anime</span>). FrameTxt finds each file by the end of its Plex path.
+              keeping the folder name {server().label} uses (if {server().label} has it at <span className="font-mono">/mnt/disk2/anime</span>, mount it as{" "}
+              <span className="font-mono">{m.media_root}/anime</span>). FrameTxt finds each file by the end of its {server().label} path.
             </span>
           )}
         </div>
@@ -547,7 +548,7 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
           <span className="text-xs text-muted">
             {m.frames_first
               ? 'Tried first, because "Video frames" is picked under Still sources. Turning this off goes back to TMDB stills first.'
-              : "Used automatically when Plex and TMDB have no good still."}{" "}
+              : `Used automatically when ${server().label} and TMDB have no good still.`}{" "}
             You can always grab frames for one episode with "Video frames" in the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
           </span>
         </div>
@@ -580,11 +581,11 @@ export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: n
   if (!st) return <Spinner className="text-muted" />;
   const choices = [
     ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them.", null],
-    ["plex", "Plex's thumbnails", "Whatever Plex shows today, which other apps may have changed.", null],
+    ["plex", `${server().label}'s thumbnails`, `Whatever ${server().label} shows today, which other apps may have changed.`, null],
     [
       "frame",
       "Video frames",
-      "Moments picked from the episode's own video file. TMDB and Plex only when no file or no good frame.",
+      `Moments picked from the episode's own video file. TMDB and ${server().label} only when no file or no good frame.`,
       st.media_mounted ? null : `Mount your TV folders at ${st.media_root} first (see Media folder below)`,
     ],
   ] as const;
@@ -617,10 +618,10 @@ export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: n
       </div>
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">
-          <span className="text-sm">Use Plex's current thumbnails</span>
+          <span className="text-sm">Use {server().label}'s current thumbnails</span>
           <span className="text-xs text-muted">Turn off if other apps have put overlays or their own cards on them.</span>
         </div>
-        <Toggle label="Use Plex thumbnails" checked={st.use_plex} onChange={(on) => save({ use_plex: on })} />
+        <Toggle label={`Use ${server().label} thumbnails`} checked={st.use_plex} onChange={(on) => save({ use_plex: on })} />
       </div>
       <p className="text-xs text-muted">
         Changes apply to new layouts. To fetch new stills for cards you already have, use "Redo with fresh TMDB stills" on a show,
