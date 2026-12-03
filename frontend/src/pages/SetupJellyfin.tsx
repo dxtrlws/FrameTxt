@@ -12,30 +12,38 @@ const METHODS: { id: Method; label: string }[] = [
   { id: "key", label: "API key" },
 ];
 
+/** Jellyfin and Emby share this step (Emby is the server Jellyfin was forked from; it has no Quick Connect). */
+export type ServerKind = "jellyfin" | "emby";
+const LABEL: Record<ServerKind, string> = { jellyfin: "Jellyfin", emby: "Emby" };
+
 /** A refused sign-in, said for the way the user signed in. Other problems keep the server's own words. */
-function problem(e: unknown, method: Method, fallback: string): string {
+function problem(e: unknown, method: Method, fallback: string, label: string): string {
   if (!(e instanceof ApiError)) return fallback;
   if (e.kind === "unauthorized" && !/administrator/.test(e.message)) {
-    if (method === "password") return "Jellyfin refused that user name and password.";
-    if (method === "key") return "Jellyfin refused that API key.";
+    if (method === "password") return `${label} refused that user name and password.`;
+    if (method === "key") return `${label} refused that API key.`;
   }
   return e.message;
 }
 
-/** Setup step 2 for Jellyfin: check the address, then sign in as an admin. FrameTxt keeps only the token. */
+/** Setup step 2 for Jellyfin or Emby: check the address, then sign in as an admin. FrameTxt keeps only the token. */
 export function JellyfinConnect({
+  kind = "jellyfin",
   connectWith,
   askReplace,
   onConnected,
   onBack,
   setError,
 }: {
+  kind?: ServerKind;
   connectWith: ConnectWith;
   askReplace: AskReplace;
   onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
   onBack: () => void;
   setError: (e: string | null) => void;
 }) {
+  const label = LABEL[kind];
+  const methods = METHODS.filter((m) => kind === "jellyfin" || m.id !== "quick");
   const [url, setUrl] = useState("http://");
   const [server, setServer] = useState<JellyfinCheck | null>(null);
   const [checking, setChecking] = useState(false);
@@ -47,7 +55,7 @@ export function JellyfinConnect({
     setError(null);
     setServer(null);
     try {
-      const found = await api.post<JellyfinCheck>("/api/servers/jellyfin/check", { base_url: url });
+      const found = await api.post<JellyfinCheck>(`/api/servers/${kind}/check`, { base_url: url });
       setServer(found);
       setUrl(found.base_url);
       setMethod(found.quick_connect ? "quick" : "password");
@@ -59,13 +67,13 @@ export function JellyfinConnect({
 
   return (
     <>
-      <StepHead n={2} title="Connect Jellyfin">
-        Sign in as an administrator. Jellyfin only lets admins change episode pictures.
+      <StepHead n={2} title={`Connect ${label}`}>
+        Sign in as an administrator. {label} only lets admins change episode pictures.
       </StepHead>
 
       <form onSubmit={check} className="flex flex-col gap-2.5 rounded-xl bg-raised/40 p-4">
         <label htmlFor="jf-url" className="text-xs text-muted">
-          Jellyfin address
+          {label} address
         </label>
         <div className="flex gap-2">
           <input
@@ -93,18 +101,19 @@ export function JellyfinConnect({
             <span className="h-2 w-2 shrink-0 rounded-full bg-approved" />
             <span>
               <b className="font-semibold text-text">{server.name}</b>
-              {server.version && ` · Jellyfin ${server.version}`} · Quick Connect is {server.quick_connect ? "on" : "off"}
+              {server.version && ` · ${label} ${server.version}`}
+              {kind === "jellyfin" && ` · Quick Connect is ${server.quick_connect ? "on" : "off"}`}
             </span>
           </p>
         ) : (
-          <p className="text-xs text-muted">The address FrameTxt's container can reach. Jellyfin's usual port is 8096.</p>
+          <p className="text-xs text-muted">The address FrameTxt's container can reach. {label}'s usual port is 8096.</p>
         )}
       </form>
 
       {server && (
         <div className="flex flex-col gap-[18px] rounded-xl bg-raised/40 p-4">
           <div role="tablist" aria-label="How to sign in" className="flex gap-1 self-start rounded-full bg-ground p-1">
-            {METHODS.map((m) => (
+            {methods.map((m) => (
               <button
                 key={m.id}
                 role="tab"
@@ -132,8 +141,8 @@ export function JellyfinConnect({
               setError={setError}
             />
           )}
-          {method === "password" && <PasswordSignIn server={server} connectWith={connectWith} setError={setError} />}
-          {method === "key" && <ApiKeySignIn server={server} connectWith={connectWith} setError={setError} />}
+          {method === "password" && <PasswordSignIn kind={kind} server={server} connectWith={connectWith} setError={setError} />}
+          {method === "key" && <ApiKeySignIn kind={kind} server={server} connectWith={connectWith} setError={setError} />}
         </div>
       )}
 
@@ -282,10 +291,12 @@ function QuickConnect({
 }
 
 function PasswordSignIn({
+  kind,
   server,
   connectWith,
   setError,
 }: {
+  kind: ServerKind;
   server: JellyfinCheck;
   connectWith: ConnectWith;
   setError: (e: string | null) => void;
@@ -299,11 +310,11 @@ function PasswordSignIn({
     setBusy(true);
     setError(null);
     try {
-      await connectWith("Jellyfin", (replace) =>
-        api.post<Connected>("/api/servers/jellyfin/password", { base_url: server.base_url, username: username.trim(), password, replace }),
+      await connectWith(LABEL[kind], (replace) =>
+        api.post<Connected>(`/api/servers/${kind}/password`, { base_url: server.base_url, username: username.trim(), password, replace }),
       );
     } catch (err) {
-      setError(problem(err, "password", "Couldn't sign in."));
+      setError(problem(err, "password", "Couldn't sign in.", LABEL[kind]));
     }
     setBusy(false);
   };
@@ -327,7 +338,9 @@ function PasswordSignIn({
         <label htmlFor="jf-password">Password</label>
         <PasswordInput id="jf-password" value={password} onChange={setPassword} autoComplete="off" />
       </div>
-      <p className="text-xs text-muted">The password goes to Jellyfin once. FrameTxt keeps only the sign-in Jellyfin gives back.</p>
+      <p className="text-xs text-muted">
+        The password goes to {LABEL[kind]} once. FrameTxt keeps only the sign-in {LABEL[kind]} gives back.
+      </p>
       <Button type="submit" variant="primary" className="self-start" busy={busy} disabled={!username.trim()}>
         Connect
       </Button>
@@ -336,10 +349,12 @@ function PasswordSignIn({
 }
 
 function ApiKeySignIn({
+  kind,
   server,
   connectWith,
   setError,
 }: {
+  kind: ServerKind;
   server: JellyfinCheck;
   connectWith: ConnectWith;
   setError: (e: string | null) => void;
@@ -352,11 +367,11 @@ function ApiKeySignIn({
     setBusy(true);
     setError(null);
     try {
-      await connectWith("Jellyfin", (replace) =>
-        api.post<Connected>("/api/servers/jellyfin/api-key", { base_url: server.base_url, api_key: key.trim(), replace }),
+      await connectWith(LABEL[kind], (replace) =>
+        api.post<Connected>(`/api/servers/${kind}/api-key`, { base_url: server.base_url, api_key: key.trim(), replace }),
       );
     } catch (err) {
-      setError(problem(err, "key", "Couldn't connect."));
+      setError(problem(err, "key", "Couldn't connect.", LABEL[kind]));
     }
     setBusy(false);
   };
@@ -377,7 +392,16 @@ function ApiKeySignIn({
         />
       </label>
       <p className="text-xs text-muted">
-        Make one in Jellyfin: <span className="text-text">Dashboard → API Keys → +</span>. Name it FrameTxt so you know what it's for.
+        {kind === "emby" ? (
+          <>
+            Make one in Emby: <span className="text-text">Settings → Api Keys → New Api Key</span>.
+          </>
+        ) : (
+          <>
+            Make one in Jellyfin: <span className="text-text">Dashboard → API Keys → +</span>.
+          </>
+        )}{" "}
+        Name it FrameTxt so you know what it's for.
       </p>
       <Button type="submit" variant="primary" className="self-start" busy={busy} disabled={key.trim().length < 8}>
         Connect

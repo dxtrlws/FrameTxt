@@ -29,6 +29,7 @@ from . import events, servers, settings_store, sync
 from .api import iso
 from .db import get_db, session_scope
 from .models import utcnow
+from .servers import emby as emby_server
 from .servers import jellyfin as jellyfin_server
 from .servers import plex as plex_server
 from .servers.base import WebhookEvent
@@ -45,7 +46,7 @@ _timer: threading.Timer | None = None
 
 # Where each kind of server sends its calls. Plex keeps its old address so webhooks set up before Jellyfin
 # support keep working; both addresses take either kind.
-WEBHOOK_PATHS = {"plex": "/api/plex/webhook", "jellyfin": "/api/servers/webhook"}
+WEBHOOK_PATHS = {"plex": "/api/plex/webhook", "jellyfin": "/api/servers/webhook", "emby": "/api/servers/webhook"}
 
 def _code(db: Session) -> str:
     code = settings_store.get(db, settings_store.WEBHOOK_CODE_KEY)
@@ -111,24 +112,30 @@ def new_code(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 def _payload(body: bytes, content_type: str) -> dict[str, Any]:
-    """The JSON sent: the `payload` part of a multipart form (Plex), or a plain JSON body (Jellyfin)."""
+    """The JSON sent: the `payload` part of a multipart form (Plex), the JSON part of Emby's form (its
+    "multipart/form-data" choice), or a plain JSON body (Jellyfin, Emby)."""
     if content_type.startswith("multipart/"):
         head = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode()
         msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(head + body)
-        for part in msg.iter_parts():
-            if part.get_param("name", header="content-disposition") == "payload":
-                raw = part.get_payload(decode=True) or b""
-                return json.loads(raw.decode("utf-8", "replace"))
+        parts = list(msg.iter_parts())
+        named = [p for p in parts if p.get_param("name", header="content-disposition") in ("payload", "data")]
+        as_json = [p for p in parts if p.get_content_type() == "application/json"]
+        for part in named or as_json:
+            raw = part.get_payload(decode=True) or b""
+            return json.loads(raw.decode("utf-8", "replace"))
         raise ValueError("no payload part")
     return json.loads(body.decode("utf-8", "replace") or "{}")
 
 
 def _parse(data: Any) -> WebhookEvent:
-    """Which kind of server sent this, by its shape: Jellyfin's plugin sends `NotificationType`."""
+    """Which kind of server sent this, by its shape: Jellyfin's plugin sends `NotificationType`, Emby sends
+    `Event` (Plex's is lower-case `event`)."""
     if not isinstance(data, dict):
         raise ValueError("not a JSON object")
     if "NotificationType" in data:
         return jellyfin_server.parse_webhook(data)
+    if "Event" in data:
+        return emby_server.parse_webhook(data)
     return plex_server.parse_webhook(data)
 
 

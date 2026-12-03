@@ -7,10 +7,10 @@ import { lostList, ReplaceServerDialog } from "../ReplaceServerDialog";
 import { JellyfinConnect } from "./SetupJellyfin";
 import { Banner, Button, cx, Logo, Spinner, Toggle } from "../ui";
 
-type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "libraries" | "tmdb" | "ai" | "media";
+type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "emby" | "libraries" | "tmdb" | "ai" | "media";
 
 const ORDER = ["account", "server", "libraries", "tmdb", "ai", "media"];
-const CONNECTING: Step[] = ["server", "plex", "servers", "manual", "jellyfin"];
+const CONNECTING: Step[] = ["server", "plex", "servers", "manual", "jellyfin", "emby"];
 const railIndex = (s: Step) => (CONNECTING.includes(s) ? 1 : ORDER.indexOf(s));
 
 /** Connect to a server, asking first when that replaces the connected one (the route says so with a 409). */
@@ -42,7 +42,7 @@ export function Setup({
   const [step, setStep] = useState<Step>(() => {
     if (accountOnly) return "account";
     const asked = new URLSearchParams(window.location.search).get("step") as Step | null;
-    const connecting: Step[] = ["server", "plex", "jellyfin"];
+    const connecting: Step[] = ["server", "plex", "jellyfin", "emby"];
     if (asked && connecting.includes(asked)) return asked;
     if (asked && ["tmdb", "ai", "media", "libraries"].includes(asked)) return status?.server ? asked : "server";
     return status?.server ? "libraries" : "server";
@@ -164,8 +164,10 @@ export function Setup({
           <ServerPick servers={servers} connectWith={connectWith} onManual={() => setStep("manual")} setError={setError} />
         )}
         {step === "manual" && <ManualConnect connectWith={connectWith} onBack={() => setStep("plex")} setError={setError} />}
-        {step === "jellyfin" && (
+        {(step === "jellyfin" || step === "emby") && (
           <JellyfinConnect
+            key={step}
+            kind={step}
             connectWith={connectWith}
             askReplace={askReplace}
             onConnected={connected}
@@ -237,14 +239,14 @@ const CHEVRON = (
   </svg>
 );
 
-const SERVER_KINDS: { kind: "plex" | "jellyfin" | null; name: string; hint: string }[] = [
+const SERVER_KINDS: { kind: "plex" | "jellyfin" | "emby" | null; name: string; hint: string }[] = [
   { kind: "plex", name: "Plex", hint: "Sign in with your Plex account, or enter the address and a token." },
   { kind: "jellyfin", name: "Jellyfin", hint: "Sign in as an admin with Quick Connect, a password or an API key." },
-  { kind: null, name: "Emby", hint: "For now, Settings → Files next to the video saves cards where Emby finds them." },
+  { kind: "emby", name: "Emby", hint: "Sign in as an admin with a password or an API key." },
   { kind: null, name: "Tofa", hint: "For now, Settings → Files next to the video saves cards where Tofa finds them." },
 ];
 
-function ChooseServer({ onPick }: { onPick: (kind: "plex" | "jellyfin") => void }) {
+function ChooseServer({ onPick }: { onPick: (kind: "plex" | "jellyfin" | "emby") => void }) {
   return (
     <>
       <StepHead n={2} title="Connect your media server">

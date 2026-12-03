@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any, Protocol
 
 # kind -> the name shown in the app
-KINDS: dict[str, str] = {"plex": "Plex", "jellyfin": "Jellyfin"}
+KINDS: dict[str, str] = {"plex": "Plex", "jellyfin": "Jellyfin", "emby": "Emby"}
 
 
 def label(kind: str | None) -> str:

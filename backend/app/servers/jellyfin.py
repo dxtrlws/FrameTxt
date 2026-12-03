@@ -9,6 +9,8 @@ whenever it changes, so a changed reference means a changed picture (`plex_apply
 
 Cards are never locked: Jellyfin can only lock a whole item, which would also stop its title updating
 (decided Dec 2, 2026). The change check after each sync catches a card that was replaced instead.
+
+Emby (`emby.py`) speaks the same API; the functions here take `product` so messages name the right one.
 """
 
 from __future__ import annotations
@@ -130,21 +132,21 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
 
 def _request(
     session: requests.Session, method: str, url: str, *, timeout: float, params: dict[str, Any] | None = None,
-    json: Any = None, data: bytes | None = None, headers: dict[str, str] | None = None,
+    json: Any = None, data: bytes | None = None, headers: dict[str, str] | None = None, product: str = "Jellyfin",
 ) -> requests.Response:
     try:
         resp = session.request(method, url, params=params, json=json, data=data, headers=headers, timeout=timeout)
     except requests.RequestException as exc:
         server = "/".join(url.split("/", 3)[:3])
-        raise JellyfinError(f"Can't reach Jellyfin at {server}: {exc.__class__.__name__}", kind="unreachable") from exc
+        raise JellyfinError(f"Can't reach {product} at {server}: {exc.__class__.__name__}", kind="unreachable") from exc
     if resp.status_code == 401:
-        raise JellyfinError("Jellyfin refused the sign-in (401)", status=401, kind="unauthorized")
+        raise JellyfinError(f"{product} refused the sign-in (401)", status=401, kind="unauthorized")
     if resp.status_code == 403:
-        raise JellyfinError("Jellyfin needs an administrator for this (403)", status=403, kind="unauthorized")
+        raise JellyfinError(f"{product} needs an administrator for this (403)", status=403, kind="unauthorized")
     if resp.status_code == 404:
-        raise JellyfinError(f"Jellyfin returned 404 for {url}", status=404, kind="not_found")
+        raise JellyfinError(f"{product} returned 404 for {url}", status=404, kind="not_found")
     if resp.status_code >= 400:
-        raise JellyfinError(f"Jellyfin returned {resp.status_code}", status=resp.status_code)
+        raise JellyfinError(f"{product} returned {resp.status_code}", status=resp.status_code)
     return resp
 
 
@@ -164,42 +166,53 @@ def _session(client_id: str, token: str | None = None) -> requests.Session:
     return s
 
 
-def public_info(base_url: str, client_id: str, timeout: float = 15.0) -> dict[str, Any]:
-    """Name, version and id of whatever answers at `base_url`, without signing in."""
+def public_info(base_url: str, client_id: str, timeout: float = 15.0, product: str = "Jellyfin") -> dict[str, Any]:
+    """Name, version and id of whatever answers at `base_url`, without signing in. Jellyfin says
+    `ProductName: "Jellyfin Server"`; Emby has no ProductName, which tells the two apart."""
+    not_it = f"That address answered, but it isn't a {product} server"
     try:
-        resp = _request(_session(client_id), "GET", f"{base_url.rstrip('/')}/System/Info/Public", timeout=timeout)
+        resp = _request(_session(client_id), "GET", f"{base_url.rstrip('/')}/System/Info/Public", timeout=timeout, product=product)
     except JellyfinError as exc:
         if exc.kind == "unreachable":
             raise
-        # Jellyfin answers this without signing in; anything else at that address isn't Jellyfin.
-        raise JellyfinError("That address answered, but it isn't a Jellyfin server", kind="not_found") from exc
+        # Both answer this without signing in; anything else at that address is neither.
+        raise JellyfinError(not_it, kind="not_found") from exc
     try:
         info = resp.json()
     except ValueError as exc:
-        raise JellyfinError("That address answered, but it isn't a Jellyfin server") from exc
+        raise JellyfinError(not_it) from exc
     if not isinstance(info, dict) or not info.get("Id"):
-        raise JellyfinError("That address answered, but it isn't a Jellyfin server")
+        raise JellyfinError(not_it)
+    is_jellyfin = "jellyfin" in str(info.get("ProductName") or "").lower()
+    if product == "Jellyfin" and not is_jellyfin:
+        raise JellyfinError(f"{not_it}. It looks like Emby: choose Emby instead.", kind="not_found")
+    if product == "Emby" and is_jellyfin:
+        raise JellyfinError(f"{not_it}. It's Jellyfin: choose Jellyfin instead.", kind="not_found")
     return info
 
 
-def _sign_in_result(resp: requests.Response) -> SignIn:
+def _sign_in_result(resp: requests.Response, product: str = "Jellyfin") -> SignIn:
     body = resp.json()
     token = body.get("AccessToken")
     if not token:
-        raise JellyfinError("Jellyfin didn't send back a sign-in token", kind="unauthorized")
+        raise JellyfinError(f"{product} didn't send back a sign-in token", kind="unauthorized")
     user = body.get("User") or {}
     if not (user.get("Policy") or {}).get("IsAdministrator", True):
-        raise JellyfinError("That Jellyfin user isn't an administrator; FrameTxt needs one to change episode pictures", kind="unauthorized")
+        raise JellyfinError(
+            f"That {product} user isn't an administrator; FrameTxt needs one to change episode pictures", kind="unauthorized"
+        )
     return SignIn(token=token, user_id=user.get("Id"), server_uid=body.get("ServerId"))
 
 
-def sign_in_with_password(base_url: str, client_id: str, username: str, password: str, timeout: float = 15.0) -> SignIn:
-    """Sign in as a Jellyfin user. The password goes to Jellyfin only; FrameTxt keeps the token."""
+def sign_in_with_password(
+    base_url: str, client_id: str, username: str, password: str, timeout: float = 15.0, product: str = "Jellyfin"
+) -> SignIn:
+    """Sign in as a Jellyfin (or Emby) user. The password goes to the server only; FrameTxt keeps the token."""
     resp = _request(
         _session(client_id), "POST", f"{base_url.rstrip('/')}/Users/AuthenticateByName", timeout=timeout,
-        json={"Username": username, "Pw": password},
+        json={"Username": username, "Pw": password}, product=product,
     )
-    return _sign_in_result(resp)
+    return _sign_in_result(resp, product)
 
 
 def quick_connect_enabled(base_url: str, client_id: str, timeout: float = 15.0) -> bool:
@@ -238,6 +251,7 @@ class JellyfinClient:
     kind = "jellyfin"
     label = "Jellyfin"
     capabilities = Capabilities(can_lock=False, has_choices=False, has_webhook=True)
+    picture_refs = _REF  # what a picture reference from this server looks like
 
     def __init__(self, base_url: str, token: str, client_id: str, timeout: float = 15.0) -> None:
         self.base_url = base_url.rstrip("/")
@@ -248,14 +262,14 @@ class JellyfinClient:
 
     def _req(self, method: str, path: str, **kw) -> requests.Response:
         timeout = kw.pop("timeout", None) or self.timeout
-        return _request(self.session, method, f"{self.base_url}{path}", timeout=timeout, **kw)
+        return _request(self.session, method, f"{self.base_url}{path}", timeout=timeout, product=self.label, **kw)
 
     def _json(self, path: str, params: dict[str, Any] | None = None, timeout: float | None = None) -> Any:
         resp = self._req("GET", path, params=params, timeout=timeout)
         try:
             return resp.json()
         except ValueError as exc:
-            raise JellyfinError(f"Jellyfin sent a reply FrameTxt couldn't read for {path}") from exc
+            raise JellyfinError(f"{self.label} sent a reply FrameTxt couldn't read for {path}") from exc
 
     def _items(self, params: dict[str, Any]) -> Iterator[dict[str, Any]]:
         start = 0
@@ -271,16 +285,16 @@ class JellyfinClient:
     # -- ServerClient ---------------------------------------------------------------------
 
     def image_ref_ok(self, ref: str) -> bool:
-        return bool(_REF.match(ref))
+        return bool(self.picture_refs.match(ref))
 
     def identity(self, timeout: float | None = None) -> Identity:
         info = self._json("/System/Info", timeout=timeout)  # needs a valid token, unlike /System/Info/Public
         if not info.get("Id"):
-            raise JellyfinError("That address answered, but it isn't a Jellyfin server")
+            raise JellyfinError(f"That address answered, but it isn't a {self.label} server")
         return Identity(server_uid=str(info["Id"]), version=info.get("Version"))
 
     def server_name(self) -> str:
-        return self._json("/System/Info").get("ServerName") or "Jellyfin"
+        return self._json("/System/Info").get("ServerName") or self.label
 
     def tv_libraries(self) -> list[LibraryInfo]:
         folders = self._json("/Library/VirtualFolders") or []
@@ -319,7 +333,7 @@ class JellyfinClient:
 
     def image(self, ref: str, width: int | None = None, height: int | None = None) -> Picture:
         if not self.image_ref_ok(ref):
-            raise JellyfinError("Not a Jellyfin picture", kind="not_found")
+            raise JellyfinError(f"Not a {self.label} picture", kind="not_found")
         path, _, query = ref.partition("?")
         params: dict[str, Any] = dict(parse_qsl(query))
         if width:

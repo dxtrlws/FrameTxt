@@ -737,6 +737,7 @@ export function NewEpisodesForm() {
   const local = isLocal(base || window.location.origin);
   const label = st.label;
   const jellyfin = st.kind === "jellyfin";
+  const emby = st.kind === "emby";
 
   const copy = async () => {
     try {
@@ -771,7 +772,9 @@ export function NewEpisodesForm() {
       <div className="flex flex-col gap-3 border-t border-line pt-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-0.5">
-            <span className="text-sm">{jellyfin ? "Jellyfin webhook (Webhook plugin)" : "Plex webhook (Plex Pass)"}</span>
+            <span className="text-sm">
+              {jellyfin ? "Jellyfin webhook (Webhook plugin)" : emby ? "Emby webhook (Notifications)" : "Plex webhook (Plex Pass)"}
+            </span>
             <span className="text-xs text-muted">
               {label} tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
               the next sync (every 6 hours).
@@ -812,7 +815,22 @@ export function NewEpisodesForm() {
               </div>
             </div>
 
-            {jellyfin ? (
+            {emby ? (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  In Emby, open <span className="text-text">Settings → Notifications</span>, click{" "}
+                  <span className="text-text">Add Notification</span> and pick <span className="text-text">Webhooks</span>.
+                </li>
+                <li>
+                  Paste the address above as the <span className="text-text">Url</span>, and leave the request type on{" "}
+                  <span className="text-text">application/json</span>.
+                </li>
+                <li>
+                  Under Library tick <span className="text-text">New Media Added</span>, then <span className="text-text">Save</span>.
+                </li>
+                <li>Add an episode to Emby (or wait for one): it shows up below.</li>
+              </ol>
+            ) : jellyfin ? (
               <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
                 <li>
                   In Jellyfin, open <span className="text-text">Dashboard → Plugins</span>, install{" "}

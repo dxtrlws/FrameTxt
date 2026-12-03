@@ -2,7 +2,11 @@
 
 The same two shows as fakeplex.py. Keeps uploaded pictures (base64 bodies, like Jellyfin), gives each
 picture a new tag when it changes, and can simulate a metadata refresh that replaces existing images
-and another app changing a picture."""
+and another app changing a picture.
+
+`FakeJellyfin(emby=True)` is a fake Emby (same API, checked against Emby 4.10): no ProductName in
+/System/Info/Public, no Quick Connect, picture tags with an underscore, and `read_only_media` makes picture
+changes fail with a 500 as Emby does when it can't replace a picture file next to the video."""
 
 from __future__ import annotations
 
@@ -65,7 +69,10 @@ def _episodes() -> list[dict]:
 
 
 class FakeJellyfin:
-    def __init__(self) -> None:
+    def __init__(self, emby: bool = False) -> None:
+        self.emby = emby
+        self.read_only_media = False
+        self.name = "Fake Emby" if emby else "Fake Jellyfin"
         self.shows = [dict(s) for s in SHOWS]
         self.episodes = _episodes()
         self.requests: list[str] = []
@@ -105,13 +112,15 @@ class FakeJellyfin:
                 state.requests.append(f"{method} {self.path}")
                 # -- signing in (no token) --
                 if method == "GET" and path == "/System/Info/Public":
-                    return self._json({"ServerName": "Fake Jellyfin", "Version": "10.10.7", "Id": SERVER_ID})
+                    return self._json(state._info())
                 if method == "POST" and path == "/Users/AuthenticateByName":
                     body = json.loads(self._body() or b"{}")
                     user = USERS.get(body.get("Username"))
                     if user is None or user[0] != body.get("Pw"):
                         return self._send(401, b"Error processing request.", "text/plain")
                     return self._json(state._signed_in(body["Username"], user[1]))
+                if state.emby and path.startswith("/QuickConnect"):
+                    return self._send(404, b"not found", "text/plain")
                 if method == "GET" and path == "/QuickConnect/Enabled":
                     return self._json(state.quick_connect["enabled"])
                 if method == "POST" and path == "/QuickConnect/Initiate":
@@ -126,7 +135,7 @@ class FakeJellyfin:
                     return None
                 # -- signed in --
                 if method == "GET" and path == "/System/Info":
-                    return self._json({"ServerName": "Fake Jellyfin", "Version": "10.10.7", "Id": SERVER_ID})
+                    return self._json(state._info())
                 if method == "GET" and path == "/Library/VirtualFolders":
                     return self._json([
                         {"Name": "Shows", "ItemId": LIBRARY_ID, "CollectionType": "tvshows"},
@@ -155,6 +164,8 @@ class FakeJellyfin:
                         if not tag:
                             return self._send(404)
                         return self._send(200, state.pictures.get(item["Id"]) or jpeg(sum(map(ord, item["Id"] + tag))), "image/jpeg")
+                    if method in ("POST", "DELETE") and state.read_only_media:
+                        return self._send(500, b"Error processing request.", "text/plain")
                     if method == "POST":
                         if self.headers.get("Content-Type") != "image/jpeg":
                             return self._send(400)
@@ -179,6 +190,11 @@ class FakeJellyfin:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
+    def _info(self) -> dict:
+        if self.emby:
+            return {"ServerName": self.name, "Version": "4.10.2.0", "Id": SERVER_ID, "LocalAddresses": []}
+        return {"ServerName": self.name, "Version": "10.10.7", "Id": SERVER_ID, "ProductName": "Jellyfin Server"}
+
     def _signed_in(self, username: str, admin: bool) -> dict:
         return {"AccessToken": TOKEN, "ServerId": SERVER_ID, "User": {"Id": gid(1), "Name": username, "Policy": {"IsAdministrator": admin}}}
 
@@ -188,7 +204,7 @@ class FakeJellyfin:
     def set_picture(self, item_id: str, image: bytes) -> None:
         self._n += 1
         self.pictures[item_id] = image
-        self.item(item_id)["ImageTags"] = {"Primary": f"up{self._n}"}
+        self.item(item_id)["ImageTags"] = {"Primary": f"up{self._n}_63931" if self.emby else f"up{self._n}"}
 
     def refresh_replacing_images(self) -> None:
         """Like "Refresh metadata" with "Replace existing images": pictures go back to the agent's."""

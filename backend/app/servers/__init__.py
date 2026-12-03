@@ -51,6 +51,10 @@ def client_for(db: Session, server: MediaServer, timeout: float | None = None) -
         from .jellyfin import JellyfinClient
 
         return JellyfinClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
+    if server.kind == "emby":
+        from .emby import EmbyClient
+
+        return EmbyClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
     raise ServerError(f"FrameTxt can't talk to {label(server.kind)} servers yet", kind="unsupported")
 
 
@@ -60,6 +64,10 @@ def capabilities_of(kind: str) -> Capabilities:
         from .jellyfin import JellyfinClient
 
         return JellyfinClient.capabilities
+    if kind == "emby":
+        from .emby import EmbyClient
+
+        return EmbyClient.capabilities
     from .plex import PlexServerClient
 
     return PlexServerClient.capabilities
