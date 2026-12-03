@@ -31,6 +31,15 @@ What A means in practice:
 - Setup connects one server. "Change server" in Settings swaps it, as it does for Plex today. Swapping to a
   different server keeps the cards and their versions, but they need sending again. The old server's
   sent state and backups are dropped, after a warning that says how many cards that is.
+  **Built Dec 3, 2026** (branch `media-servers-keep-on-switch`, `servers/switch.py`): connecting a different
+  server reads it in full first. Shows with cards or a title style are found by TMDB, TVDB or IMDb id, then by
+  title (+ year); an id or title two shows share isn't a match. Episodes with cards are found by season and
+  number, then by video file name. Found shows move over as the same rows (cards, versions, title styles and hand
+  edits kept), their libraries are turned on with the old spoiler-safe / auto-send switches, and sent cards go
+  back to approved. Shows not found go with their cards. The 409 carries `replacing.keep` (kept / deleted counts,
+  the missing shows) when FrameTxt could read the new server first; Quick Connect and a password not sent yet get
+  the rule instead, and Setup's library step says what was kept afterwards. No migration. Plex → another Plex
+  server still doesn't ask, but now keeps cards the same way.
 - No "+ Add a server", no source/destination labels, no per-server switches in the editor. Every "Plex" in the
   UI becomes the connected server's kind.
 - Step 4 (several servers) stays on the list as later work, not part of this round.
@@ -203,6 +212,10 @@ as Phase 4. Step 3 depends on Tofa's API. Step 4 is medium.
 ## 6. Things to decide or check
 
 1. ~~One server or several~~ **Decided Dec 2, 2026: one server of any kind (A)**; several servers is later work (§1).
+   **Order confirmed Dec 3, 2026:** keeping cards on switch → Dexter's real-server checks → Emby → B (step 4). Sized
+   Dec 3 as about steps 1a–1d together; the risky parts are the `episode_link` migration and partly-sent states. A
+   cheaper first cut is "copies": other servers get each Send with their own backup, only the main server is
+   checked after syncs, one status plus "also on Jellyfin".
 2. ~~Locking on Jellyfin/Emby~~ **Decided Dec 2, 2026: don't lock**; the change check after each sync catches
    replaced cards (§2).
 3. **Test servers**: which of Jellyfin / Emby / Tofa can Dexter run against his library? Docker containers pointed

@@ -5,8 +5,9 @@ password, Quick Connect, or an API key. FrameTxt keeps only the token Jellyfin g
 is sent to Jellyfin once and never stored or logged.
 
 FrameTxt works with one server at a time. Connecting a different server than the one connected
-replaces it and deletes its shows and cards, so these routes refuse with 409 and say what would go
-(`replacing`) unless the request says `replace: true`.
+replaces it: shows found on the new server keep their cards (servers/switch.py), the rest are deleted.
+These routes refuse with 409 and say what would happen (`replacing`, with `keep` once the new server
+has been read) unless the request says `replace: true`.
 """
 
 from __future__ import annotations
@@ -46,33 +47,29 @@ def _lib_out(db: Session, lib: Library) -> dict[str, Any]:
     return {"id": lib.id, "title": lib.title, "enabled": lib.enabled, "auto_apply": lib.auto_apply, "spoiler_safe": lib.spoiler_safe, "show_count": count}
 
 
-def _guard(db: Session, kind: str, server_uid: str, replace: bool) -> None:
-    gone = servers.replacing(db, kind, server_uid)
+def _guard(db: Session, kind: str, server_uid: str, replace: bool, catalog=None) -> None:
+    gone = servers.replacing(db, kind, server_uid, catalog)
     if gone is not None and not replace:
-        raise HTTPException(
-            409,
-            {
-                "message": f"FrameTxt is connected to {gone['label']} ({gone['name']}). Connecting this server replaces it, "
-                f"and its {gone['cards']} cards are deleted from FrameTxt.",
-                "replacing": gone,
-            },
-        )
+        raise HTTPException(409, {"message": servers.replace_message(gone, servers.label(kind)), "replacing": gone})
 
 
 def _connect(db: Session, *, base_url: str, token: str, replace: bool) -> dict[str, Any]:
     client = jellyfin.JellyfinClient(base_url, token, settings_store.client_identifier(db), timeout=_timeout())
     ident = client.identity()  # proves the token works
-    _guard(db, "jellyfin", ident.server_uid, replace)
     name = client.server_name()
     client.tv_libraries()  # admin only in Jellyfin: refuses (403) before anything is saved
+    catalog = servers.catalog_for_switch(db, "jellyfin", ident.server_uid, client)
+    _guard(db, "jellyfin", ident.server_uid, replace, catalog)
     server = servers.save_server(
-        db, kind="jellyfin", name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version
+        db, kind="jellyfin", name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version,
+        catalog=catalog,
     )
     libs = servers.refresh_libraries(db, server, client)
     log.info("Connected to Jellyfin %s at %s (%d TV libraries)", name, base_url, len(libs))
     return {
         "server": {"kind": server.kind, "label": "Jellyfin", "name": server.name, "base_url": server.base_url, "version": server.version},
         "libraries": [_lib_out(db, lib) for lib in libs],
+        "switched": server.switched,
     }
 
 

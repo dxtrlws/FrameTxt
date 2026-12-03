@@ -32,7 +32,7 @@ export function JellyfinConnect({
 }: {
   connectWith: ConnectWith;
   askReplace: AskReplace;
-  onConnected: (libs: LibraryInfo[]) => Promise<void>;
+  onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
   onBack: () => void;
   setError: (e: string | null) => void;
 }) {
@@ -153,7 +153,7 @@ function QuickConnect({
 }: {
   server: JellyfinCheck;
   askReplace: AskReplace;
-  onConnected: (libs: LibraryInfo[]) => Promise<void>;
+  onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
   usePassword: () => void;
   setError: (e: string | null) => void;
 }) {
@@ -211,7 +211,7 @@ function QuickConnect({
         if (round.current !== mine) return;
         if (res.authorized && res.libraries) {
           round.current++;
-          await onConnected(res.libraries);
+          await onConnected(res.libraries, res.switched);
           return;
         }
       }

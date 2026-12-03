@@ -15,8 +15,10 @@ export class ApiError extends Error {
   }
 }
 
-/** What connecting another server would replace (its cards are deleted from FrameTxt). */
-export type Replacing = { name: string; kind: string; label: string; cards: number; sent: number };
+/** What connecting another server would replace. `keep` (once the new server has been read): cards of shows
+ * found on it are kept and need sending again; the rest are deleted. */
+export type Replacing = { name: string; kind: string; label: string; cards: number; sent: number; keep?: SwitchKeep };
+export type SwitchKeep = { cards: number; shows: number; lost_cards: number; lost_shows: string[]; lost_show_count: number };
 
 /** Every request carries this header; FrameTxt refuses changes without it (another site can't add it). */
 export const FRAMETXT_HEADER = { "X-FrameTxt": "1" };
@@ -143,7 +145,7 @@ export type JellyfinCheck = {
 };
 
 /** What a connect route gives back. */
-export type Connected = { libraries: LibraryInfo[] };
+export type Connected = { libraries: LibraryInfo[]; switched?: (SwitchKeep & { to_send: number }) | null };
 
 export type EpisodeRow = {
   id: number;

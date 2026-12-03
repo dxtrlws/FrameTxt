@@ -1,8 +1,29 @@
 import { useEffect } from "react";
 import type { Replacing } from "./api";
-import { Button } from "./ui";
+import { Button, cx } from "./ui";
 
-/** FrameTxt works with one media server at a time: say what connecting another one deletes, and ask. */
+/** "Show A, Show B and 3 more". */
+export function lostList(keep: { lost_shows: string[]; lost_show_count: number }): string {
+  const more = keep.lost_show_count - keep.lost_shows.length;
+  return more > 0 ? `${keep.lost_shows.join(", ")} and ${more} more` : keep.lost_shows.join(", ");
+}
+
+const cards = (n: number) => `${n} ${n === 1 ? "card" : "cards"}`;
+
+function Point({ tone, children }: { tone: "keep" | "lose" | "muted"; children: React.ReactNode }) {
+  return (
+    <li className={cx("flex gap-2.5", tone === "muted" && "text-muted")}>
+      <span
+        className={cx("mt-2 h-1.5 w-1.5 shrink-0 rounded-full", tone === "keep" ? "bg-approved" : tone === "lose" ? "bg-failed" : "bg-muted")}
+      />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/** FrameTxt works with one media server at a time: say what connecting another one keeps and deletes, and ask.
+ * `replacing.keep` is there once FrameTxt has read the new server; before that (Quick Connect, a password not
+ * sent yet) the dialog says the rule instead of the numbers. */
 export function ReplaceServerDialog({
   replacing,
   newLabel,
@@ -17,7 +38,9 @@ export function ReplaceServerDialog({
   const old = replacing.label;
   const sameKind = old === newLabel;
   const title = sameKind ? `Replace ${replacing.name}?` : `Replace ${old} with ${newLabel}?`;
-  const cards = replacing.cards;
+  const keep = replacing.keep;
+  const lost = keep ? keep.lost_cards : 0;
+  const risky = keep ? lost > 0 : replacing.cards > 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onKeep();
@@ -39,29 +62,39 @@ export function ReplaceServerDialog({
           FrameTxt works with one media server at a time. Connecting this {newLabel} server takes the place of{" "}
           <span className="text-text">{replacing.name}</span>.
         </p>
-        <ul className="flex flex-col gap-2.5 rounded-xl border border-failed/30 bg-failed/[0.08] p-4 text-sm leading-[21px]">
-          <li className="flex gap-2.5">
-            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-failed" />
-            {cards > 0 ? (
-              <span>
-                <b>
-                  {cards} {cards === 1 ? "card is" : "cards are"} deleted from FrameTxt,
-                </b>{" "}
-                with each show's title style and the {old} originals FrameTxt backed up.
-              </span>
-            ) : (
-              <span>
-                <b>{old}'s shows are deleted from FrameTxt,</b> with each show's title style.
-              </span>
-            )}
-          </li>
-          <li className="flex gap-2.5 text-muted">
-            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-muted" />
-            <span>
-              {replacing.sent > 0 ? `The cards already in ${old} stay there. ` : ""}Your settings and Default title style are kept, and
-              shows are read fresh from {newLabel}.
-            </span>
-          </li>
+        <ul className="flex flex-col gap-2.5 rounded-xl border border-line bg-raised/40 p-4 text-sm leading-[21px]">
+          {keep ? (
+            <>
+              {keep.cards > 0 && (
+                <Point tone="keep">
+                  <b>
+                    {cards(keep.cards)} in {keep.shows} {keep.shows === 1 ? "show" : "shows"} are kept,
+                  </b>{" "}
+                  with their title styles: {newLabel} has those shows. They need sending to {newLabel} again.
+                </Point>
+              )}
+              {keep.cards === 0 && keep.shows > 0 && (
+                <Point tone="keep">Title styles of the shows {newLabel} has are kept.</Point>
+              )}
+              {lost > 0 && (
+                <Point tone="lose">
+                  <b>{cards(lost)} are deleted</b> from FrameTxt: {newLabel} doesn't have {lostList(keep)}
+                  {keep.lost_show_count === 0 && "those episodes"}.
+                </Point>
+              )}
+            </>
+          ) : replacing.cards > 0 ? (
+            <Point tone="keep">
+              Cards for shows FrameTxt finds on {newLabel} are kept, with their title styles, and need sending again. Cards
+              for shows it can't find there are deleted. FrameTxt says how many once it's connected.
+            </Point>
+          ) : (
+            <Point tone="keep">Title styles of the shows {newLabel} has are kept.</Point>
+          )}
+          <Point tone="muted">
+            {replacing.sent > 0 ? `The cards already in ${old} stay there, and the ${old} originals FrameTxt backed up are dropped. ` : ""}
+            Your settings and Default title style are kept.
+          </Point>
         </ul>
         {replacing.sent > 0 && (
           <p className="text-sm leading-[21px] text-muted">
@@ -73,8 +106,12 @@ export function ReplaceServerDialog({
           <Button onClick={onKeep} autoFocus>
             Keep {sameKind ? replacing.name : old}
           </Button>
-          <Button className="bg-failed! font-bold text-ground! hover:brightness-110" onClick={onReplace}>
-            {cards > 0 ? `Replace and delete ${cards} ${cards === 1 ? "card" : "cards"}` : `Replace ${old}`}
+          <Button
+            variant={risky ? undefined : "primary"}
+            className={cx(risky && "bg-failed! font-bold text-ground! hover:brightness-110")}
+            onClick={onReplace}
+          >
+            {lost > 0 ? `Replace and delete ${cards(lost)}` : `Replace ${old}`}
           </Button>
         </div>
       </div>

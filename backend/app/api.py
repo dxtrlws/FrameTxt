@@ -158,19 +158,20 @@ def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
 def _finish_connect(
     db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None, replace: bool = False
 ):
-    gone = servers.replacing(db, "plex", machine_id)
-    if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces silently, as before
-        raise HTTPException(
-            409,
-            {
-                "message": f"FrameTxt is connected to {gone['label']} ({gone['name']}). Connecting Plex replaces it, "
-                f"and its {gone['cards']} cards are deleted from FrameTxt.",
-                "replacing": gone,
-            },
-        )
-    server = servers.save_server(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
-    libs = servers.refresh_libraries(db, server, PlexServerClient(client))
-    return {"server": {"name": server.name, "base_url": server.base_url, "version": server.version}, "libraries": [_lib_out(db, lib) for lib in libs]}
+    adapter = PlexServerClient(client)
+    catalog = servers.catalog_for_switch(db, "plex", machine_id, adapter)
+    gone = servers.replacing(db, "plex", machine_id, catalog)
+    if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces without asking, as before
+        raise HTTPException(409, {"message": servers.replace_message(gone, "Plex"), "replacing": gone})
+    server = servers.save_server(
+        db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version, catalog=catalog
+    )
+    libs = servers.refresh_libraries(db, server, adapter)
+    return {
+        "server": {"name": server.name, "base_url": server.base_url, "version": server.version},
+        "libraries": [_lib_out(db, lib) for lib in libs],
+        "switched": server.switched,
+    }
 
 
 @router.post("/plex/servers/{machine_id}/connect")

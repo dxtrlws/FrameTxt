@@ -329,7 +329,8 @@ def test_switching_servers_asks_first(client, fake_jellyfin, fake_plex):
 
     _connect(client, fake_jellyfin, replace=True)
     assert client.get("/api/status").json()["server"]["kind"] == "jellyfin"
-    assert client.get("/api/shows").json()["shows"] == []  # Plex's shows went with it (a sync brings Jellyfin's)
+    # Harbor Lights (laid out) is on Jellyfin too, so it stays with its cards; the rest come with a sync.
+    assert [s["title"] for s in client.get("/api/shows").json()["shows"]] == ["Harbor Lights"]
 
     # And back: Plex's routes don't silently replace Jellyfin either.
     back = client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN})
@@ -369,3 +370,112 @@ def test_webhook_plugin_lays_out_the_new_episode(client, fake_jellyfin):
     plex_call = {"event": "library.new", "Metadata": {"type": "episode", "grandparentTitle": "Harbor Lights", "title": "Riptide"}}
     assert client.post(f"/api/plex/webhook?code={code}", json=plex_call).json()["action"] == "other_server"
     assert client.post(f"/api/servers/webhook?code={code}", content=b"[1]", headers={"content-type": "application/json"}).status_code == 400
+
+
+def _plex_with_cards(client, fake_plex):
+    """Plex connected, Harbor Lights laid out, its first card sent (and locked) to Plex."""
+    from fakeplex import TOKEN as PLEX_TOKEN
+
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
+    client.post("/api/sync")
+    show = next(s for s in client.get("/api/shows").json()["shows"] if s["title"] == "Harbor Lights")
+    client.post(f"/api/shows/{show['id']}/layout", json={})
+    _drain()
+    eps = [e for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]]
+    _send(client, eps[0]["card_id"])
+    assert client.get(f"/api/cards/{eps[0]['card_id']}").json()["card"]["status"] == "applied"
+    return show, eps
+
+
+def test_switching_servers_keeps_cards_for_shows_it_finds(client, fake_jellyfin, fake_plex):
+    """Plex → Jellyfin: Harbor Lights is found on Jellyfin (same TMDB id), so its cards, versions and title style stay;
+    the sent card needs sending again. The switch says beforehand how many cards are kept."""
+    from app.db import session_scope
+    from app.models import Card, Theme
+
+    show, eps = _plex_with_cards(client, fake_plex)
+    with session_scope() as db:
+        versions = {c.id: c.current_version_id for c in db.query(Card).all()}
+        assert db.query(Theme).filter(Theme.show_id == show["id"]).count() == 1
+
+    body = {"base_url": fake_jellyfin.url, "api_key": TOKEN}
+    asked = client.post("/api/servers/jellyfin/api-key", json=body)
+    assert asked.status_code == 409
+    keep = asked.json()["detail"]["replacing"]["keep"]
+    assert keep == {"cards": len(eps), "shows": 1, "lost_cards": 0, "lost_shows": [], "lost_show_count": 0}
+    assert "kept" in asked.json()["detail"]["message"]
+
+    done = client.post("/api/servers/jellyfin/api-key", json={**body, "replace": True})
+    assert done.status_code == 200, done.text
+    assert done.json()["switched"]["cards"] == len(eps) and done.json()["switched"]["to_send"] == 1
+    libs = client.get("/api/libraries").json()["libraries"]
+    assert [(lib["title"], lib["enabled"]) for lib in libs] == [("Shows", True)]  # turned on for the show it holds
+
+    shows = client.get("/api/shows").json()["shows"]
+    assert [(s["id"], s["title"]) for s in shows] == [(show["id"], "Harbor Lights")]  # the same show, moved
+    sent = client.get(f"/api/cards/{eps[0]['card_id']}").json()
+    assert sent["card"]["status"] == "approved"  # on Plex, not on Jellyfin yet
+    with session_scope() as db:
+        assert {c.id: c.current_version_id for c in db.query(Card).all()} == versions
+        assert db.query(Theme).filter(Theme.show_id == show["id"]).count() == 1
+        assert all(c.applied_version_id is None for c in db.query(Card).all())
+
+    # A sync fills in the rest without a second Harbor Lights, and the card goes to Jellyfin.
+    client.post("/api/sync")
+    shows = client.get("/api/shows").json()["shows"]
+    assert sorted(s["title"] for s in shows) == ["Harbor Lights", "The Quiet Year"]
+    detail = client.get(f"/api/shows/{show['id']}").json()
+    assert [e["card_id"] for e in detail["seasons"][0]["episodes"] if e["card_id"]] == [e["card_id"] for e in eps]
+    assert client.post(f"/api/cards/{eps[0]['card_id']}/apply").status_code == 200
+    _drain()
+    assert client.get(f"/api/cards/{eps[0]['card_id']}").json()["card"]["status"] == "applied"
+    assert "server_replaced" in _actions(client)
+
+
+def test_switching_servers_drops_shows_it_cannot_find(client, fake_jellyfin, fake_plex):
+    """A show the new server doesn't have (no shared id, another title) goes with its cards, and the warning names it."""
+    show, eps = _plex_with_cards(client, fake_plex)
+    a = fake_jellyfin.shows[0]
+    a["Name"], a["SortName"], a["ProviderIds"] = "Lighthouse Keepers", "Lighthouse Keepers", {}
+
+    body = {"base_url": fake_jellyfin.url, "api_key": TOKEN}
+    keep = client.post("/api/servers/jellyfin/api-key", json=body).json()["detail"]["replacing"]["keep"]
+    assert keep["cards"] == 0 and keep["lost_cards"] == len(eps) and keep["lost_shows"] == ["Harbor Lights"]
+    done = client.post("/api/servers/jellyfin/api-key", json={**body, "replace": True}).json()
+    assert done["switched"]["lost_cards"] == len(eps)
+    assert client.get("/api/shows").json()["shows"] == []
+    assert client.get(f"/api/cards/{eps[0]['card_id']}").status_code == 404
+
+
+def test_matching_episodes_by_number_then_file_name():
+    """Episodes are found by season and number; one renumbered on the new server is found by its file name."""
+    from types import SimpleNamespace
+
+    from app.servers import switch
+    from app.servers.base import EpisodeInfo, LibraryInfo, ShowInfo
+
+    def ep(rid, season, number, path=None):
+        return EpisodeInfo(rid, "s1", season, number, "t", None, None, file_path=path)
+
+    catalog = switch.Catalog(
+        [LibraryInfo("1", "TV")],
+        {"1": [ShowInfo("s1", "Harbor Lights", None, 2021, tmdb_id=5001)]},
+        {"1": [ep("n1", 1, 1), ep("n2", 2, 7, "/tv/Harbor Lights - S01E02.mkv")]},
+    )
+    card = object()
+    old_eps = [
+        SimpleNamespace(id=1, season=1, number=1, file_path=None, card=card),
+        SimpleNamespace(id=2, season=1, number=2, file_path=r"D:\TV\Harbor Lights - S01E02.mkv", card=card),
+        SimpleNamespace(id=3, season=1, number=3, file_path=None, card=card),
+    ]
+    old_show = SimpleNamespace(id=9, title="Harbor Lights", year=2021, tmdb_id=5001, tvdb_id=None, imdb_id=None, episodes=old_eps)
+
+    class FakeDb:
+        def scalars(self, _stmt):
+            return [old_show]
+
+    p = switch.plan(FakeDb(), SimpleNamespace(id=1), catalog)
+    assert {k: v.remote_id for k, v in p.episodes.items()} == {1: "n1", 2: "n2"}
+    assert (p.kept_cards, p.lost_cards, p.lost_shows) == (2, 1, [])

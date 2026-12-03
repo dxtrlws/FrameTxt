@@ -62,6 +62,9 @@ class MediaServer(Base):
 
     libraries: Mapped[list[Library]] = relationship(back_populates="server", cascade="all, delete-orphan", passive_deletes=True)
 
+    # Not stored: what connecting this server kept from the one it replaced (servers.save_server).
+    switched = None
+
 
 class Library(Base):
     __tablename__ = "library"

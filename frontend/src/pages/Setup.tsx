@@ -3,9 +3,9 @@ import { api, ApiError, type Connected, type LibraryInfo, type PlexServerResourc
 import { navigate } from "../router";
 import { inputClass, PasswordInput, RESET_COMMAND } from "./SignIn";
 import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
-import { ReplaceServerDialog } from "../ReplaceServerDialog";
+import { lostList, ReplaceServerDialog } from "../ReplaceServerDialog";
 import { JellyfinConnect } from "./SetupJellyfin";
-import { Button, cx, Logo, Spinner, Toggle } from "../ui";
+import { Banner, Button, cx, Logo, Spinner, Toggle } from "../ui";
 
 type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "libraries" | "tmdb" | "ai" | "media";
 
@@ -49,6 +49,7 @@ export function Setup({
   });
   const [error, setError] = useState<string | null>(null);
   const [libraries, setLibraries] = useState<LibraryInfo[] | null>(null);
+  const [switched, setSwitched] = useState<Connected["switched"]>(null);
   const [servers, setServers] = useState<PlexServerResource[]>([]);
   const [ask, setAsk] = useState<{ replacing: Replacing; label: string; answer: (yes: boolean) => void } | null>(null);
   const label = status?.server?.label ?? "your server";
@@ -80,7 +81,7 @@ export function Setup({
       if (!(await askReplace(e.replacing, newLabel))) return;
       res = await call(true);
     }
-    await connected(res.libraries);
+    await connected(res.libraries, res.switched);
   };
 
   const railState = (id: string) => {
@@ -93,8 +94,9 @@ export function Setup({
     navigate("/", true);
   };
 
-  const connected = async (libs: LibraryInfo[]) => {
+  const connected = async (libs: LibraryInfo[], switched?: Connected["switched"]) => {
     setLibraries(libs);
+    setSwitched(switched ?? null);
     setError(null);
     setStep("libraries");
     await onChanged();
@@ -177,6 +179,7 @@ export function Setup({
         {step === "libraries" && (
           <LibraryPick
             initial={libraries}
+            switched={switched}
             serverLabel={label}
             onChangeServer={() => setStep("server")}
             onDone={async () => {
@@ -518,12 +521,14 @@ function ManualConnect({
 
 function LibraryPick({
   initial,
+  switched,
   serverLabel,
   onChangeServer,
   onDone,
   setError,
 }: {
   initial: LibraryInfo[] | null;
+  switched?: Connected["switched"];
   serverLabel: string;
   onChangeServer: () => void;
   onDone: () => Promise<void>;
@@ -565,6 +570,16 @@ function LibraryPick({
         FrameTxt only reads the libraries you switch on. Movie libraries aren't listed: FrameTxt works on episode
         thumbnails.
       </StepHead>
+      {switched && (switched.cards > 0 || switched.lost_cards > 0) && (
+        <Banner tone="info" title={`Kept ${switched.cards} ${switched.cards === 1 ? "card" : "cards"} from your old server`}>
+          {switched.cards > 0 && `Libraries with those shows are switched on. `}
+          {switched.to_send > 0 && `${switched.to_send} ${switched.to_send === 1 ? "card was" : "cards were"} sent before: send ${switched.to_send === 1 ? "it" : "them"} again from Ready to send. `}
+          {switched.lost_cards > 0 &&
+            `${switched.lost_cards} ${switched.lost_cards === 1 ? "card" : "cards"} went: ${serverLabel} doesn't have ${
+              switched.lost_show_count > 0 ? lostList(switched) : "those episodes"
+            }.`}
+        </Banner>
+      )}
       {!libs ? (
         <div className="flex items-center gap-3 text-sm text-muted">
           <Spinner /> Reading libraries from {serverLabel}…
