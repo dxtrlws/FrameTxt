@@ -55,6 +55,10 @@ def client_for(db: Session, server: MediaServer, timeout: float | None = None) -
         from .emby import EmbyClient
 
         return EmbyClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
+    if server.kind == "tofa":
+        from .tofa import TofaClient
+
+        return TofaClient(server.base_url, crypto.decrypt(server.token), timeout=timeout)
     raise ServerError(f"FrameTxt can't talk to {label(server.kind)} servers yet", kind="unsupported")
 
 
@@ -68,6 +72,10 @@ def capabilities_of(kind: str) -> Capabilities:
         from .emby import EmbyClient
 
         return EmbyClient.capabilities
+    if kind == "tofa":
+        from .tofa import TofaClient
+
+        return TofaClient.capabilities
     from .plex import PlexServerClient
 
     return PlexServerClient.capabilities

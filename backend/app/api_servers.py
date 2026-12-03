@@ -1,8 +1,8 @@
 """Connecting a media server other than Plex (Plex keeps its own routes in api.py).
 
-Jellyfin (step 1b of docs/MediaServers-Plan.md) and Emby (step 2): check the address, then sign in with an
-admin's password, Quick Connect (Jellyfin only), or an API key. FrameTxt keeps only the token the server gives
-back; a password is sent to the server once and never stored or logged.
+Jellyfin (step 1b of docs/MediaServers-Plan.md), Emby (step 2) and Tofa (step 3): check the address, then sign
+in with an admin's password, Quick Connect (Jellyfin only), or an API key (the only way for Tofa). FrameTxt keeps
+only the token the server gives back; a password is sent to the server once and never stored or logged.
 
 FrameTxt works with one server at a time. Connecting a different server than the one connected
 replaces it: shows found on the new server keep their cards (servers/switch.py), the rest are deleted.
@@ -25,7 +25,7 @@ from . import servers, settings_store
 from .config import get_settings
 from .db import get_db
 from .models import Library, Show
-from .servers import emby, jellyfin
+from .servers import emby, jellyfin, tofa
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/servers")
@@ -53,10 +53,15 @@ def _guard(db: Session, kind: str, server_uid: str, replace: bool, catalog=None)
         raise HTTPException(409, {"message": servers.replace_message(gone, servers.label(kind)), "replacing": gone})
 
 
-# Jellyfin and Emby share one API (servers/emby.py); each kind has its client and sign-in functions here.
+def _tofa_info(base_url: str, client_id: str, timeout: float = 15.0) -> dict[str, Any]:
+    return tofa.public_info(base_url, timeout)
+
+
+# Each kind's client, its check (needs no sign-in) and its password sign-in (None: API key only).
 _KINDS: dict[str, Any] = {
     "jellyfin": (jellyfin.JellyfinClient, jellyfin.public_info, jellyfin.sign_in_with_password),
     "emby": (emby.EmbyClient, emby.public_info, emby.sign_in_with_password),
+    "tofa": (tofa.TofaClient, _tofa_info, None),
 }
 
 
@@ -108,7 +113,7 @@ class JellyfinQuickConnect(ServerAddress):
 
 @router.post("/{kind}/check")
 def server_check(kind: str, body: ServerAddress, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Is there a Jellyfin (or Emby) server at this address? Its name and version, whether Quick Connect
+    """Is there a Jellyfin, Emby or Tofa server at this address? Its name and version, whether Quick Connect
     is on (Jellyfin only), and what connecting it would replace. Needs no sign-in."""
     _client, public_info, _sign_in = _kind(kind)
     base = _base_url(body.base_url)
@@ -126,6 +131,8 @@ def server_check(kind: str, body: ServerAddress, db: Session = Depends(get_db)) 
 @router.post("/{kind}/password")
 def server_password(kind: str, body: ServerPassword, db: Session = Depends(get_db)) -> dict[str, Any]:
     _client, public_info, sign_in = _kind(kind)
+    if sign_in is None:
+        raise HTTPException(404, f"{servers.label(kind)} signs in with an API key")
     base = _base_url(body.base_url)
     cid = settings_store.client_identifier(db)
     _guard(db, kind, str(public_info(base, cid, timeout=_timeout())["Id"]), body.replace)

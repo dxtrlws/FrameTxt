@@ -81,6 +81,7 @@ def apply_card(card_id: int, progress=None) -> None:
         remote_id, section, episode_id = ep.remote_id, library.remote_key, ep.id
         version_id = version.id
         jpeg = render.read_bytes()
+        sent_before = card.applied_thumb_url  # the card's earlier upload, when it's sent again
 
     say("Backing up the original thumbnail")
     backup_original(card_id)  # saved (or known to be absent) before anything is uploaded
@@ -95,6 +96,8 @@ def apply_card(card_id: int, progress=None) -> None:
         say("Locking the thumbnail")
         client.set_thumb_lock(section, remote_id, True)
     thumb = client.episode_thumb(remote_id)
+    if client.capabilities.removes_upload and sent_before and sent_before != thumb:
+        client.remove_upload(remote_id, sent_before)  # Tofa keeps every upload; don't pile up old versions
     log.info("Card %s: on %s%s; its thumbnail path is now %s", card_id, client.label, " and locked" if locked else " (not locked)", thumb)
 
     with session_scope() as db:
@@ -123,17 +126,25 @@ def restore_card(card_id: int, progress=None) -> None:
         remote_id, section, episode_id = ep.remote_id, library.remote_key, ep.id
         row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
         original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
+        sent = card.applied_thumb_url
         client = _client(db)
-    if original is not None:
+    if client.capabilities.removes_upload:
+        # Tofa: delete the card's upload and Tofa shows what it would by itself (nothing is uploaded back)
+        say("Removing the card")
+        client.remove_upload(remote_id, sent)
+        how = "card's upload removed"
+    elif original is not None:
         say("Putting the original back")
         client.upload_thumb(remote_id, original)
+        how = "original put back"
     else:
         client.clear_thumb(remote_id)  # nothing there before the card (Plex: keeps it, as before)
+        how = "no backup"
     if client.capabilities.can_lock:
         say("Unlocking the thumbnail")
         client.set_thumb_lock(section, remote_id, False)
     thumb = client.episode_thumb(remote_id)
-    log.info("Card %s: %s item %s restored (%s); thumbnail path %s", card_id, client.label, remote_id, "original put back" if original else "no backup", thumb)
+    log.info("Card %s: %s item %s restored (%s); thumbnail path %s", card_id, client.label, remote_id, how, thumb)
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode

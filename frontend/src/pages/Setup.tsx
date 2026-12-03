@@ -7,10 +7,10 @@ import { lostList, ReplaceServerDialog } from "../ReplaceServerDialog";
 import { JellyfinConnect } from "./SetupJellyfin";
 import { Banner, Button, cx, Logo, Spinner, Toggle } from "../ui";
 
-type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "emby" | "libraries" | "tmdb" | "ai" | "media";
+type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "emby" | "tofa" | "libraries" | "tmdb" | "ai" | "media";
 
 const ORDER = ["account", "server", "libraries", "tmdb", "ai", "media"];
-const CONNECTING: Step[] = ["server", "plex", "servers", "manual", "jellyfin", "emby"];
+const CONNECTING: Step[] = ["server", "plex", "servers", "manual", "jellyfin", "emby", "tofa"];
 const railIndex = (s: Step) => (CONNECTING.includes(s) ? 1 : ORDER.indexOf(s));
 
 /** Connect to a server, asking first when that replaces the connected one (the route says so with a 409). */
@@ -42,7 +42,7 @@ export function Setup({
   const [step, setStep] = useState<Step>(() => {
     if (accountOnly) return "account";
     const asked = new URLSearchParams(window.location.search).get("step") as Step | null;
-    const connecting: Step[] = ["server", "plex", "jellyfin", "emby"];
+    const connecting: Step[] = ["server", "plex", "jellyfin", "emby", "tofa"];
     if (asked && connecting.includes(asked)) return asked;
     if (asked && ["tmdb", "ai", "media", "libraries"].includes(asked)) return status?.server ? asked : "server";
     return status?.server ? "libraries" : "server";
@@ -164,7 +164,7 @@ export function Setup({
           <ServerPick servers={servers} connectWith={connectWith} onManual={() => setStep("manual")} setError={setError} />
         )}
         {step === "manual" && <ManualConnect connectWith={connectWith} onBack={() => setStep("plex")} setError={setError} />}
-        {(step === "jellyfin" || step === "emby") && (
+        {(step === "jellyfin" || step === "emby" || step === "tofa") && (
           <JellyfinConnect
             key={step}
             kind={step}
@@ -239,43 +239,35 @@ const CHEVRON = (
   </svg>
 );
 
-const SERVER_KINDS: { kind: "plex" | "jellyfin" | "emby" | null; name: string; hint: string }[] = [
+type ServerChoice = "plex" | "jellyfin" | "emby" | "tofa";
+
+const SERVER_KINDS: { kind: ServerChoice; name: string; hint: string }[] = [
   { kind: "plex", name: "Plex", hint: "Sign in with your Plex account, or enter the address and a token." },
   { kind: "jellyfin", name: "Jellyfin", hint: "Sign in as an admin with Quick Connect, a password or an API key." },
   { kind: "emby", name: "Emby", hint: "Sign in as an admin with a password or an API key." },
-  { kind: null, name: "Tofa", hint: "For now, Settings → Files next to the video saves cards where Tofa finds them." },
+  { kind: "tofa", name: "Tofa", hint: "Connect with an API key that can change artwork." },
 ];
 
-function ChooseServer({ onPick }: { onPick: (kind: "plex" | "jellyfin" | "emby") => void }) {
+function ChooseServer({ onPick }: { onPick: (kind: ServerChoice) => void }) {
   return (
     <>
       <StepHead n={2} title="Connect your media server">
         FrameTxt reads your episodes from it and sends finished cards back.
       </StepHead>
       <div className="flex flex-col gap-2">
-        {SERVER_KINDS.map((s) =>
-          s.kind ? (
-            <button
-              key={s.name}
-              onClick={() => onPick(s.kind!)}
-              className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5 text-left transition-colors hover:border-accent/60 hover:bg-raised/50"
-            >
-              <span className="flex flex-1 flex-col gap-1">
-                <span className="text-sm font-semibold">{s.name}</span>
-                <span className="text-xs text-muted">{s.hint}</span>
-              </span>
-              {CHEVRON}
-            </button>
-          ) : (
-            <div key={s.name} className="flex items-center gap-4 rounded-lg border border-dashed border-line px-4 py-3.5 opacity-70">
-              <span className="flex flex-1 flex-col gap-1">
-                <span className="text-sm font-semibold text-muted">{s.name}</span>
-                <span className="text-xs text-muted">{s.hint}</span>
-              </span>
-              <span className="font-mono text-[10px] tracking-wider text-muted uppercase">Coming soon</span>
-            </div>
-          ),
-        )}
+        {SERVER_KINDS.map((s) => (
+          <button
+            key={s.name}
+            onClick={() => onPick(s.kind)}
+            className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5 text-left transition-colors hover:border-accent/60 hover:bg-raised/50"
+          >
+            <span className="flex flex-1 flex-col gap-1">
+              <span className="text-sm font-semibold">{s.name}</span>
+              <span className="text-xs text-muted">{s.hint}</span>
+            </span>
+            {CHEVRON}
+          </button>
+        ))}
       </div>
     </>
   );

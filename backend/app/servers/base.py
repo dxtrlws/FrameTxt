@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any, Protocol
 
 # kind -> the name shown in the app
-KINDS: dict[str, str] = {"plex": "Plex", "jellyfin": "Jellyfin", "emby": "Emby"}
+KINDS: dict[str, str] = {"plex": "Plex", "jellyfin": "Jellyfin", "emby": "Emby", "tofa": "Tofa"}
 
 
 def label(kind: str | None) -> str:
@@ -37,6 +37,7 @@ class Capabilities:
     has_choices: bool = True  # the server offers other pictures for an episode (editor: server stills)
     has_file_paths: bool = True  # episodes come with their video file's path (frame grabs, files next to the video)
     has_webhook: bool = True  # the server can tell FrameTxt about new episodes
+    removes_upload: bool = False  # Restore deletes the card's upload (`remove_upload`) instead of uploading the original
 
 
 @dataclass(frozen=True)
@@ -128,5 +129,7 @@ class ServerClient(Protocol):
     def upload_thumb(self, remote_id: str, image: bytes) -> None: ...
 
     def clear_thumb(self, remote_id: str) -> None: ...  # Restore when there was no picture before the card
+
+    def remove_upload(self, remote_id: str, ref: str) -> None: ...  # only if capabilities.removes_upload
 
     def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None: ...  # only if capabilities.can_lock

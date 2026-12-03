@@ -738,6 +738,7 @@ export function NewEpisodesForm() {
   const label = st.label;
   const jellyfin = st.kind === "jellyfin";
   const emby = st.kind === "emby";
+  const tofa = st.kind === "tofa";
 
   const copy = async () => {
     try {
@@ -773,7 +774,13 @@ export function NewEpisodesForm() {
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-0.5">
             <span className="text-sm">
-              {jellyfin ? "Jellyfin webhook (Webhook plugin)" : emby ? "Emby webhook (Notifications)" : "Plex webhook (Plex Pass)"}
+              {jellyfin
+                ? "Jellyfin webhook (Webhook plugin)"
+                : emby
+                  ? "Emby webhook (Notifications)"
+                  : tofa
+                    ? "Tofa webhook (Notifications)"
+                    : "Plex webhook (Plex Pass)"}
             </span>
             <span className="text-xs text-muted">
               {label} tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
@@ -815,7 +822,21 @@ export function NewEpisodesForm() {
               </div>
             </div>
 
-            {emby ? (
+            {tofa ? (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  In Tofa, open <span className="text-text">Settings → Notifications</span>, click{" "}
+                  <span className="text-text">Add destination</span> and pick <span className="text-text">Any URL</span>.
+                </li>
+                <li>
+                  Paste the address above as the <span className="text-text">URL</span>.
+                </li>
+                <li>
+                  Tick <span className="text-text">New episodes</span> only, then <span className="text-text">Save</span>.
+                </li>
+                <li>Add an episode to Tofa (or wait for one): it shows up below. Tofa may wait a minute or two before calling.</li>
+              </ol>
+            ) : emby ? (
               <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
                 <li>
                   In Emby, open <span className="text-text">Settings → Notifications</span>, click{" "}

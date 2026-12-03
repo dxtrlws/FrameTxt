@@ -12,9 +12,12 @@ const METHODS: { id: Method; label: string }[] = [
   { id: "key", label: "API key" },
 ];
 
-/** Jellyfin and Emby share this step (Emby is the server Jellyfin was forked from; it has no Quick Connect). */
-export type ServerKind = "jellyfin" | "emby";
-const LABEL: Record<ServerKind, string> = { jellyfin: "Jellyfin", emby: "Emby" };
+/** Jellyfin, Emby and Tofa share this step. Emby (the server Jellyfin was forked from) has no Quick Connect;
+ * Tofa only takes an API key. */
+export type ServerKind = "jellyfin" | "emby" | "tofa";
+const LABEL: Record<ServerKind, string> = { jellyfin: "Jellyfin", emby: "Emby", tofa: "Tofa" };
+const PORT: Record<ServerKind, string> = { jellyfin: "8096", emby: "8096", tofa: "33333" };
+const ALLOWED: Record<ServerKind, Method[]> = { jellyfin: ["quick", "password", "key"], emby: ["password", "key"], tofa: ["key"] };
 
 /** A refused sign-in, said for the way the user signed in. Other problems keep the server's own words. */
 function problem(e: unknown, method: Method, fallback: string, label: string): string {
@@ -43,7 +46,7 @@ export function JellyfinConnect({
   setError: (e: string | null) => void;
 }) {
   const label = LABEL[kind];
-  const methods = METHODS.filter((m) => kind === "jellyfin" || m.id !== "quick");
+  const methods = METHODS.filter((m) => ALLOWED[kind].includes(m.id));
   const [url, setUrl] = useState("http://");
   const [server, setServer] = useState<JellyfinCheck | null>(null);
   const [checking, setChecking] = useState(false);
@@ -58,7 +61,7 @@ export function JellyfinConnect({
       const found = await api.post<JellyfinCheck>(`/api/servers/${kind}/check`, { base_url: url });
       setServer(found);
       setUrl(found.base_url);
-      setMethod(found.quick_connect ? "quick" : "password");
+      setMethod(kind === "tofa" ? "key" : found.quick_connect ? "quick" : "password");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't reach that address.");
     }
@@ -68,7 +71,9 @@ export function JellyfinConnect({
   return (
     <>
       <StepHead n={2} title={`Connect ${label}`}>
-        Sign in as an administrator. {label} only lets admins change episode pictures.
+        {kind === "tofa"
+          ? "Connect with an API key that can change artwork. Tofa's API keys need a direct address, not tofa.tv."
+          : `Sign in as an administrator. ${label} only lets admins change episode pictures.`}
       </StepHead>
 
       <form onSubmit={check} className="flex flex-col gap-2.5 rounded-xl bg-raised/40 p-4">
@@ -84,7 +89,7 @@ export function JellyfinConnect({
               setUrl(e.target.value);
               setServer(null);
             }}
-            placeholder="http://192.168.1.30:8096"
+            placeholder={`http://192.168.1.30:${PORT[kind]}`}
             spellCheck={false}
             autoCapitalize="none"
             autoFocus
@@ -106,13 +111,19 @@ export function JellyfinConnect({
             </span>
           </p>
         ) : (
-          <p className="text-xs text-muted">The address FrameTxt's container can reach. {label}'s usual port is 8096.</p>
+          <p className="text-xs text-muted">
+            The address FrameTxt's container can reach. {label}'s usual port is {PORT[kind]}.
+          </p>
         )}
       </form>
 
       {server && (
         <div className="flex flex-col gap-[18px] rounded-xl bg-raised/40 p-4">
-          <div role="tablist" aria-label="How to sign in" className="flex gap-1 self-start rounded-full bg-ground p-1">
+          <div
+            role="tablist"
+            aria-label="How to sign in"
+            className={cx("flex gap-1 self-start rounded-full bg-ground p-1", methods.length < 2 && "hidden")}
+          >
             {methods.map((m) => (
               <button
                 key={m.id}
@@ -392,7 +403,12 @@ function ApiKeySignIn({
         />
       </label>
       <p className="text-xs text-muted">
-        {kind === "emby" ? (
+        {kind === "tofa" ? (
+          <>
+            Make one in Tofa: <span className="text-text">Settings → API → API keys</span>, with{" "}
+            <span className="text-text">Metadata and artwork edits</span> access.
+          </>
+        ) : kind === "emby" ? (
           <>
             Make one in Emby: <span className="text-text">Settings → Api Keys → New Api Key</span>.
           </>

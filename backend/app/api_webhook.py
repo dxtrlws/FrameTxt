@@ -5,6 +5,9 @@ FrameTxt syncs so new episodes of shows that have cards are laid out within a mi
   `thumb` image), to `/api/plex/webhook`.
 - Jellyfin needs its Webhook plugin: a Generic destination with "Send All Properties" sends flat JSON
   (`NotificationType: ItemAdded`, …), to `/api/servers/webhook`.
+- Emby's built-in webhooks send JSON (or a form with a JSON part) with `Event: library.new`.
+- Tofa's notifications ("Any URL") send JSON with `event: episode.imported`, `data` and `server`, and an
+  `x-tofa-event` header.
 
 Either address takes either kind; a call from a kind of server FrameTxt isn't connected to is noted
 and ignored. Webhooks carry no login, so the address has a secret code in it; Settings shows the full
@@ -32,6 +35,7 @@ from .models import utcnow
 from .servers import emby as emby_server
 from .servers import jellyfin as jellyfin_server
 from .servers import plex as plex_server
+from .servers import tofa as tofa_server
 from .servers.base import WebhookEvent
 
 log = logging.getLogger("frametxt.webhook")
@@ -46,7 +50,9 @@ _timer: threading.Timer | None = None
 
 # Where each kind of server sends its calls. Plex keeps its old address so webhooks set up before Jellyfin
 # support keep working; both addresses take either kind.
-WEBHOOK_PATHS = {"plex": "/api/plex/webhook", "jellyfin": "/api/servers/webhook", "emby": "/api/servers/webhook"}
+WEBHOOK_PATHS = {
+    "plex": "/api/plex/webhook", "jellyfin": "/api/servers/webhook", "emby": "/api/servers/webhook", "tofa": "/api/servers/webhook",
+}
 
 def _code(db: Session) -> str:
     code = settings_store.get(db, settings_store.WEBHOOK_CODE_KEY)
@@ -127,11 +133,13 @@ def _payload(body: bytes, content_type: str) -> dict[str, Any]:
     return json.loads(body.decode("utf-8", "replace") or "{}")
 
 
-def _parse(data: Any) -> WebhookEvent:
+def _parse(data: Any, headers: dict[str, str] | None = None) -> WebhookEvent:
     """Which kind of server sent this, by its shape: Jellyfin's plugin sends `NotificationType`, Emby sends
-    `Event` (Plex's is lower-case `event`)."""
+    `Event`, Tofa an `x-tofa-event` header and a `server` block (Plex's has lower-case `event` too)."""
     if not isinstance(data, dict):
         raise ValueError("not a JSON object")
+    if tofa_server.is_webhook(data, headers):
+        return tofa_server.parse_webhook(data)
     if "NotificationType" in data:
         return jellyfin_server.parse_webhook(data)
     if "Event" in data:
@@ -163,7 +171,7 @@ async def _receive(request: Request, code: str) -> dict[str, Any]:
         connected = server.kind if server else None
     body = await request.body()
     try:
-        hook = _parse(_payload(body, request.headers.get("content-type", "")))
+        hook = _parse(_payload(body, request.headers.get("content-type", "")), dict(request.headers))
     except (ValueError, UnicodeError) as exc:
         raise HTTPException(400, f"Couldn't read what the server sent ({exc})") from exc
 
@@ -191,5 +199,5 @@ async def plex_webhook(request: Request, code: str = Query(default="")) -> dict[
 
 @router.post("/servers/webhook")
 async def server_webhook(request: Request, code: str = Query(default="")) -> dict[str, Any]:
-    """Jellyfin's address (Webhook plugin, Generic destination); takes a Plex call too."""
+    """Jellyfin, Emby and Tofa's address; takes a Plex call too."""
     return await _receive(request, code)
