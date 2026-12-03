@@ -263,10 +263,12 @@ function SyncBanner({ status, onRetry }: { status: Status | null; onRetry: () =>
     return (
       <Banner
         tone="error"
-        title={signIn ? "Plex refused FrameTxt's sign-in" : kind === "unreachable" ? `Can't reach ${status?.server?.name ?? "Plex"}` : "The last sync didn't finish"}
+        title={signIn ? `${status?.server?.label ?? "Plex"} refused FrameTxt's sign-in` : kind === "unreachable" ? `Can't reach ${status?.server?.name ?? "Plex"}` : "The last sync didn't finish"}
         action={
           signIn ? (
-            <Button onClick={() => navigate("/setup?step=plex")}>Reconnect Plex</Button>
+            <Button onClick={() => navigate(`/setup?step=${status?.server?.kind === "jellyfin" ? "jellyfin" : "plex"}`)}>
+              Reconnect {status?.server?.label ?? "Plex"}
+            </Button>
           ) : (
             <Button onClick={onRetry}>Try again</Button>
           )

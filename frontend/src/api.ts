@@ -5,12 +5,18 @@ import type { CardDoc } from "./card/doc";
 export class ApiError extends Error {
   status: number;
   kind?: string;
-  constructor(status: number, message: string, kind?: string) {
+  /** Set on a 409 from a connect route: the connected server that connecting would replace. */
+  replacing?: Replacing;
+  constructor(status: number, message: string, kind?: string, replacing?: Replacing) {
     super(message);
     this.status = status;
     this.kind = kind;
+    this.replacing = replacing;
   }
 }
+
+/** What connecting another server would replace (its cards are deleted from FrameTxt). */
+export type Replacing = { name: string; kind: string; label: string; cards: number; sent: number };
 
 /** Every request carries this header; FrameTxt refuses changes without it (another site can't add it). */
 export const FRAMETXT_HEADER = { "X-FrameTxt": "1" };
@@ -37,8 +43,9 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   const data = text ? JSON.parse(text) : {};
   checkSignedIn(resp, data);
   if (!resp.ok) {
-    const detail = typeof data.detail === "string" ? data.detail : `Request failed (${resp.status})`;
-    throw new ApiError(resp.status, detail, data.kind);
+    const d = data.detail;
+    const detail = typeof d === "string" ? d : typeof d?.message === "string" ? d.message : `Request failed (${resp.status})`;
+    throw new ApiError(resp.status, detail, data.kind, d && typeof d === "object" && d.replacing ? (d.replacing as Replacing) : undefined);
   }
   return data as T;
 }
@@ -97,7 +104,7 @@ export type QueueSummary = { running: number; queued: number; failed: number; pa
 
 export type Status = {
   version: string;
-  server: { kind: string; label: string; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
+  server: { kind: string; label: string; can_lock: boolean; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
   libraries_total: number;
   libraries_enabled: number;
   setup_complete: boolean;
@@ -125,6 +132,18 @@ export type PlexServerResource = {
   version: string | null;
   connections: { uri: string; local: boolean; relay: boolean }[];
 };
+
+/** POST /api/servers/jellyfin/check: who answers at an address (no sign-in needed). */
+export type JellyfinCheck = {
+  base_url: string;
+  name: string;
+  version: string | null;
+  quick_connect: boolean;
+  replacing: Replacing | null;
+};
+
+/** What a connect route gives back. */
+export type Connected = { libraries: LibraryInfo[] };
 
 export type EpisodeRow = {
   id: number;

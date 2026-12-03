@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Button, cx, Spinner, Toggle } from "../ui";
 
-/** Settings → Other media servers: each card sent to Plex is also saved next to the video ("<video>-thumb.jpg"). */
+/** Settings → Files next to the video: each card sent to Plex is also saved next to the video ("<video>-thumb.jpg"). */
 type LocalThumbs = {
   on: boolean;
   media_root: string;

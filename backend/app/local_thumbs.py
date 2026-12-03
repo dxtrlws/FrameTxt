@@ -1,7 +1,7 @@
 """Save each card next to the episode's video file, for other media servers (Jellyfin, Emby, Kodi).
 
 "Show - S01E01.mkv" gets "Show - S01E01-thumb.jpg", the name those servers read as the episode
-thumbnail. It's on in Settings -> Other media servers (`media.save_thumbs`), and goes with Plex:
+thumbnail. It's on in Settings -> Files next to the video (`media.save_thumbs`), and goes with Plex:
 
 - Sending a card to Plex also saves it next to the video. Restore removes it.
 - A file FrameTxt didn't write is never lost: it's copied byte for byte into /assets first

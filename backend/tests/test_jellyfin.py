@@ -333,3 +333,6 @@ def test_switching_servers_asks_first(client, fake_jellyfin, fake_plex):
     # And back: Plex's routes don't silently replace Jellyfin either.
     back = client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN})
     assert back.status_code == 409 and back.json()["detail"]["replacing"]["kind"] == "jellyfin"
+    again = client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN, "replace": True})
+    assert again.status_code == 200
+    assert client.get("/api/status").json()["server"]["kind"] == "plex"

@@ -87,6 +87,7 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         else {
             "kind": server.kind,
             "label": servers.label(server.kind),
+            "can_lock": servers.capabilities_of(server.kind).can_lock,
             "name": server.name,
             "base_url": server.base_url,
             "version": server.version,
@@ -154,9 +155,11 @@ def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
     }
 
 
-def _finish_connect(db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None):
+def _finish_connect(
+    db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None, replace: bool = False
+):
     gone = servers.replacing(db, "plex", machine_id)
-    if gone is not None and gone["kind"] != "plex":  # another Plex server replaces silently, as before
+    if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces silently, as before
         raise HTTPException(
             409,
             {
@@ -171,7 +174,7 @@ def _finish_connect(db: Session, client: PlexClient, *, name: str, base_url: str
 
 
 @router.post("/plex/servers/{machine_id}/connect")
-def connect_server(machine_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+def connect_server(machine_id: str, replace: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
     account_token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
     if not account_token:
         raise HTTPException(409, "Sign in with Plex first")
@@ -190,12 +193,13 @@ def connect_server(machine_id: str, db: Session = Depends(get_db)) -> dict[str, 
         )
     uri, version = found
     client = PlexClient(uri, token, client_id, timeout=get_settings().plex_timeout)
-    return _finish_connect(db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version)
+    return _finish_connect(db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, replace=replace)
 
 
 class ManualServer(BaseModel):
     base_url: str = Field(min_length=4, max_length=500)
     token: str = Field(min_length=4, max_length=200)
+    replace: bool = False
 
 
 @router.post("/plex/manual")
@@ -207,7 +211,14 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
     ident = client.identity()
     name = client.server_name()  # fails with 401 if the token is wrong
     return _finish_connect(
-        db, client, name=name, base_url=base_url, token=body.token.strip(), machine_id=ident.machine_id, version=ident.version
+        db,
+        client,
+        name=name,
+        base_url=base_url,
+        token=body.token.strip(),
+        machine_id=ident.machine_id,
+        version=ident.version,
+        replace=body.replace,
     )
 
 

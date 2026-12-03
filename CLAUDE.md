@@ -31,7 +31,7 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     sent again is `taken_over`: out of Review, not checked or sent in bulk, only sent again one by one). `what_replaced`
     reads which Plex picture is selected (another app's upload, media folder, agent). Jobs `apply` / `restore` run in
     `worker.py` next to `layout`. API in `api_plex.py`.
-  - `local_thumbs.py`: Settings → Other media servers (`media.save_thumbs`, off by default). Each card sent to Plex is
+  - `local_thumbs.py`: Settings → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is
     also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file
     FrameTxt didn't write is copied into `/assets` first and put back; one changed since is left alone. Problems never
     fail the Plex job (`episode.local_thumb_error`). Needs `/media` mounted read-write.

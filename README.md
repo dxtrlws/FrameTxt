@@ -110,7 +110,7 @@ Use the template in [docker/unraid-frametxt.xml](docker/unraid-frametxt.xml) (co
 
 FrameTxt can also save each card next to the episode's video, as `<video name>-thumb.jpg`, the name Jellyfin,
 Emby and Kodi read as the episode thumbnail. Mount `/media` read-write (no `:ro`), then turn on
-**Settings → Other media servers**. Every card sent to Plex is saved there too; Restore takes it away. A thumbnail
+**Settings → Files next to the video**. Every card sent to Plex is saved there too; Restore takes it away. A thumbnail
 that was already there is copied into `/assets` first and put back on Restore; a file FrameTxt didn't write is never
 deleted. "Save N cards now" does the cards already on Plex. Then refresh the episode images in the other server.
 

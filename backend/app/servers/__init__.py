@@ -13,9 +13,21 @@ from sqlalchemy.orm import Session
 from .. import crypto, events, settings_store
 from ..config import get_settings
 from ..models import Card, Episode, Library, MediaServer, Show
-from .base import KINDS, ServerClient, ServerError, label
+from .base import KINDS, Capabilities, ServerClient, ServerError, label
 
-__all__ = ["KINDS", "ServerClient", "ServerError", "client_for", "current_server", "label", "refresh_libraries", "replacing", "save_server"]
+__all__ = [
+    "KINDS",
+    "Capabilities",
+    "ServerClient",
+    "ServerError",
+    "capabilities_of",
+    "client_for",
+    "current_server",
+    "label",
+    "refresh_libraries",
+    "replacing",
+    "save_server",
+]
 
 
 def current_server(db: Session) -> MediaServer | None:
@@ -36,6 +48,17 @@ def client_for(db: Session, server: MediaServer, timeout: float | None = None) -
 
         return JellyfinClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
     raise ServerError(f"FrameTxt can't talk to {label(server.kind)} servers yet", kind="unsupported")
+
+
+def capabilities_of(kind: str) -> Capabilities:
+    """What a kind of server can do, without connecting to one."""
+    if kind == "jellyfin":
+        from .jellyfin import JellyfinClient
+
+        return JellyfinClient.capabilities
+    from .plex import PlexServerClient
+
+    return PlexServerClient.capabilities
 
 
 def replacing(db: Session, kind: str, server_uid: str) -> dict | None:
