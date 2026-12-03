@@ -32,6 +32,7 @@ from .base import (
     Picture,
     ServerError,
     ShowInfo,
+    WebhookEvent,
 )
 
 PAGE_SIZE = 500
@@ -103,6 +104,28 @@ def parse_episode(item: dict[str, Any]) -> EpisodeInfo | None:
         file_path=item.get("Path"),
         duration_ms=ticks // 10_000 if ticks else None,
     )
+
+
+WEBHOOK_ADDED = "ItemAdded"
+WEBHOOK_TYPES = ("Episode", "Season", "Series")
+
+
+def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
+    """A call from Jellyfin's Webhook plugin (Generic destination, "Send All Properties"): flat JSON with
+    NotificationType, ItemType, Name, SeriesName, SeasonNumber, EpisodeNumber, …"""
+    event = str(data.get("NotificationType") or "")
+    item_type = str(data.get("ItemType") or "")
+    name = str(data.get("Name") or "")
+    series = str(data.get("SeriesName") or "")
+    if item_type == "Episode":
+        season, number = _int(data.get("SeasonNumber")), _int(data.get("EpisodeNumber"))
+        se = f" S{season:02d} · E{number:02d}" if season is not None and number is not None else ""
+        about = f"{series}{se} {name}".strip()
+    elif item_type == "Season":
+        about = f"{series} {name}".strip()
+    else:
+        about = name or item_type
+    return WebhookEvent("jellyfin", event, about, event == WEBHOOK_ADDED and item_type in WEBHOOK_TYPES)
 
 
 def _request(

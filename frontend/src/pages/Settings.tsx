@@ -85,7 +85,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         slug: "new-episodes",
         label: "New episodes",
         title: "New episodes",
-        subtitle: "What happens when Plex adds an episode to a show that has cards.",
+        subtitle: "What happens when your media server adds an episode to a show that has cards.",
         page: () => (
           <Card>
             <NewEpisodesForm />

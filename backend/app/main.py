@@ -93,8 +93,9 @@ app.include_router(about_router)
 # -- signing in and browser hardening --------------------------------------------------
 
 # Open without signing in. Everything else under /api needs a signed-in browser.
-OPEN = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", "/api/plex/webhook"}
-NO_CSRF_HEADER = {"/api/plex/webhook"}  # Plex can't add a header; it has its own secret code
+OPEN = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", "/api/plex/webhook", "/api/servers/webhook"}
+# Media servers can't add a header; webhooks have their own secret code instead.
+NO_CSRF_HEADER = {"/api/plex/webhook", "/api/servers/webhook"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
 
 SECURITY_HEADERS = {

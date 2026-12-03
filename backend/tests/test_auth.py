@@ -96,8 +96,9 @@ def test_forged_requests_are_refused(client):
     res = client.post("/api/sync")  # no X-FrameTxt header: what another site's form would send
     assert res.status_code == 403 and res.json()["kind"] == "csrf"
     assert client.post("/api/auth/logout").status_code == 403
-    # The Plex webhook has its own code instead.
+    # The webhooks have their own code instead (and work signed out).
     assert client.post("/api/plex/webhook?code=wrong", json={}).status_code in (403, 409)
+    assert client.post("/api/servers/webhook?code=wrong", json={}).status_code in (403, 409)
 
 
 def test_security_headers(client):

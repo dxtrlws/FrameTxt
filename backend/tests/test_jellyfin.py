@@ -126,10 +126,11 @@ def client(monkeypatch):
     from fastapi.testclient import TestClient
 
     import app.main as main
-    from app import sync
+    from app import api_webhook, sync
 
     real_start = sync.start_sync
-    monkeypatch.setattr(sync, "start_sync", lambda reason="manual": real_start(reason, background=False))
+    monkeypatch.setattr(sync, "start_sync", lambda reason="manual", **kw: real_start(reason, background=False, **kw))
+    monkeypatch.setattr(api_webhook, "SYNC_DELAY_SECONDS", 0)
     with TestClient(main.app) as c:
         yield c
 
@@ -336,3 +337,35 @@ def test_switching_servers_asks_first(client, fake_jellyfin, fake_plex):
     again = client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN, "replace": True})
     assert again.status_code == 200
     assert client.get("/api/status").json()["server"]["kind"] == "plex"
+
+
+def test_webhook_plugin_lays_out_the_new_episode(client, fake_jellyfin):
+    """Jellyfin's Webhook plugin (Generic destination, Send All Properties) starts a sync like Plex's webhook."""
+    show, _ = _setup(client, fake_jellyfin)
+    state = client.get("/api/settings/plex-webhook").json()
+    assert (state["kind"], state["label"], state["path"]) == ("jellyfin", "Jellyfin", "/api/servers/webhook")
+    code = state["code"]
+    client.put("/api/settings/plex-webhook", json={"on": True})
+
+    fake_jellyfin.episodes.append(
+        {"Id": gid(104), "SeriesId": SHOW_A, "ParentIndexNumber": 1, "IndexNumber": 4, "Name": "Riptide", "ImageTags": {"Primary": "agent4"}, "Tags": []}
+    )
+    added = {
+        "NotificationType": "ItemAdded", "ItemType": "Episode", "ItemId": gid(104), "Name": "Riptide", "SeriesName": "Harbor Lights",
+        "SeasonNumber": 1, "SeasonNumber00": "01", "EpisodeNumber": 4, "EpisodeNumber00": "04", "ServerId": SERVER_ID,
+    }
+    assert client.post("/api/servers/webhook?code=wrong", json=added).status_code == 403
+    assert client.post(f"/api/servers/webhook?code={code}", json=added).json()["action"] == "sync"
+    _drain()
+    eps = {(e["season"], e["number"]): e for s in client.get(f"/api/shows/{show['id']}").json()["seasons"] for e in s["episodes"]}
+    assert eps[(1, 4)]["card_id"], "the new episode of a laid-out show gets a card"
+
+    last = client.get("/api/settings/plex-webhook").json()["last"]
+    assert (last["kind"], last["event"], last["about"], last["action"]) == ("jellyfin", "ItemAdded", "Harbor Lights S01 · E04 Riptide", "sync")
+
+    # Other notifications are heard and ignored; a Plex still calling after the switch is noted, not acted on.
+    played = {"NotificationType": "PlaybackStart", "ItemType": "Episode", "Name": "Riptide"}
+    assert client.post(f"/api/servers/webhook?code={code}", json=played).json()["action"] == "ignored"
+    plex_call = {"event": "library.new", "Metadata": {"type": "episode", "grandparentTitle": "Harbor Lights", "title": "Riptide"}}
+    assert client.post(f"/api/plex/webhook?code={code}", json=plex_call).json()["action"] == "other_server"
+    assert client.post(f"/api/servers/webhook?code={code}", content=b"[1]", headers={"content-type": "application/json"}).status_code == 400

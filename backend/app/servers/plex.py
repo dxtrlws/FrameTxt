@@ -7,9 +7,39 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..plex.client import PlexClient
-from .base import Capabilities, EpisodeInfo, Identity, LibraryInfo, Picture, ShowInfo
+from .base import (
+    Capabilities,
+    EpisodeInfo,
+    Identity,
+    LibraryInfo,
+    Picture,
+    ShowInfo,
+    WebhookEvent,
+)
 
 _REF = re.compile(r"^/library/metadata/\d+/(thumb|art|poster)(/\d+)?$")
+
+WEBHOOK_ADDED = ("library.new",)
+WEBHOOK_TYPES = ("episode", "season", "show")
+
+
+def _webhook_about(meta: dict[str, Any]) -> str:
+    kind = meta.get("type") or "item"
+    if kind == "episode":
+        se = ""
+        if meta.get("parentIndex") is not None and meta.get("index") is not None:
+            se = f" S{int(meta['parentIndex']):02d} · E{int(meta['index']):02d}"
+        return f"{meta.get('grandparentTitle') or ''}{se} {meta.get('title') or ''}".strip()
+    if kind == "season":
+        return f"{meta.get('parentTitle') or ''} {meta.get('title') or ''}".strip()
+    return str(meta.get("title") or kind)
+
+
+def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
+    """A Plex webhook's JSON payload (Plex Pass): `event` and `Metadata`."""
+    event = str(data.get("event") or "")
+    meta = data.get("Metadata") or {}
+    return WebhookEvent("plex", event, _webhook_about(meta), event in WEBHOOK_ADDED and meta.get("type") in WEBHOOK_TYPES)
 
 
 class PlexServerClient:

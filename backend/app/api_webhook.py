@@ -1,9 +1,14 @@
-"""Plex webhook (Plex Pass): Plex calls FrameTxt when something is added to a library, and
+"""New-episode webhooks: the media server calls FrameTxt when something is added to a library, and
 FrameTxt syncs so new episodes of shows that have cards are laid out within a minute or so.
 
-Plex sends `multipart/form-data` with a `payload` field holding JSON (and sometimes a
-`thumb` image). Plex webhooks carry no login, so the address has a secret code in it;
-Settings shows the full address to paste into Plex, and can make a new code.
+- Plex (Plex Pass) sends `multipart/form-data` with a `payload` field holding JSON (and sometimes a
+  `thumb` image), to `/api/plex/webhook`.
+- Jellyfin needs its Webhook plugin: a Generic destination with "Send All Properties" sends flat JSON
+  (`NotificationType: ItemAdded`, …), to `/api/servers/webhook`.
+
+Either address takes either kind; a call from a kind of server FrameTxt isn't connected to is noted
+and ignored. Webhooks carry no login, so the address has a secret code in it; Settings shows the full
+address to paste into the server, and can make a new code. Setting keys keep their old `webhook.*` names.
 """
 
 from __future__ import annotations
@@ -20,10 +25,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import events, settings_store, sync
+from . import events, servers, settings_store, sync
 from .api import iso
 from .db import get_db, session_scope
 from .models import utcnow
+from .servers import jellyfin as jellyfin_server
+from .servers import plex as plex_server
+from .servers.base import WebhookEvent
 
 log = logging.getLogger("frametxt.webhook")
 router = APIRouter(prefix="/api")
@@ -34,9 +42,10 @@ SYNC_DELAY_SECONDS = 20.0
 _timer_lock = threading.Lock()
 _timer: threading.Timer | None = None
 
-ADDED_EVENTS = ("library.new",)
-ADDED_TYPES = ("episode", "season", "show")
 
+# Where each kind of server sends its calls. Plex keeps its old address so webhooks set up before Jellyfin
+# support keep working; both addresses take either kind.
+WEBHOOK_PATHS = {"plex": "/api/plex/webhook", "jellyfin": "/api/servers/webhook"}
 
 def _code(db: Session) -> str:
     code = settings_store.get(db, settings_store.WEBHOOK_CODE_KEY)
@@ -55,7 +64,12 @@ def _last(db: Session) -> dict[str, Any] | None:
 
 
 def _state(db: Session) -> dict[str, Any]:
+    server = servers.current_server(db)
+    kind = server.kind if server else "plex"
     return {
+        "kind": kind,
+        "label": servers.label(kind),
+        "path": WEBHOOK_PATHS.get(kind, WEBHOOK_PATHS["jellyfin"]),
         "on": settings_store.get(db, settings_store.WEBHOOK_ON_KEY, "0") == "1",
         "code": _code(db),
         "base_url": settings_store.get(db, settings_store.WEBHOOK_BASE_KEY),
@@ -97,7 +111,7 @@ def new_code(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 def _payload(body: bytes, content_type: str) -> dict[str, Any]:
-    """The JSON Plex sends: the `payload` part of a multipart form (or a plain JSON body)."""
+    """The JSON sent: the `payload` part of a multipart form (Plex), or a plain JSON body (Jellyfin)."""
     if content_type.startswith("multipart/"):
         head = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode()
         msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(head + body)
@@ -109,54 +123,66 @@ def _payload(body: bytes, content_type: str) -> dict[str, Any]:
     return json.loads(body.decode("utf-8", "replace") or "{}")
 
 
-def _about(meta: dict[str, Any]) -> str:
-    kind = meta.get("type") or "item"
-    if kind == "episode":
-        se = ""
-        if meta.get("parentIndex") is not None and meta.get("index") is not None:
-            se = f" S{int(meta['parentIndex']):02d} · E{int(meta['index']):02d}"
-        return f"{meta.get('grandparentTitle') or ''}{se} {meta.get('title') or ''}".strip()
-    if kind == "season":
-        return f"{meta.get('parentTitle') or ''} {meta.get('title') or ''}".strip()
-    return str(meta.get("title") or kind)
+def _parse(data: Any) -> WebhookEvent:
+    """Which kind of server sent this, by its shape: Jellyfin's plugin sends `NotificationType`."""
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    if "NotificationType" in data:
+        return jellyfin_server.parse_webhook(data)
+    return plex_server.parse_webhook(data)
 
 
-def _sync_soon() -> None:
+def _sync_soon(reason: str) -> None:
     global _timer
     with _timer_lock:
         if _timer is not None and _timer.is_alive():
             return  # one sync is already on its way
         if SYNC_DELAY_SECONDS <= 0:
             _timer = None
-            sync.start_sync("plex webhook", again_if_running=True)
+            sync.start_sync(reason, again_if_running=True)
             return
-        _timer = threading.Timer(SYNC_DELAY_SECONDS, lambda: sync.start_sync("plex webhook", again_if_running=True))
+        _timer = threading.Timer(SYNC_DELAY_SECONDS, lambda: sync.start_sync(reason, again_if_running=True))
         _timer.daemon = True
         _timer.start()
 
 
-@router.post("/plex/webhook")
-async def plex_webhook(request: Request, code: str = Query(default="")) -> dict[str, Any]:
-    """Called by Plex. Always answers quickly; the sync runs in the background."""
+async def _receive(request: Request, code: str) -> dict[str, Any]:
+    """Always answers quickly; the sync runs in the background."""
     with session_scope() as db:
         if not secrets.compare_digest(code, _code(db)):
             raise HTTPException(403, "Wrong webhook code")
         on = settings_store.get(db, settings_store.WEBHOOK_ON_KEY, "0") == "1"
+        server = servers.current_server(db)
+        connected = server.kind if server else None
     body = await request.body()
     try:
-        data = _payload(body, request.headers.get("content-type", ""))
+        hook = _parse(_payload(body, request.headers.get("content-type", "")))
     except (ValueError, UnicodeError) as exc:
-        raise HTTPException(400, f"Couldn't read what Plex sent ({exc})") from exc
+        raise HTTPException(400, f"Couldn't read what the server sent ({exc})") from exc
 
-    event = str(data.get("event") or "")
-    meta = data.get("Metadata") or {}
-    added = event in ADDED_EVENTS and meta.get("type") in ADDED_TYPES
-    action = "sync" if (on and added) else ("off" if not on else "ignored")
+    if not on:
+        action = "off"
+    elif hook.kind != connected:
+        action = "other_server"  # e.g. Plex still calling after switching to Jellyfin
+    else:
+        action = "sync" if hook.added else "ignored"
     with session_scope() as db:
-        last = {"at": iso(utcnow()), "event": event, "about": _about(meta), "action": action}
+        last = {"at": iso(utcnow()), "kind": hook.kind, "event": hook.event, "about": hook.about, "action": action}
         settings_store.put(db, settings_store.WEBHOOK_LAST_KEY, json.dumps(last))
         if action == "sync":
-            events.log(db, "job", "plex_webhook", None, event=event, about=last["about"])
+            events.log(db, "job", "plex_webhook", None, event=hook.event, about=hook.about, server=hook.kind)
     if action == "sync":
-        _sync_soon()
+        _sync_soon(f"{servers.label(hook.kind)} webhook")
     return {"ok": True, "action": action}
+
+
+@router.post("/plex/webhook")
+async def plex_webhook(request: Request, code: str = Query(default="")) -> dict[str, Any]:
+    """Plex's address (kept from before Jellyfin support); takes a Jellyfin call too."""
+    return await _receive(request, code)
+
+
+@router.post("/servers/webhook")
+async def server_webhook(request: Request, code: str = Query(default="")) -> dict[str, Any]:
+    """Jellyfin's address (Webhook plugin, Generic destination); takes a Plex call too."""
+    return await _receive(request, code)

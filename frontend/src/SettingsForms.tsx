@@ -687,10 +687,13 @@ export function PlacementForm() {
 // -- new episodes: automatic layout and the Plex webhook ------------------------------
 
 type WebhookSettings = {
+  kind: string; // the connected server's kind: whose steps to show
+  label: string;
+  path: string; // where that kind of server sends its calls
   on: boolean;
   code: string;
   base_url: string | null;
-  last: { at: string; event: string; about: string; action: "sync" | "ignored" | "off" } | null;
+  last: { at: string; kind?: string; event: string; about: string; action: "sync" | "ignored" | "off" | "other_server" } | null;
   auto_layout: boolean;
 };
 
@@ -698,6 +701,7 @@ const LAST_ACTION: Record<string, string> = {
   sync: "sync started; new episodes of laid-out shows get cards",
   ignored: "not about something added, so nothing to do",
   off: "the webhook is off, so nothing happened",
+  other_server: "from a server FrameTxt isn't connected to, so nothing to do",
 };
 
 function isLocal(url: string): boolean {
@@ -728,8 +732,10 @@ export function NewEpisodesForm() {
   };
 
   if (!st) return <Spinner className="text-muted" />;
-  const address = `${(base || window.location.origin).replace(/\/+$/, "")}/api/plex/webhook?code=${st.code}`;
+  const address = `${(base || window.location.origin).replace(/\/+$/, "")}${st.path}?code=${st.code}`;
   const local = isLocal(base || window.location.origin);
+  const label = st.label;
+  const jellyfin = st.kind === "jellyfin";
 
   const copy = async () => {
     try {
@@ -747,8 +753,8 @@ export function NewEpisodesForm() {
         <div className="flex flex-col gap-0.5">
           <span className="text-sm">Lay out new episodes automatically</span>
           <span className="text-xs text-muted">
-            When Plex has a new episode of a show you've already laid out, it gets a card in that show's style and goes to
-            Review (or straight to Plex if the library has auto-apply on). Episodes without a real title yet wait for it.
+            When {label} has a new episode of a show you've already laid out, it gets a card in that show's style and goes to
+            Review (or straight to {label} if the library has auto-send on). Episodes without a real title yet wait for it.
           </span>
           {placement && placement.shows_using_ai > 0 && (
             <span className="text-xs text-stale">
@@ -764,19 +770,19 @@ export function NewEpisodesForm() {
       <div className="flex flex-col gap-3 border-t border-line pt-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-0.5">
-            <span className="text-sm">Plex webhook (Plex Pass)</span>
+            <span className="text-sm">{jellyfin ? "Jellyfin webhook (Webhook plugin)" : "Plex webhook (Plex Pass)"}</span>
             <span className="text-xs text-muted">
-              Plex tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
+              {label} tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
               the next sync (every 6 hours).
             </span>
           </div>
-          <Toggle label="Plex webhook" checked={st.on} onChange={(on) => save({ on })} />
+          <Toggle label={`${label} webhook`} checked={st.on} onChange={(on) => save({ on })} />
         </div>
 
         {st.on && (
           <>
             <Field
-              label="FrameTxt address the Plex server can reach"
+              label={`FrameTxt address the ${label} server can reach`}
               hint={
                 local ? (
                   <span className="text-stale">
@@ -798,27 +804,48 @@ export function NewEpisodesForm() {
             </Field>
 
             <div className="flex flex-col gap-2">
-              <span className="text-xs text-muted">Paste this into Plex</span>
+              <span className="text-xs text-muted">Paste this into {label}</span>
               <div className="flex gap-2">
                 <input className={cx(field, "text-xs")} readOnly value={address} onFocus={(e) => e.target.select()} />
                 <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
               </div>
             </div>
 
-            <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
-              <li>
-                Open Plex Web, then <span className="text-text">Settings → Webhooks</span> (under your account).
-              </li>
-              <li>
-                Click <span className="text-text">Add Webhook</span>, paste the address above, and click{" "}
-                <span className="text-text">Save Changes</span>.
-              </li>
-              <li>Add an episode to Plex (or wait for one): it shows up below.</li>
-            </ol>
+            {jellyfin ? (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  In Jellyfin, open <span className="text-text">Dashboard → Plugins</span>, install{" "}
+                  <span className="text-text">Webhook</span> from the catalog, and restart Jellyfin.
+                </li>
+                <li>
+                  Open the Webhook plugin's settings and click <span className="text-text">Add Generic Destination</span>. Paste
+                  the address above as the <span className="text-text">Webhook Url</span>.
+                </li>
+                <li>
+                  Under Notification Type tick <span className="text-text">Item Added</span>; under Item Type tick{" "}
+                  <span className="text-text">Episodes</span>, <span className="text-text">Season</span> and{" "}
+                  <span className="text-text">Series</span>; and tick{" "}
+                  <span className="text-text">Send All Properties (ignores template)</span>. Then{" "}
+                  <span className="text-text">Save</span>.
+                </li>
+                <li>Add an episode to Jellyfin (or wait for one): it shows up below.</li>
+              </ol>
+            ) : (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  Open Plex Web, then <span className="text-text">Settings → Webhooks</span> (under your account).
+                </li>
+                <li>
+                  Click <span className="text-text">Add Webhook</span>, paste the address above, and click{" "}
+                  <span className="text-text">Save Changes</span>.
+                </li>
+                <li>Add an episode to Plex (or wait for one): it shows up below.</li>
+              </ol>
+            )}
 
             <div className="flex items-center justify-between gap-4 rounded-lg border border-line px-4 py-3">
               <div className="flex flex-col gap-0.5 text-xs">
-                <span className="text-muted">Last heard from Plex</span>
+                <span className="text-muted">Last heard from {label}</span>
                 {st.last ? (
                   <span className="text-text">
                     {timeAgo(st.last.at)}: {st.last.event} · {st.last.about || "—"} ({LAST_ACTION[st.last.action] ?? st.last.action})
@@ -834,7 +861,7 @@ export function NewEpisodesForm() {
 
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs text-muted">
-                Make a new code if the address got out. The old address stops working; paste the new one into Plex.
+                Make a new code if the address got out. The old address stops working; paste the new one into {label}.
               </span>
               <Button
                 variant="ghost"

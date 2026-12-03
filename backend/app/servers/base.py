@@ -46,6 +46,16 @@ class Identity:
 
 
 @dataclass(frozen=True)
+class WebhookEvent:
+    """What a server's webhook call was about. `added` is true when something new arrived (a sync is worth it)."""
+
+    kind: str  # which kind of server sent it ("plex", "jellyfin")
+    event: str  # the server's own name for it, shown in Settings ("library.new", "ItemAdded")
+    about: str  # e.g. "Harbor Lights S01 · E04 Riptide"
+    added: bool
+
+
+@dataclass(frozen=True)
 class LibraryInfo:
     key: str
     title: str
