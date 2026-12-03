@@ -28,6 +28,7 @@ from .api_cards import router as cards_router
 from .api_layout import router as layout_router
 from .api_logs import router as logs_router
 from .api_plex import router as plex_router
+from .api_servers import router as servers_router
 from .api_settings import router as settings_router
 from .api_storage import router as storage_router
 from .api_style import router as style_router
@@ -82,6 +83,7 @@ app.include_router(style_router)
 app.include_router(style_defaults_router)
 app.include_router(cards_router)
 app.include_router(plex_router)
+app.include_router(servers_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)
 app.include_router(logs_router)

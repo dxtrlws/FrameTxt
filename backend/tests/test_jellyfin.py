@@ -141,21 +141,14 @@ def _drain():
         pass
 
 
-def _connect(fake):
-    """Until step 1b adds Jellyfin to Setup: save the server the way the connect route will."""
-    from app import servers
-    from app.db import session_scope
-
-    c = _client(fake)
-    with session_scope() as db:
-        server = servers.save_server(
-            db, kind="jellyfin", name=c.server_name(), base_url=fake.url, token=TOKEN, server_uid=c.identity().server_uid, version="10.10.7"
-        )
-        servers.refresh_libraries(db, server, c)
+def _connect(client, fake, **extra):
+    resp = client.post("/api/servers/jellyfin/password", json={"base_url": fake.url, "username": "admin", "password": "secret", **extra})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
 
 
 def _setup(client, fake):
-    _connect(fake)
+    _connect(client, fake)
     libs = client.get("/api/libraries").json()["libraries"]
     assert [lib["title"] for lib in libs] == ["Shows"]
     client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
@@ -266,3 +259,77 @@ def test_plex_still_locks(client, fake_plex):
     _send(client, ep["card_id"])
     assert client.get(f"/api/cards/{ep['card_id']}").json()["episode"]["thumb_locked"]
     assert f"10{ep['number']}" in fake_plex.locked
+
+
+# -- connecting (step 1b) ----------------------------------------------------------------------
+
+
+def test_check_the_address(client, fake_jellyfin):
+    got = client.post("/api/servers/jellyfin/check", json={"base_url": fake_jellyfin.url.removeprefix("http://")}).json()
+    assert got == {"base_url": fake_jellyfin.url, "name": "Fake Jellyfin", "version": "10.10.7", "quick_connect": True, "replacing": None}
+
+
+def test_connect_with_password(client, fake_jellyfin):
+    from app import crypto
+    from app.db import session_scope
+    from app.models import MediaServer, Setting
+
+    out = _connect(client, fake_jellyfin)
+    assert out["server"]["kind"] == "jellyfin" and [lib["title"] for lib in out["libraries"]] == ["Shows"]
+    status = client.get("/api/status").json()["server"]
+    assert (status["kind"], status["label"], status["name"]) == ("jellyfin", "Jellyfin", "Fake Jellyfin")
+    with session_scope() as db:  # only the token is kept, never the password
+        assert crypto.decrypt(db.query(MediaServer).one().token) == TOKEN
+        assert all((crypto.decrypt(r.value) if r.encrypted else r.value) != "secret" for r in db.query(Setting))
+
+
+@pytest.mark.parametrize("username,password", [("admin", "wrong"), ("kid", "secret")])
+def test_refused_sign_ins_save_nothing(client, fake_jellyfin, username, password):
+    resp = client.post("/api/servers/jellyfin/password", json={"base_url": fake_jellyfin.url, "username": username, "password": password})
+    assert resp.status_code == 502 and resp.json()["kind"] == "unauthorized"
+    assert client.get("/api/status").json()["server"] is None
+
+
+def test_connect_with_api_key(client, fake_jellyfin):
+    bad = client.post("/api/servers/jellyfin/api-key", json={"base_url": fake_jellyfin.url, "api_key": "not-the-key"})
+    assert bad.status_code == 502 and bad.json()["kind"] == "unauthorized"
+    good = client.post("/api/servers/jellyfin/api-key", json={"base_url": fake_jellyfin.url, "api_key": TOKEN})
+    assert good.status_code == 200 and good.json()["server"]["name"] == "Fake Jellyfin"
+
+
+def test_connect_with_quick_connect(client, fake_jellyfin):
+    started = client.post("/api/servers/jellyfin/quick-connect", json={"base_url": fake_jellyfin.url}).json()
+    assert started["code"] == "123456"
+    finish = {"base_url": fake_jellyfin.url, "secret": started["secret"]}
+    assert client.post("/api/servers/jellyfin/quick-connect/finish", json=finish).json() == {"authorized": False}
+    assert client.get("/api/status").json()["server"] is None
+    fake_jellyfin.quick_connect["approved"] = True
+    done = client.post("/api/servers/jellyfin/quick-connect/finish", json=finish).json()
+    assert done["authorized"] and done["server"]["kind"] == "jellyfin"
+
+
+def test_switching_servers_asks_first(client, fake_jellyfin, fake_plex):
+    """Connecting Jellyfin while Plex (with cards) is connected says what goes, and only replaces it when asked."""
+    from fakeplex import TOKEN as PLEX_TOKEN
+
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
+    client.post("/api/sync")
+    show = next(s for s in client.get("/api/shows").json()["shows"] if s["title"] == "Harbor Lights")
+    client.post(f"/api/shows/{show['id']}/layout", json={})
+    _drain()
+
+    check = client.post("/api/servers/jellyfin/check", json={"base_url": fake_jellyfin.url}).json()
+    assert check["replacing"]["kind"] == "plex" and check["replacing"]["cards"] > 0
+    refused = client.post("/api/servers/jellyfin/password", json={"base_url": fake_jellyfin.url, "username": "admin", "password": "secret"})
+    assert refused.status_code == 409 and refused.json()["detail"]["replacing"]["cards"] == check["replacing"]["cards"]
+    assert client.get("/api/status").json()["server"]["kind"] == "plex"  # nothing changed
+
+    _connect(client, fake_jellyfin, replace=True)
+    assert client.get("/api/status").json()["server"]["kind"] == "jellyfin"
+    assert client.get("/api/shows").json()["shows"] == []  # Plex's shows went with it (a sync brings Jellyfin's)
+
+    # And back: Plex's routes don't silently replace Jellyfin either.
+    back = client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN})
+    assert back.status_code == 409 and back.json()["detail"]["replacing"]["kind"] == "jellyfin"

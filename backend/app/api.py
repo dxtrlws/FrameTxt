@@ -85,6 +85,8 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "server": None
         if server is None
         else {
+            "kind": server.kind,
+            "label": servers.label(server.kind),
             "name": server.name,
             "base_url": server.base_url,
             "version": server.version,
@@ -153,6 +155,16 @@ def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 def _finish_connect(db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None):
+    gone = servers.replacing(db, "plex", machine_id)
+    if gone is not None and gone["kind"] != "plex":  # another Plex server replaces silently, as before
+        raise HTTPException(
+            409,
+            {
+                "message": f"FrameTxt is connected to {gone['label']} ({gone['name']}). Connecting Plex replaces it, "
+                f"and its {gone['cards']} cards are deleted from FrameTxt.",
+                "replacing": gone,
+            },
+        )
     server = servers.save_server(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
     libs = servers.refresh_libraries(db, server, PlexServerClient(client))
     return {"server": {"name": server.name, "base_url": server.base_url, "version": server.version}, "libraries": [_lib_out(db, lib) for lib in libs]}

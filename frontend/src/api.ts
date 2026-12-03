@@ -97,7 +97,7 @@ export type QueueSummary = { running: number; queued: number; failed: number; pa
 
 export type Status = {
   version: string;
-  server: { name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
+  server: { kind: string; label: string; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
   libraries_total: number;
   libraries_enabled: number;
   setup_complete: boolean;

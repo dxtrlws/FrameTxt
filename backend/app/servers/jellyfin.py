@@ -179,6 +179,13 @@ def sign_in_with_password(base_url: str, client_id: str, username: str, password
     return _sign_in_result(resp)
 
 
+def quick_connect_enabled(base_url: str, client_id: str, timeout: float = 15.0) -> bool:
+    try:
+        return _request(_session(client_id), "GET", f"{base_url.rstrip('/')}/QuickConnect/Enabled", timeout=timeout).json() is True
+    except (JellyfinError, ValueError):
+        return False
+
+
 def quick_connect_start(base_url: str, client_id: str, timeout: float = 15.0) -> dict[str, str]:
     """Start Quick Connect: {"secret", "code"}; the user enters the code in Jellyfin."""
     base = base_url.rstrip("/")
