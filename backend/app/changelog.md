@@ -7,6 +7,13 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.7.2 · Dec 4, 2026
+
+### New
+- **See where each card is.** With more than one server, every episode on a show's page has a pill per server: sent, not sent, changed there, couldn't send, or not on that server. Click a problem pill to fix it there: send it, try again, sync, or match the show by hand.
+- **One box per server with problems.** The top of a show's page says when a server is behind or a send didn't work, with one button to catch it up.
+- **Keep theirs.** When something replaces a card on another server, you can keep that server's picture. FrameTxt stops checking and sending that episode there until you send ours again.
+
 ## 1.7.1 · Dec 4, 2026
 
 ### Fixed
