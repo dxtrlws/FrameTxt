@@ -153,6 +153,8 @@ export type CardOnServer = {
   name: string;
   kind: string;
   found: boolean;
+  copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
+  covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
   state: "" | "sent" | "stale" | "taken_over" | "failed";
   sent_version_id: number | null;
   sent_at: string | null;
@@ -170,8 +172,22 @@ export type MediaServerRow = {
   can_lock: boolean;
   last_sync_at: string | null;
   counts?: { episodes: number; sent: number; stale: number; taken_over: number; failed: number; failed_why: string | null; to_send: number };
-  sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; error?: string };
+  sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
 };
+
+/** A show with cards that wasn't found on another server (or only some of its episodes), and why. */
+export type MissingShow = {
+  show_id: number;
+  title: string;
+  year: number | null;
+  library: string | null;
+  reason: "no_match" | "title_shared" | "hand_gone" | "episodes";
+  cards: number;
+  by_hand: boolean;
+  episodes?: string[];
+};
+
+export type ShowThere = { id: string; title: string; year: number | null; library: string; tmdb_id: number | null };
 
 export type Connected = { libraries: LibraryInfo[]; switched?: (SwitchKeep & { to_send: number }) | null };
 

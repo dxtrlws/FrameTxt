@@ -66,9 +66,10 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 /** What another server has of this card (the "Also on" line). */
-type OtherState = "missing" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "failed";
+type OtherState = "missing" | "covered" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "failed";
 const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
   missing: { text: "episode not found there", tone: "" },
+  covered: { text: "gets another copy's card", tone: "" },
   unsent: { text: "not sent yet", tone: "" },
   sent: { text: "sent", tone: "text-approved" },
   old: { text: "an older version", tone: "" },
@@ -77,8 +78,15 @@ const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
   failed: { text: "couldn't be sent", tone: "text-failed" },
 };
 
+/** What another server has of this card, in words: with several copies there (TV and 4K), says how many. */
+function stateText(o: CardOnServer, version: number | null): string {
+  const st = stateOf(o, version);
+  if (st === "covered") return `gets the ${o.covered_by} card`;
+  return o.copies > 1 ? `${SERVER_STATE[st].text} (${o.copies} copies)` : SERVER_STATE[st].text;
+}
+
 function stateOf(o: CardOnServer, version: number | null): OtherState {
-  if (!o.found) return "missing";
+  if (!o.found) return o.covered_by ? "covered" : "missing";
   if (o.state === "") return "unsent";
   return o.state === "sent" && version != null && o.sent_version_id !== version ? "old" : o.state;
 }
@@ -669,7 +677,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <span>Also on</span>
           {others.map((o) => (
             <span key={o.server_id} className={cx(SERVER_STATE[stateOf(o, detail.card.current_version_id)].tone)}>
-              <b className="font-semibold text-text">{o.name}</b> · {SERVER_STATE[stateOf(o, detail.card.current_version_id)].text}
+              <b className="font-semibold text-text">{o.name}</b> · {stateText(o, detail.card.current_version_id)}
             </span>
           ))}
           {others

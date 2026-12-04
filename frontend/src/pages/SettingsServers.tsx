@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, timeAgo, type MediaServerRow } from "../api";
+import { api, ApiError, timeAgo, type MediaServerRow, type MissingShow, type ShowThere } from "../api";
+import { Link } from "../router";
 import { Button, cx, Spinner } from "../ui";
 import { JellyfinConnect, type ServerKind } from "./SetupJellyfin";
 import { inputClass } from "./SignIn";
@@ -23,6 +24,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
   const [adding, setAdding] = useState<AddKind | "choose" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(null); // the server whose missing shows are shown
 
   const load = () =>
     api
@@ -86,7 +88,8 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
               const c = s.counts;
               const replaced = c ? c.stale + c.taken_over : 0;
               return (
-                <div key={s.id} className="flex items-center gap-4 border-t border-line px-5 py-3.5 first:border-t-0">
+                <div key={s.id} className="border-t border-line first:border-t-0">
+                <div className="flex items-center gap-4 px-5 py-3.5">
                   <span className={cx("h-2 w-2 shrink-0 rounded-full", s.sync?.error ? "bg-failed" : "bg-approved")} />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="text-sm font-semibold">
@@ -101,7 +104,12 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                       c && (
                         <span className="text-xs text-muted">
                           {plural(c.sent + c.stale + c.taken_over, "card")} there
-                          {s.sync?.of_shows ? ` · ${s.sync.shows} of ${plural(s.sync.of_shows, "show")} found` : ""}
+                          {s.sync?.of_shows ? ` · ${s.sync.shows} of ${plural(s.sync.of_shows, "show")} with cards found` : ""}
+                          {!!s.sync?.missing && (
+                            <button className="ml-1 font-semibold text-accent hover:brightness-110" onClick={() => setOpen(open === s.id ? null : s.id)}>
+                              · {open === s.id ? "Hide" : "See"} what's missing ({s.sync.missing})
+                            </button>
+                          )}
                           {replaced > 0 && <span className="text-stale"> · {replaced} replaced there</span>}
                           {c.failed > 0 && <span className="text-failed"> · {c.failed} couldn't be sent</span>}
                         </span>
@@ -117,6 +125,8 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                   <Button variant="ghost" onClick={() => remove(s)} disabled={busy === s.id}>
                     Remove
                   </Button>
+                </div>
+                {open === s.id && <MissingShows server={s} onMatched={load} />}
                 </div>
               );
             })}
@@ -226,5 +236,165 @@ function AddPlex({ onAdded, onBack, setError }: { onAdded: () => Promise<void>; 
         </button>
       </div>
     </form>
+  );
+}
+
+const WHY: Record<MissingShow["reason"], (name: string) => string> = {
+  no_match: (n) => `No show on ${n} has the same TMDB, TVDB or IMDb id, or the same title. Check it's in a library ${n} reads and matched to the right show there, then sync. Or match it here.`,
+  title_shared: (n) => `More than one show on ${n} has this title, and none has the same id. Match it here.`,
+  hand_gone: (n) => `The show you matched it to isn't on ${n} any more. Match it again.`,
+  episodes: (n) => `Found, but these episodes with cards aren't on ${n}. It may not have them yet, or numbers them differently.`,
+};
+
+/** Shows with cards that weren't found on one of the other servers at the last sync, why, and a way to match
+ * each by hand. */
+function MissingShows({ server, onMatched }: { server: MediaServerRow; onMatched: () => Promise<void> }) {
+  const [shows, setShows] = useState<MissingShow[] | null>(null);
+  const [matching, setMatching] = useState<number | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const load = () =>
+    api
+      .get<{ shows: MissingShow[] }>(`/api/servers/${server.id}/missing`)
+      .then((r) => setShows(r.shows))
+      .catch(() => setShows([]));
+
+  useEffect(() => {
+    load();
+  }, [server.id, server.sync?.at]);
+
+  const matched = async (msg: string) => {
+    setMatching(null);
+    setNote(msg);
+    await onMatched();
+    window.setTimeout(async () => {
+      await load();
+      await onMatched();
+    }, 4000);
+  };
+
+  if (shows === null)
+    return (
+      <div className="flex items-center gap-2 px-5 pb-4 text-xs text-muted">
+        <Spinner /> Loading…
+      </div>
+    );
+  return (
+    <div className="flex flex-col gap-2 px-5 pb-4">
+      {note && <p className="text-xs text-approved">{note}</p>}
+      {shows.length === 0 ? (
+        <p className="text-xs text-muted">Nothing missing at the last sync.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line rounded-xl bg-raised/40">
+          {shows.map((m) => (
+            <li key={m.show_id} className="flex flex-col gap-1.5 px-4 py-3">
+              <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-sm">
+                    <Link href={`/shows/${m.show_id}`} className="font-semibold text-text hover:underline">
+                      {m.title}
+                    </Link>
+                    <span className="text-muted">
+                      {m.year ? ` (${m.year})` : ""}
+                      {m.library ? ` · ${m.library}` : ""} · {plural(m.cards, "card")}
+                      {m.by_hand ? " · matched by hand" : ""}
+                    </span>
+                  </span>
+                  <span className="text-xs leading-5 text-muted">{WHY[m.reason](server.name)}</span>
+                  {m.episodes && m.episodes.length > 0 && <span className="font-mono text-xs text-muted">{m.episodes.join(" · ")}</span>}
+                </div>
+                {m.reason !== "episodes" && matching !== m.show_id && (
+                  <Button onClick={() => setMatching(m.show_id)}>Match</Button>
+                )}
+              </div>
+              {matching === m.show_id && (
+                <MatchSearch server={server} show={m} onDone={matched} onCancel={() => setMatching(null)} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function MatchSearch({
+  server,
+  show,
+  onDone,
+  onCancel,
+}: {
+  server: MediaServerRow;
+  show: MissingShow;
+  onDone: (msg: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [q, setQ] = useState(show.title);
+  const [found, setFound] = useState<ShowThere[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const search = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!q.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.get<{ shows: ShowThere[] }>(`/api/servers/${server.id}/shows?${new URLSearchParams({ q: q.trim() })}`);
+      setFound(r.shows);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't search.");
+    }
+    setBusy(false);
+  };
+
+  useEffect(() => {
+    search();
+  }, []);
+
+  const pick = async (there: ShowThere) => {
+    setBusy(true);
+    try {
+      await api.put(`/api/servers/${server.id}/match`, { show_id: show.show_id, remote_id: there.id });
+      await onDone(`${show.title} is matched to ${there.title} on ${server.name}. Syncing now; its cards can then be sent.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't match it.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+      <form onSubmit={search} className="flex items-center gap-2">
+        <input className={cx(inputClass, "flex-1")} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${server.name}`} />
+        <Button type="submit" busy={busy}>
+          Search
+        </Button>
+        <Button variant="ghost" type="button" onClick={onCancel}>
+          Cancel
+        </Button>
+      </form>
+      {error && <p className="text-xs text-failed">{error}</p>}
+      {found && found.length === 0 && <p className="text-xs text-muted">No show on {server.name} has that in its title.</p>}
+      {found && found.length > 0 && (
+        <ul className="flex flex-col">
+          {found.map((t) => (
+            <li key={t.id}>
+              <button
+                className="flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-raised disabled:opacity-50"
+                disabled={busy}
+                onClick={() => pick(t)}
+              >
+                <span className="font-semibold">{t.title}</span>
+                <span className="text-xs text-muted">
+                  {t.year ?? ""} · {t.library}
+                  {t.tmdb_id ? ` · TMDB ${t.tmdb_id}` : ""}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

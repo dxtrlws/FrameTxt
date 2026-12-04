@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -212,3 +212,10 @@ def test_upgrading_keeps_cards(tmp_path, start):
     assert con.execute("select count(*) from card_version").fetchone() == (0,)  # still cascades
     new = con.execute("insert into card (episode_id, status, style_overrides) values (?, 'none', '{}')", (ep,)).lastrowid
     assert new > card
+    # 0011: an episode can be linked to several items on another server, an item to one episode
+    other = insert("media_server", kind="tofa", role="extra")
+    link = "insert into episode_link (episode_id, server_id, remote_id, state, locked, last_seen_at) values (?, ?, ?, '', 0, '2026-12-04')"
+    con.execute(link, (ep, other, "tv-copy"))
+    con.execute(link, (ep, other, "4k-copy"))
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute(link, (ep, other, "tv-copy"))

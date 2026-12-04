@@ -155,10 +155,18 @@ class EpisodeLink(Base):
     """An episode as another (`extra`) server knows it, and what FrameTxt sent there.
 
     `state`: "" (nothing sent) / sent / stale (something replaced the card there) / taken_over (replaced again
-    after being sent again: not sent there in bulk any more) / failed (`error` says why)."""
+    after being sent again: not sent there in bulk any more) / failed (`error` says why).
+
+    One row per item on that server: an episode can have several there (Tofa keeps a show's TV and 4K copies as
+    two shows, each with its own episodes and pictures), and each of them gets the card. An item there belongs
+    to one FrameTxt episode (migration 0011)."""
 
     __tablename__ = "episode_link"
-    __table_args__ = (UniqueConstraint("episode_id", "server_id", name="uq_episode_link"), Index("ix_episode_link_server", "server_id"))
+    __table_args__ = (
+        UniqueConstraint("server_id", "remote_id", name="uq_episode_link_remote"),
+        Index("ix_episode_link_server", "server_id"),
+        Index("ix_episode_link_episode", "episode_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), nullable=False)

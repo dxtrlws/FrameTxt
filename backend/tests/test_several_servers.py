@@ -268,7 +268,8 @@ def test_series_split_up_by_the_server(client, fake_plex, fake_tofa, fake_jellyf
 
     listed = _add_extras(client, fake_tofa, fake_jellyfin)
     jf = next(s for s in listed["extras"] if s["kind"] == "jellyfin")
-    assert jf["sync"]["shows"] == jf["sync"]["of_shows"] == 2 and jf["counts"]["episodes"] == 9
+    # shows with cards found (only Harbor Lights has cards); every episode of both shows linked
+    assert jf["sync"]["shows"] == jf["sync"]["of_shows"] == 1 and jf["sync"]["missing"] == 0 and jf["counts"]["episodes"] == 9
     _send(client, card_id)
     assert fake_jellyfin.pictures[gid(100 + number)] == client.get(f"/api/cards/{card_id}/render").content
 
