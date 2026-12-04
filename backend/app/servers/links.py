@@ -32,6 +32,7 @@ from ..models import (
     Episode,
     EpisodeLink,
     Event,
+    Job,
     Library,
     MediaServer,
     Show,
@@ -388,14 +389,18 @@ def _is_ours(link_id: int, data: bytes) -> bool:
     return False
 
 
-def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool) -> list[int]:
+def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool, server_id: int | None = None) -> list[int]:
     """The links of an episode a card should go to: not those already showing this version, and those
-    another app keeps replacing (`taken_over`) only when sent by hand, and never those whose picture is kept."""
+    another app keeps replacing (`taken_over`) only when sent by hand, and never those whose picture is kept.
+    `server_id`: only that server's (a send to one server, from its pill on the show page)."""
     ids = []
-    for link in db.scalars(
+    stmt = (
         select(EpisodeLink).join(MediaServer, MediaServer.id == EpisodeLink.server_id)
         .where(EpisodeLink.episode_id == episode_id, MediaServer.role == "extra").order_by(EpisodeLink.server_id)
-    ):
+    )
+    if server_id is not None:
+        stmt = stmt.where(EpisodeLink.server_id == server_id)
+    for link in db.scalars(stmt):
         if link.state == KEPT or (link.state == "taken_over" and not by_hand):
             continue
         if link.state == "sent" and link.sent_version_id == version_id and link.sent_thumb and link.sent_thumb == link.server_thumb:
@@ -404,12 +409,16 @@ def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool) -> lis
     return ids
 
 
-def send(card_id: int, version_id: int, jpeg: bytes, *, by_hand: bool = False, say: Callable[[str], None] | None = None) -> dict:
-    """Send the card to every other server that has the episode. Problems stay on the link."""
+def send(
+    card_id: int, version_id: int, jpeg: bytes, *, by_hand: bool = False, server_id: int | None = None,
+    say: Callable[[str], None] | None = None,
+) -> dict:
+    """Send the card to every other server that has the episode (`server_id`: only to that one).
+    Problems stay on the link."""
     say = say or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
-        link_ids = to_send(db, card.episode_id, version_id, by_hand)
+        link_ids = to_send(db, card.episode_id, version_id, by_hand, server_id)
     sent = failed = 0
     for link_id in link_ids:
         with session_scope() as db:
@@ -624,6 +633,17 @@ def keep_theirs(db: Session, server_id: int, episode_id: int, keep: bool = True)
     return len(mine)
 
 
+def settled_status(db: Session, card: Card, was: str) -> str:
+    """A card's status after it was sent to one other server only: a card back in review ("stale" /
+    "taken_over") stays there while the main server or another server still shows something else."""
+    if was not in ("stale", "taken_over"):
+        return "applied"
+    others = db.scalar(
+        select(EpisodeLink.id).where(EpisodeLink.episode_id == card.episode_id, EpisodeLink.state.in_(("stale", "taken_over"))).limit(1)
+    )
+    return was if others is not None or _main_changed(db, card) else "applied"
+
+
 # -- for the app ---------------------------------------------------------------------------
 
 
@@ -631,53 +651,128 @@ _NEEDS = or_(EpisodeLink.state.in_(("", "failed")), and_(EpisodeLink.state == "s
 _WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, KEPT: 4, "sent": 5}
 
 
-def _covered_by(db: Session, episode_id: int, server_id: int) -> str | None:
-    """The library of another copy of this episode in FrameTxt whose card goes to that item instead (the TV
-    library's, when this is the 4K copy), or None."""
-    ep = db.get(Episode, episode_id)
-    show = ep.show if ep is not None else None
-    if show is None or ep.number is None:
-        return None
+def _covered(db: Session, show: Show, server_id: int, ep: Episode | None = None) -> dict[tuple[int, int], str]:
+    """Episodes of this show (season, number) that another copy of the show in FrameTxt sends its card to on
+    that server instead (the TV library's, when this is the 4K copy): that copy's library title. `ep`: only it."""
     same = [c for c, v in ((Show.tmdb_id, show.tmdb_id), (Show.tvdb_id, show.tvdb_id), (Show.imdb_id, show.imdb_id)) if v]
     if not same:
-        return None
-    row = db.execute(
-        select(Library.title)
+        return {}
+    stmt = (
+        select(Episode.season, Episode.number, Library.title)
         .select_from(EpisodeLink)
         .join(Episode, Episode.id == EpisodeLink.episode_id)
         .join(Show, Show.id == Episode.show_id)
         .join(Library, Library.id == Show.library_id)
-        .where(
-            EpisodeLink.server_id == server_id, Show.id != show.id, Episode.season == ep.season, Episode.number == ep.number,
-            or_(*[c == getattr(show, c.key) for c in same]),
-        )
-        .limit(1)
-    ).first()
-    return row[0] if row else None
+        .where(EpisodeLink.server_id == server_id, Show.id != show.id, Episode.number.is_not(None), or_(*[c == getattr(show, c.key) for c in same]))
+    )
+    if ep is not None:
+        stmt = stmt.where(Episode.season == ep.season, Episode.number == ep.number)
+    out: dict[tuple[int, int], str] = {}
+    for season, number, title in db.execute(stmt):
+        out.setdefault((season, number), title)
+    return out
+
+
+def _covered_by(db: Session, episode_id: int, server_id: int) -> str | None:
+    """The library of another copy of this episode in FrameTxt whose card goes to that item instead, or None."""
+    ep = db.get(Episode, episode_id)
+    if ep is None or ep.show is None or ep.number is None:
+        return None
+    return _covered(db, ep.show, server_id, ep).get((ep.season, ep.number))
+
+
+def _state_row(server: MediaServer, mine: list[EpisodeLink], covered_by: str | None) -> dict:
+    """What one other server has of an episode's card. With several items there (its TV and 4K copies), the one
+    that needs looking at most speaks for them."""
+    link = min(mine, key=lambda x: (_WORST.get(x.state, 3), x.sent_version_id is not None)) if mine else None
+    return {
+        "server_id": server.id,
+        "name": server.name,
+        "kind": server.kind,
+        "found": link is not None,
+        "copies": len(mine),
+        "covered_by": None if mine else covered_by,
+        "state": link.state if link is not None else "",
+        "sent_version_id": link.sent_version_id if link is not None else None,
+        "sent_at": link.sent_at.isoformat() + "Z" if link is not None and link.sent_at else None,
+        "error": link.error if link is not None else None,
+    }
 
 
 def card_states(db: Session, episode_id: int) -> list[dict]:
-    """Each other server and what it has of this episode's card (the editor). With several items there (its TV
-    and 4K copies), the one that needs looking at most speaks for them."""
+    """Each other server and what it has of this episode's card (the editor)."""
     links: dict[int, list[EpisodeLink]] = defaultdict(list)
     for link in db.scalars(select(EpisodeLink).where(EpisodeLink.episode_id == episode_id).order_by(EpisodeLink.id)):
         links[link.server_id].append(link)
-    out = []
-    for server in extra_servers(db):
-        mine = links.get(server.id, [])
-        link = min(mine, key=lambda x: (_WORST.get(x.state, 3), x.sent_version_id is not None)) if mine else None
-        out.append({
-            "server_id": server.id,
-            "name": server.name,
-            "kind": server.kind,
-            "found": link is not None,
-            "copies": len(mine),
-            "covered_by": None if mine else _covered_by(db, episode_id, server.id),
-            "state": link.state if link is not None else "",
-            "sent_version_id": link.sent_version_id if link is not None else None,
-            "sent_at": link.sent_at.isoformat() + "Z" if link is not None and link.sent_at else None,
-            "error": link.error if link is not None else None,
-        })
+    return [
+        _state_row(server, links.get(server.id, []), None if links.get(server.id) else _covered_by(db, episode_id, server.id))
+        for server in extra_servers(db)
+    ]
+
+
+def show_states(db: Session, show: Show, episodes: list[Episode]) -> tuple[list[dict], dict[int, list[dict]]]:
+    """`card_states` for every episode of a show at once (the show page), in a few queries: the other servers
+    (each with whether any of the show's episodes was found there) and, by episode id, what each has."""
+    servers = extra_servers(db)
+    if not servers or not episodes:
+        return [], {}
+    ids = [e.id for e in episodes]
+    links: dict[tuple[int, int], list[EpisodeLink]] = defaultdict(list)
+    for link in db.scalars(
+        select(EpisodeLink).join(Episode, Episode.id == EpisodeLink.episode_id).where(Episode.show_id == show.id).order_by(EpisodeLink.id)
+    ):
+        links[(link.episode_id, link.server_id)].append(link)
+    found = {sid for _, sid in links}
+    covered = {
+        s.id: _covered(db, show, s.id) if any(not links.get((i, s.id)) for i in ids) else {} for s in servers
+    }
+    by_ep = {
+        ep.id: [
+            _state_row(s, links.get((ep.id, s.id), []), covered[s.id].get((ep.season, ep.number)) if ep.number is not None else None)
+            for s in servers
+        ]
+        for ep in episodes
+    }
+    return [{"server_id": s.id, "name": s.name, "kind": s.kind, "show_found": s.id in found} for s in servers], by_ep
+
+
+def main_states(db: Session, cards: list[Card]) -> dict[int, dict]:
+    """What the main server has of each card (the show page's first pill), by card id, in two queries:
+    state "none" (nothing to send yet) / unsent / old (an older version) / sent / stale / taken_over (something
+    replaced it there) / failed (the last send to it didn't work; `error` says why) / busy."""
+    ids = [c.id for c in cards]
+    if not ids:
+        return {}
+    changed: dict[int, Event] = {}
+    review = [c.id for c in cards if c.status in ("stale", "taken_over")]
+    if review:
+        for ev in db.scalars(
+            select(Event).where(Event.entity_type == "card", Event.entity_id.in_(review), Event.action.in_(CHANGE_ACTIONS)).order_by(Event.id)
+        ):
+            if not (ev.details or {}).get("server_id"):
+                changed[ev.entity_id] = ev  # the latest one on the main server
+    failed: dict[int, str] = {}
+    for card_id, error in db.execute(
+        select(Job.card_id, Job.error).where(Job.card_id.in_(ids), Job.type == "apply", Job.status == "failed").order_by(Job.id)
+    ):
+        failed[card_id] = error or ""
+    out: dict[int, dict] = {}
+    for c in cards:
+        ev = changed.get(c.id)
+        main_changed = ev is not None and (c.applied_at is None or ev.ts >= c.applied_at)
+        if c.current_version_id is None or c.status in ("none", "queued", "generating"):
+            state = "none"
+        elif c.status in ("applying", "restoring"):
+            state = "busy"
+        elif main_changed and c.applied_version_id is not None:
+            state = c.status
+        elif c.applied_version_id is not None and c.applied_version_id == c.current_version_id:
+            state = "sent"
+        elif c.id in failed:
+            state = "failed"
+        else:
+            state = "unsent" if c.applied_version_id is None else "old"
+        out[c.id] = {"state": state, "error": failed.get(c.id) if state == "failed" else None}
     return out
 
 
@@ -747,6 +842,9 @@ __all__ = [
     "hand_matches",
     "keep_theirs",
     "late_cards",
+    "main_states",
+    "settled_status",
+    "show_states",
     "missing_list",
     "send_late",
     "set_hand_match",

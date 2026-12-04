@@ -231,11 +231,26 @@ def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     return {"removed": True}
 
 
+class SendTo(BaseModel):
+    episode_id: int | None = None  # one episode's card (its pill on the show page), even where another app keeps replacing it
+    show_id: int | None = None  # a show's cards this server still needs (the show page's box)
+
+
 @router.post("/{server_id:int}/send")
-def send_missing(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Send the cards already on the main server that this server hasn't got (added later, or a send that failed)."""
-    _extra(db, server_id)
-    return worker.enqueue_apply(db, links.cards_to_send(db, server_id))
+def send_missing(server_id: int, body: SendTo | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Send the cards already on the main server that this server hasn't got (added later, or a send that failed).
+    With `episode_id` or `show_id`: only that card or that show's cards, and only to this server (also the
+    ones replaced there)."""
+    server = _extra(db, server_id)
+    if body is None or (body.episode_id is None and body.show_id is None):
+        return worker.enqueue_apply(db, links.cards_to_send(db, server_id))
+    stmt = select(Card).join(Episode, Episode.id == Card.episode_id)
+    stmt = stmt.where(Card.episode_id == body.episode_id) if body.episode_id is not None else stmt.where(Episode.show_id == body.show_id)
+    res = worker.enqueue_server_send(db, list(db.scalars(stmt)), server.id, by_hand=body.episode_id is not None)
+    if body.episode_id is not None and not res["queued"]:
+        raise HTTPException(409, f"Nothing to send to {server.name}: send it to the main server first, or it's already there")
+    db.commit()
+    return res
 
 
 class Keep(BaseModel):

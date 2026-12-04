@@ -207,7 +207,21 @@ export type EpisodeRow = {
   layout_source: "vision_model" | "rules" | "user" | null;
   flags?: string[];
   has_original?: boolean;
+  /** Only on the show page, and only when cards go to other servers too: */
+  applied_version_id?: number | null;
+  main?: OnMainServer | null; // what the main server has (null: no card yet)
+  others?: CardOnServer[]; // what each other server has, in `ShowDetailResponse.servers` order
 };
+
+/** What the main server has of a card: none (nothing to send yet) / unsent / old (an older version) / sent /
+ *  stale / taken_over (something replaced it there) / failed (the last send didn't work) / busy. */
+export type OnMainServer = {
+  state: "none" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "failed" | "busy";
+  error: string | null;
+};
+
+/** Another server, on the show page: `show_found` is false when none of the show's episodes was found there. */
+export type ShowServer = { server_id: number; name: string; kind: string; show_found: boolean };
 
 export type ShowRow = {
   id: number;
@@ -245,6 +259,7 @@ export type ShowDetailResponse = {
   };
   seasons: { season: number; episodes: EpisodeRow[] }[];
   placement: ShowPlacement;
+  servers: ShowServer[]; // the other servers that get every card (empty with the main server alone)
 };
 
 /** Who picks each card's still and spot ("AI placement"; the built-in rules are the default). */
