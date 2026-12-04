@@ -78,28 +78,30 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
               <Link
                 href={g.href}
                 className={cx(
-                  "flex h-10 items-center gap-3 rounded-lg px-2 text-[15px] font-bold",
-                  headActive(path, g.href) ? "text-text" : "text-text/90 hover:text-text",
+                  "flex h-10 items-center gap-3 rounded-lg px-2 text-[15px] font-semibold",
+                  headActive(path, g.href) ? "text-text" : "text-text/85 hover:text-text",
                 )}
               >
-                <span className={cx("flex h-6 w-6 items-center justify-center rounded-md", headActive(path, g.href) && "bg-text text-ground")}>
+                <span className={cx("flex h-6 w-6 items-center justify-center", headActive(path, g.href) ? "text-text" : "text-muted")}>
                   {Icons[g.icon]}
                 </span>
                 <span className="flex-1">{g.label}</span>
                 {g.href === "/review" && <ReviewBadge status={status} />}
               </Link>
-              {g.items.map((it) => (
-                <Link
-                  key={it.href}
-                  href={it.href}
-                  className={cx(
-                    "rounded-full py-1.5 pr-2 pl-[44px] text-sm",
-                    subActive(path, search, it.href) ? "bg-raised font-semibold text-text" : "text-[#c8c8cc] hover:text-text",
-                  )}
-                >
-                  {it.label}
-                </Link>
-              ))}
+              {g.items.map((it) => {
+                const on = subActive(path, search, it.href);
+                return (
+                  <Link
+                    key={it.href}
+                    href={it.href}
+                    className={cx("relative py-1.5 pr-2 pl-[44px] text-sm", on ? "font-semibold text-text" : "text-[#a8a8ae] hover:text-text")}
+                  >
+                    {/* The selected item: a short bar on the left, not a filled pill */}
+                    {on && <span className="absolute top-1/2 left-[18px] h-4 w-[3px] -translate-y-1/2 rounded-full bg-text" />}
+                    {it.label}
+                  </Link>
+                );
+              })}
             </div>
           ))}
         </nav>
@@ -136,11 +138,11 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
         <Link
           href="/settings"
           className={cx(
-            "flex h-10 items-center gap-3 rounded-lg px-2 text-[15px] font-bold",
-            path.startsWith("/settings") ? "text-text" : "text-text/90 hover:text-text",
+            "flex h-10 items-center gap-3 rounded-lg px-2 text-[15px] font-semibold",
+            path.startsWith("/settings") ? "text-text" : "text-text/85 hover:text-text",
           )}
         >
-          <span className={cx("flex h-6 w-6 items-center justify-center rounded-md", path.startsWith("/settings") && "bg-text text-ground")}>
+          <span className={cx("flex h-6 w-6 items-center justify-center", path.startsWith("/settings") ? "text-text" : "text-muted")}>
             {Icons.settings}
           </span>
           Settings
