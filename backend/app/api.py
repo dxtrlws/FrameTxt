@@ -12,12 +12,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, events, placement, plex_service, settings_store, sync, worker
+from . import __version__, events, placement, servers, settings_store, sync, worker
 from .config import get_settings
 from .db import get_db
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
+from .servers.base import ServerError
+from .servers.plex import PlexServerClient
 from .titles import waiting_among
 
 
@@ -29,7 +31,6 @@ def capabilities(db: Session) -> dict[str, Any]:
 router = APIRouter(prefix="/api")
 
 # Only episode/show artwork may be proxied, never arbitrary Plex endpoints.
-_IMAGE_PATH = re.compile(r"^/library/metadata/\d+/(thumb|art|poster)(/\d+)?$")
 
 
 def iso(value: datetime | date | None) -> str | None:
@@ -60,9 +61,9 @@ def _account(db: Session) -> PlexAccount:
 
 
 def _require_server(db: Session):
-    server = plex_service.current_server(db)
+    server = servers.current_server(db)
     if server is None:
-        raise PlexError("No Plex server is connected yet", kind="not_configured")
+        raise ServerError("No media server is connected yet", kind="not_configured")
     return server
 
 
@@ -76,7 +77,7 @@ def health() -> dict[str, str]:
 
 @router.get("/status")
 def status(db: Session = Depends(get_db)) -> dict[str, Any]:
-    server = plex_service.current_server(db)
+    server = servers.current_server(db)
     libs = list(db.scalars(select(Library).where(Library.server_id == server.id))) if server else []
     enabled = [lib for lib in libs if lib.enabled]
     return {
@@ -84,11 +85,17 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "server": None
         if server is None
         else {
+            "kind": server.kind,
+            "label": servers.label(server.kind),
+            "can_lock": servers.capabilities_of(server.kind).can_lock,
             "name": server.name,
             "base_url": server.base_url,
             "version": server.version,
             "last_sync_at": iso(server.last_sync_at),
         },
+        "extras": [
+            {"id": s.id, "kind": s.kind, "label": servers.label(s.kind), "name": s.name} for s in servers.extra_servers(db)
+        ],
         "libraries_total": len(libs),
         "libraries_enabled": len(enabled),
         "setup_complete": server is not None and bool(enabled),
@@ -151,14 +158,33 @@ def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
     }
 
 
-def _finish_connect(db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None):
-    server = plex_service.save_server(db, name=name, base_url=base_url, token=token, machine_id=machine_id, version=version)
-    libs = plex_service.refresh_libraries(db, server, client)
-    return {"server": {"name": server.name, "base_url": server.base_url, "version": server.version}, "libraries": [_lib_out(db, lib) for lib in libs]}
+def _finish_connect(
+    db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None,
+    replace: bool = False, extra: bool = False,
+):
+    adapter = PlexServerClient(client)
+    if extra:  # another server that gets every card (step 4): nothing is replaced
+        adapter.tv_libraries()
+        from .api_servers import add_extra
+
+        return add_extra(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
+    catalog = servers.catalog_for_switch(db, "plex", machine_id, adapter)
+    gone = servers.replacing(db, "plex", machine_id, catalog)
+    if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces without asking, as before
+        raise HTTPException(409, {"message": servers.replace_message(gone, "Plex"), "replacing": gone})
+    server = servers.save_server(
+        db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version, catalog=catalog
+    )
+    libs = servers.refresh_libraries(db, server, adapter)
+    return {
+        "server": {"name": server.name, "base_url": server.base_url, "version": server.version},
+        "libraries": [_lib_out(db, lib) for lib in libs],
+        "switched": server.switched,
+    }
 
 
 @router.post("/plex/servers/{machine_id}/connect")
-def connect_server(machine_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+def connect_server(machine_id: str, replace: bool = False, extra: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
     account_token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
     if not account_token:
         raise HTTPException(409, "Sign in with Plex first")
@@ -177,12 +203,16 @@ def connect_server(machine_id: str, db: Session = Depends(get_db)) -> dict[str, 
         )
     uri, version = found
     client = PlexClient(uri, token, client_id, timeout=get_settings().plex_timeout)
-    return _finish_connect(db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version)
+    return _finish_connect(
+        db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, replace=replace, extra=extra
+    )
 
 
 class ManualServer(BaseModel):
     base_url: str = Field(min_length=4, max_length=500)
     token: str = Field(min_length=4, max_length=200)
+    replace: bool = False
+    extra: bool = False
 
 
 @router.post("/plex/manual")
@@ -194,7 +224,15 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
     ident = client.identity()
     name = client.server_name()  # fails with 401 if the token is wrong
     return _finish_connect(
-        db, client, name=name, base_url=base_url, token=body.token.strip(), machine_id=ident.machine_id, version=ident.version
+        db,
+        client,
+        name=name,
+        base_url=base_url,
+        token=body.token.strip(),
+        machine_id=ident.machine_id,
+        version=ident.version,
+        replace=body.replace,
+        extra=body.extra,
     )
 
 
@@ -219,8 +257,8 @@ def list_libraries(refresh: bool = False, db: Session = Depends(get_db)) -> dict
     plex_error = None
     if refresh:
         try:
-            plex_service.refresh_libraries(db, server, plex_service.client_for(db, server))
-        except PlexError as exc:
+            servers.refresh_libraries(db, server, servers.client_for(db, server))
+        except ServerError as exc:
             plex_error = {"kind": exc.kind, "message": str(exc)}
     libs = db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))
     return {"libraries": [_lib_out(db, lib) for lib in libs], "plex_error": plex_error}
@@ -283,7 +321,7 @@ def _ep_out(ep: Episode, card: Card | None, waiting: set[int]) -> dict[str, Any]
         "number": ep.number,
         "title": ep.title,
         "air_date": iso(ep.air_date),
-        "thumb": ep.plex_thumb_url,
+        "thumb": ep.server_thumb,
         "waiting_title": _held(ep, card, waiting),
         "kometa_overlay": ep.kometa_overlay,
         "status": card.status if card else "none",
@@ -318,7 +356,7 @@ def list_shows(
     strip: int = Query(default=8, ge=0, le=24),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    server = plex_service.current_server(db)
+    server = servers.current_server(db)
     if server is None:
         return {"shows": [], "libraries": [], "totals": {"shows": 0, "episodes": 0, "waiting_titles": 0}}
     libs = list(
@@ -430,13 +468,14 @@ def plex_image(
     h: int | None = Query(default=None, ge=16, le=1920),
     db: Session = Depends(get_db),
 ) -> Response:
-    if not _IMAGE_PATH.match(path):
-        raise HTTPException(400, "Not an artwork path")
     server = _require_server(db)
-    resp = plex_service.client_for(db, server).image(path, w, h)
+    client = servers.client_for(db, server)
+    if not client.image_ref_ok(path):
+        raise HTTPException(400, "Not an artwork path")
+    resp = client.image(path, w, h)
     return Response(
         content=resp.content,
-        media_type=resp.headers.get("Content-Type", "image/jpeg"),
+        media_type=resp.content_type,
         headers={"Cache-Control": "private, max-age=86400"},
     )
 

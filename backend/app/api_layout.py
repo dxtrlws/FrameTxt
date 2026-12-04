@@ -15,6 +15,7 @@ from .api import iso
 from .db import get_db
 from .fonts import get_registry
 from .models import Asset, Card, CardVersion, Episode, Job, Show, Still
+from .servers import links
 from .theme import clean_overrides, effective_style
 
 router = APIRouter(prefix="/api")
@@ -106,10 +107,11 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             "id": card.id, "status": card.status, "current_version_id": card.current_version_id,
             "applied_version_id": card.applied_version_id, "applied_at": iso(card.applied_at),
             "plex_change": plex_apply.last_change(db, card.id) if card.status in ("stale", "taken_over") else None,
+            "servers": links.card_states(db, ep.id),  # the other servers that get every card
         },
         "episode": {
             "id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number,
-            "thumb": ep.plex_thumb_url, "show_id": ep.show_id, "show_title": ep.show.title,
+            "thumb": ep.server_thumb, "show_id": ep.show_id, "show_title": ep.show.title,
             "kometa_overlay": ep.kometa_overlay, "thumb_locked": ep.thumb_locked,
             "has_original": ep.original_thumb_asset_id is not None,
         },
@@ -190,7 +192,7 @@ def _job_row(db: Session, job: Job) -> dict[str, Any]:
         "finished_at": iso(job.finished_at),
         "card_id": card.id if card else None,
         "version_id": card.current_version_id if card else None,
-        "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.plex_thumb_url} if ep else None,
+        "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.server_thumb} if ep else None,
         "show": {"id": ep.show.id, "title": ep.show.title} if ep else None,
         "needs_fix": (job.message or "") in worker.NO_RETRY_KINDS,
     }

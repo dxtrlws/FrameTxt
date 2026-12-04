@@ -32,7 +32,7 @@ services:
       # Your TV folders, for frame grabs when Plex/TMDB have no good still.
       # Uncomment and point it at the folders Plex uses, e.g. "D:/Media/TV:/media:ro",
       # then use Settings -> Media folder -> Detect.
-      # To also save cards next to the videos for Jellyfin/Emby/Kodi (Settings -> Other media servers),
+      # To also save cards next to the videos for Jellyfin/Emby/Kodi (Settings -> Files next to the video),
       # leave off ":ro" so FrameTxt can write there, e.g. "D:/Media/TV:/media".
       # - /path/to/tv:/media:ro
     restart: unless-stopped

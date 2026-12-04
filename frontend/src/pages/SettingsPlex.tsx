@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
 import { navigate } from "../router";
 import { Banner, Button, Spinner, Toggle } from "../ui";
+import { OtherServers } from "./SettingsServers";
 
 type Summary = { on_plex: number; locked: number; changed: number; taken_over?: number };
 type Field = "enabled" | "spoiler_safe" | "auto_apply";
@@ -9,10 +10,13 @@ type Field = "enabled" | "spoiler_safe" | "auto_apply";
 const COLUMNS: { field: Field; label: string; hint: string }[] = [
   { field: "enabled", label: "Included", hint: "Include" },
   { field: "spoiler_safe", label: "Spoiler-safe", hint: "Spoiler-safe stills for" },
-  { field: "auto_apply", label: "Auto-send", hint: "Send new cards to Plex without review for" },
+  { field: "auto_apply", label: "Auto-send", hint: "Send new cards without review for" },
 ];
 
+/** Settings → Media server: the connected server (Plex or Jellyfin), its cards, and its TV libraries. */
 export function PlexSettings({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
+  const label = status?.server?.label ?? "the server";
+  const canLock = status?.server?.can_lock ?? true;
   const [libs, setLibs] = useState<LibraryInfo[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
@@ -32,7 +36,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
       .get<{ libraries: LibraryInfo[]; plex_error: { message: string } | null }>("/api/libraries?refresh=true")
       .then((r) => {
         setLibs(r.libraries);
-        if (r.plex_error) setMessage({ tone: "error", text: `Couldn't refresh the list from Plex: ${r.plex_error.message}` });
+        if (r.plex_error) setMessage({ tone: "error", text: `Couldn't refresh the list from the server: ${r.plex_error.message}` });
       })
       .catch((e) => setMessage({ tone: "error", text: e instanceof ApiError ? e.message : "Couldn't load libraries." }));
     return () => window.clearTimeout(syncTimer.current);
@@ -43,7 +47,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
     try {
       await api.post("/api/plex/check");
       await onChanged();
-      setMessage({ tone: "info", text: "Syncing with Plex. Cards changed in Plex go back to review as \"Changed in Plex\"." });
+      setMessage({ tone: "info", text: `Syncing with ${label}. Cards changed in ${label} go back to review.` });
       window.setTimeout(loadPlex, 4000);
     } catch (e) {
       setMessage({ tone: "error", text: e instanceof ApiError ? e.message : "Couldn't start the check." });
@@ -54,7 +58,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
   // Each change is saved at once; the sync starts a moment later so a few quick changes share one.
   const change = async (lib: LibraryInfo, field: Field, on: boolean) => {
     if (!libs) return;
-    if (field === "auto_apply" && on && !window.confirm(`Send every new card in ${lib.title} straight to Plex, without review? Originals are still backed up.`)) return;
+    if (field === "auto_apply" && on && !window.confirm(`Send every new card in ${lib.title} straight to ${label}, without review? Originals are still backed up.`)) return;
     const before = libs;
     const next = libs.map((l) => (l.id === lib.id ? { ...l, [field]: on } : l));
     setLibs(next);
@@ -97,16 +101,17 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
                 <span className="text-[15px] font-semibold">{server.name}</span>
                 <span className="font-mono text-xs text-muted">
                   {server.base_url}
-                  {server.version && ` · Plex ${server.version}`} · synced {timeAgo(server.last_sync_at)}
+                  {` · ${server.label}`}
+                  {server.version && ` ${server.version}`} · synced {timeAgo(server.last_sync_at)}
                 </span>
               </div>
-              <Button onClick={() => navigate("/setup?step=plex")}>Change server</Button>
+              <Button onClick={() => navigate("/setup?step=server")}>Change server</Button>
             </>
           ) : (
             <>
               <span className="h-2 w-2 shrink-0 rounded-full bg-queued" />
               <span className="flex-1 text-sm text-muted">Not connected.</span>
-              <Button variant="primary" onClick={() => navigate("/setup?step=plex")}>
+              <Button variant="primary" onClick={() => navigate("/setup?step=server")}>
                 Connect
               </Button>
             </>
@@ -115,29 +120,45 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
         {server && plex && (
           <div className="flex items-center gap-4 px-1 text-sm">
             <span className="flex-1">
-              {plex.on_plex} {plex.on_plex === 1 ? "card" : "cards"} on Plex
-              {plex.on_plex > 0 && (
+              {plex.on_plex} {plex.on_plex === 1 ? "card" : "cards"} on {label}
+              {canLock && plex.on_plex > 0 && (
                 <span className={plex.locked === plex.on_plex ? "text-approved" : "text-stale"}>
                   {" "}
                   · {plex.locked === plex.on_plex ? "all locked" : `${plex.locked} locked`}
                 </span>
               )}
-              {plex.changed > 0 && <span className="text-stale"> · {plex.changed} changed in Plex</span>}
+              {plex.changed > 0 && (
+                <span className="text-stale">
+                  {" "}
+                  · {plex.changed} {canLock ? "changed" : "replaced"} in {label}
+                </span>
+              )}
               {!!plex.taken_over && <span className="text-stale"> · {plex.taken_over} replaced by another app</span>}
             </span>
             <button onClick={checkPlex} disabled={checking} className="flex items-center gap-2 font-semibold text-accent hover:brightness-110 disabled:opacity-50">
               {checking && <Spinner />}
-              Check Plex now
+              Check {label} now
             </button>
           </div>
         )}
-        {server && (
+        {server && canLock && (
           <p className="px-1 text-xs text-muted">
-            Every sync checks whether something else replaced a card in Plex. The originals are backed up and can be put back from
+            Every sync checks whether something else replaced a card in {label}. The originals are backed up and can be put back from
             each show.
           </p>
         )}
+        {server && !canLock && (
+          <p className="flex gap-2.5 rounded-xl border border-line px-3.5 py-3 text-[13px] leading-[19px] text-muted">
+            <span className="font-mono text-accent">i</span>
+            <span>
+              {label} can't lock just the episode picture. FrameTxt checks after each sync and tells you if a card was replaced, for
+              example by a metadata refresh. The originals are backed up and can be put back from each show.
+            </span>
+          </p>
+        )}
       </div>
+
+      {server && <OtherServers mainLabel={label} onChanged={onChanged} />}
 
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-4 px-5">
@@ -178,7 +199,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
         <p className="px-1 text-xs text-muted">
           Changes are saved as you make them and start a sync. FrameTxt also syncs on its own every 6 hours (change it with
           FRAMETXT_SYNC_HOURS). Spoiler-safe stills use only TMDB stills and frames from the first third of each episode. Auto-send
-          puts each new card on Plex as soon as it's laid out, without review.
+          puts each new card on {label} as soon as it's laid out, without review.
         </p>
       </div>
     </>

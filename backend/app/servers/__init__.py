@@ -1,0 +1,237 @@
+"""The connected media server: which one it is, a client for it, and its TV libraries.
+
+FrameTxt works with one media server at a time (decided Dec 2, 2026; see docs/MediaServers-Plan.md).
+Code outside this package talks to it through `client_for(...)`, which returns a `ServerClient`
+for the server's kind, and never calls a server's API itself.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import crypto, events, settings_store
+from ..config import get_settings
+from ..models import Card, Episode, Library, MediaServer, Show
+from . import switch
+from .base import KINDS, Capabilities, ServerClient, ServerError, label
+
+__all__ = [
+    "KINDS",
+    "Capabilities",
+    "ServerClient",
+    "ServerError",
+    "capabilities_of",
+    "catalog_for_switch",
+    "client_for",
+    "current_server",
+    "extra_servers",
+    "find_extra",
+    "is_switch",
+    "label",
+    "refresh_libraries",
+    "replacing",
+    "save_extra_server",
+    "save_server",
+    "switch",
+]
+
+
+def current_server(db: Session) -> MediaServer | None:
+    """The main server: its libraries make up the Library, and cards go to it first."""
+    return db.scalars(select(MediaServer).where(MediaServer.role == "main").order_by(MediaServer.id)).first()
+
+
+def extra_servers(db: Session) -> list[MediaServer]:
+    """The other servers that get every card too (step 4 of docs/MediaServers-Plan.md)."""
+    return list(db.scalars(select(MediaServer).where(MediaServer.role == "extra").order_by(MediaServer.id)))
+
+
+def find_extra(db: Session, kind: str, server_uid: str) -> MediaServer | None:
+    return db.scalars(
+        select(MediaServer).where(MediaServer.role == "extra", MediaServer.kind == kind, MediaServer.server_uid == server_uid)
+    ).first()
+
+
+def save_extra_server(
+    db: Session, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None
+) -> MediaServer:
+    """Add a server that gets every card too, or update its address and token when it's added again.
+    The main server can't be added again as another one."""
+    main = current_server(db)
+    if main is None:
+        raise ServerError("Connect your main media server first", kind="not_configured")
+    if main.kind == kind and main.server_uid == server_uid:
+        raise ServerError(f"That's your main server ({main.name}); it already gets every card", kind="conflict")
+    server = find_extra(db, kind, server_uid)
+    if server is None:
+        server = MediaServer(kind=kind, role="extra", name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version)
+        db.add(server)
+        db.flush()
+        events.log(db, "plex_server", "server_added", server.id, name=name, kind=kind, url=base_url)
+        return server
+    server.name, server.base_url, server.token, server.version = name, base_url, crypto.encrypt(token), version
+    db.flush()
+    events.log(db, "plex_server", "server_updated", server.id, name=name, url=base_url)
+    return server
+
+
+def client_for(db: Session, server: MediaServer, timeout: float | None = None) -> ServerClient:
+    timeout = timeout or get_settings().plex_timeout
+    if server.kind == "plex":
+        from ..plex.client import PlexClient
+        from .plex import PlexServerClient
+
+        return PlexServerClient(
+            PlexClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
+        )
+    if server.kind == "jellyfin":
+        from .jellyfin import JellyfinClient
+
+        return JellyfinClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
+    if server.kind == "emby":
+        from .emby import EmbyClient
+
+        return EmbyClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
+    if server.kind == "tofa":
+        from .tofa import TofaClient
+
+        return TofaClient(server.base_url, crypto.decrypt(server.token), timeout=timeout)
+    raise ServerError(f"FrameTxt can't talk to {label(server.kind)} servers yet", kind="unsupported")
+
+
+def capabilities_of(kind: str) -> Capabilities:
+    """What a kind of server can do, without connecting to one."""
+    if kind == "jellyfin":
+        from .jellyfin import JellyfinClient
+
+        return JellyfinClient.capabilities
+    if kind == "emby":
+        from .emby import EmbyClient
+
+        return EmbyClient.capabilities
+    if kind == "tofa":
+        from .tofa import TofaClient
+
+        return TofaClient.capabilities
+    from .plex import PlexServerClient
+
+    return PlexServerClient.capabilities
+
+
+def _not_extra(db: Session, kind: str, server_uid: str) -> None:
+    extra = find_extra(db, kind, server_uid)
+    if extra is not None:
+        raise ServerError(
+            f"{extra.name} already gets every card as another server. Remove it under Settings → Media server first.",
+            kind="conflict",
+        )
+
+
+def is_switch(db: Session, kind: str, server_uid: str) -> MediaServer | None:
+    """The connected server, when connecting this one would replace it."""
+    existing = current_server(db)
+    if existing is None or (existing.kind == kind and existing.server_uid == server_uid):
+        return None
+    return existing
+
+
+def catalog_for_switch(db: Session, kind: str, server_uid: str, client: ServerClient) -> switch.Catalog | None:
+    """Read the new server in full when switching to it would keep anything (network: no writes before this)."""
+    _not_extra(db, kind, server_uid)
+    existing = is_switch(db, kind, server_uid)
+    if existing is None or not switch.worth_keeping(db, existing):
+        return None
+    db.commit()  # keep write transactions short: reading a whole server takes a while
+    return switch.read_catalog(client)
+
+
+def replacing(db: Session, kind: str, server_uid: str, catalog: switch.Catalog | None = None) -> dict | None:
+    """What connecting this server would replace: None when nothing is connected or it's the same
+    server again; otherwise the connected server, how many cards it has, and (with the new server's
+    `catalog`) how many of them are kept: `keep`. Without a catalog nothing is known to be kept."""
+    existing = is_switch(db, kind, server_uid)
+    if existing is None:
+        return None
+    in_server = (
+        select(Card.id).join(Episode, Episode.id == Card.episode_id).join(Show, Show.id == Episode.show_id)
+        .join(Library, Library.id == Show.library_id).where(Library.server_id == existing.id)
+    )
+    cards = db.scalar(select(func.count()).select_from(in_server.subquery())) or 0
+    sent = db.scalar(select(func.count()).select_from(in_server.where(Card.status.in_(("applied", "taken_over"))).subquery())) or 0
+    out = {"name": existing.name, "kind": existing.kind, "label": label(existing.kind), "cards": cards, "sent": sent}
+    if catalog is not None:
+        out["keep"] = switch.summary(switch.plan(db, existing, catalog))
+    return out
+
+
+def save_server(
+    db: Session,
+    *,
+    kind: str,
+    name: str,
+    base_url: str,
+    token: str,
+    server_uid: str,
+    version: str | None,
+    catalog: switch.Catalog | None = None,
+) -> MediaServer:
+    """FrameTxt works with one media server. Connecting the same server again updates its
+    address and token; connecting a different one replaces the old one. With the new server's
+    `catalog`, the shows found on it keep their cards and title styles (`switch.move`); the rest go.
+    What was kept is on `server.switched` (None when nothing was)."""
+    _not_extra(db, kind, server_uid)
+    existing = current_server(db)
+    old = None
+    if existing is not None and (existing.kind != kind or existing.server_uid != server_uid):
+        old, existing = existing, None
+        if catalog is None:
+            events.log(db, "plex_server", "server_replaced", old.id, old=old.name, new=name)
+            db.delete(old)
+            db.flush()
+            old = None
+    if existing is None:
+        server = MediaServer(
+            kind=kind, name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version
+        )
+        db.add(server)
+        db.flush()
+        server.switched = switch.move(db, old, server, catalog) if old is not None and catalog is not None else None
+        events.log(db, "plex_server", "server_connected", server.id, name=name, url=base_url)
+        return server
+    existing.name = name
+    existing.base_url = base_url
+    existing.token = crypto.encrypt(token)
+    existing.version = version
+    existing.switched = None
+    db.flush()
+    events.log(db, "plex_server", "server_updated", existing.id, name=name, url=base_url)
+    return existing
+
+
+def refresh_libraries(db: Session, server: MediaServer, client: ServerClient) -> list[Library]:
+    """Match FrameTxt's library list to the server's TV libraries. New ones start switched off."""
+    found = {lib.key: lib for lib in client.tv_libraries()}
+    existing = {lib.remote_key: lib for lib in db.scalars(select(Library).where(Library.server_id == server.id))}
+    for key, lib in existing.items():
+        if key not in found:
+            events.log(db, "library", "library_removed_in_plex", lib.id, title=lib.title)
+            db.delete(lib)
+    for key, info in found.items():
+        lib = existing.get(key)
+        if lib is None:
+            db.add(Library(server_id=server.id, remote_key=key, title=info.title, enabled=False))
+        else:
+            lib.title = info.title
+    db.flush()
+    return list(db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title)))
+
+
+def replace_message(gone: dict, new_label: str) -> str:
+    """The 409 message when connecting would replace the connected server (the app shows its own dialog)."""
+    head = f"FrameTxt is connected to {gone['label']} ({gone['name']}). Connecting {new_label} replaces it."
+    keep = gone.get("keep")
+    if keep is None:
+        return f"{head} Cards for shows found on {new_label} are kept and need sending again; the rest are deleted."
+    tail = f" {keep['lost_cards']} cards for shows not found on {new_label} are deleted." if keep["lost_cards"] else ""
+    return f"{head} {keep['cards']} cards are kept and need sending again.{tail}"

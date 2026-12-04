@@ -6,16 +6,17 @@ import { TitleStyleDialog } from "./TitleStyle";
 import { usePosterColor } from "../posterColor";
 import type { CSSProperties, ReactNode } from "react";
 import { Poster, Thumb } from "./Library";
+import { server, sendNote } from "../server";
 
 const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" | "approved" }> = {
   queued: { text: "Queued", tone: "muted" },
   generating: { text: "Laying out", tone: "stale" },
   needs_review: { text: "Ready to review", tone: "review" },
   approved: { text: "Approved", tone: "approved" },
-  applied: { text: "On Plex", tone: "approved" },
-  applying: { text: "Sending to Plex", tone: "muted" },
+  get applied() { return { text: `On ${server().label}`, tone: "approved" as const }; },
+  get applying() { return { text: `Sending to ${server().label}`, tone: "muted" as const }; },
   restoring: { text: "Restoring", tone: "muted" },
-  stale: { text: "Changed in Plex", tone: "stale" },
+  get stale() { return { text: `Changed in ${server().label}`, tone: "stale" as const }; },
   taken_over: { text: "Replaced by another app", tone: "stale" },
   failed: { text: "Failed", tone: "stale" },
 };
@@ -23,7 +24,7 @@ const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" 
 const BUSY_TEXT: Record<string, string> = {
   queued: "Queued",
   generating: "Laying out…",
-  applying: "Sending to Plex…",
+  get applying() { return `Sending to ${server().label}…`; },
   restoring: "Restoring…",
 };
 
@@ -158,11 +159,11 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     const warn = kometa
       ? `\n\n${kometa} of them carry Kometa's "Overlay" label. Kometa may replace them on its next run.`
       : "";
-    if (!window.confirm(`Send ${approved.length} approved cards to Plex? Each original is backed up first and each thumbnail is locked.${warn}`)) return;
+    if (!window.confirm(`Send ${approved.length} approved cards to ${server().label}?${sendNote(true)}${warn}`)) return;
     setSending(true);
     try {
       const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/apply`, {});
-      setNotice(`${r.queued} cards are being sent to Plex.`);
+      setNotice(`${r.queued} cards are being sent to ${server().label}.`);
       await load();
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't send the cards.");
@@ -171,7 +172,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   };
 
   const restoreAll = async () => {
-    if (!window.confirm(`Put the original Plex thumbnails back for ${onPlex} episodes of ${show.title}? Their thumbnails are unlocked again.`)) return;
+    if (!window.confirm(`Put the original thumbnails back in ${server().label} for ${onPlex} episodes of ${show.title}?${server().canLock ? " Their thumbnails are unlocked again." : ""}`)) return;
     setSending(true);
     try {
       const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/restore`, {});
@@ -184,7 +185,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   };
 
   const approveAll = async () => {
-    if (!window.confirm(`Approve all ${ready} cards that are ready to review in ${show.title}? Nothing is sent to Plex yet.`)) return;
+    if (!window.confirm(`Approve all ${ready} cards that are ready to review in ${show.title}? Nothing is sent to ${server().label} yet.`)) return;
     setApproving(true);
     try {
       const r = await api.post<{ approved: number }>(`/api/shows/${show.id}/approve`, {});
@@ -259,7 +260,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         <div className="relative shrink-0">
           <Poster path={show.poster} title={show.title} w={260} h={390} className="rounded-2xl shadow-2xl shadow-black/40" />
           <span className="absolute -bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-text px-3 py-1 text-[11px] font-extrabold whitespace-nowrap text-ground">
-            IN PLEX{show.library_title ? ` · ${show.library_title.toUpperCase()}` : ""}
+            IN {server().label.toUpperCase()}{show.library_title ? ` · ${show.library_title.toUpperCase()}` : ""}
           </span>
         </div>
         <div className="flex min-w-[420px] flex-1 flex-col gap-4 pt-1">
@@ -270,7 +271,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             {show.tmdb_id ? <span className="text-poster">TMDB {show.tmdb_id}</span> : <span className="text-stale">No TMDB match yet</span>}
           </p>
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-[17px] font-bold">
-            {onPlex > 0 && <Count dot="bg-approved">{onPlex} sent to Plex</Count>}
+            {onPlex > 0 && <Count dot="bg-approved">{onPlex} sent to {server().label}</Count>}
             {approved.length > 0 && <Count dot="bg-approved/50">{approved.length} approved</Count>}
             {toReview > 0 && <Count dot="bg-text">{toReview} to review</Count>}
             {notLaidOut > 0 && <Count dot="bg-queued">{notLaidOut} not laid out</Count>}
@@ -293,7 +294,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               <button
                 onClick={approveAll}
                 disabled={approving || !!working}
-                title="Mark every card that's ready to review as approved (nothing is sent to Plex yet)"
+                title={`Mark every card that's ready to review as approved (nothing is sent to ${server().label} yet)`}
                 className="flex items-center gap-2 rounded-full bg-poster px-6 py-2.5 text-[15px] font-bold text-on-poster hover:brightness-95 disabled:opacity-50"
               >
                 {approving ? <Spinner /> : <Check />} Approve {ready}
@@ -342,8 +343,8 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                 Series review
               </Link>
               {approved.length > 0 && (
-                <Button onClick={sendAll} busy={sending} disabled={!!working} title="Back up each Plex thumbnail, upload the card and lock it" className="px-3.5 py-1.5 text-[13px]">
-                  Send {approved.length} to Plex
+                <Button onClick={sendAll} busy={sending} disabled={!!working} title={`Back up each original and upload the card${server().canLock ? " and lock it" : ""}`} className="px-3.5 py-1.5 text-[13px]">
+                  Send {approved.length} to {server().label}
                 </Button>
               )}
               {onPlex > 0 && (

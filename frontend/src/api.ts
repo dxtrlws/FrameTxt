@@ -5,12 +5,20 @@ import type { CardDoc } from "./card/doc";
 export class ApiError extends Error {
   status: number;
   kind?: string;
-  constructor(status: number, message: string, kind?: string) {
+  /** Set on a 409 from a connect route: the connected server that connecting would replace. */
+  replacing?: Replacing;
+  constructor(status: number, message: string, kind?: string, replacing?: Replacing) {
     super(message);
     this.status = status;
     this.kind = kind;
+    this.replacing = replacing;
   }
 }
+
+/** What connecting another server would replace. `keep` (once the new server has been read): cards of shows
+ * found on it are kept and need sending again; the rest are deleted. */
+export type Replacing = { name: string; kind: string; label: string; cards: number; sent: number; keep?: SwitchKeep };
+export type SwitchKeep = { cards: number; shows: number; lost_cards: number; lost_shows: string[]; lost_show_count: number };
 
 /** Every request carries this header; FrameTxt refuses changes without it (another site can't add it). */
 export const FRAMETXT_HEADER = { "X-FrameTxt": "1" };
@@ -37,8 +45,9 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   const data = text ? JSON.parse(text) : {};
   checkSignedIn(resp, data);
   if (!resp.ok) {
-    const detail = typeof data.detail === "string" ? data.detail : `Request failed (${resp.status})`;
-    throw new ApiError(resp.status, detail, data.kind);
+    const d = data.detail;
+    const detail = typeof d === "string" ? d : typeof d?.message === "string" ? d.message : `Request failed (${resp.status})`;
+    throw new ApiError(resp.status, detail, data.kind, d && typeof d === "object" && d.replacing ? (d.replacing as Replacing) : undefined);
   }
   return data as T;
 }
@@ -97,7 +106,9 @@ export type QueueSummary = { running: number; queued: number; failed: number; pa
 
 export type Status = {
   version: string;
-  server: { name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
+  server: { kind: string; label: string; can_lock: boolean; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
+  /** The other servers that get every card too. */
+  extras: { id: number; kind: string; label: string; name: string }[];
   libraries_total: number;
   libraries_enabled: number;
   setup_complete: boolean;
@@ -125,6 +136,44 @@ export type PlexServerResource = {
   version: string | null;
   connections: { uri: string; local: boolean; relay: boolean }[];
 };
+
+/** POST /api/servers/jellyfin/check: who answers at an address (no sign-in needed). */
+export type JellyfinCheck = {
+  base_url: string;
+  name: string;
+  version: string | null;
+  quick_connect: boolean;
+  replacing: Replacing | null;
+};
+
+/** What a connect route gives back. */
+/** state: "" (not sent) / sent / stale (replaced there) / taken_over (replaced again) / failed. */
+export type CardOnServer = {
+  server_id: number;
+  name: string;
+  kind: string;
+  found: boolean;
+  state: "" | "sent" | "stale" | "taken_over" | "failed";
+  sent_version_id: number | null;
+  sent_at: string | null;
+  error: string | null;
+};
+
+export type MediaServerRow = {
+  id: number;
+  role: "main" | "extra";
+  kind: string;
+  label: string;
+  name: string;
+  base_url: string;
+  version: string | null;
+  can_lock: boolean;
+  last_sync_at: string | null;
+  counts?: { episodes: number; sent: number; stale: number; taken_over: number; failed: number; failed_why: string | null; to_send: number };
+  sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; error?: string };
+};
+
+export type Connected = { libraries: LibraryInfo[]; switched?: (SwitchKeep & { to_send: number }) | null };
 
 export type EpisodeRow = {
   id: number;
@@ -295,6 +344,8 @@ export type CardDetail = {
     applied_version_id: number | null;
     applied_at: string | null;
     plex_change: PlexChange | null;
+    /** The other servers that get every card, and what each has of this one. */
+    servers: CardOnServer[];
   };
   episode: {
     id: number;

@@ -12,6 +12,7 @@ import {
   type TitleStyle,
 } from "../api";
 import { Banner, Button, cx, Spinner } from "../ui";
+import { server } from "../server";
 
 export const field =
   "w-full rounded-lg border border-line bg-raised px-3 py-2 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
@@ -487,7 +488,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
                 )}
                 <span className="text-[11px] text-muted/80">
                   {(style.text_position ?? "auto") !== "auto"
-                    ? "Every episode puts the text here. If a face is in the way on an episode's still, a new still is pulled from TMDB or Plex; if none has room, the rules pick another spot and the card says so."
+                    ? `Every episode puts the text here. If a face is in the way on an episode's still, a new still is pulled from TMDB or ${server().label}; if none has room, the rules pick another spot and the card says so.`
                     : usesAi
                       ? "For each episode, the AI model picks the best still and spot among the ones the rules allow: one request per card, only when cards are laid out. Previews here show the rules' pick and are free."
                       : "The rules pick the clearest spot on each episode."}

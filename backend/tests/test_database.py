@@ -17,7 +17,7 @@ from app.models import (  # noqa: E402
     Card,
     Episode,
     Library,
-    PlexServer,
+    MediaServer,
     Show,
     utcnow,
 )
@@ -47,23 +47,23 @@ def test_wal_mode(database):
 
 
 def _seed_library(db) -> int:
-    server = PlexServer(name="Fake", base_url="http://x", token="t", machine_id="m")
+    server = MediaServer(name="Fake", base_url="http://x", token="t", server_uid="m")
     db.add(server)
     db.flush()
-    lib = Library(server_id=server.id, plex_key="1", title="TV Shows", enabled=True)
+    lib = Library(server_id=server.id, remote_key="1", title="TV Shows", enabled=True)
     db.add(lib)
     db.flush()
     return lib.id
 
 
 def _show(key, title):
-    return ShowInfo(rating_key=key, title=title, sort_title=None, year=2020)
+    return ShowInfo(remote_id=key, title=title, sort_title=None, year=2020)
 
 
 def _ep(key, show_key, season, number, title="Real Title", labels=()):
     return EpisodeInfo(
-        rating_key=key, show_rating_key=show_key, season=season, number=number, title=title,
-        air_date=None, thumb_path=f"/library/metadata/{key}/thumb/1", labels=list(labels),
+        remote_id=key, show_remote_id=show_key, season=season, number=number, title=title,
+        air_date=None, thumb_ref=f"/library/metadata/{key}/thumb/1", labels=list(labels),
     )
 
 
@@ -88,17 +88,17 @@ def test_upsert_and_prune(database):
     second = first + timedelta(minutes=5)
     counts2 = SyncCounts()
     with dbmod.session_scope() as db:
-        ep21 = db.scalars(select(Episode).where(Episode.rating_key == "21")).one()
+        ep21 = db.scalars(select(Episode).where(Episode.remote_id == "21")).one()
         db.add(Card(episode_id=ep21.id, status="applied"))
     with dbmod.session_scope() as db:
         upsert_library(db, lib_id, [_show("1", "A renamed")], [_ep("11", "1", 1, 1, "New name")], second, counts2)
         prune(db, [lib_id], second, counts2)
 
     with dbmod.session_scope() as db:
-        keys = set(db.scalars(select(Episode.rating_key)))
+        keys = set(db.scalars(select(Episode.remote_id)))
         assert keys == {"11", "21"}  # 12 removed; 21 kept because it has a card
         assert db.scalar(select(func.count(Show.id))) == 2  # B kept: it still has a carded episode
-        a = db.scalars(select(Show).where(Show.rating_key == "1")).one()
+        a = db.scalars(select(Show).where(Show.remote_id == "1")).one()
         assert a.title == "A renamed"
         assert a.episodes[0].title == "New name"
     assert counts2.new_episodes == 0 and counts2.removed_episodes == 1
@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -169,10 +169,11 @@ def test_upgrading_keeps_cards(tmp_path, start):
         return con.execute(f"insert into {table} ({cols}) values ({','.join('?' * len(values))})", list(values.values())).lastrowid
 
     tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
-    server = insert("plex_server")
+    since_0008 = "media_server" in tables
+    server = insert("media_server" if since_0008 else "plex_server")
     lib = insert("library", server_id=server)
     show = insert("show", library_id=lib)
-    ep = insert("episode", show_id=show, rating_key="101")
+    ep = insert("episode", show_id=show, **({"remote_id": "101"} if since_0008 else {"rating_key": "101"}))
     insert("theme", show_id=show)
     if "still" in tables:
         insert("still", episode_id=ep, source="tmdb")
@@ -182,12 +183,32 @@ def test_upgrading_keeps_cards(tmp_path, start):
     insert("job", card_id=card, type="layout", status="succeeded")
     con.commit()
 
-    def counts():
-        return {t: con.execute(f"select count(*) from {t}").fetchone()[0] for t in sorted(tables)}
+    renamed = {"plex_server": "media_server"}  # 0008
+
+    def counts(after=False):
+        return {t: con.execute(f"select count(*) from {renamed.get(t, t) if after else t}").fetchone()[0] for t in sorted(tables)}
 
     before = counts()
     con.close()
     dbmod.run_migrations(f"sqlite:///{path}")
     con = sqlite3.connect(path)
-    assert counts() == before
+    assert counts(after=True) == before
     assert con.execute("pragma foreign_key_check").fetchall() == []
+    # 0008: the server is a Plex media server, the ids kept their values, and the library still points at it
+    assert con.execute("select kind from media_server").fetchone() == ("plex",)
+    assert con.execute("select remote_id from episode").fetchone() == ("101",)
+    assert [r[2] for r in con.execute("pragma foreign_key_list(library)")] == ["media_server"]
+    # 0009: the existing server is the main one; no other servers yet
+    assert con.execute("select role from media_server").fetchone() == ("main",)
+    assert con.execute("select count(*) from episode_link").fetchone() == (0,)
+    # 0010: a deleted card's id (and its version's) isn't given out again, and the rebuilt tables kept
+    # their foreign keys, unique constraints and indexes
+    for table in ("show", "episode", "asset", "still", "card", "card_version"):
+        assert "AUTOINCREMENT" in con.execute("select sql from sqlite_master where name=?", (table,)).fetchone()[0]
+    assert [r[2] for r in con.execute("pragma foreign_key_list(card)")] == ["episode"]
+    assert any(r[1] == "ix_episode_show_season_number" for r in con.execute("pragma index_list(episode)"))
+    con.execute("pragma foreign_keys=on")
+    con.execute("delete from card")
+    assert con.execute("select count(*) from card_version").fetchone() == (0,)  # still cascades
+    new = con.execute("insert into card (episode_id, status, style_overrides) values (?, 'none', '{}')", (ep,)).lastrowid
+    assert new > card

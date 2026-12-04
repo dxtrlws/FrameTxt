@@ -4,6 +4,7 @@ import { Link } from "../router";
 import { Banner, Button, cx, Spinner, Toggle } from "../ui";
 import { ChangelogDialog } from "../WhatsNew";
 import { formatBytes } from "./SettingsStorage";
+import { server } from "../server";
 
 /** TMDB asks every app that uses its API to show its logo and this notice. */
 export const TMDB_NOTICE = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
@@ -47,7 +48,7 @@ function until(iso: string | null): string {
 
 function every(t: AboutTask): string {
   if (t.every === "after_sync") return "after each sync";
-  if (t.every === "webhook") return "when Plex adds";
+  if (t.every === "webhook") return `when ${server().label} adds`;
   const hours = Number(t.every.split(":")[1]);
   if (!hours) return "off";
   return hours === 1 ? "hour" : `${hours} hours`;
@@ -100,7 +101,7 @@ function rows(c: AboutConfig): Row[] {
     {
       label: "Pictures",
       value: c.assets.path,
-      detail: c.assets.writable ? "stills, cards, Plex originals" : "FrameTxt can't write here",
+      detail: c.assets.writable ? "stills, cards, original thumbnails" : "FrameTxt can't write here",
       warn: !c.assets.writable,
     },
     {
@@ -115,7 +116,7 @@ function rows(c: AboutConfig): Row[] {
     { label: "Downloaded fonts", value: c.fonts.path, detail: plural(c.fonts.families, "family", "families") },
     { label: "Web address", value: `port ${c.port}`, detail: c.sign_in.skip_at_home ? "sign-in on · home network skips it" : "sign-in on everywhere" },
     { label: "Jobs at once", value: String(c.workers), detail: "FRAMETXT_WORKERS" },
-    { label: "Plex sync", value: c.sync_hours > 0 ? `every ${c.sync_hours} h` : "off", detail: "FRAMETXT_SYNC_HOURS" },
+    { label: `${server().label} sync`, value: c.sync_hours > 0 ? `every ${c.sync_hours} h` : "off", detail: "FRAMETXT_SYNC_HOURS" },
     { label: "Time zone", value: c.timezone.name || "not set", detail: c.timezone.offset },
     {
       label: "Running on",

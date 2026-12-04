@@ -19,13 +19,13 @@ from .ai.style_ai import design_style
 from .fonts import get_registry, own_families
 from .models import Show
 from .models import Theme as ThemeRow
-from .plex.client import PlexClient, PlexError
+from .servers.base import ServerClient, ServerError
 from .theme import effective_style
 
 log = logging.getLogger("frametxt.style")
 
 
-def posters(show: Show, client: PlexClient | None) -> list[Image.Image]:
+def posters(show: Show, client: ServerClient | None) -> list[Image.Image]:
     """The show's own poster, so a show's title style is the same in every season.
     Only if the show has no poster is the latest season's poster used instead."""
     if client is None:
@@ -33,11 +33,11 @@ def posters(show: Show, client: PlexClient | None) -> list[Image.Image]:
     paths = [show.poster_path] if show.poster_path else []
     if not paths:
         try:
-            seasons = client.season_posters(show.rating_key)
+            seasons = client.season_posters(show.remote_id)
             latest = max((n for n in seasons if n > 0), default=None)
             if latest is not None:
                 paths.append(seasons[latest])
-        except PlexError as exc:
+        except ServerError as exc:
             log.info("No season posters for %s: %s", show.title, exc)
     out = []
     for path in paths:
@@ -45,7 +45,7 @@ def posters(show: Show, client: PlexClient | None) -> list[Image.Image]:
             img = Image.open(io.BytesIO(client.image(path, 600, 900).content))
             img.load()
             out.append(img)
-        except (PlexError, OSError):
+        except (ServerError, OSError):
             continue
     return out
 
@@ -89,7 +89,7 @@ def install_fonts(raw: dict) -> list[str]:
     return notes
 
 
-def design(db: Session, show: Show, row: ThemeRow, client: PlexClient | None, cfg: ModelConfig) -> tuple[dict, list[str]]:
+def design(db: Session, show: Show, row: ThemeRow, client: ServerClient | None, cfg: ModelConfig) -> tuple[dict, list[str]]:
     """One AI request: the poster's lettering as a style (not saved). Raises AIError."""
     imgs = posters(show, client)
     if not imgs:

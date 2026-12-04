@@ -1,4 +1,4 @@
-# FrameTxt: status (Dec 1, 2026)
+# FrameTxt: status (Dec 4, 2026)
 
 ## Where things stand
 
@@ -26,6 +26,11 @@
   check, the configuration (folders, database, log, backups, port, workers, time zone, what it runs on) with
   "Copy for a bug report", the scheduled tasks with last and next run, and the TMDB credit. A "What's new"
   window after an update, from `backend/app/changelog.md` (an entry per release from now on).
+- **`v1.7.0` (Dec 4):** media servers (#47, docs/MediaServers-Plan.md). Plex sits behind a server interface
+  (`backend/app/servers/`); Jellyfin, Emby and Tofa connect as the main server; switching servers keeps cards
+  (`servers/switch.py`); other servers get every card too (`servers/links.py`, `episode_link`, migration 0009),
+  each with its own sent state, backup and change check. Ids are never reused (migration 0010) so cached card
+  pictures can't show another card.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 

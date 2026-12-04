@@ -20,17 +20,17 @@ const GROUPS: { name: string; sections: Section[] }[] = [
     name: "Connections",
     sections: [
       {
-        slug: "plex",
-        label: "Plex",
-        title: "Plex",
+        slug: "server",
+        label: "Media server",
+        title: "Media server",
         subtitle: "The server FrameTxt reads episodes from and sends cards to, and which libraries it looks at.",
         page: (p) => <PlexSettings {...p} />,
       },
       {
         slug: "media-servers",
-        label: "Other media servers",
-        title: "Other media servers",
-        subtitle: "Save each card next to the video too, for Jellyfin, Emby or Kodi.",
+        label: "Files next to the video",
+        title: "Files next to the video",
+        subtitle: "Save each card next to the video too, for Kodi, or a server FrameTxt isn't connected to.",
         page: () => (
           <Card>
             <LocalThumbsSettings />
@@ -85,7 +85,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         slug: "new-episodes",
         label: "New episodes",
         title: "New episodes",
-        subtitle: "What happens when Plex adds an episode to a show that has cards.",
+        subtitle: "What happens when your media server adds an episode to a show that has cards.",
         page: () => (
           <Card>
             <NewEpisodesForm />
@@ -152,7 +152,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 
 const ALL = GROUPS.flatMap((g) => g.sections);
 /** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement". */
-const MOVED: Record<string, string> = { placement: "fonts" };
+const MOVED: Record<string, string> = { placement: "fonts", plex: "server" };
 
 /** Still sources and the media folder change each other ("Video frames" first turns frame grabs on, and back). */
 function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
@@ -187,7 +187,7 @@ export function Card({ label, children }: { label?: string; children: ReactNode 
 
 export function Settings(props: Props) {
   const path = usePath();
-  const asked = path.split("/")[2] || "plex";
+  const asked = path.split("/")[2] || "server";
   const slug = MOVED[asked] ?? asked;
   const section = ALL.find((s) => s.slug === slug) ?? ALL[0];
   useEffect(() => {

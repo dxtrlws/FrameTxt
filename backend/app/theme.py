@@ -24,7 +24,7 @@ from .imaging.color import OFF_WHITE, extract_palette, pick_title_color
 from .imaging.layout import Theme
 from .models import Show
 from .models import Theme as ThemeRow
-from .plex.client import PlexClient, PlexError
+from .servers.base import ServerClient, ServerError
 
 log = logging.getLogger("frametxt.theme")
 
@@ -39,7 +39,7 @@ def theme_from_poster(poster: Image.Image | None, genres: list[str], fonts: Font
     }
 
 
-def ensure_theme(db: Session, show: Show, client: PlexClient | None, *, refresh: bool = False) -> ThemeRow:
+def ensure_theme(db: Session, show: Show, client: ServerClient | None, *, refresh: bool = False) -> ThemeRow:
     row = show.theme
     if row is not None and (row.locked or not refresh) and row.title_color:
         return row
@@ -49,7 +49,7 @@ def ensure_theme(db: Session, show: Show, client: PlexClient | None, *, refresh:
             resp = client.image(show.poster_path, 400, 600)
             poster = Image.open(io.BytesIO(resp.content))
             poster.load()
-        except (PlexError, OSError) as exc:
+        except (ServerError, OSError) as exc:
             log.info("No poster for %s: %s", show.title, exc)
     values = theme_from_poster(poster, show.genres or [], get_registry())
     if row is None:

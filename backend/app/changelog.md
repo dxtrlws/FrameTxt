@@ -7,6 +7,18 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.7.0 · Dec 4, 2026
+
+### New
+- **Jellyfin, Emby and Tofa.** Connect any of them instead of Plex: sign in with the server's address, then a password, an API key, or Jellyfin's Quick Connect code.
+- **Send to several servers.** Run Plex and Jellyfin (or any mix) on the same files? Add the others in Settings → Media server → **Also send to**. Every card you send goes to all of them, and each keeps its own backup, so Restore puts every server's own picture back.
+- **Changed on one server.** If something replaces a card on one server, only that server's copy goes back to review. Cards already there aren't sent again.
+- **Switch servers and keep your work.** Connecting a different server finds your shows there and keeps their cards, versions and title styles. They just need sending again.
+
+### Fixed
+- **A card showing another show's picture.** After a library's cards were deleted, new cards could show an old card's picture from the browser's cache.
+- **Why a card wasn't sent.** When a server refuses a card, the card and Settings say why (for example, Emby can't replace a picture file next to the video).
+
 ## 1.6.1 · Dec 1, 2026
 
 ### Fixed

@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Button, cx, Spinner, Toggle } from "../ui";
+import { server } from "../server";
 
-/** Settings → Other media servers: each card sent to Plex is also saved next to the video ("<video>-thumb.jpg"). */
+/** Settings → Files next to the video: each card sent to Plex is also saved next to the video ("<video>-thumb.jpg"). */
 type LocalThumbs = {
   on: boolean;
   media_root: string;
@@ -55,7 +56,7 @@ export function LocalThumbsSettings() {
     <div className="flex flex-col gap-4">
       <p className="text-xs leading-5 text-muted">
         Jellyfin, Emby and Kodi use a picture saved next to the episode's video as its thumbnail. With this on, every card
-        sent to Plex is also saved there, and Restore takes it away again.
+        sent to {server().label} is also saved there, and Restore takes it away again.
         {st.example && (
           <>
             {" "}
@@ -79,7 +80,7 @@ export function LocalThumbsSettings() {
       <div className="flex items-center justify-between gap-4">
         <div className="flex flex-col gap-0.5">
           <span className="text-sm">Save cards next to the video</span>
-          <span className="text-xs text-muted">When a card is sent to Plex.</span>
+          <span className="text-xs text-muted">When a card is sent to {server().label}.</span>
         </div>
         <Toggle
           label="Save cards next to the video"
@@ -92,8 +93,8 @@ export function LocalThumbsSettings() {
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           <span className="text-sm">
             {st.on_plex === 0
-              ? "No cards are on Plex yet."
-              : `${st.saved} of ${plural(st.on_plex, "card")} on Plex saved next to the video.`}
+              ? `No cards are on ${server().label} yet.`
+              : `${st.saved} of ${plural(st.on_plex, "card")} on ${server().label} saved next to the video.`}
           </span>
           {st.problems > 0 && st.last_problem && (
             <span className="text-xs leading-5 text-stale">

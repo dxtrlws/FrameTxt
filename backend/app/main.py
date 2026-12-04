@@ -28,6 +28,7 @@ from .api_cards import router as cards_router
 from .api_layout import router as layout_router
 from .api_logs import router as logs_router
 from .api_plex import router as plex_router
+from .api_servers import router as servers_router
 from .api_settings import router as settings_router
 from .api_storage import router as storage_router
 from .api_style import router as style_router
@@ -36,13 +37,13 @@ from .api_webhook import router as webhook_router
 from .config import get_settings
 from .crypto import SecretUnreadable
 from .db import init_engine, run_migrations, session_scope
-from .plex.client import PlexError
+from .servers.base import ServerError
 from .sync import SyncScheduler, recover_interrupted_jobs, schedule_hours
 
 applog.configure()
 log = logging.getLogger("frametxt")
 
-_PLEX_STATUS = {"not_configured": 409, "not_found": 404}
+_PLEX_STATUS = {"not_configured": 409, "not_found": 404, "conflict": 409}
 
 
 @asynccontextmanager
@@ -82,6 +83,7 @@ app.include_router(style_router)
 app.include_router(style_defaults_router)
 app.include_router(cards_router)
 app.include_router(plex_router)
+app.include_router(servers_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)
 app.include_router(logs_router)
@@ -91,8 +93,9 @@ app.include_router(about_router)
 # -- signing in and browser hardening --------------------------------------------------
 
 # Open without signing in. Everything else under /api needs a signed-in browser.
-OPEN = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", "/api/plex/webhook"}
-NO_CSRF_HEADER = {"/api/plex/webhook"}  # Plex can't add a header; it has its own secret code
+OPEN = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", "/api/plex/webhook", "/api/servers/webhook"}
+# Media servers can't add a header; webhooks have their own secret code instead.
+NO_CSRF_HEADER = {"/api/plex/webhook", "/api/servers/webhook"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
 
 SECURITY_HEADERS = {
@@ -138,8 +141,10 @@ def _secure(path: str, response):
     return response
 
 
-@app.exception_handler(PlexError)
-async def plex_error_handler(_request: Request, exc: PlexError) -> JSONResponse:
+@app.exception_handler(ServerError)
+async def server_error_handler(request: Request, exc: ServerError) -> JSONResponse:
+    # The browser shows the message once; the log keeps it, so "502" in the request log has a reason next to it.
+    log.warning("%s %s: media server problem (%s): %s", request.method, request.url.path, exc.kind or "error", exc)
     return JSONResponse(status_code=_PLEX_STATUS.get(exc.kind, 502), content={"detail": str(exc), "kind": exc.kind})
 
 
@@ -147,7 +152,7 @@ async def plex_error_handler(_request: Request, exc: PlexError) -> JSONResponse:
 async def secret_error_handler(_request: Request, exc: SecretUnreadable) -> JSONResponse:
     return JSONResponse(
         status_code=500,
-        content={"detail": "FrameTxt's secret.key changed, so saved sign-ins can't be read. Connect Plex again.", "kind": "secret_key"},
+        content={"detail": "FrameTxt's secret.key changed, so saved sign-ins can't be read. Connect your media server again.", "kind": "secret_key"},
     )
 
 

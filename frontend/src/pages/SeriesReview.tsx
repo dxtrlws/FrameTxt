@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, cardImage, checkFlags, epLabel, flagText, plexImage, type EpisodeRow, type ShowDetailResponse } from "../api";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
+import { server, sendNote } from "../server";
 
 const BUSY = ["queued", "generating", "applying", "restoring"];
 const DOT: Record<string, string> = {
@@ -17,14 +18,14 @@ const DOT: Record<string, string> = {
 };
 const STATUS_TEXT: Record<string, string> = {
   needs_review: "Ready to review",
-  stale: "Changed in Plex",
+  get stale() { return `Changed in ${server().label}`; },
   taken_over: "Replaced by another app",
   approved: "Approved",
-  applied: "On Plex",
+  get applied() { return `On ${server().label}`; },
   failed: "Failed",
   queued: "Queued",
   generating: "Laying out",
-  applying: "Sending to Plex",
+  get applying() { return `Sending to ${server().label}`; },
   restoring: "Restoring",
 };
 
@@ -74,7 +75,7 @@ function Tile({ ep, width, view }: { ep: EpisodeRow; width: number; view: "new" 
       </span>
       {!done && (flags.length > 0 || ep.status === "stale" || ep.status === "failed") && (
         <span className={cx("truncate text-[11px]", ep.status === "failed" ? "text-failed" : "text-stale")}>
-          {ep.status === "stale" ? "Changed in Plex" : ep.status === "failed" ? "Layout failed" : flags.map(flagText).join(" · ")}
+          {ep.status === "stale" ? `Changed in ${server().label}` : ep.status === "failed" ? "Layout failed" : flags.map(flagText).join(" · ")}
         </span>
       )}
     </button>
@@ -139,7 +140,7 @@ export function SeriesReview({ id }: { id: number }) {
   const count = (eps: EpisodeRow[], ...st: string[]) => eps.filter((e) => st.includes(e.status) && !e.waiting_title).length;
   const kometa = (eps: EpisodeRow[]) => eps.filter((e) => e.kometa_overlay && e.status === "approved").length;
   const sendText = (eps: EpisodeRow[], what: string) =>
-    `Send ${count(eps, "approved")} approved cards in ${what} to Plex? Each original is backed up first and each thumbnail is locked.` +
+    `Send ${count(eps, "approved")} approved cards in ${what} to ${server().label}?${sendNote(true)}` +
     (kometa(eps) ? `\n\n${kometa(eps)} carry Kometa's "Overlay" label; Kometa may replace them.` : "");
 
   return (
@@ -151,7 +152,7 @@ export function SeriesReview({ id }: { id: number }) {
           </Link>
           <h1 className="font-display text-[36px] leading-10 font-extrabold tracking-[-0.03em]">Series review</h1>
           <span className="text-sm text-muted">
-            {count(all, "needs_review", "stale")} to review · {count(all, "approved")} approved · {count(all, "applied")} on Plex
+            {count(all, "needs_review", "stale")} to review · {count(all, "approved")} approved · {count(all, "applied")} on {server().label}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -166,11 +167,11 @@ export function SeriesReview({ id }: { id: number }) {
           </Button>
           <Button
             variant="primary"
-            onClick={() => act("send", `/api/shows/${show.id}/apply`, {}, sendText(all, show.title), (n) => `${n} cards are being sent to Plex.`)}
+            onClick={() => act("send", `/api/shows/${show.id}/apply`, {}, sendText(all, show.title), (n) => `${n} cards are being sent to ${server().label}.`)}
             busy={busy === "send"}
             disabled={!count(all, "approved") || working}
           >
-            Send {count(all, "approved") || ""} to Plex
+            Send {count(all, "approved") || ""} to {server().label}
           </Button>
         </div>
       </div>
@@ -197,15 +198,15 @@ export function SeriesReview({ id }: { id: number }) {
         </label>
         <span className="flex items-center gap-3">
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-review" /> to review</span>
-          <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-approved" /> approved / on Plex</span>
-          <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-stale" /> changed in Plex</span>
+          <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-approved" /> approved / on {server().label}</span>
+          <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-stale" /> changed in {server().label}</span>
         </span>
       </div>
 
       {notice && <Banner tone="info" title={notice} />}
       {flaggedOnly && !all.some(needsCheck) && (
         <p className="text-sm text-muted">
-          Nothing to check. Cards you've approved or sent to Plex count as checked.
+          Nothing to check. Cards you've approved or sent to {server().label} count as checked.
         </p>
       )}
 
@@ -235,13 +236,13 @@ export function SeriesReview({ id }: { id: number }) {
               <Button
                 variant="ghost"
                 onClick={() =>
-                  act(`s${season}`, `/api/shows/${show.id}/apply`, { season }, sendText(episodes, name), (n) => `${n} cards in ${name} are being sent to Plex.`)
+                  act(`s${season}`, `/api/shows/${show.id}/apply`, { season }, sendText(episodes, name), (n) => `${n} cards in ${name} are being sent to ${server().label}.`)
                 }
                 busy={busy === `s${season}`}
                 disabled={!count(episodes, "approved") || working}
                 className="px-2.5 py-1 text-xs"
               >
-                Send {name.toLowerCase()} to Plex
+                Send {name.toLowerCase()} to {server().label}
               </Button>
             </div>
             <div className="flex flex-wrap gap-3">

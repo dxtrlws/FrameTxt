@@ -15,12 +15,13 @@ import logging
 
 import numpy as np
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from . import assets, events, local_thumbs, plex_service, storage
+from . import assets, events, local_thumbs, servers, storage
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
-from .plex.client import PlexError
+from .servers import links
+from .servers.base import ServerError
 
 log = logging.getLogger("frametxt.plex_apply")
 
@@ -32,10 +33,10 @@ class ApplyError(Exception):
 
 
 def _client(db):
-    server = plex_service.current_server(db)
+    server = servers.current_server(db)
     if server is None:
-        raise ApplyError("Plex isn't connected", "plex_unauthorized")
-    return plex_service.client_for(db, server, timeout=60)
+        raise ApplyError("No media server is connected", "plex_unauthorized")
+    return servers.client_for(db, server, timeout=60)
 
 
 def backup_original(card_id: int) -> int | None:
@@ -49,7 +50,7 @@ def backup_original(card_id: int) -> int | None:
             row = db.get(Asset, ep.original_thumb_asset_id)
             if row is not None and assets.abs_path(row).exists():
                 return row.id
-        thumb = ep.plex_thumb_url
+        thumb = ep.server_thumb
         client = _client(db)
     if not thumb:
         return None
@@ -57,7 +58,7 @@ def backup_original(card_id: int) -> int | None:
     try:
         Image.open(io.BytesIO(data)).verify()
     except Exception as exc:  # noqa: BLE001
-        raise ApplyError("Plex's current thumbnail couldn't be read, so it wasn't backed up; nothing was sent") from exc
+        raise ApplyError(f"{client.label}'s current thumbnail couldn't be read, so it wasn't backed up; nothing was sent") from exc
     with session_scope() as db:
         row = assets.save_image(db, "original_thumb", data, max_width=4096)
         ep = db.get(Card, card_id).episode
@@ -66,7 +67,9 @@ def backup_original(card_id: int) -> int | None:
         return row.id
 
 
-def apply_card(card_id: int, progress=None) -> None:
+def apply_card(card_id: int, progress=None, by_hand: bool = False) -> None:
+    """Send the card to the main server, then to every other server that has the episode. The main
+    server is skipped when it already shows this version (only another server needed it)."""
     say = progress or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -78,22 +81,35 @@ def apply_card(card_id: int, progress=None) -> None:
             raise ApplyError("This card has no render to send", "not_found")
         ep = card.episode
         library = db.get(Library, db.get(Show, ep.show_id).library_id)
-        rating_key, section, episode_id = ep.rating_key, library.plex_key, ep.id
+        remote_id, section, episode_id = ep.remote_id, library.remote_key, ep.id
         version_id = version.id
         jpeg = render.read_bytes()
+        sent_before = card.applied_thumb_url  # the card's earlier upload, when it's sent again
+        up_to_date = card.applied_version_id == version_id and bool(sent_before) and ep.server_thumb == sent_before
 
-    say("Backing up the Plex thumbnail")
+    if up_to_date:
+        log.info("Card %s: version %s is already on the main server; sending it to the other servers only", card_id, version_id)
+        with session_scope() as db:
+            db.get(Card, card_id).status = "applied"
+        links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)
+        return
+
+    say("Backing up the original thumbnail")
     backup_original(card_id)  # saved (or known to be absent) before anything is uploaded
 
     with session_scope() as db:
         client = _client(db)
-    say("Uploading to Plex")
-    log.info("Card %s: uploading version %s to Plex item %s (%d bytes)", card_id, version_id, rating_key, len(jpeg))
-    client.upload_thumb(rating_key, jpeg)
-    say("Locking the thumbnail")
-    client.set_thumb_lock(section, rating_key, True)
-    thumb = client.episode_thumb(rating_key)
-    log.info("Card %s: on Plex and locked; Plex's thumbnail path is now %s", card_id, thumb)
+    say(f"Uploading to {client.label}")
+    log.info("Card %s: uploading version %s to %s item %s (%d bytes)", card_id, version_id, client.label, remote_id, len(jpeg))
+    client.upload_thumb(remote_id, jpeg)
+    locked = client.capabilities.can_lock  # Jellyfin can't lock just the picture; the change check covers it
+    if locked:
+        say("Locking the thumbnail")
+        client.set_thumb_lock(section, remote_id, True)
+    thumb = client.episode_thumb(remote_id)
+    if client.capabilities.removes_upload and sent_before and sent_before != thumb:
+        client.remove_upload(remote_id, sent_before)  # Tofa keeps every upload; don't pile up old versions
+    log.info("Card %s: on %s%s; its thumbnail path is now %s", card_id, client.label, " and locked" if locked else " (not locked)", thumb)
 
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -102,12 +118,13 @@ def apply_card(card_id: int, progress=None) -> None:
         card.applied_version_id = version_id
         card.applied_at = utcnow()
         card.applied_thumb_url = thumb
-        ep.plex_thumb_url = thumb
-        ep.thumb_locked = True
+        ep.server_thumb = thumb
+        ep.thumb_locked = locked
         version = db.get(CardVersion, version_id)
-        events.log(db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=True)
+        events.log(db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=locked)
 
     local_thumbs.after_apply(episode_id, jpeg, say)  # other media servers: never undoes the Plex send
+    links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)  # problems stay on each server's link
 
 
 def restore_card(card_id: int, progress=None) -> None:
@@ -118,17 +135,28 @@ def restore_card(card_id: int, progress=None) -> None:
             raise ApplyError("Card no longer exists", "not_found")
         ep = card.episode
         library = db.get(Library, db.get(Show, ep.show_id).library_id)
-        rating_key, section, episode_id = ep.rating_key, library.plex_key, ep.id
+        remote_id, section, episode_id = ep.remote_id, library.remote_key, ep.id
         row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
         original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
+        sent = card.applied_thumb_url
         client = _client(db)
-    if original is not None:
+    if client.capabilities.removes_upload:
+        # Tofa: delete the card's upload and Tofa shows what it would by itself (nothing is uploaded back)
+        say("Removing the card")
+        client.remove_upload(remote_id, sent)
+        how = "card's upload removed"
+    elif original is not None:
         say("Putting the original back")
-        client.upload_thumb(rating_key, original)
-    say("Unlocking the thumbnail")
-    client.set_thumb_lock(section, rating_key, False)
-    thumb = client.episode_thumb(rating_key)
-    log.info("Card %s: Plex item %s restored (%s) and unlocked; thumbnail path %s", card_id, rating_key, "original put back" if original else "no backup", thumb)
+        client.upload_thumb(remote_id, original)
+        how = "original put back"
+    else:
+        client.clear_thumb(remote_id)  # nothing there before the card (Plex: keeps it, as before)
+        how = "no backup"
+    if client.capabilities.can_lock:
+        say("Unlocking the thumbnail")
+        client.set_thumb_lock(section, remote_id, False)
+    thumb = client.episode_thumb(remote_id)
+    log.info("Card %s: %s item %s restored (%s); thumbnail path %s", card_id, client.label, remote_id, how, thumb)
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
@@ -136,11 +164,12 @@ def restore_card(card_id: int, progress=None) -> None:
         card.applied_version_id = None
         card.applied_at = None
         card.applied_thumb_url = None
-        ep.plex_thumb_url = thumb
+        ep.server_thumb = thumb
         ep.thumb_locked = False
         events.log(db, "card", "card_restored", card.id, episode_id=ep.id, had_backup=original is not None)
 
     local_thumbs.after_restore(episode_id, say)
+    links.restore(card_id, say)
 
 
 # -- noticing changes ---------------------------------------------------------------
@@ -172,14 +201,14 @@ def same_picture(a: bytes, b: bytes) -> bool:
 CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")
 
 
-def what_replaced(client, rating_key: str) -> dict:
+def what_replaced(client, remote_id: str) -> dict:
     """Which of Plex's pictures for the episode is selected now, as {"source", "provider"}:
     `another_app` (an upload, e.g. Kometa or another card maker), `media_folder` (a picture
     next to the video), `plex_agent` (Plex's metadata agent), or `unknown`."""
     try:
-        selected = next((c for c in client.thumb_choices(rating_key) if c["selected"]), None)
-    except PlexError as exc:
-        log.info("Plex item %s: couldn't read its picture list (%s)", rating_key, exc)
+        selected = next((c for c in client.thumb_choices(remote_id) if c["selected"]), None)
+    except ServerError as exc:
+        log.info("Plex item %s: couldn't read its picture list (%s)", remote_id, exc)
         return {"source": "unknown", "provider": ""}
     if selected is None:
         return {"source": "unknown", "provider": ""}
@@ -196,12 +225,18 @@ def what_replaced(client, rating_key: str) -> dict:
 
 
 def last_change(db, card_id: int) -> dict | None:
-    """The latest time something else replaced this card on Plex (for the editor)."""
-    ev = db.scalars(
-        select(Event)
-        .where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS))
-        .order_by(Event.id.desc())
-    ).first()
+    """The latest time something else replaced this card on the main server (for the editor)."""
+    ev = next(
+        (
+            e for e in db.scalars(
+                select(Event)
+                .where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS))
+                .order_by(Event.id.desc())
+            )
+            if not (e.details or {}).get("server_id")
+        ),
+        None,
+    )
     if ev is None:
         return None
     d = ev.details or {}
@@ -223,25 +258,25 @@ def check_applied(client=None) -> dict:
     changed = checked = moved = skipped = taken = 0
     with session_scope() as db:
         rows = [
-            (c.id, e.id, e.rating_key, e.plex_thumb_url, c.applied_thumb_url, c.applied_version_id)
+            (c.id, e.id, e.remote_id, e.server_thumb, c.applied_thumb_url, c.applied_version_id)
             for c, e in db.execute(select(Card, Episode).join(Episode, Episode.id == Card.episode_id).where(Card.status == "applied"))
         ]
         if rows and client is None:
             client = _client(db)
     log.info("Checking %d cards on Plex for changes", len(rows))
-    for card_id, ep_id, rating_key, now, ours, version_id in rows:
+    for card_id, ep_id, remote_id, now, ours, version_id in rows:
         checked += 1
         if not now:
-            log.info("Card %s (Plex item %s): Plex has no thumbnail path for it; left as sent", card_id, rating_key)
+            log.info("Card %s (Plex item %s): Plex has no thumbnail path for it; left as sent", card_id, remote_id)
             skipped += 1
             continue
         if now == ours:
-            log.debug("Card %s (Plex item %s): thumbnail path unchanged (%s)", card_id, rating_key, now)
+            log.debug("Card %s (Plex item %s): thumbnail path unchanged (%s)", card_id, remote_id, now)
             continue
-        log.info("Card %s (Plex item %s): thumbnail path changed from %s to %s; comparing pictures", card_id, rating_key, ours, now)
+        log.info("Card %s (Plex item %s): thumbnail path changed from %s to %s; comparing pictures", card_id, remote_id, ours, now)
         try:
             current = client.image(now).content
-        except PlexError as exc:
+        except ServerError as exc:
             log.warning("Card %s: couldn't download Plex's thumbnail %s (%s); left as sent", card_id, now, exc)
             skipped += 1
             continue
@@ -258,7 +293,7 @@ def check_applied(client=None) -> dict:
             skipped += 1
             continue
         diff = picture_diff(current, mine)
-        replaced = what_replaced(client, rating_key) if diff is not None and diff >= SAME_PICTURE else None
+        replaced = what_replaced(client, remote_id) if diff is not None and diff >= SAME_PICTURE else None
         with session_scope() as db:
             card = db.get(Card, card_id)
             if card is None or card.status != "applied":
@@ -273,11 +308,7 @@ def check_applied(client=None) -> dict:
                 log.info("Card %s: same picture under a new path (difference %.1f, limit %.1f); still on Plex", card_id, diff, SAME_PICTURE)
                 continue
             changed += 1
-            earlier = db.scalar(
-                select(func.count(Event.id)).where(
-                    Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS)
-                )
-            ) or 0
+            earlier = links.earlier_changes(db, card_id, None)  # on the main server only
             who = replaced or {"source": "unknown", "provider": ""}
             details = dict(episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1), times=earlier + 1, **who)
             if earlier:
@@ -286,7 +317,7 @@ def check_applied(client=None) -> dict:
                 log.warning(
                     "Card %s (Plex item %s): replaced on Plex again (%d times; selected picture: %s %s, difference %.1f). "
                     "Something keeps replacing it, so FrameTxt stops sending it back to review",
-                    card_id, rating_key, earlier + 1, who["source"], who["provider"], diff,
+                    card_id, remote_id, earlier + 1, who["source"], who["provider"], diff,
                 )
                 events.log(db, "card", "plex_taken_over", card_id, **details)
             else:
@@ -294,7 +325,7 @@ def check_applied(client=None) -> dict:
                 log.warning(
                     "Card %s (Plex item %s): Plex now shows a different picture "
                     "(selected picture: %s %s, difference %.1f, limit %.1f); back to review",
-                    card_id, rating_key, who["source"], who["provider"], diff, SAME_PICTURE,
+                    card_id, remote_id, who["source"], who["provider"], diff, SAME_PICTURE,
                 )
                 events.log(db, "card", "plex_changed", card_id, **details)
     log.info(

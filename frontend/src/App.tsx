@@ -13,6 +13,7 @@ import { SignIn } from "./pages/SignIn";
 import { ShowDetail } from "./pages/ShowDetail";
 import { navigate, usePath } from "./router";
 import { Banner, Button, Spinner } from "./ui";
+import { setServer } from "./server";
 import { Sidebar } from "./Sidebar";
 import { WhatsNewPopup } from "./WhatsNew";
 
@@ -100,6 +101,7 @@ export function App() {
     );
   }
 
+  setServer(status); // wording for every page below ("Send to Jellyfin")
   if (path === "/setup") return <Setup status={status} onChanged={refresh} />;
 
   const showMatch = path.match(/^\/shows\/(\d+)/);

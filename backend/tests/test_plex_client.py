@@ -54,7 +54,7 @@ def test_shows_and_episodes_with_paging(fake_plex, monkeypatch):
     eps = list(c.episodes("1"))
     assert len(eps) == len(fake_plex.episodes)
     first = eps[0]
-    assert (first.show_rating_key, first.season, first.number, first.title) == ("100", 1, 1, "Low Tide")
+    assert (first.show_remote_id, first.season, first.number, first.title) == ("100", 1, 1, "Low Tide")
     assert first.air_date == date(2021, 1, 1)
     assert sum(1 for e in eps if e.has_kometa_overlay) == 1
     pages = [r for r in fake_plex.requests if "type=4" in r]

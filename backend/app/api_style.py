@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from . import (
     assets,
     events,
-    plex_service,
+    servers,
     settings_store,
     stills,
     style_auto,
@@ -91,8 +91,8 @@ def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None
     if not have:
         # The same sources a layout uses (Settings → Stills, spoiler-safe shows), so the stills
         # fetched here are the ones the show's cards get later.
-        server = plex_service.current_server(db)
-        plex = plex_service.client_for(db, server) if server else None
+        server = servers.current_server(db)
+        plex = servers.client_for(db, server) if server else None
         src = still_sources(db, show, plex, settings_store.get(db, settings_store.TMDB_KEY))
         have = sorted(stills.gather(db, ep, show, src).stills, key=lambda s: -(s.quality_score or 0))
     for st in have:
@@ -112,8 +112,8 @@ def list_fonts() -> dict[str, Any]:
 @router.get("/shows/{show_id}/style")
 def get_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
-    server = plex_service.current_server(db)
-    row = ensure_theme(db, show, plex_service.client_for(db, server) if server else None)
+    server = servers.current_server(db)
+    row = ensure_theme(db, show, servers.client_for(db, server) if server else None)
     return {
         "style": effective_style(row, get_registry()),
         "presets": style_mod.LABEL_PRESETS,
@@ -168,8 +168,8 @@ class PreviewBody(BaseModel):
 @router.post("/shows/{show_id}/style/preview")
 def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
-    server = plex_service.current_server(db)
-    row = ensure_theme(db, show, plex_service.client_for(db, server) if server else None)
+    server = servers.current_server(db)
+    row = ensure_theme(db, show, servers.client_for(db, server) if server else None)
     db.commit()
     samples = _samples(db, show)
     sample_imgs = [(ep, *_still_for(db, ep, show)) for ep in samples]
@@ -182,7 +182,7 @@ def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)
         if cfg is None:
             raise HTTPException(409, f"{name} can't read images, so it can't read the poster" if problem else "Add an AI model in Settings first")
         try:
-            designed, notes = style_auto.design(db, show, row, plex_service.client_for(db, server) if server else None, cfg)
+            designed, notes = style_auto.design(db, show, row, servers.client_for(db, server) if server else None, cfg)
         except AIError as exc:
             raise HTTPException(502, f"The AI model couldn't read the poster: {exc}") from exc
         raw = designed
@@ -237,8 +237,8 @@ class SaveBody(BaseModel):
 @router.put("/shows/{show_id}/style")
 def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
-    server = plex_service.current_server(db)
-    row = ensure_theme(db, show, plex_service.client_for(db, server) if server else None)
+    server = servers.current_server(db)
+    row = ensure_theme(db, show, servers.client_for(db, server) if server else None)
     raw = dict(body.style)
     notes = style_auto.install_fonts(raw)
     fonts = get_registry()
@@ -255,7 +255,7 @@ def delete_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     if show.theme is not None:
         reset_style(show.theme)
         events.log(db, "show", "style_reset", show.id)
-    server = plex_service.current_server(db)
-    row = ensure_theme(db, show, plex_service.client_for(db, server) if server else None, refresh=True)
+    server = servers.current_server(db)
+    row = ensure_theme(db, show, servers.client_for(db, server) if server else None, refresh=True)
     return {"style": effective_style(row, get_registry())}
 

@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from . import assets, media
 from .imaging.quality import assess
 from .models import Episode, Show, Still
-from .plex.client import PlexClient, PlexError
+from .servers.base import ServerClient, ServerError
 from .tmdb import TMDB, TMDBError
 
 log = logging.getLogger("frametxt.stills")
@@ -54,7 +54,7 @@ def source_bonus(source: str, prefer: str) -> float:
 
 @dataclass
 class StillSources:
-    plex: PlexClient | None
+    plex: ServerClient | None
     tmdb: TMDB | None
     plex_prefix: str | None
     media_root: Path
@@ -117,18 +117,18 @@ def store_upload(db: Session, episode: Episode, data: bytes) -> Still:
     return still
 
 
-def fetch_plex_choices(db: Session, episode: Episode, plex: PlexClient, prefer: str = "tmdb", limit: int = 8) -> tuple[list[Still], int]:
+def fetch_plex_choices(db: Session, episode: Episode, plex: ServerClient, prefer: str = "tmdb", limit: int = 8) -> tuple[list[Still], int]:
     """Download every thumbnail Plex offers for the episode that an app didn't upload (those carry
     text: FrameTxt's own cards, Kometa, other card makers). Returns (stills, how many were skipped
     as uploads). Commits after each download."""
-    choices = plex.thumb_choices(episode.rating_key)
+    choices = plex.thumb_choices(episode.remote_id)
     skipped = sum(1 for c in choices if c["uploaded"])
     out: list[Still] = []
     db.commit()  # nothing held open during downloads
     for c in [c for c in choices if not c["uploaded"]][:limit]:
         try:
-            s = _store(db, episode, "plex", plex.image_url(c["url"]).content, prefer)
-        except PlexError:
+            s = _store(db, episode, "plex", plex.choice_image(c["url"]).content, prefer)
+        except ServerError:
             continue
         if s is not None and s not in out:
             out.append(s)
@@ -258,7 +258,7 @@ def gather(
         if src.plex is None:
             notes.append("plex_not_connected")
             return
-        if not episode.plex_thumb_url:
+        if not episode.server_thumb:
             notes.append("plex_no_thumb")
             return
         if not src.allowed("plex") and not last_resort:
@@ -270,7 +270,7 @@ def gather(
             if backup is not None and assets.abs_path(backup).exists():
                 data = assets.abs_path(backup).read_bytes()
             else:
-                data = src.plex.image(episode.plex_thumb_url).content
+                data = src.plex.image(episode.server_thumb).content
             s = _store(db, episode, "plex", data, src.prefer)
             if s and s not in out:
                 out.append(s)
@@ -278,7 +278,7 @@ def gather(
                     fallback.add("plex")
             elif not s:
                 notes.append("plex_thumb_unusable")
-        except PlexError as exc:
+        except ServerError as exc:
             notes.append(f"plex: {exc}")
 
     def fetch_frames(last_resort: bool = False) -> None:

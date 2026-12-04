@@ -13,6 +13,7 @@ import {
   type StillSettings,
 } from "./api";
 import { Button, cx, Spinner, Toggle } from "./ui";
+import { server } from "./server";
 
 const field =
   "w-full rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
@@ -485,12 +486,12 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
         ) : (
           <span className="text-stale">
             Nothing is mounted at {m.media_root}. Add your TV folders read-only in docker-compose.yml (e.g.
-            <span className="font-mono"> D:/Media/TV:/media:ro</span>) and restart. Until then FrameTxt uses Plex and TMDB stills only.
+            <span className="font-mono"> D:/Media/TV:/media:ro</span>) and restart. Until then FrameTxt uses {server().label} and TMDB stills only.
           </span>
         )}
       </div>
       <div className="flex items-end gap-3">
-        <Field label="Folder as Plex sees it" hint="This part of each Plex file path is swapped for /media.">
+        <Field label={`Folder as ${server().label} sees it`} hint={`This part of each ${server().label} file path is swapped for /media.`}>
           <input className={field} value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="/data/tv  or  D:\Media\TV" />
         </Field>
         <Button onClick={detect} busy={busy === "detect"} disabled={!m.mounted || !!busy} className="mb-[22px]">
@@ -502,7 +503,7 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
       </div>
       {m.sample.plex_path && (
         <div className="flex flex-col gap-1 rounded-lg bg-raised px-3.5 py-2.5 font-mono text-[11px] break-all text-muted">
-          <span>Plex: {m.sample.plex_path}</span>
+          <span>{server().label}: {m.sample.plex_path}</span>
           <span className={m.sample.found ? "text-approved" : "text-stale"}>
             {m.sample.found ? "✓ " : "✕ "}FrameTxt: {m.sample.container_path ?? "not under that folder"}
           </span>
@@ -520,7 +521,7 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <span>{lib.title}</span>
                     <span className={cx("text-xs", ok ? "text-approved" : none ? "text-failed" : "text-stale")}>
-                      {lib.checked === 0 ? "No file paths from Plex yet" : `${ok ? "✓ " : ""}${lib.found} of ${lib.checked} found`}
+                      {lib.checked === 0 ? `No file paths from ${server().label} yet` : `${ok ? "✓ " : ""}${lib.found} of ${lib.checked} found`}
                     </span>
                   </div>
                   {lib.missing_example && (
@@ -535,8 +536,8 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
           {m.libraries.some((l) => l.found < l.checked) && (
             <span className="text-xs leading-5 break-words text-muted">
               A library whose files aren't found is probably in a folder that isn't mounted. Mount that folder under {m.media_root} too,
-              keeping the folder name Plex uses (if Plex has it at <span className="font-mono">/mnt/disk2/anime</span>, mount it as{" "}
-              <span className="font-mono">{m.media_root}/anime</span>). FrameTxt finds each file by the end of its Plex path.
+              keeping the folder name {server().label} uses (if {server().label} has it at <span className="font-mono">/mnt/disk2/anime</span>, mount it as{" "}
+              <span className="font-mono">{m.media_root}/anime</span>). FrameTxt finds each file by the end of its {server().label} path.
             </span>
           )}
         </div>
@@ -547,7 +548,7 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
           <span className="text-xs text-muted">
             {m.frames_first
               ? 'Tried first, because "Video frames" is picked under Still sources. Turning this off goes back to TMDB stills first.'
-              : "Used automatically when Plex and TMDB have no good still."}{" "}
+              : `Used automatically when ${server().label} and TMDB have no good still.`}{" "}
             You can always grab frames for one episode with "Video frames" in the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
           </span>
         </div>
@@ -580,11 +581,11 @@ export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: n
   if (!st) return <Spinner className="text-muted" />;
   const choices = [
     ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them.", null],
-    ["plex", "Plex's thumbnails", "Whatever Plex shows today, which other apps may have changed.", null],
+    ["plex", `${server().label}'s thumbnails`, `Whatever ${server().label} shows today, which other apps may have changed.`, null],
     [
       "frame",
       "Video frames",
-      "Moments picked from the episode's own video file. TMDB and Plex only when no file or no good frame.",
+      `Moments picked from the episode's own video file. TMDB and ${server().label} only when no file or no good frame.`,
       st.media_mounted ? null : `Mount your TV folders at ${st.media_root} first (see Media folder below)`,
     ],
   ] as const;
@@ -617,10 +618,10 @@ export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: n
       </div>
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">
-          <span className="text-sm">Use Plex's current thumbnails</span>
+          <span className="text-sm">Use {server().label}'s current thumbnails</span>
           <span className="text-xs text-muted">Turn off if other apps have put overlays or their own cards on them.</span>
         </div>
-        <Toggle label="Use Plex thumbnails" checked={st.use_plex} onChange={(on) => save({ use_plex: on })} />
+        <Toggle label={`Use ${server().label} thumbnails`} checked={st.use_plex} onChange={(on) => save({ use_plex: on })} />
       </div>
       <p className="text-xs text-muted">
         Changes apply to new layouts. To fetch new stills for cards you already have, use "Redo with fresh TMDB stills" on a show,
@@ -687,10 +688,13 @@ export function PlacementForm() {
 // -- new episodes: automatic layout and the Plex webhook ------------------------------
 
 type WebhookSettings = {
+  kind: string; // the connected server's kind: whose steps to show
+  label: string;
+  path: string; // where that kind of server sends its calls
   on: boolean;
   code: string;
   base_url: string | null;
-  last: { at: string; event: string; about: string; action: "sync" | "ignored" | "off" } | null;
+  last: { at: string; kind?: string; event: string; about: string; action: "sync" | "ignored" | "off" | "other_server" } | null;
   auto_layout: boolean;
 };
 
@@ -698,6 +702,7 @@ const LAST_ACTION: Record<string, string> = {
   sync: "sync started; new episodes of laid-out shows get cards",
   ignored: "not about something added, so nothing to do",
   off: "the webhook is off, so nothing happened",
+  other_server: "from a server FrameTxt isn't connected to, so nothing to do",
 };
 
 function isLocal(url: string): boolean {
@@ -728,8 +733,12 @@ export function NewEpisodesForm() {
   };
 
   if (!st) return <Spinner className="text-muted" />;
-  const address = `${(base || window.location.origin).replace(/\/+$/, "")}/api/plex/webhook?code=${st.code}`;
+  const address = `${(base || window.location.origin).replace(/\/+$/, "")}${st.path}?code=${st.code}`;
   const local = isLocal(base || window.location.origin);
+  const label = st.label;
+  const jellyfin = st.kind === "jellyfin";
+  const emby = st.kind === "emby";
+  const tofa = st.kind === "tofa";
 
   const copy = async () => {
     try {
@@ -747,8 +756,8 @@ export function NewEpisodesForm() {
         <div className="flex flex-col gap-0.5">
           <span className="text-sm">Lay out new episodes automatically</span>
           <span className="text-xs text-muted">
-            When Plex has a new episode of a show you've already laid out, it gets a card in that show's style and goes to
-            Review (or straight to Plex if the library has auto-apply on). Episodes without a real title yet wait for it.
+            When {label} has a new episode of a show you've already laid out, it gets a card in that show's style and goes to
+            Review (or straight to {label} if the library has auto-send on). Episodes without a real title yet wait for it.
           </span>
           {placement && placement.shows_using_ai > 0 && (
             <span className="text-xs text-stale">
@@ -764,19 +773,27 @@ export function NewEpisodesForm() {
       <div className="flex flex-col gap-3 border-t border-line pt-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-0.5">
-            <span className="text-sm">Plex webhook (Plex Pass)</span>
+            <span className="text-sm">
+              {jellyfin
+                ? "Jellyfin webhook (Webhook plugin)"
+                : emby
+                  ? "Emby webhook (Notifications)"
+                  : tofa
+                    ? "Tofa webhook (Notifications)"
+                    : "Plex webhook (Plex Pass)"}
+            </span>
             <span className="text-xs text-muted">
-              Plex tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
+              {label} tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
               the next sync (every 6 hours).
             </span>
           </div>
-          <Toggle label="Plex webhook" checked={st.on} onChange={(on) => save({ on })} />
+          <Toggle label={`${label} webhook`} checked={st.on} onChange={(on) => save({ on })} />
         </div>
 
         {st.on && (
           <>
             <Field
-              label="FrameTxt address the Plex server can reach"
+              label={`FrameTxt address the ${label} server can reach`}
               hint={
                 local ? (
                   <span className="text-stale">
@@ -798,27 +815,77 @@ export function NewEpisodesForm() {
             </Field>
 
             <div className="flex flex-col gap-2">
-              <span className="text-xs text-muted">Paste this into Plex</span>
+              <span className="text-xs text-muted">Paste this into {label}</span>
               <div className="flex gap-2">
                 <input className={cx(field, "text-xs")} readOnly value={address} onFocus={(e) => e.target.select()} />
                 <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
               </div>
             </div>
 
-            <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
-              <li>
-                Open Plex Web, then <span className="text-text">Settings → Webhooks</span> (under your account).
-              </li>
-              <li>
-                Click <span className="text-text">Add Webhook</span>, paste the address above, and click{" "}
-                <span className="text-text">Save Changes</span>.
-              </li>
-              <li>Add an episode to Plex (or wait for one): it shows up below.</li>
-            </ol>
+            {tofa ? (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  In Tofa, open <span className="text-text">Settings → Notifications</span>, click{" "}
+                  <span className="text-text">Add destination</span> and pick <span className="text-text">Any URL</span>.
+                </li>
+                <li>
+                  Paste the address above as the <span className="text-text">URL</span>.
+                </li>
+                <li>
+                  Tick <span className="text-text">New episodes</span> only, then <span className="text-text">Save</span>.
+                </li>
+                <li>Add an episode to Tofa (or wait for one): it shows up below. Tofa may wait a minute or two before calling.</li>
+              </ol>
+            ) : emby ? (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  In Emby, open <span className="text-text">Settings → Notifications</span>, click{" "}
+                  <span className="text-text">Add Notification</span> and pick <span className="text-text">Webhooks</span>.
+                </li>
+                <li>
+                  Paste the address above as the <span className="text-text">Url</span>, and leave the request type on{" "}
+                  <span className="text-text">application/json</span>.
+                </li>
+                <li>
+                  Under Library tick <span className="text-text">New Media Added</span>, then <span className="text-text">Save</span>.
+                </li>
+                <li>Add an episode to Emby (or wait for one): it shows up below.</li>
+              </ol>
+            ) : jellyfin ? (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  In Jellyfin, open <span className="text-text">Dashboard → Plugins</span>, install{" "}
+                  <span className="text-text">Webhook</span> from the catalog, and restart Jellyfin.
+                </li>
+                <li>
+                  Open the Webhook plugin's settings and click <span className="text-text">Add Generic Destination</span>. Paste
+                  the address above as the <span className="text-text">Webhook Url</span>.
+                </li>
+                <li>
+                  Under Notification Type tick <span className="text-text">Item Added</span>; under Item Type tick{" "}
+                  <span className="text-text">Episodes</span>, <span className="text-text">Season</span> and{" "}
+                  <span className="text-text">Series</span>; and tick{" "}
+                  <span className="text-text">Send All Properties (ignores template)</span>. Then{" "}
+                  <span className="text-text">Save</span>.
+                </li>
+                <li>Add an episode to Jellyfin (or wait for one): it shows up below.</li>
+              </ol>
+            ) : (
+              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
+                <li>
+                  Open Plex Web, then <span className="text-text">Settings → Webhooks</span> (under your account).
+                </li>
+                <li>
+                  Click <span className="text-text">Add Webhook</span>, paste the address above, and click{" "}
+                  <span className="text-text">Save Changes</span>.
+                </li>
+                <li>Add an episode to Plex (or wait for one): it shows up below.</li>
+              </ol>
+            )}
 
             <div className="flex items-center justify-between gap-4 rounded-lg border border-line px-4 py-3">
               <div className="flex flex-col gap-0.5 text-xs">
-                <span className="text-muted">Last heard from Plex</span>
+                <span className="text-muted">Last heard from {label}</span>
                 {st.last ? (
                   <span className="text-text">
                     {timeAgo(st.last.at)}: {st.last.event} · {st.last.about || "—"} ({LAST_ACTION[st.last.action] ?? st.last.action})
@@ -834,7 +901,7 @@ export function NewEpisodesForm() {
 
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs text-muted">
-                Make a new code if the address got out. The old address stops working; paste the new one into Plex.
+                Make a new code if the address got out. The old address stops working; paste the new one into {label}.
               </span>
               <Button
                 variant="ghost"

@@ -84,17 +84,17 @@ def test_upload_a_picture_for_the_se_line(frametxt_dirs):
 
     import app.main as main
     from app.db import session_scope
-    from app.models import Library, PlexServer, Show
+    from app.models import Library, MediaServer, Show
 
     with TestClient(main.app) as client:
         with session_scope() as db:
-            server = PlexServer(name="Fake", base_url="http://x", token="t", machine_id="m")
+            server = MediaServer(name="Fake", base_url="http://x", token="t", server_uid="m")
             db.add(server)
             db.flush()
-            lib = Library(server_id=server.id, plex_key="1", title="TV Shows", enabled=True)
+            lib = Library(server_id=server.id, remote_key="1", title="TV Shows", enabled=True)
             db.add(lib)
             db.flush()
-            show = Show(library_id=lib.id, title="Yellowjackets", rating_key="77")
+            show = Show(library_id=lib.id, title="Yellowjackets", remote_id="77")
             db.add(show)
             db.flush()
             show_id = show.id

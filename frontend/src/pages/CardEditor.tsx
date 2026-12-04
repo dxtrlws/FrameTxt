@@ -17,6 +17,7 @@ import {
   plexImage,
   type CardCheck,
   type CardDetail,
+  type CardOnServer,
   type CardDraft,
   type CardStyle,
   type PlacementSettings,
@@ -30,6 +31,7 @@ import { loadDocFonts } from "../card/render";
 import { fontBook, loadArt, loadIcon, loadImage, stillCanvasUrl, stillOf } from "../card/sources";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
+import { server, sendNote } from "../server";
 
 export type StripItem = {
   card_id: number;
@@ -53,15 +55,33 @@ const GENTLE_SHADOW = { dx: 0.0, dy: 0.002, blur: 0.004, opacity: 0.4 };
 const STATUS_TEXT: Record<string, string> = {
   needs_review: "Ready to review",
   approved: "Approved",
-  applied: "On Plex",
+  get applied() { return `On ${server().label}`; },
   queued: "Queued",
   generating: "Laying out",
   failed: "Failed",
-  stale: "Changed in Plex",
+  get stale() { return `Changed in ${server().label}`; },
   taken_over: "Replaced by another app",
-  applying: "Sending to Plex",
+  get applying() { return `Sending to ${server().label}`; },
   restoring: "Restoring the original",
 };
+
+/** What another server has of this card (the "Also on" line). */
+type OtherState = "missing" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "failed";
+const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
+  missing: { text: "episode not found there", tone: "" },
+  unsent: { text: "not sent yet", tone: "" },
+  sent: { text: "sent", tone: "text-approved" },
+  old: { text: "an older version", tone: "" },
+  stale: { text: "replaced there", tone: "text-stale" },
+  taken_over: { text: "replaced again by another app", tone: "text-stale" },
+  failed: { text: "couldn't be sent", tone: "text-failed" },
+};
+
+function stateOf(o: CardOnServer, version: number | null): OtherState {
+  if (!o.found) return "missing";
+  if (o.state === "") return "unsent";
+  return o.state === "sent" && version != null && o.sent_version_id !== version ? "old" : o.state;
+}
 
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null;
@@ -363,7 +383,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     const kometa = detail.episode.kometa_overlay
       ? `\n\nThis episode carries Kometa's "Overlay" label; Kometa may replace the thumbnail on its next run.`
       : "";
-    if (!window.confirm(`Send this card to Plex? The current Plex thumbnail is backed up first and the thumbnail is locked.${kometa}`)) return;
+    if (!window.confirm(`Send this card to ${server().label}?${sendNote(false)}${kometa}`)) return;
     const ok = await run("send", () => api.post(`/api/cards/${cardId}/apply`));
     if (ok) {
       await load();
@@ -372,7 +392,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   };
 
   const restore = async () => {
-    if (!window.confirm("Put the original Plex thumbnail back? The thumbnail is unlocked again; this card stays approved.")) return;
+    if (!window.confirm(`Put the original thumbnail back in ${server().label}?${server().canLock ? " The thumbnail is unlocked again;" : ""} This card stays approved.`)) return;
     const ok = await run("restore", () => api.post(`/api/cards/${cardId}/restore`));
     if (ok) {
       await load();
@@ -431,7 +451,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       await draft({ still_id: pick, zone: "auto" });
       setNotice(r.added.length ? "TMDB's still is on the card now. Save to keep it." : "Using TMDB's still. Save to keep it.");
     } else if (r.tmdb.includes(current ?? -1)) setNotice("The card already uses TMDB's only still for this episode.");
-    else setNotice(`${r.reason ?? "TMDB has no still for this episode."} Try "Plex stills", or upload your own still.`);
+    else setNotice(`${r.reason ?? "TMDB has no still for this episode."} Try "${server().label} stills", or upload your own still.`);
   };
 
   /** Every thumbnail Plex offers (its metadata agents', not ones apps uploaded): a new one goes on the card. */
@@ -447,8 +467,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     if (pick != null) {
       await draft({ still_id: pick, zone: "auto" });
       const n = r.plex.length;
-      setNotice(`${n} still${n === 1 ? "" : "s"} from Plex in the strip; one is on the card now. Save to keep it.`);
-    } else setNotice(`${r.reason ?? "Plex has no other thumbnails for this episode."} You can upload your own still instead.`);
+      setNotice(`${n} still${n === 1 ? "" : "s"} from ${server().label} in the strip; one is on the card now. Save to keep it.`);
+    } else setNotice(`${r.reason ?? `${server().label} has no other thumbnails for this episode.`} You can upload your own still instead.`);
   };
 
   /** Frames grabbed from the episode's video file under /media: the best new one goes on the card. */
@@ -568,7 +588,10 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const original = ep?.has_original ? `/api/episodes/${ep.id}/original?w=960` : ep?.thumb ? plexImage(ep.thumb, 960, 540) : undefined;
   const status = detail.card.status;
   const onPlex = detail.card.applied_version_id != null;
-  const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex);
+  const others = detail.card.servers ?? [];
+  // Another server still needs this version (added later, a failed send, or replaced there)
+  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent");
+  const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
 
   return (
@@ -596,7 +619,11 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               {sourceLabel(v.layout_source)}
             </span>
           )}
-          <span className="rounded-full border border-line px-3 py-1 text-xs">{STATUS_TEXT[detail.card.status] ?? detail.card.status}</span>
+          <span className="rounded-full border border-line px-3 py-1 text-xs">
+            {status === "stale" && !change && others.some((o) => o.state === "stale")
+              ? `Changed in ${others.find((o) => o.state === "stale")?.name}`
+              : (STATUS_TEXT[status] ?? status)}
+          </span>
           <Button variant="ghost" onClick={undo} disabled={!past.length} title="Undo (Ctrl+Z)" className="px-2.5">
             Undo
           </Button>
@@ -607,13 +634,13 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
             Save
           </Button>
           {onPlex && status !== "restoring" && (
-            <Button variant="ghost" onClick={restore} busy={busy === "restore"} disabled={!!working} title="Put the original Plex thumbnail back and unlock it">
+            <Button variant="ghost" onClick={restore} busy={busy === "restore"} disabled={!!working} title={`Put the original thumbnail back${server().canLock ? " and unlock it" : ""}`}>
               Restore original
             </Button>
           )}
           {(canSend || status === "applying") && (
-            <Button onClick={send} busy={busy === "send" || status === "applying"} disabled={!!working || dirty} title="Back up the Plex thumbnail, upload this card and lock it">
-              {status === "applying" ? "Sending…" : onPlex ? "Send again" : "Send to Plex"}
+            <Button onClick={send} busy={busy === "send" || status === "applying"} disabled={!!working || dirty} title={`Back up the current thumbnail and upload this card${server().canLock ? " and lock it" : ""}`}>
+              {status === "applying" ? "Sending…" : onPlex ? "Send again" : `Send to ${server().label}`}
             </Button>
           )}
           <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)">
@@ -625,7 +652,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       {change && (status === "stale" || status === "taken_over") && (
         <div className="flex flex-col gap-1 rounded-lg border border-stale/40 bg-stale/10 px-4 py-3">
           <span className="text-sm font-semibold text-stale">
-            {status === "taken_over" ? `Replaced on Plex ${change.times} times` : "Changed in Plex since it was sent"}
+            {status === "taken_over" ? `Replaced on ${server().label} ${change.times} times` : `Changed in ${server().label} since it was sent`}
           </span>
           <span className="text-xs leading-5 text-text">
             {REPLACED_BY[change.source] ?? REPLACED_BY.unknown}
@@ -634,6 +661,24 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               ? "FrameTxt stopped sending it back to review so the two apps don't keep taking turns. Turn off episode thumbnails for this show in the other app, then send it again."
               : "Sending it again puts this card back. If another app keeps replacing it, turn that off in the other app first."}
           </span>
+        </div>
+      )}
+
+      {others.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+          <span>Also on</span>
+          {others.map((o) => (
+            <span key={o.server_id} className={cx(SERVER_STATE[stateOf(o, detail.card.current_version_id)].tone)}>
+              <b className="font-semibold text-text">{o.name}</b> · {SERVER_STATE[stateOf(o, detail.card.current_version_id)].text}
+            </span>
+          ))}
+          {others
+            .filter((o) => stateOf(o, detail.card.current_version_id) === "failed" && o.error)
+            .map((o) => (
+              <span key={`why-${o.server_id}`} className="basis-full leading-5 text-failed">
+                {o.name}: {o.error}
+              </span>
+            ))}
         </div>
       )}
 
@@ -656,9 +701,9 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       <div className={cx("grid gap-4", review ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]")}>
         {!review && (
           <div className="flex flex-col gap-2">
-            <span className="label-caps">{ep?.has_original ? "Original (backed up)" : "Plex now"}</span>
+            <span className="label-caps">{ep?.has_original ? "Original (backed up)" : `${server().label} now`}</span>
             <div className="aspect-video w-full overflow-hidden rounded-lg bg-raised">
-              {original ? <img src={original} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-muted">No thumbnail in Plex</div>}
+              {original ? <img src={original} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-muted">No thumbnail in {server().label}</div>}
             </div>
           </div>
         )}
@@ -667,7 +712,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
             <span className="label-caps">{dirty ? "New card · not saved" : "New card"}</span>
             {review && original && (
               <button className="text-xs text-muted hover:text-text" onClick={() => setInset((i) => !i)}>
-                {inset ? "Hide Plex now" : "Show Plex now"}
+                {inset ? `Hide ${server().label} now` : `Show ${server().label} now`}
               </button>
             )}
           </div>
@@ -682,7 +727,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
             {review && inset && original && (
               <div className="pointer-events-none absolute top-3 right-3 w-[24%] overflow-hidden rounded-md border border-line shadow-lg">
                 <img src={original} alt="" className="aspect-video w-full object-cover" />
-                <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 text-[10px]">Plex now</span>
+                <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 text-[10px]">{server().label} now</span>
               </div>
             )}
             {working && doc && (
@@ -1049,9 +1094,9 @@ function StillStrip({
             busy={busy === "plex"}
             disabled={disabled}
             className="px-3 py-1.5 text-xs"
-            title="Get every thumbnail Plex has for this episode, apart from ones apps uploaded (those have text on them)"
+            title={`Get every thumbnail ${server().label} has for this episode, apart from ones apps uploaded (those have text on them)`}
           >
-            Plex stills
+            {server().label} stills
           </Button>
           <Button
             onClick={onFrames}
@@ -1226,7 +1271,7 @@ function MoreSettings({
             ? "from the video file"
             : st.source === "upload"
               ? "uploaded by you"
-              : `from ${st.source === "tmdb" ? "TMDB" : "Plex"}`
+              : `from ${st.source === "tmdb" ? "TMDB" : server().label}`
           : "";
       } else if (l.type === "scrim") {
         name = "Shadow behind the text";
