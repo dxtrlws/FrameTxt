@@ -35,6 +35,28 @@
   server gets the card (Tofa's TV and 4K libraries are two shows; `episode_link` per item, migration 0011); the TV
   library's card wins over a 4K library's; Settings lists shows with cards not found there, with why and a match by
   hand; episodes new on a server since the last sync get cards already on the main server (up to 50 a sync).
+- **Not released yet (Dec 4, branch `keep-theirs-on-servers`):** "Keep theirs" for other servers. When something
+  replaced a card on another server (`stale` / `taken_over`), the editor's "Also on" line offers **Keep theirs**
+  (`POST /api/servers/{id}/keep`): that episode's items there become `kept`, so they aren't checked, sent (not
+  even one by one) or restored there, and the card leaves Review if that server was the only reason it was there
+  (not when the main server changed it too). **Send ours again** undoes it (`keep: false` → `stale`) and sends.
+  No migration: `kept` is a new value of `episode_link.state`. History logs `server_kept_theirs` /
+  `server_keep_undone`. Design for the pills and fix panels: Paper, page "08 Where it's sent (servers)".
+- **Not released yet (Dec 4, branch `servers-concept-b`, on top of the one above):** where each card is, on the
+  show page (Paper "08", Concept B and B2). Only with other servers; with the main server alone the page looks as
+  before. Under each episode with a card, one pill per server (main first, names spelled out): sent (green dot),
+  not sent / older version, changed there, replaced again, couldn't send, no episode there (dashed), keeping theirs
+  (grey), and "TV · 4K" when an episode has two copies there. A problem pill opens a small panel with the reason
+  and one main button: Send to <server>, Send ours again / Keep theirs, Try again (+ settings), Sync now, or Match
+  by hand (Settings → Media server, opened at that server's missing list with `?missing=<id>`). The show header
+  gets one box per other server with problems ("Jellyfin is 2 behind · Send 2 to Jellyfin", "Emby: 1 couldn't
+  send · Try again", "1 episode isn't on Jellyfin"). API: `GET /api/shows/{id}` adds `servers` and, per episode,
+  `main` / `others` / `applied_version_id` (`links.show_states` / `links.main_states`: a few queries per show, no
+  N+1). `POST /api/servers/{id}/send` takes `{episode_id}` (that card, also where replaced again) or `{show_id}`
+  (that show's cards the server still needs) and sends to that server only, never the main server or another one
+  (`worker.enqueue_server_send`, job option `server_id`; a card still changed elsewhere stays in Review,
+  `links.settled_status`). Not done: the panel's "ours vs theirs" pictures (no route reads another server's
+  picture yet), and the episode's busy overlay still says "Sending to <main server>" during a send to another one.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 

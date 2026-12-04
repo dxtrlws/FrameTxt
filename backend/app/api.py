@@ -18,6 +18,7 @@ from .db import get_db
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
+from .servers import links
 from .servers.base import ServerError
 from .servers.plex import PlexServerClient
 from .titles import waiting_among
@@ -438,9 +439,17 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     )
     pairs = _with_sources(rows)
     waiting = waiting_among((e.id, e.show_id, e.season, e.title) for e, _ in pairs)
+    # Where each card is, when cards go to other servers too (one pill per server on the show page)
+    others, on_others = links.show_states(db, show, [e for e, _ in pairs])
+    on_main = links.main_states(db, [c for _, c in pairs if c is not None]) if others else {}
     seasons: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for ep, st in pairs:
-        seasons[ep.season].append(_ep_out(ep, st, waiting))
+        row = _ep_out(ep, st, waiting)
+        if others:
+            row["applied_version_id"] = st.applied_version_id if st else None
+            row["main"] = on_main.get(st.id) if st else None
+            row["others"] = on_others.get(ep.id, [])
+        seasons[ep.season].append(row)
     ordered = sorted(seasons.items(), key=lambda kv: (kv[0] == 0, kv[0]))  # specials last
     return {
         "show": {
@@ -455,6 +464,7 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         },
         "seasons": [{"season": n, "episodes": eps} for n, eps in ordered],
         "placement": placement.show_info(db, show),
+        "servers": others,  # the other servers (empty with the main server alone)
     }
 
 
@@ -487,7 +497,7 @@ def plex_image(
 EVENT_KINDS: dict[str, tuple[str, ...]] = {
     "plex": (
         "card_applied", "card_restored", "plex_changed", "plex_taken_over", "card_apply_failed", "card_restore_failed",
-        "original_backed_up", "card_auto_approved", "plex_check",
+        "original_backed_up", "card_auto_approved", "plex_check", "server_kept_theirs", "server_keep_undone",
     ),
     "review": (
         "card_approved", "card_unapproved", "card_edited", "card_version_restored", "show_approved",

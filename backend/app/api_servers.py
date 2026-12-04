@@ -13,6 +13,7 @@ With `extra: true` the server is added as another one that gets every card too (
 step 4); nothing is replaced. `GET /api/servers` lists them, `DELETE /api/servers/{id}` removes one.
 `GET /api/servers/{id}/missing` lists the shows with cards that weren't found there and why (step 6);
 `GET /api/servers/{id}/shows?q=` searches its shows and `PUT /api/servers/{id}/match` matches one by hand.
+`POST /api/servers/{id}/keep` keeps the picture that replaced an episode's card there ("Keep theirs"), or undoes it.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from sqlalchemy.orm import Session
 from . import events, servers, settings_store, worker
 from .config import get_settings
 from .db import get_db
-from .models import Library, MediaServer, Show
+from .models import Card, Episode, Library, MediaServer, Show
 from .servers import emby, jellyfin, links, tofa
 
 log = logging.getLogger(__name__)
@@ -230,11 +231,50 @@ def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     return {"removed": True}
 
 
+class SendTo(BaseModel):
+    episode_id: int | None = None  # one episode's card (its pill on the show page), even where another app keeps replacing it
+    show_id: int | None = None  # a show's cards this server still needs (the show page's box)
+
+
 @router.post("/{server_id:int}/send")
-def send_missing(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Send the cards already on the main server that this server hasn't got (added later, or a send that failed)."""
-    _extra(db, server_id)
-    return worker.enqueue_apply(db, links.cards_to_send(db, server_id))
+def send_missing(server_id: int, body: SendTo | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Send the cards already on the main server that this server hasn't got (added later, or a send that failed).
+    With `episode_id` or `show_id`: only that card or that show's cards, and only to this server (also the
+    ones replaced there)."""
+    server = _extra(db, server_id)
+    if body is None or (body.episode_id is None and body.show_id is None):
+        return worker.enqueue_apply(db, links.cards_to_send(db, server_id))
+    stmt = select(Card).join(Episode, Episode.id == Card.episode_id)
+    stmt = stmt.where(Card.episode_id == body.episode_id) if body.episode_id is not None else stmt.where(Episode.show_id == body.show_id)
+    res = worker.enqueue_server_send(db, list(db.scalars(stmt)), server.id, by_hand=body.episode_id is not None)
+    if body.episode_id is not None and not res["queued"]:
+        raise HTTPException(409, f"Nothing to send to {server.name}: send it to the main server first, or it's already there")
+    db.commit()
+    return res
+
+
+class Keep(BaseModel):
+    episode_id: int
+    keep: bool = True  # False: stop keeping it, so the card can be sent there again
+
+
+@router.post("/{server_id:int}/keep")
+def keep_theirs(server_id: int, body: Keep, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Keep the picture that replaced an episode's card on this server ("Keep theirs"), or stop keeping it."""
+    server = _extra(db, server_id)
+    episode = db.get(Episode, body.episode_id)
+    if episode is None:
+        raise HTTPException(404, "Episode not found")
+    changed = links.keep_theirs(db, server.id, episode.id, body.keep)
+    if not changed:
+        raise HTTPException(409, f"Nothing to keep on {server.name}" if body.keep else f"{server.name}'s picture isn't being kept")
+    card = db.scalars(select(Card).where(Card.episode_id == episode.id)).first()
+    events.log(
+        db, "card", "server_kept_theirs" if body.keep else "server_keep_undone", card.id if card else None,
+        episode_id=episode.id, server_id=server.id, server=server.name, items=changed,
+    )
+    db.commit()
+    return {"kept": body.keep, "items": changed, "card_status": card.status if card else None}
 
 
 @router.get("/{server_id:int}/missing")

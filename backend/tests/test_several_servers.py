@@ -145,6 +145,78 @@ def test_change_on_another_server(client, fake_plex, fake_tofa, fake_jellyfin):
     assert fake_jellyfin.pictures[gid(100 + number)] == client.get(f"/api/cards/{card_id}/render").content
 
 
+def test_keep_theirs(client, fake_plex, fake_tofa, fake_jellyfin):
+    """"Keep theirs" on Jellyfin: the card leaves Review, Jellyfin's picture stays through syncs, sends and
+    Restore; "Send ours again" puts the card back there."""
+    eps = _plex_laid_out(client, fake_plex)
+    servers_listed = _add_extras(client, fake_tofa, fake_jellyfin)
+    jf_id = next(s["id"] for s in servers_listed["extras"] if s["kind"] == "jellyfin")
+    tofa_id = next(s["id"] for s in servers_listed["extras"] if s["kind"] == "tofa")
+    card_id, number = eps[0]["card_id"], eps[0]["number"]
+    episode_id = client.get(f"/api/cards/{card_id}").json()["episode"]["id"]
+    _send(client, card_id)
+
+    # Nothing replaced there yet: nothing to keep.
+    assert client.post(f"/api/servers/{jf_id}/keep", json={"episode_id": episode_id}).status_code == 409
+
+    theirs = jpeg(77)
+    fake_jellyfin.change_picture(gid(100 + number), theirs)
+    client.post("/api/sync")
+    assert _status(client, card_id) == "stale"
+
+    r = client.post(f"/api/servers/{jf_id}/keep", json={"episode_id": episode_id})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"kept": True, "items": 1, "card_status": "applied"}
+    assert _status(client, card_id) == "applied", "Jellyfin was the only reason it was in Review"
+    assert _servers(client, card_id)["jellyfin"]["state"] == "kept"
+    row = next(s for s in client.get("/api/servers").json()["extras"] if s["kind"] == "jellyfin")
+    assert row["counts"]["kept"] == 1 and row["counts"]["to_send"] == 0
+    assert client.post(f"/api/servers/{tofa_id}/keep", json={"episode_id": episode_id}).status_code == 409
+
+    # A sync doesn't flag it again, and a send by hand leaves it alone.
+    client.post("/api/sync")
+    assert _servers(client, card_id)["jellyfin"]["state"] == "kept"
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    assert fake_jellyfin.pictures[gid(100 + number)] == theirs
+    events = client.get("/api/events?kind=plex").json()["events"]
+    assert any(e["action"] == "server_kept_theirs" for e in events)
+
+    # Restore leaves Jellyfin's own picture too.
+    assert client.post(f"/api/cards/{card_id}/restore").status_code == 200
+    _drain()
+    assert fake_jellyfin.pictures[gid(100 + number)] == theirs
+    assert _servers(client, card_id)["jellyfin"]["state"] == "kept"
+
+    # "Send ours again": no longer kept, and the next send puts the card back.
+    _send(client, card_id)
+    r = client.post(f"/api/servers/{jf_id}/keep", json={"episode_id": episode_id, "keep": False})
+    assert r.status_code == 200 and r.json()["kept"] is False
+    assert _servers(client, card_id)["jellyfin"]["state"] == "stale"
+    assert client.post(f"/api/cards/{card_id}/apply").status_code == 200
+    _drain()
+    assert _servers(client, card_id)["jellyfin"]["state"] == "sent"
+    assert fake_jellyfin.pictures[gid(100 + number)] == client.get(f"/api/cards/{card_id}/render").content
+    assert client.post(f"/api/servers/{jf_id}/keep", json={"episode_id": episode_id, "keep": False}).status_code == 409
+
+
+def test_keep_theirs_leaves_review_when_plex_changed_too(client, fake_plex, fake_tofa, fake_jellyfin):
+    """Replaced on Plex as well: keeping Jellyfin's picture leaves the card in Review for Plex."""
+    eps = _plex_laid_out(client, fake_plex)
+    servers_listed = _add_extras(client, fake_tofa, fake_jellyfin)
+    jf_id = next(s["id"] for s in servers_listed["extras"] if s["kind"] == "jellyfin")
+    card_id, number = eps[0]["card_id"], eps[0]["number"]
+    episode_id = client.get(f"/api/cards/{card_id}").json()["episode"]["id"]
+    _send(client, card_id)
+
+    fake_jellyfin.change_picture(gid(100 + number), jpeg(77))
+    fake_plex.change_thumb(f"10{number}", jpeg(55))  # Fake Plex: episode n is rating key 10n
+    client.post("/api/sync")
+    assert _status(client, card_id) == "stale"
+    r = client.post(f"/api/servers/{jf_id}/keep", json={"episode_id": episode_id})
+    assert r.status_code == 200 and r.json()["card_status"] == "stale"
+
+
 def test_added_later_and_removed(client, fake_plex, fake_tofa):
     """A server added after cards were sent gets them with "Send": cards already on Plex aren't sent there again.
     Removing it leaves its cards there and stops sending."""
@@ -294,3 +366,86 @@ def test_refused_there_says_why(client, fake_plex, fake_tofa):
         assert there["state"] == "failed" and there["error"]
         row = client.get("/api/servers").json()["extras"][0]
         assert row["counts"]["failed"] == 1 and row["counts"]["failed_why"] == there["error"]
+
+
+def _show_eps(client, show_id):
+    data = client.get(f"/api/shows/{show_id}").json()
+    return data, {e["card_id"]: e for s in data["seasons"] for e in s["episodes"] if e["card_id"]}
+
+
+def test_show_page_pills(client, fake_plex, fake_tofa, fake_jellyfin):
+    """The show page says where each card is: the main server, then each other server (none with Plex alone)."""
+    eps = _plex_laid_out(client, fake_plex)
+    show_id = client.get(f"/api/cards/{eps[0]['card_id']}").json()["episode"]["show_id"]
+    data, _ = _show_eps(client, show_id)
+    assert data["servers"] == [] and "others" not in data["seasons"][0]["episodes"][0]
+
+    _add_extras(client, fake_tofa, fake_jellyfin)
+    sent, waiting = eps[0]["card_id"], eps[1]["card_id"]
+    _send(client, sent)
+    data, by_card = _show_eps(client, show_id)
+    assert [(s["kind"], s["show_found"]) for s in data["servers"]] == [("tofa", True), ("jellyfin", True)]
+    assert by_card[sent]["main"] == {"state": "sent", "error": None}
+    assert {o["kind"]: o["state"] for o in by_card[sent]["others"]} == {"tofa": "sent", "jellyfin": "sent"}
+    assert by_card[waiting]["main"]["state"] == "unsent"
+    assert all(o["found"] and o["state"] == "" for o in by_card[waiting]["others"])
+
+    # Replaced on Jellyfin only: Plex's pill stays sent. On Plex too: its pill says so.
+    fake_jellyfin.change_picture(gid(100 + eps[0]["number"]), jpeg(77))
+    client.post("/api/sync")
+    _, by_card = _show_eps(client, show_id)
+    assert by_card[sent]["main"]["state"] == "sent"
+    assert {o["kind"]: o["state"] for o in by_card[sent]["others"]} == {"tofa": "sent", "jellyfin": "stale"}
+    _send(client, sent)
+    fake_jellyfin.change_picture(gid(100 + eps[0]["number"]), jpeg(78))
+    fake_plex.change_thumb(f"10{eps[0]['number']}", jpeg(55))  # Fake Plex: episode n is rating key 10n
+    client.post("/api/sync")
+    _, by_card = _show_eps(client, show_id)
+    assert by_card[sent]["main"]["state"] == "stale"
+
+
+def test_send_to_one_server(client, fake_plex, fake_tofa, fake_jellyfin):
+    """A pill's "Send to Jellyfin" sends to Jellyfin only, never to Plex or another server; the show's box sends the
+    show's cards that one server still needs."""
+    eps = _plex_laid_out(client, fake_plex)
+    card_id, number = eps[0]["card_id"], eps[0]["number"]
+    other = eps[1]["card_id"]
+    episode_id = client.get(f"/api/cards/{card_id}").json()["episode"]["id"]
+    show_id = client.get(f"/api/cards/{card_id}").json()["episode"]["show_id"]
+    _send(client, card_id)  # Plex only: no other server yet
+    listed = _add_extras(client, fake_tofa, fake_jellyfin)
+    jf_id = next(s["id"] for s in listed["extras"] if s["kind"] == "jellyfin")
+    tofa_id = next(s["id"] for s in listed["extras"] if s["kind"] == "tofa")
+    plex_uploads = len(fake_plex.uploads)
+
+    # Not on Plex yet: nothing to send to one server.
+    other_ep = client.get(f"/api/cards/{other}").json()["episode"]["id"]
+    assert client.post(f"/api/servers/{jf_id}/send", json={"episode_id": other_ep}).status_code == 409
+
+    r = client.post(f"/api/servers/{jf_id}/send", json={"episode_id": episode_id})
+    assert r.status_code == 200 and r.json()["queued"] == 1, r.text
+    _drain()
+    render = client.get(f"/api/cards/{card_id}/render").content
+    assert fake_jellyfin.pictures[gid(100 + number)] == render
+    assert {k: s["state"] for k, s in _servers(client, card_id).items()} == {"tofa": "", "jellyfin": "sent"}
+    assert len(fake_plex.uploads) == plex_uploads and _status(client, card_id) == "applied"
+    # Already there: nothing more to send.
+    assert client.post(f"/api/servers/{jf_id}/send", json={"episode_id": episode_id}).status_code == 409
+
+    # The show's box: Tofa gets the show's cards that are on Plex (only this one), Jellyfin nothing new.
+    r = client.post(f"/api/servers/{tofa_id}/send", json={"show_id": show_id})
+    assert r.status_code == 200 and r.json()["queued"] == 1, r.text
+    _drain()
+    assert {k: s["state"] for k, s in _servers(client, card_id).items()} == {"tofa": "sent", "jellyfin": "sent"}
+    assert _servers(client, other)["tofa"]["state"] == ""
+
+    # Replaced on Plex and Jellyfin: sending to Jellyfin leaves the card in review for Plex.
+    fake_jellyfin.change_picture(gid(100 + number), jpeg(77))
+    fake_plex.change_thumb(f"10{number}", jpeg(55))
+    client.post("/api/sync")
+    assert _status(client, card_id) == "stale"
+    plex_uploads = len(fake_plex.uploads)
+    assert client.post(f"/api/servers/{jf_id}/send", json={"episode_id": episode_id}).status_code == 200
+    _drain()
+    assert _servers(client, card_id)["jellyfin"]["state"] == "sent"
+    assert _status(client, card_id) == "stale" and len(fake_plex.uploads) == plex_uploads

@@ -7,6 +7,7 @@ import { usePosterColor } from "../posterColor";
 import type { CSSProperties, ReactNode } from "react";
 import { Poster, Thumb } from "./Library";
 import { server, sendNote } from "../server";
+import { ServerBoxes, ServerPills } from "./ServerPills";
 
 const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" | "approved" }> = {
   queued: { text: "Queued", tone: "muted" },
@@ -51,10 +52,11 @@ const DOT: Record<string, string> = {
   approved: "bg-approved",
 };
 
-function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
+function EpisodeTile({ ep, onOpen, pills }: { ep: EpisodeRow; onOpen: () => void; pills?: ReactNode }) {
   const status = STATUS[ep.status];
   const busy = ep.status in BUSY_TEXT;
   return (
+    <div className="flex min-w-0 flex-col">
     <button
       onClick={onOpen}
       disabled={!ep.card_id && !ep.waiting_title}
@@ -90,6 +92,8 @@ function EpisodeTile({ ep, onOpen }: { ep: EpisodeRow; onOpen: () => void }) {
         {ep.kometa_overlay && <span className="text-[11px] text-stale">Has a Kometa overlay label</span>}
       </div>
     </button>
+    {pills}
+    </div>
   );
 }
 
@@ -279,6 +283,18 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             {takenOver > 0 && <Count dot="bg-stale">{takenOver} replaced by another app</Count>}
             {waiting > 0 && <Count dot="bg-queued">{waiting} waiting for a title</Count>}
           </div>
+          {data.servers.length > 0 && (
+            <ServerBoxes
+              episodes={all}
+              servers={data.servers}
+              showId={show.id}
+              showTitle={show.title}
+              onDone={(m) => {
+                setNotice(m);
+                load();
+              }}
+            />
+          )}
           <p className="max-w-[640px] text-[15px] leading-[26px] text-[#c8c8cc]">
             Text goes where{" "}
             {placement.fixed
@@ -382,7 +398,23 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       {current && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-[18px] gap-y-6">
           {current.episodes.map((ep) => (
-            <EpisodeTile key={ep.id} ep={ep} onOpen={() => (ep.waiting_title ? layOutAnyway(ep) : ep.card_id && navigate(`/cards/${ep.card_id}`))} />
+            <EpisodeTile
+              key={ep.id}
+              ep={ep}
+              onOpen={() => (ep.waiting_title ? layOutAnyway(ep) : ep.card_id && navigate(`/cards/${ep.card_id}`))}
+              pills={
+                data.servers.length > 0 && (
+                  <ServerPills
+                    ep={ep}
+                    servers={data.servers}
+                    onDone={(m) => {
+                      setNotice(m);
+                      load();
+                    }}
+                  />
+                )
+              }
+            />
           ))}
         </div>
       )}

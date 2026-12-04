@@ -67,9 +67,11 @@ def backup_original(card_id: int) -> int | None:
         return row.id
 
 
-def apply_card(card_id: int, progress=None, by_hand: bool = False) -> None:
+def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: int | None = None, was: str = "applied") -> None:
     """Send the card to the main server, then to every other server that has the episode. The main
-    server is skipped when it already shows this version (only another server needed it)."""
+    server is skipped when it already shows this version (only another server needed it).
+    `server_id`: send it to that other server only (the card is already on the main server); `was` is the
+    card's status before, so a card still changed somewhere else stays in review."""
     say = progress or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -86,6 +88,14 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False) -> None:
         jpeg = render.read_bytes()
         sent_before = card.applied_thumb_url  # the card's earlier upload, when it's sent again
         up_to_date = card.applied_version_id == version_id and bool(sent_before) and ep.server_thumb == sent_before
+
+    if server_id is not None:
+        log.info("Card %s: sending version %s to server %s only", card_id, version_id, server_id)
+        links.send(card_id, version_id, jpeg, by_hand=by_hand, server_id=server_id, say=say)  # problems stay on the link
+        with session_scope() as db:
+            card = db.get(Card, card_id)
+            card.status = links.settled_status(db, card, was)
+        return
 
     if up_to_date:
         log.info("Card %s: version %s is already on the main server; sending it to the other servers only", card_id, version_id)

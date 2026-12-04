@@ -24,7 +24,8 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
   const [adding, setAdding] = useState<AddKind | "choose" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [open, setOpen] = useState<number | null>(null); // the server whose missing shows are shown
+  // The server whose missing shows are shown (`?missing=<id>`: from "Match by hand" on the show page)
+  const [open, setOpen] = useState<number | null>(() => Number(new URLSearchParams(window.location.search).get("missing")) || null);
 
   const load = () =>
     api
@@ -111,6 +112,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                             </button>
                           )}
                           {replaced > 0 && <span className="text-stale"> · {replaced} replaced there</span>}
+                          {c.kept > 0 && <span> · keeping {plural(c.kept, "picture")} of its own</span>}
                           {c.failed > 0 && <span className="text-failed"> · {c.failed} couldn't be sent</span>}
                         </span>
                       )

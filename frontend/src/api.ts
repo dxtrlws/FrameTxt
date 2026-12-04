@@ -147,7 +147,8 @@ export type JellyfinCheck = {
 };
 
 /** What a connect route gives back. */
-/** state: "" (not sent) / sent / stale (replaced there) / taken_over (replaced again) / failed. */
+/** state: "" (not sent) / sent / stale (replaced there) / taken_over (replaced again) / kept (their picture
+ *  stays: "Keep theirs") / failed. */
 export type CardOnServer = {
   server_id: number;
   name: string;
@@ -155,7 +156,7 @@ export type CardOnServer = {
   found: boolean;
   copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
   covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
-  state: "" | "sent" | "stale" | "taken_over" | "failed";
+  state: "" | "sent" | "stale" | "taken_over" | "kept" | "failed";
   sent_version_id: number | null;
   sent_at: string | null;
   error: string | null;
@@ -171,7 +172,7 @@ export type MediaServerRow = {
   version: string | null;
   can_lock: boolean;
   last_sync_at: string | null;
-  counts?: { episodes: number; sent: number; stale: number; taken_over: number; failed: number; failed_why: string | null; to_send: number };
+  counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; failed: number; failed_why: string | null; to_send: number };
   sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
 };
 
@@ -206,7 +207,21 @@ export type EpisodeRow = {
   layout_source: "vision_model" | "rules" | "user" | null;
   flags?: string[];
   has_original?: boolean;
+  /** Only on the show page, and only when cards go to other servers too: */
+  applied_version_id?: number | null;
+  main?: OnMainServer | null; // what the main server has (null: no card yet)
+  others?: CardOnServer[]; // what each other server has, in `ShowDetailResponse.servers` order
 };
+
+/** What the main server has of a card: none (nothing to send yet) / unsent / old (an older version) / sent /
+ *  stale / taken_over (something replaced it there) / failed (the last send didn't work) / busy. */
+export type OnMainServer = {
+  state: "none" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "failed" | "busy";
+  error: string | null;
+};
+
+/** Another server, on the show page: `show_found` is false when none of the show's episodes was found there. */
+export type ShowServer = { server_id: number; name: string; kind: string; show_found: boolean };
 
 export type ShowRow = {
   id: number;
@@ -244,6 +259,7 @@ export type ShowDetailResponse = {
   };
   seasons: { season: number; episodes: EpisodeRow[] }[];
   placement: ShowPlacement;
+  servers: ShowServer[]; // the other servers that get every card (empty with the main server alone)
 };
 
 /** Who picks each card's still and spot ("AI placement"; the built-in rules are the default). */

@@ -155,7 +155,8 @@ class EpisodeLink(Base):
     """An episode as another (`extra`) server knows it, and what FrameTxt sent there.
 
     `state`: "" (nothing sent) / sent / stale (something replaced the card there) / taken_over (replaced again
-    after being sent again: not sent there in bulk any more) / failed (`error` says why).
+    after being sent again: not sent there in bulk any more) / kept ("Keep theirs": the picture there stays; not
+    checked, sent or restored there until "Send ours again") / failed (`error` says why).
 
     One row per item on that server: an episode can have several there (Tofa keeps a show's TV and 4K copies as
     two shows, each with its own episodes and pictures), and each of them gets the card. An item there belongs

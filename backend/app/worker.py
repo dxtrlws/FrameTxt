@@ -154,6 +154,33 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
     return {"queued": queued, "skipped": skipped}
 
 
+def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_hand: bool = False) -> dict:
+    """Queue sending cards already on the main server to one other server only (the show page's pills and
+    server boxes). A card goes when that server still needs it (`links.to_send`); `by_hand` also sends it
+    where another app keeps replacing it ("taken_over")."""
+    from .servers import links
+
+    queued = skipped = 0
+    for card in cards:
+        ok = (
+            card.current_version_id is not None
+            and card.applied_version_id == card.current_version_id
+            and card.status in ("applied", "stale", "taken_over")
+            and bool(links.to_send(db, card.episode_id, card.current_version_id, by_hand, server_id))
+        )
+        if not ok:
+            skipped += 1
+            continue
+        opts = {"by_hand": by_hand, "server_id": server_id, "was": card.status}
+        card.status = JOB_STATUS["apply"]
+        db.add(Job(type="apply", card_id=card.id, status="queued", message="opts:" + json.dumps(opts)))
+        queued += 1
+    db.flush()
+    if queued:
+        wake()
+    return {"queued": queued, "skipped": skipped}
+
+
 def _undo_status(card: Card, kind: str) -> None:
     """A failed or cancelled apply/restore leaves the card as it was."""
     if kind == "apply":
@@ -341,7 +368,10 @@ def process_one() -> bool:
         if card_id is None:
             raise PipelineError("Job has no card", "error")
         if job_type == "apply":
-            apply_card(card_id, progress, by_hand=bool(options.get("by_hand")))
+            apply_card(
+                card_id, progress, by_hand=bool(options.get("by_hand")),
+                server_id=options.get("server_id"), was=options.get("was") or "applied",
+            )
         elif job_type == "restore":
             restore_card(card_id, progress)
         else:
