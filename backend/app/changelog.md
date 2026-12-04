@@ -7,6 +7,16 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.7.1 · Dec 4, 2026
+
+### Fixed
+- **4K copies on Tofa get cards too.** Tofa keeps a show's TV and 4K libraries as two shows, each with its own episode pictures. Every copy now gets the card, and Restore puts each one back.
+- **The same show in a TV and a 4K library.** When FrameTxt has a series twice, the other server gets the TV library's card. The 4K episode says so instead of looking missing.
+- **Episodes that arrive later.** An episode that reaches another server after its card was sent gets the card at the next sync.
+
+### New
+- **See what's missing.** Settings → Media server lists the shows with cards that weren't found on another server and why, with **Match** to pick the right show there by hand.
+
 ## 1.7.0 · Dec 4, 2026
 
 ### New
