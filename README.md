@@ -1,9 +1,9 @@
 # FrameTxt
 
-Designed episode thumbnails for Plex. FrameTxt takes a real still of each episode, puts the
-episode title and number on it in the show's own colours, keeps the text off faces, and, once
-you approve it, sends it to Plex as the episode thumbnail. The original thumbnail is backed up
-first and can always be put back.
+Designed episode thumbnails for Plex, Jellyfin, Emby and Tofa. FrameTxt takes a real still of each episode,
+puts the episode title and number on it in the show's own colours, keeps the text off faces, and, once you
+approve it, sends it to your media servers as the episode thumbnail. The original thumbnail is backed up first
+and can always be put back.
 
 ![A finished card: the episode number and title in the show's lettering, bottom left, clear of faces](docs/screenshots/card.jpg)
 
@@ -12,8 +12,12 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
 
 ## What it does
 
-- **Plex:** sign in with Plex, pick your TV libraries, and FrameTxt keeps a copy of your shows and
-  episodes (synced on demand and every 6 hours, or within a minute with the optional Plex webhook, Plex Pass).
+- **Media servers:** connect Plex, Jellyfin, Emby or Tofa, pick your TV libraries, and FrameTxt keeps a copy of
+  your shows and episodes (synced on demand and every 6 hours, or within a minute with the optional webhook: Plex
+  Pass, or Jellyfin's Webhook plugin).
+- **Several servers:** run Plex and Jellyfin (or any mix) on the same files? Add the others under **Settings → Media
+  server → Also send to**. Your main server is where shows and stills come from; every card you send goes to all of
+  them. Their episodes are matched on each sync, and each server keeps its own backup and change check.
 - **New episodes:** a new episode of a show you've already laid out gets its card automatically, in that
   show's style, and goes to Review (or straight to Plex with auto-apply).
 - **Stills:** each card starts from a real still: TMDB's episode stills (free TMDB key), Plex's
@@ -30,9 +34,11 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
   editor, or use that change for the whole show. Your AI model can copy the lettering off the poster.
 - **Review:** an editor per episode (drag the text, change the still, wording, shadow; undo; versions),
   a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all".
-- **Send to Plex:** backs up the original, uploads the card and locks the thumbnail so Plex's
-  "Refresh all metadata" leaves it alone. "Restore original" undoes it. Every sync checks whether
-  something else changed a card in Plex.
+- **Send:** backs up the original, uploads the card and locks the thumbnail where the server can (Plex's
+  "Refresh all metadata" leaves it alone). "Restore original" undoes it, on every server. Every sync checks whether
+  something else changed a card on any server; if a server refuses a card, the card says why.
+- **Switch servers without losing work:** connect a different server and FrameTxt finds your shows there and keeps
+  their cards, versions and title styles.
 - **History** of everything FrameTxt did (CSV export), and **export** of any card as a layered PSD
   or a ZIP of layers.
 
@@ -73,8 +79,8 @@ curl -LO https://raw.githubusercontent.com/dxtrlws/FrameTxt/main/docker-compose.
 docker compose up -d
 ```
 
-Open <http://localhost:8789> and follow the setup (your account → Plex → libraries → TMDB key → AI model →
-media folder; only the first three are required).
+Open <http://localhost:8789> and follow the setup (your account → your media server → libraries → TMDB key →
+AI model → media folder; only the first three are required).
 
 **Make your account straight away.** Until it exists, whoever opens FrameTxt first can make it. After an
 update from a version without sign-in, FrameTxt is locked until the account is made.
@@ -106,11 +112,11 @@ Use the template in [docker/unraid-frametxt.xml](docker/unraid-frametxt.xml) (co
   **Settings → Media folder → Detect** so FrameTxt learns how Plex's paths map to `/media`.
   Set it to Read/Write instead if you want cards saved next to the videos (see below).
 
-### Jellyfin, Emby and Kodi
+### Kodi, and cards as files
 
 FrameTxt can also save each card next to the episode's video, as `<video name>-thumb.jpg`, the name Jellyfin,
 Emby and Kodi read as the episode thumbnail. Mount `/media` read-write (no `:ro`), then turn on
-**Settings → Files next to the video**. Every card sent to Plex is saved there too; Restore takes it away. A thumbnail
+**Settings → Files next to the video**. Every card sent to your main server is saved there too; Restore takes it away. A thumbnail
 that was already there is copied into `/assets` first and put back on Restore; a file FrameTxt didn't write is never
 deleted. "Save N cards now" does the cards already on Plex. Then refresh the episode images in the other server.
 
@@ -124,8 +130,12 @@ and start it again. Keep `secret.key`: the backup needs it. These copies are on 
 
 ### Tips
 
-- The container must reach your Plex server. If **Sign in with Plex** can't connect, choose
-  **Enter the server address by hand** with the LAN address, e.g. `http://192.168.1.10:32400`.
+- The container must reach your media server. If **Sign in with Plex** can't connect, choose
+  **Enter the server address by hand** with the LAN address, e.g. `http://192.168.1.10:32400`. Jellyfin, Emby and
+  Tofa always take the address (e.g. `http://192.168.1.10:8096`).
+- **Emby with pictures next to the videos:** if an episode's picture is a `-thumb.jpg` file beside the video, Emby
+  replaces that file, so it needs write access to the media folder. Otherwise the card isn't sent there and the
+  card says why.
 - Libraries with **Auto-apply** on (Settings, off by default) send new cards to Plex without review.
 - Kometa makes show and season posters; FrameTxt only changes episode thumbnails. Episodes with
   Kometa's "Overlay" label get a warning before sending.
@@ -155,10 +165,10 @@ Database changes apply themselves when the container starts.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `FRAMETXT_TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxies (addresses or networks, comma-separated) whose `X-Forwarded-For` / `X-Forwarded-Proto` FrameTxt believes |
-| `FRAMETXT_SYNC_HOURS` | `6` | Hours between automatic syncs (each also checks the cards on Plex); `0` turns them off |
+| `FRAMETXT_SYNC_HOURS` | `6` | Hours between automatic syncs (each also checks the cards on every server); `0` turns them off |
 | `FRAMETXT_WORKERS` | `2` | Cards laid out (or sent to Plex) at the same time |
 | `FRAMETXT_PORT` | `8789` | Port inside the container |
-| `FRAMETXT_PLEX_TIMEOUT` | `15` | Seconds to wait for Plex |
+| `FRAMETXT_PLEX_TIMEOUT` | `15` | Seconds to wait for the media server |
 | `FRAMETXT_LOG_LEVEL` | `INFO` | `DEBUG` for more detail in `docker logs frametxt` |
 | `PUID` / `PGID` | | The user and group FrameTxt runs as (1000 / 1000 in `docker-compose.yml`, 99 / 100 on Unraid); unset runs as root |
 | `TZ` | | Your time zone, for the times in `docker logs frametxt` (the History page uses your browser's own time zone) |
@@ -175,7 +185,7 @@ docker compose run --rm --no-deps -e PUID= frametxt sh -c "pip install -q pytest
 
 (`-e PUID=` runs the tests as root, so `pip install` can add the test tools.)
 
-The tests use a built-in fake Plex server, so they never touch your real one. The preview-vs-render
+The tests use built-in fake Plex, Jellyfin, Emby and Tofa servers, so they never touch your real ones. The preview-vs-render
 pixel test runs on a development machine: `cd frontend && npx playwright install chromium && npm run test:pixels`.
 
 ## Develop without Docker
@@ -205,12 +215,13 @@ API docs: <http://localhost:8789/api/docs>. Releases: [docs/RELEASE.md](docs/REL
 ## Project layout
 
 ```
-backend/app/          FastAPI app, models, Plex client, sync, layout pipeline, worker, Plex apply
+backend/app/          FastAPI app, models, sync, layout pipeline, worker, sending cards
+backend/app/servers/  Plex, Jellyfin, Emby and Tofa clients; switching servers; several servers
 backend/app/imaging/  stills quality, faces, spots, layout rules, renderer, rule checks, export
 backend/app/ai/       bring-your-own model adapters (title style, AI placement)
 backend/fonts/        bundled title fonts (SIL OFL) + fonts fetched at build time
 backend/app/migrations/  database schema versions (applied on start)
-backend/tests/        pytest suite with a fake Plex server
+backend/tests/        pytest suite with fake media servers
 frontend/src/         React + Tailwind web UI; src/card is the browser copy of the renderer
 docker/               Unraid template
 docs/                 plan, status, release checklist, README screenshots
@@ -220,4 +231,4 @@ docs/                 plan, status, release checklist, README screenshots
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Fonts are under the SIL
 Open Font License (see each font folder). Face detection uses OpenCV's YuNet model. FrameTxt is not
-affiliated with Plex Inc.
+affiliated with Plex Inc., Jellyfin, Emby or Tofa.
