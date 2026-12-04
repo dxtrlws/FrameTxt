@@ -11,6 +11,8 @@ request says `replace: true`.
 
 With `extra: true` the server is added as another one that gets every card too (servers/links.py,
 step 4); nothing is replaced. `GET /api/servers` lists them, `DELETE /api/servers/{id}` removes one.
+`GET /api/servers/{id}/missing` lists the shows with cards that weren't found there and why (step 6);
+`GET /api/servers/{id}/shows?q=` searches its shows and `PUT /api/servers/{id}/match` matches one by hand.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import logging
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -220,7 +222,8 @@ def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     """Stop sending cards to another server. Cards already there stay there."""
     server = _extra(db, server_id)
     name, kind, counts = server.name, server.kind, links.server_counts(db, server.id)
-    settings_store.delete(db, links.sync_key(server.id))
+    for key in (links.sync_key(server.id), links.missing_key(server.id), links.matches_key(server.id)):
+        settings_store.delete(db, key)
     db.delete(server)  # its links go with it
     events.log(db, "plex_server", "server_removed", server_id, name=name, kind=kind, left_on_server=counts["sent"] + counts["stale"] + counts["taken_over"])
     log.info("Removed %s %s; cards already sent there stay there", servers.label(kind), name)
@@ -232,3 +235,52 @@ def send_missing(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     """Send the cards already on the main server that this server hasn't got (added later, or a send that failed)."""
     _extra(db, server_id)
     return worker.enqueue_apply(db, links.cards_to_send(db, server_id))
+
+
+@router.get("/{server_id:int}/missing")
+def missing_shows(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Shows with cards that weren't found on this server at the last sync (or only some of their episodes),
+    each with why: no_match / title_shared / hand_gone / episodes."""
+    server = _extra(db, server_id)
+    return {"server": server.name, "shows": links.missing_list(db, server.id), "sync": links.sync_note(db, server.id)}
+
+
+@router.get("/{server_id:int}/shows")
+def search_shows(server_id: int, q: str = Query(min_length=1, max_length=100), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Shows on that server whose title has `q` in it, to match one by hand (reads the server now)."""
+    server = _extra(db, server_id)
+    client = servers.client_for(db, server)
+    db.commit()  # nothing to write; don't hold the database while the server answers
+    want = re.sub(r"[^a-z0-9]+", "", q.casefold())
+    out: list[dict[str, Any]] = []
+    try:
+        for lib in client.tv_libraries():
+            for info in client.shows(lib.key):
+                if want and want in re.sub(r"[^a-z0-9]+", "", info.title.casefold()):
+                    out.append({"id": info.remote_id, "title": info.title, "year": info.year, "library": lib.title, "tmdb_id": info.tmdb_id})
+    except servers.ServerError as exc:
+        raise HTTPException(502, f"Couldn't read {server.name}: {exc}") from exc
+    out.sort(key=lambda r: (len(r["title"]), r["title"].casefold()))
+    return {"shows": out[:25]}
+
+
+class HandMatch(BaseModel):
+    show_id: int
+    remote_id: str | None = Field(default=None, max_length=100)  # None: forget the match
+
+
+@router.put("/{server_id:int}/match")
+def match_by_hand(server_id: int, body: HandMatch, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Match one of FrameTxt's shows to a show on that server (every copy of it there, TV and 4K, gets the cards),
+    or forget the match. A sync starts so it's used at once."""
+    from . import sync
+
+    server = _extra(db, server_id)
+    show = db.get(Show, body.show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    links.set_hand_match(db, server.id, show.id, body.remote_id)
+    events.log(db, "show", "server_match_set" if body.remote_id else "server_match_cleared", show.id, server_id=server.id, server=server.name, remote_id=body.remote_id)
+    log.info("%s on %s: %s", show.title, server.name, f"matched by hand to {body.remote_id}" if body.remote_id else "match by hand forgotten")
+    db.commit()
+    return {"matched": bool(body.remote_id), "job_id": sync.start_sync("match", again_if_running=True)}

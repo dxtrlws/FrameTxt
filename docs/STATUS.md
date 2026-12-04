@@ -31,6 +31,10 @@
   (`servers/switch.py`); other servers get every card too (`servers/links.py`, `episode_link`, migration 0009),
   each with its own sent state, backup and change check. Ids are never reused (migration 0010) so cached card
   pictures can't show another card.
+- **`v1.7.1` (Dec 4):** what's missing on other servers (#48, MediaServers-Plan step 6). Every copy of a show on another
+  server gets the card (Tofa's TV and 4K libraries are two shows; `episode_link` per item, migration 0011); the TV
+  library's card wins over a 4K library's; Settings lists shows with cards not found there, with why and a match by
+  hand; episodes new on a server since the last sync get cards already on the main server (up to 50 a sync).
 
 ### Latest round (commits `86c8c88` … `452088d`)
 

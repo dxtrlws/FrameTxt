@@ -17,7 +17,9 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
   Pass, or Jellyfin's Webhook plugin).
 - **Several servers:** run Plex and Jellyfin (or any mix) on the same files? Add the others under **Settings → Media
   server → Also send to**. Your main server is where shows and stills come from; every card you send goes to all of
-  them. Their episodes are matched on each sync, and each server keeps its own backup and change check.
+  them. Their episodes are matched on each sync, and each server keeps its own backup and change check. Every copy of a
+  show there gets the card (a TV and a 4K library, say), and **See what's missing** lists any show that wasn't found, with
+  why and a way to match it by hand.
 - **New episodes:** a new episode of a show you've already laid out gets its card automatically, in that
   show's style, and goes to Review (or straight to Plex with auto-apply).
 - **Stills:** each card starts from a real still: TMDB's episode stills (free TMDB key), Plex's

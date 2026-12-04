@@ -3,7 +3,10 @@
 The same two shows as fakeplex.py. Episodes come inside the show's detail with their video files; each has
 Tofa's own picture (`provider`), maybe a file next to the video (`local`), and uploads. An upload is selected
 at once; deleting it falls back to the local file, then Tofa's own picture. `READ_KEY` is an API key with
-read-only access: picture changes answer 403."""
+read-only access: picture changes answer 403.
+
+`FakeTofa(four_k=True)` also has a "4K TV Shows" library with a copy of Harbor Lights, as a real Tofa keeps a
+series' TV and 4K libraries: a second show with the same TMDB id and its own episodes and pictures."""
 
 from __future__ import annotations
 
@@ -22,13 +25,14 @@ TOKEN = "tofa_testkey000000000000000000000000000000000000"
 READ_KEY = "tofa_readonly0000000000000000000000000000000000"
 SERVER_ID = "40085220-0000-4000-8000-00000000beef"
 LIBRARY_ID = "54d25cb4-0000-4000-8000-00000000a001"
+LIBRARY_4K = "54d25cb4-0000-4000-8000-00000000a4c0"
 
 
 def uid(n: int) -> str:
     return f"00000000-0000-4000-8000-{n:012d}"
 
 
-SHOW_A, SHOW_B = uid(100), uid(200)
+SHOW_A, SHOW_B, SHOW_A_4K = uid(100), uid(200), uid(300)
 
 
 def _shows() -> list[dict]:
@@ -65,9 +69,16 @@ def _episodes() -> list[dict]:
 
 
 class FakeTofa:
-    def __init__(self) -> None:
-        self.shows = _shows()
+    def __init__(self, four_k: bool = False) -> None:
+        self.shows = [s | {"library": LIBRARY_ID} for s in _shows()]
         self.episodes = _episodes()
+        if four_k:
+            self.shows.append(dict(self.shows[0], id=SHOW_A_4K, library=LIBRARY_4K))
+            for e in [e for e in self.episodes if e["show"] == SHOW_A]:
+                copy = dict(e, id=uid(300 + e["number"]), show=SHOW_A_4K, uploads=[],
+                            file=e["file"].replace("/media/tv/", "/media/tv-4k/").replace(".mkv", " [2160p].mkv"))
+                copy["provider"] = copy["selected"] = f"images/stills/agent{copy['id'][-3:]}.jpg"
+                self.episodes.append(copy)
         self.claimed = True
         self.requests: list[str] = []
         self.files: dict[str, bytes] = {}  # picture path -> bytes (uploads and local files)
@@ -111,14 +122,17 @@ class FakeTofa:
                 if method == "GET" and path == "/api/v1/system/info":
                     return self._json({"version": "0.14.0", "api_version": 264, "server_id": SERVER_ID, "connection_type": "direct"})
                 if method == "GET" and path == "/api/v1/libraries":
-                    return self._json([
+                    libs = [
                         {"id": LIBRARY_ID, "name": "TV Shows", "media_type": "tv", "library_kind": "tv"},
                         {"id": uid(9001), "name": "Films", "media_type": "movie", "library_kind": "movie"},
-                    ])
+                    ]
+                    if any(s["library"] == LIBRARY_4K for s in state.shows):
+                        libs.insert(0, {"id": LIBRARY_4K, "name": "4K TV Shows", "media_type": "tv", "library_kind": "tv"})
+                    return self._json(libs)
                 if method == "GET" and path == "/api/v1/media":
                     if "library_id" not in qs:
                         return self._send(400, b"missing field `library_id`", "text/plain")
-                    shows = state.shows if qs["library_id"] == LIBRARY_ID else []
+                    shows = [s for s in state.shows if s["library"] == qs["library_id"]]
                     page, per = int(qs.get("page", 1)), int(qs.get("per_page", 24))
                     items = [{k: s[k] for k in ("id", "title", "release_date", "tmdb_id", "poster_path", "genres")} | {"media_type": "tv"} for s in shows]
                     return self._json({"items": items[(page - 1) * per : page * per], "page": page, "per_page": per,
@@ -130,7 +144,8 @@ class FakeTofa:
                         {"media_file_id": uid(5000 + i), "media_id": e["show"], "media_type": "tv", "episode_id": e["id"],
                          "season_number": e["season"], "episode_number": e["number"], "tvdb_id": state.show(e["show"])["tvdb_id"]}
                         for i, e in enumerate(x for x in state.episodes if x["file"])
-                    ] if qs["library_id"] == LIBRARY_ID else []
+                        if state.show(e["show"])["library"] == qs["library_id"]
+                    ]
                     start = next((i + 1 for i, r in enumerate(rows) if r["media_file_id"] == qs.get("after")), 0)
                     limit = int(qs.get("limit", 100))
                     page = rows[start : start + limit]
@@ -210,7 +225,7 @@ class FakeTofa:
                     for i, e in enumerate(eps)
                 ],
             })
-        return {k: v for k, v in show.items() if k != "tvdb_id"} | {"media_type": "tv", "seasons": seasons, "locked_fields": []}
+        return {k: v for k, v in show.items() if k not in ("tvdb_id", "library")} | {"media_type": "tv", "seasons": seasons, "locked_fields": []}
 
     def candidates(self, ep: dict) -> list[dict]:
         out = [{"path": p, "source": "upload"} for p in reversed(ep["uploads"])]
