@@ -43,6 +43,9 @@ from .base import EpisodeInfo, ServerError, ShowInfo
 log = logging.getLogger("frametxt.servers.links")
 
 SENT = ("sent", "stale", "taken_over")  # something of FrameTxt's is (or was) on that server
+# "Keep theirs": the picture that replaced the card there stays. Not checked, sent or restored there any more,
+# until "Send ours again" (`keep_theirs(..., keep=False)`).
+KEPT = "kept"
 CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")  # same names as plex_apply's, with server_id in the details
 
 
@@ -244,7 +247,7 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
     db.flush()
     # Episodes that lost their item to the episode that won it (the 4K copy, when the TV copy has a card)
     covered = {ep for options in wants.values() for _r, ep, _k, _o in options} - linked
-    gone = [link.id for link in existing.values() if link.last_seen_at < stamp and link.state not in SENT]
+    gone = [link.id for link in existing.values() if link.last_seen_at < stamp and link.state not in (*SENT, KEPT)]
     if gone:
         db.execute(delete(EpisodeLink).where(EpisodeLink.id.in_(gone)).execution_options(synchronize_session=False))
     missing.sort(key=lambda m: (m["reason"] == "episodes", m["title"].casefold()))
@@ -387,13 +390,13 @@ def _is_ours(link_id: int, data: bytes) -> bool:
 
 def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool) -> list[int]:
     """The links of an episode a card should go to: not those already showing this version, and those
-    another app keeps replacing (`taken_over`) only when sent by hand."""
+    another app keeps replacing (`taken_over`) only when sent by hand, and never those whose picture is kept."""
     ids = []
     for link in db.scalars(
         select(EpisodeLink).join(MediaServer, MediaServer.id == EpisodeLink.server_id)
         .where(EpisodeLink.episode_id == episode_id, MediaServer.role == "extra").order_by(EpisodeLink.server_id)
     ):
-        if link.state == "taken_over" and not by_hand:
+        if link.state == KEPT or (link.state == "taken_over" and not by_hand):
             continue
         if link.state == "sent" and link.sent_version_id == version_id and link.sent_thumb and link.sent_thumb == link.server_thumb:
             continue
@@ -454,13 +457,13 @@ def send(card_id: int, version_id: int, jpeg: bytes, *, by_hand: bool = False, s
 
 
 def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
-    """Put the original picture back on every other server the card was sent to."""
+    """Put the original picture back on every other server the card was sent to (not where their picture is kept)."""
     say = say or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
         link_ids = [
             link.id for link in db.scalars(select(EpisodeLink).where(EpisodeLink.episode_id == card.episode_id))
-            if link.state in SENT or link.sent_thumb
+            if link.state != KEPT and (link.state in SENT or link.sent_thumb)
         ]
     done = failed = 0
     for link_id in link_ids:
@@ -585,11 +588,47 @@ def check_links(server_id: int, client) -> dict:
     return {"checked": checked, "changed": changed, "taken_over": taken}
 
 
+def _main_changed(db: Session, card: Card) -> bool:
+    """Something replaced the card on the main server since it was last sent there."""
+    ev = next(
+        (
+            e for e in db.scalars(
+                select(Event)
+                .where(Event.entity_type == "card", Event.entity_id == card.id, Event.action.in_(CHANGE_ACTIONS))
+                .order_by(Event.id.desc())
+            )
+            if not (e.details or {}).get("server_id")
+        ),
+        None,
+    )
+    return ev is not None and (card.applied_at is None or ev.ts >= card.applied_at)
+
+
+def keep_theirs(db: Session, server_id: int, episode_id: int, keep: bool = True) -> int:
+    """"Keep theirs": this episode's items on that server whose card something replaced ("stale" / "taken_over")
+    become "kept": their picture stays, and they aren't checked, sent or restored there any more. The card leaves
+    review when that server was the only reason it was there. `keep=False` ("Send ours again") makes them "stale"
+    again, so the next send puts the card back. Returns how many items changed (TV and 4K copies are two)."""
+    links = list(db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, EpisodeLink.episode_id == episode_id)))
+    mine = [x for x in links if x.state in (("stale", "taken_over") if keep else (KEPT,))]
+    for link in mine:
+        link.state = KEPT if keep else "stale"
+        link.error = None
+    card = db.scalars(select(Card).where(Card.episode_id == episode_id)).first()
+    if keep and mine and card is not None and card.status == "stale":
+        others = db.scalar(
+            select(EpisodeLink.id).where(EpisodeLink.episode_id == episode_id, EpisodeLink.state == "stale").limit(1)
+        )
+        if others is None and not _main_changed(db, card):
+            card.status = "applied"
+    return len(mine)
+
+
 # -- for the app ---------------------------------------------------------------------------
 
 
 _NEEDS = or_(EpisodeLink.state.in_(("", "failed")), and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None)))
-_WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, "sent": 4}
+_WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, KEPT: 4, "sent": 5}
 
 
 def _covered_by(db: Session, episode_id: int, server_id: int) -> str | None:
@@ -667,6 +706,7 @@ def server_counts(db: Session, server_id: int) -> dict:
         "sent": by_state.get("sent", 0),
         "stale": by_state.get("stale", 0),
         "taken_over": by_state.get("taken_over", 0),
+        "kept": by_state.get(KEPT, 0),
         "failed": by_state.get("failed", 0),
         "failed_why": why,
         "to_send": unsent,
@@ -705,6 +745,7 @@ __all__ = [
     "earlier_changes",
     "has_unsent",
     "hand_matches",
+    "keep_theirs",
     "late_cards",
     "missing_list",
     "send_late",

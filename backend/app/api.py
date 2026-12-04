@@ -487,7 +487,7 @@ def plex_image(
 EVENT_KINDS: dict[str, tuple[str, ...]] = {
     "plex": (
         "card_applied", "card_restored", "plex_changed", "plex_taken_over", "card_apply_failed", "card_restore_failed",
-        "original_backed_up", "card_auto_approved", "plex_check",
+        "original_backed_up", "card_auto_approved", "plex_check", "server_kept_theirs", "server_keep_undone",
     ),
     "review": (
         "card_approved", "card_unapproved", "card_edited", "card_version_restored", "show_approved",

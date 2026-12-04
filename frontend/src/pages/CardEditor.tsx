@@ -66,7 +66,7 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 /** What another server has of this card (the "Also on" line). */
-type OtherState = "missing" | "covered" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "failed";
+type OtherState = "missing" | "covered" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "kept" | "failed";
 const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
   missing: { text: "episode not found there", tone: "" },
   covered: { text: "gets another copy's card", tone: "" },
@@ -75,6 +75,7 @@ const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
   old: { text: "an older version", tone: "" },
   stale: { text: "replaced there", tone: "text-stale" },
   taken_over: { text: "replaced again by another app", tone: "text-stale" },
+  kept: { text: "keeping their picture", tone: "" },
   failed: { text: "couldn't be sent", tone: "text-failed" },
 };
 
@@ -399,6 +400,31 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
+  // "Keep theirs" on another server: the picture that replaced the card there stays, and FrameTxt stops
+  // checking and sending it there. "Send ours again" undoes that and sends the card there.
+  const keepTheirs = async (o: CardOnServer) => {
+    if (!detail) return;
+    if (!window.confirm(`Keep the picture ${o.name} shows now? FrameTxt stops checking and sending this episode's card there until you send ours again.`)) return;
+    const ok = await run("keep", () => api.post(`/api/servers/${o.server_id}/keep`, { episode_id: detail.episode.id, keep: true }));
+    if (ok) {
+      await load();
+      onChanged?.();
+    }
+  };
+
+  const sendOursAgain = async (o: CardOnServer) => {
+    if (!detail) return;
+    if (!window.confirm(`Send this card to ${o.name} again? It replaces the picture there now.`)) return;
+    const ok = await run("keep", async () => {
+      await api.post(`/api/servers/${o.server_id}/keep`, { episode_id: detail.episode.id, keep: false });
+      return api.post(`/api/cards/${cardId}/apply`);
+    });
+    if (ok) {
+      await load();
+      onChanged?.();
+    }
+  };
+
   const restore = async () => {
     if (!window.confirm(`Put the original thumbnail back in ${server().label}?${server().canLock ? " The thumbnail is unlocked again;" : ""} This card stays approved.`)) return;
     const ok = await run("restore", () => api.post(`/api/cards/${cardId}/restore`));
@@ -598,7 +624,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const onPlex = detail.card.applied_version_id != null;
   const others = detail.card.servers ?? [];
   // Another server still needs this version (added later, a failed send, or replaced there)
-  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent");
+  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent" && o.state !== "kept");
   const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
 
@@ -678,6 +704,16 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           {others.map((o) => (
             <span key={o.server_id} className={cx(SERVER_STATE[stateOf(o, detail.card.current_version_id)].tone)}>
               <b className="font-semibold text-text">{o.name}</b> · {stateText(o, detail.card.current_version_id)}
+              {(o.state === "stale" || o.state === "taken_over") && onPlex && (
+                <button type="button" onClick={() => keepTheirs(o)} disabled={!!working || !!busy} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Keep the picture ${o.name} shows now and stop sending this card there`}>
+                  Keep theirs
+                </button>
+              )}
+              {o.state === "kept" && onPlex && (
+                <button type="button" onClick={() => sendOursAgain(o)} disabled={!!working || !!busy || dirty} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Put this card back on ${o.name}`}>
+                  Send ours again
+                </button>
+              )}
             </span>
           ))}
           {others

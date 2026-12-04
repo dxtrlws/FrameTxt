@@ -35,6 +35,13 @@
   server gets the card (Tofa's TV and 4K libraries are two shows; `episode_link` per item, migration 0011); the TV
   library's card wins over a 4K library's; Settings lists shows with cards not found there, with why and a match by
   hand; episodes new on a server since the last sync get cards already on the main server (up to 50 a sync).
+- **Not released yet (Dec 4, branch `keep-theirs-on-servers`):** "Keep theirs" for other servers. When something
+  replaced a card on another server (`stale` / `taken_over`), the editor's "Also on" line offers **Keep theirs**
+  (`POST /api/servers/{id}/keep`): that episode's items there become `kept`, so they aren't checked, sent (not
+  even one by one) or restored there, and the card leaves Review if that server was the only reason it was there
+  (not when the main server changed it too). **Send ours again** undoes it (`keep: false` → `stale`) and sends.
+  No migration: `kept` is a new value of `episode_link.state`. History logs `server_kept_theirs` /
+  `server_keep_undone`. Design for the pills and fix panels: Paper, page "08 Where it's sent (servers)".
 
 ### Latest round (commits `86c8c88` … `452088d`)
 

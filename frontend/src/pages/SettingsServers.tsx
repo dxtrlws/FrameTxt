@@ -111,6 +111,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                             </button>
                           )}
                           {replaced > 0 && <span className="text-stale"> · {replaced} replaced there</span>}
+                          {c.kept > 0 && <span> · keeping {plural(c.kept, "picture")} of its own</span>}
                           {c.failed > 0 && <span className="text-failed"> · {c.failed} couldn't be sent</span>}
                         </span>
                       )

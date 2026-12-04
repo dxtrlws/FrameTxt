@@ -87,6 +87,10 @@ function describe(e: EventRow): { title: string; note?: string } {
         title: `Replaced on ${server().label} again (${d.times} times)`,
         note: [d.source ? REPLACED_BY[d.source] : null, "no longer sent back to review"].filter(Boolean).join(" · "),
       };
+    case "server_kept_theirs":
+      return { title: `Kept the picture ${d.server} shows`, note: "this card isn't sent there any more" };
+    case "server_keep_undone":
+      return { title: `Stopped keeping ${d.server}'s picture`, note: "this card goes there again" };
     case "card_apply_failed":
       return { title: `Couldn't send to ${server().label}`, note: d.error };
     case "card_restore_failed":
