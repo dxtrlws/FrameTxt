@@ -43,7 +43,7 @@ from .sync import SyncScheduler, recover_interrupted_jobs, schedule_hours
 applog.configure()
 log = logging.getLogger("frametxt")
 
-_PLEX_STATUS = {"not_configured": 409, "not_found": 404}
+_PLEX_STATUS = {"not_configured": 409, "not_found": 404, "conflict": 409}
 
 
 @asynccontextmanager

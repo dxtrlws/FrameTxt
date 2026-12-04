@@ -17,6 +17,7 @@ import {
   plexImage,
   type CardCheck,
   type CardDetail,
+  type CardOnServer,
   type CardDraft,
   type CardStyle,
   type PlacementSettings,
@@ -63,6 +64,24 @@ const STATUS_TEXT: Record<string, string> = {
   get applying() { return `Sending to ${server().label}`; },
   restoring: "Restoring the original",
 };
+
+/** What another server has of this card (the "Also on" line). */
+type OtherState = "missing" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "failed";
+const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
+  missing: { text: "episode not found there", tone: "" },
+  unsent: { text: "not sent yet", tone: "" },
+  sent: { text: "sent", tone: "text-approved" },
+  old: { text: "an older version", tone: "" },
+  stale: { text: "replaced there", tone: "text-stale" },
+  taken_over: { text: "replaced again by another app", tone: "text-stale" },
+  failed: { text: "couldn't be sent", tone: "text-failed" },
+};
+
+function stateOf(o: CardOnServer, version: number | null): OtherState {
+  if (!o.found) return "missing";
+  if (o.state === "") return "unsent";
+  return o.state === "sent" && version != null && o.sent_version_id !== version ? "old" : o.state;
+}
 
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null;
@@ -569,7 +588,10 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const original = ep?.has_original ? `/api/episodes/${ep.id}/original?w=960` : ep?.thumb ? plexImage(ep.thumb, 960, 540) : undefined;
   const status = detail.card.status;
   const onPlex = detail.card.applied_version_id != null;
-  const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex);
+  const others = detail.card.servers ?? [];
+  // Another server still needs this version (added later, a failed send, or replaced there)
+  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent");
+  const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
 
   return (
@@ -597,7 +619,11 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               {sourceLabel(v.layout_source)}
             </span>
           )}
-          <span className="rounded-full border border-line px-3 py-1 text-xs">{STATUS_TEXT[detail.card.status] ?? detail.card.status}</span>
+          <span className="rounded-full border border-line px-3 py-1 text-xs">
+            {status === "stale" && !change && others.some((o) => o.state === "stale")
+              ? `Changed in ${others.find((o) => o.state === "stale")?.name}`
+              : (STATUS_TEXT[status] ?? status)}
+          </span>
           <Button variant="ghost" onClick={undo} disabled={!past.length} title="Undo (Ctrl+Z)" className="px-2.5">
             Undo
           </Button>
@@ -635,6 +661,24 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               ? "FrameTxt stopped sending it back to review so the two apps don't keep taking turns. Turn off episode thumbnails for this show in the other app, then send it again."
               : "Sending it again puts this card back. If another app keeps replacing it, turn that off in the other app first."}
           </span>
+        </div>
+      )}
+
+      {others.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+          <span>Also on</span>
+          {others.map((o) => (
+            <span key={o.server_id} className={cx(SERVER_STATE[stateOf(o, detail.card.current_version_id)].tone)}>
+              <b className="font-semibold text-text">{o.name}</b> · {SERVER_STATE[stateOf(o, detail.card.current_version_id)].text}
+            </span>
+          ))}
+          {others
+            .filter((o) => stateOf(o, detail.card.current_version_id) === "failed" && o.error)
+            .map((o) => (
+              <span key={`why-${o.server_id}`} className="basis-full leading-5 text-failed">
+                {o.name}: {o.error}
+              </span>
+            ))}
         </div>
       )}
 

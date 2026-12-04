@@ -122,7 +122,10 @@ def enqueue_layout(
 def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, taken_over: bool = False) -> dict:
     """Queue sending cards to Plex (approved ones, or stale ones already on Plex), or putting
     the originals back (only cards FrameTxt applied). Cards another app keeps replacing
-    ("taken_over") are only sent when asked for one by one (`taken_over=True`)."""
+    ("taken_over") are only sent when asked for one by one (`taken_over=True`). A card already on the
+    main server is sent again when another server still needs it (added later, failed, or replaced there)."""
+    from .servers import links
+
     queued = skipped = 0
     resend = ("stale", "taken_over") if taken_over else ("stale",)
     kind = "restore" if restore else "apply"
@@ -131,13 +134,19 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
             ok = card.applied_version_id is not None and card.status not in BUSY_STATUSES
         else:
             ok = card.current_version_id is not None and (
-                card.status == "approved" or (card.status in resend and card.applied_version_id is not None)
+                card.status == "approved"
+                or (card.status in resend and card.applied_version_id is not None)
+                or (
+                    card.status == "applied" and card.applied_version_id == card.current_version_id
+                    and links.has_unsent(db, card.episode_id, taken_over)
+                )
             )
         if not ok:
             skipped += 1
             continue
         card.status = JOB_STATUS[kind]
-        db.add(Job(type=kind, card_id=card.id, status="queued"))
+        by_hand = not restore and taken_over
+        db.add(Job(type=kind, card_id=card.id, status="queued", message="opts:" + json.dumps({"by_hand": True}) if by_hand else None))
         queued += 1
     db.flush()
     if queued:
@@ -332,7 +341,7 @@ def process_one() -> bool:
         if card_id is None:
             raise PipelineError("Job has no card", "error")
         if job_type == "apply":
-            apply_card(card_id, progress)
+            apply_card(card_id, progress, by_hand=bool(options.get("by_hand")))
         elif job_type == "restore":
             restore_card(card_id, progress)
         else:

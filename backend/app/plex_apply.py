@@ -15,11 +15,12 @@ import logging
 
 import numpy as np
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from . import assets, events, local_thumbs, servers, storage
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
+from .servers import links
 from .servers.base import ServerError
 
 log = logging.getLogger("frametxt.plex_apply")
@@ -66,7 +67,9 @@ def backup_original(card_id: int) -> int | None:
         return row.id
 
 
-def apply_card(card_id: int, progress=None) -> None:
+def apply_card(card_id: int, progress=None, by_hand: bool = False) -> None:
+    """Send the card to the main server, then to every other server that has the episode. The main
+    server is skipped when it already shows this version (only another server needed it)."""
     say = progress or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -82,6 +85,14 @@ def apply_card(card_id: int, progress=None) -> None:
         version_id = version.id
         jpeg = render.read_bytes()
         sent_before = card.applied_thumb_url  # the card's earlier upload, when it's sent again
+        up_to_date = card.applied_version_id == version_id and bool(sent_before) and ep.server_thumb == sent_before
+
+    if up_to_date:
+        log.info("Card %s: version %s is already on the main server; sending it to the other servers only", card_id, version_id)
+        with session_scope() as db:
+            db.get(Card, card_id).status = "applied"
+        links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)
+        return
 
     say("Backing up the original thumbnail")
     backup_original(card_id)  # saved (or known to be absent) before anything is uploaded
@@ -113,6 +124,7 @@ def apply_card(card_id: int, progress=None) -> None:
         events.log(db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=locked)
 
     local_thumbs.after_apply(episode_id, jpeg, say)  # other media servers: never undoes the Plex send
+    links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)  # problems stay on each server's link
 
 
 def restore_card(card_id: int, progress=None) -> None:
@@ -157,6 +169,7 @@ def restore_card(card_id: int, progress=None) -> None:
         events.log(db, "card", "card_restored", card.id, episode_id=ep.id, had_backup=original is not None)
 
     local_thumbs.after_restore(episode_id, say)
+    links.restore(card_id, say)
 
 
 # -- noticing changes ---------------------------------------------------------------
@@ -212,12 +225,18 @@ def what_replaced(client, remote_id: str) -> dict:
 
 
 def last_change(db, card_id: int) -> dict | None:
-    """The latest time something else replaced this card on Plex (for the editor)."""
-    ev = db.scalars(
-        select(Event)
-        .where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS))
-        .order_by(Event.id.desc())
-    ).first()
+    """The latest time something else replaced this card on the main server (for the editor)."""
+    ev = next(
+        (
+            e for e in db.scalars(
+                select(Event)
+                .where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS))
+                .order_by(Event.id.desc())
+            )
+            if not (e.details or {}).get("server_id")
+        ),
+        None,
+    )
     if ev is None:
         return None
     d = ev.details or {}
@@ -289,11 +308,7 @@ def check_applied(client=None) -> dict:
                 log.info("Card %s: same picture under a new path (difference %.1f, limit %.1f); still on Plex", card_id, diff, SAME_PICTURE)
                 continue
             changed += 1
-            earlier = db.scalar(
-                select(func.count(Event.id)).where(
-                    Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS)
-                )
-            ) or 0
+            earlier = links.earlier_changes(db, card_id, None)  # on the main server only
             who = replaced or {"source": "unknown", "provider": ""}
             details = dict(episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1), times=earlier + 1, **who)
             if earlier:

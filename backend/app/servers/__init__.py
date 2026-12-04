@@ -25,17 +25,55 @@ __all__ = [
     "catalog_for_switch",
     "client_for",
     "current_server",
+    "extra_servers",
+    "find_extra",
     "is_switch",
     "label",
     "refresh_libraries",
     "replacing",
+    "save_extra_server",
     "save_server",
     "switch",
 ]
 
 
 def current_server(db: Session) -> MediaServer | None:
-    return db.scalars(select(MediaServer).order_by(MediaServer.id)).first()
+    """The main server: its libraries make up the Library, and cards go to it first."""
+    return db.scalars(select(MediaServer).where(MediaServer.role == "main").order_by(MediaServer.id)).first()
+
+
+def extra_servers(db: Session) -> list[MediaServer]:
+    """The other servers that get every card too (step 4 of docs/MediaServers-Plan.md)."""
+    return list(db.scalars(select(MediaServer).where(MediaServer.role == "extra").order_by(MediaServer.id)))
+
+
+def find_extra(db: Session, kind: str, server_uid: str) -> MediaServer | None:
+    return db.scalars(
+        select(MediaServer).where(MediaServer.role == "extra", MediaServer.kind == kind, MediaServer.server_uid == server_uid)
+    ).first()
+
+
+def save_extra_server(
+    db: Session, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None
+) -> MediaServer:
+    """Add a server that gets every card too, or update its address and token when it's added again.
+    The main server can't be added again as another one."""
+    main = current_server(db)
+    if main is None:
+        raise ServerError("Connect your main media server first", kind="not_configured")
+    if main.kind == kind and main.server_uid == server_uid:
+        raise ServerError(f"That's your main server ({main.name}); it already gets every card", kind="conflict")
+    server = find_extra(db, kind, server_uid)
+    if server is None:
+        server = MediaServer(kind=kind, role="extra", name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version)
+        db.add(server)
+        db.flush()
+        events.log(db, "plex_server", "server_added", server.id, name=name, kind=kind, url=base_url)
+        return server
+    server.name, server.base_url, server.token, server.version = name, base_url, crypto.encrypt(token), version
+    db.flush()
+    events.log(db, "plex_server", "server_updated", server.id, name=name, url=base_url)
+    return server
 
 
 def client_for(db: Session, server: MediaServer, timeout: float | None = None) -> ServerClient:
@@ -81,6 +119,15 @@ def capabilities_of(kind: str) -> Capabilities:
     return PlexServerClient.capabilities
 
 
+def _not_extra(db: Session, kind: str, server_uid: str) -> None:
+    extra = find_extra(db, kind, server_uid)
+    if extra is not None:
+        raise ServerError(
+            f"{extra.name} already gets every card as another server. Remove it under Settings → Media server first.",
+            kind="conflict",
+        )
+
+
 def is_switch(db: Session, kind: str, server_uid: str) -> MediaServer | None:
     """The connected server, when connecting this one would replace it."""
     existing = current_server(db)
@@ -91,6 +138,7 @@ def is_switch(db: Session, kind: str, server_uid: str) -> MediaServer | None:
 
 def catalog_for_switch(db: Session, kind: str, server_uid: str, client: ServerClient) -> switch.Catalog | None:
     """Read the new server in full when switching to it would keep anything (network: no writes before this)."""
+    _not_extra(db, kind, server_uid)
     existing = is_switch(db, kind, server_uid)
     if existing is None or not switch.worth_keeping(db, existing):
         return None
@@ -132,6 +180,7 @@ def save_server(
     address and token; connecting a different one replaces the old one. With the new server's
     `catalog`, the shows found on it keep their cards and title styles (`switch.move`); the rest go.
     What was kept is on `server.switched` (None when nothing was)."""
+    _not_extra(db, kind, server_uid)
     existing = current_server(db)
     old = None
     if existing is not None and (existing.kind != kind or existing.server_uid != server_uid):

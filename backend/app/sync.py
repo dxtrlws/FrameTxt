@@ -301,6 +301,11 @@ def run_sync(job_id: int) -> None:
             log.info("Sync %s: checked %d cards on Plex, %d changed", job_id, result["checked"], result["changed"])
         except Exception:  # noqa: BLE001 - the check never fails a sync
             log.exception("Checking the cards on Plex failed")
+
+        # The other servers that get every card: match their episodes, check what was sent there.
+        from .servers import links
+
+        links.sync_extras(job_id)
     except ServerError as exc:
         log.warning("Sync %s failed: %s", job_id, exc)
         _fail(job_id, str(exc), exc.kind)

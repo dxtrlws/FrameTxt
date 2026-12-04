@@ -15,6 +15,7 @@ from .api import iso
 from .db import get_db
 from .fonts import get_registry
 from .models import Asset, Card, CardVersion, Episode, Job, Show, Still
+from .servers import links
 from .theme import clean_overrides, effective_style
 
 router = APIRouter(prefix="/api")
@@ -106,6 +107,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             "id": card.id, "status": card.status, "current_version_id": card.current_version_id,
             "applied_version_id": card.applied_version_id, "applied_at": iso(card.applied_at),
             "plex_change": plex_apply.last_change(db, card.id) if card.status in ("stale", "taken_over") else None,
+            "servers": links.card_states(db, ep.id),  # the other servers that get every card
         },
         "episode": {
             "id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number,

@@ -93,6 +93,9 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
             "version": server.version,
             "last_sync_at": iso(server.last_sync_at),
         },
+        "extras": [
+            {"id": s.id, "kind": s.kind, "label": servers.label(s.kind), "name": s.name} for s in servers.extra_servers(db)
+        ],
         "libraries_total": len(libs),
         "libraries_enabled": len(enabled),
         "setup_complete": server is not None and bool(enabled),
@@ -156,9 +159,15 @@ def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 def _finish_connect(
-    db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None, replace: bool = False
+    db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None,
+    replace: bool = False, extra: bool = False,
 ):
     adapter = PlexServerClient(client)
+    if extra:  # another server that gets every card (step 4): nothing is replaced
+        adapter.tv_libraries()
+        from .api_servers import add_extra
+
+        return add_extra(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
     catalog = servers.catalog_for_switch(db, "plex", machine_id, adapter)
     gone = servers.replacing(db, "plex", machine_id, catalog)
     if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces without asking, as before
@@ -175,7 +184,7 @@ def _finish_connect(
 
 
 @router.post("/plex/servers/{machine_id}/connect")
-def connect_server(machine_id: str, replace: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+def connect_server(machine_id: str, replace: bool = False, extra: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
     account_token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
     if not account_token:
         raise HTTPException(409, "Sign in with Plex first")
@@ -194,13 +203,16 @@ def connect_server(machine_id: str, replace: bool = False, db: Session = Depends
         )
     uri, version = found
     client = PlexClient(uri, token, client_id, timeout=get_settings().plex_timeout)
-    return _finish_connect(db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, replace=replace)
+    return _finish_connect(
+        db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, replace=replace, extra=extra
+    )
 
 
 class ManualServer(BaseModel):
     base_url: str = Field(min_length=4, max_length=500)
     token: str = Field(min_length=4, max_length=200)
     replace: bool = False
+    extra: bool = False
 
 
 @router.post("/plex/manual")
@@ -220,6 +232,7 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
         machine_id=ident.machine_id,
         version=ident.version,
         replace=body.replace,
+        extra=body.extra,
     )
 
 

@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -169,10 +169,11 @@ def test_upgrading_keeps_cards(tmp_path, start):
         return con.execute(f"insert into {table} ({cols}) values ({','.join('?' * len(values))})", list(values.values())).lastrowid
 
     tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
-    server = insert("plex_server")
+    since_0008 = "media_server" in tables
+    server = insert("media_server" if since_0008 else "plex_server")
     lib = insert("library", server_id=server)
     show = insert("show", library_id=lib)
-    ep = insert("episode", show_id=show, rating_key="101")
+    ep = insert("episode", show_id=show, **({"remote_id": "101"} if since_0008 else {"rating_key": "101"}))
     insert("theme", show_id=show)
     if "still" in tables:
         insert("still", episode_id=ep, source="tmdb")
@@ -197,3 +198,17 @@ def test_upgrading_keeps_cards(tmp_path, start):
     assert con.execute("select kind from media_server").fetchone() == ("plex",)
     assert con.execute("select remote_id from episode").fetchone() == ("101",)
     assert [r[2] for r in con.execute("pragma foreign_key_list(library)")] == ["media_server"]
+    # 0009: the existing server is the main one; no other servers yet
+    assert con.execute("select role from media_server").fetchone() == ("main",)
+    assert con.execute("select count(*) from episode_link").fetchone() == (0,)
+    # 0010: a deleted card's id (and its version's) isn't given out again, and the rebuilt tables kept
+    # their foreign keys, unique constraints and indexes
+    for table in ("show", "episode", "asset", "still", "card", "card_version"):
+        assert "AUTOINCREMENT" in con.execute("select sql from sqlite_master where name=?", (table,)).fetchone()[0]
+    assert [r[2] for r in con.execute("pragma foreign_key_list(card)")] == ["episode"]
+    assert any(r[1] == "ix_episode_show_season_number" for r in con.execute("pragma index_list(episode)"))
+    con.execute("pragma foreign_keys=on")
+    con.execute("delete from card")
+    assert con.execute("select count(*) from card_version").fetchone() == (0,)  # still cascades
+    new = con.execute("insert into card (episode_id, status, style_overrides) values (?, 'none', '{}')", (ep,)).lastrowid
+    assert new > card

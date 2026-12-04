@@ -32,6 +32,7 @@ function problem(e: unknown, method: Method, fallback: string, label: string): s
 /** Setup step 2 for Jellyfin or Emby: check the address, then sign in as an admin. FrameTxt keeps only the token. */
 export function JellyfinConnect({
   kind = "jellyfin",
+  extra = false,
   connectWith,
   askReplace,
   onConnected,
@@ -39,6 +40,8 @@ export function JellyfinConnect({
   setError,
 }: {
   kind?: ServerKind;
+  /** Add it as another server that gets every card (Settings → Media server), not the main one. */
+  extra?: boolean;
   connectWith: ConnectWith;
   askReplace: AskReplace;
   onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
@@ -70,11 +73,19 @@ export function JellyfinConnect({
 
   return (
     <>
-      <StepHead n={2} title={`Connect ${label}`}>
-        {kind === "tofa"
-          ? "Connect with an API key that can change artwork. Tofa's API keys need a direct address, not tofa.tv."
-          : `Sign in as an administrator. ${label} only lets admins change episode pictures.`}
-      </StepHead>
+      {extra ? (
+        <p className="text-sm leading-[21px] text-muted">
+          {kind === "tofa"
+            ? "Connect with an API key that can change artwork. Tofa's API keys need a direct address, not tofa.tv."
+            : `Sign in as an administrator. ${label} only lets admins change episode pictures.`}
+        </p>
+      ) : (
+        <StepHead n={2} title={`Connect ${label}`}>
+          {kind === "tofa"
+            ? "Connect with an API key that can change artwork. Tofa's API keys need a direct address, not tofa.tv."
+            : `Sign in as an administrator. ${label} only lets admins change episode pictures.`}
+        </StepHead>
+      )}
 
       <form onSubmit={check} className="flex flex-col gap-2.5 rounded-xl bg-raised/40 p-4">
         <label htmlFor="jf-url" className="text-xs text-muted">
@@ -92,7 +103,7 @@ export function JellyfinConnect({
             placeholder={`http://192.168.1.30:${PORT[kind]}`}
             spellCheck={false}
             autoCapitalize="none"
-            autoFocus
+            autoFocus={!extra}
             required
           />
           {!server && (
@@ -146,19 +157,20 @@ export function JellyfinConnect({
             <QuickConnect
               key={server.base_url}
               server={server}
+              extra={extra}
               askReplace={askReplace}
               onConnected={onConnected}
               usePassword={() => setMethod("password")}
               setError={setError}
             />
           )}
-          {method === "password" && <PasswordSignIn kind={kind} server={server} connectWith={connectWith} setError={setError} />}
-          {method === "key" && <ApiKeySignIn kind={kind} server={server} connectWith={connectWith} setError={setError} />}
+          {method === "password" && <PasswordSignIn kind={kind} extra={extra} server={server} connectWith={connectWith} setError={setError} />}
+          {method === "key" && <ApiKeySignIn kind={kind} extra={extra} server={server} connectWith={connectWith} setError={setError} />}
         </div>
       )}
 
       <button className="self-start text-sm text-muted hover:text-text" onClick={onBack}>
-        ← Choose another server
+        {extra ? "← Back" : "← Choose another server"}
       </button>
     </>
   );
@@ -166,12 +178,14 @@ export function JellyfinConnect({
 
 function QuickConnect({
   server,
+  extra,
   askReplace,
   onConnected,
   usePassword,
   setError,
 }: {
   server: JellyfinCheck;
+  extra: boolean;
   askReplace: AskReplace;
   onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
   usePassword: () => void;
@@ -207,7 +221,7 @@ function QuickConnect({
   const start = async () => {
     setError(null);
     // Ask before the code: once Jellyfin approves it, the sign-in can't wait for an answer.
-    if (server.replacing && !replace.current) {
+    if (server.replacing && !replace.current && !extra) {
       if (!(await askReplace(server.replacing, "Jellyfin"))) return;
       replace.current = true;
     }
@@ -227,11 +241,12 @@ function QuickConnect({
           base_url: server.base_url,
           secret: started.secret,
           replace: replace.current,
+          extra,
         });
         if (round.current !== mine) return;
-        if (res.authorized && res.libraries) {
+        if (res.authorized && (res.libraries || extra)) {
           round.current++;
-          await onConnected(res.libraries, res.switched);
+          await onConnected(res.libraries ?? [], res.switched);
           return;
         }
       }
@@ -303,11 +318,13 @@ function QuickConnect({
 
 function PasswordSignIn({
   kind,
+  extra,
   server,
   connectWith,
   setError,
 }: {
   kind: ServerKind;
+  extra: boolean;
   server: JellyfinCheck;
   connectWith: ConnectWith;
   setError: (e: string | null) => void;
@@ -322,7 +339,7 @@ function PasswordSignIn({
     setError(null);
     try {
       await connectWith(LABEL[kind], (replace) =>
-        api.post<Connected>(`/api/servers/${kind}/password`, { base_url: server.base_url, username: username.trim(), password, replace }),
+        api.post<Connected>(`/api/servers/${kind}/password`, { base_url: server.base_url, username: username.trim(), password, replace, extra }),
       );
     } catch (err) {
       setError(problem(err, "password", "Couldn't sign in.", LABEL[kind]));
@@ -361,11 +378,13 @@ function PasswordSignIn({
 
 function ApiKeySignIn({
   kind,
+  extra,
   server,
   connectWith,
   setError,
 }: {
   kind: ServerKind;
+  extra: boolean;
   server: JellyfinCheck;
   connectWith: ConnectWith;
   setError: (e: string | null) => void;
@@ -379,7 +398,7 @@ function ApiKeySignIn({
     setError(null);
     try {
       await connectWith(LABEL[kind], (replace) =>
-        api.post<Connected>(`/api/servers/${kind}/api-key`, { base_url: server.base_url, api_key: key.trim(), replace }),
+        api.post<Connected>(`/api/servers/${kind}/api-key`, { base_url: server.base_url, api_key: key.trim(), replace, extra }),
       );
     } catch (err) {
       setError(problem(err, "key", "Couldn't connect.", LABEL[kind]));

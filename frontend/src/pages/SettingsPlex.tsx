@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
 import { navigate } from "../router";
 import { Banner, Button, Spinner, Toggle } from "../ui";
+import { OtherServers } from "./SettingsServers";
 
 type Summary = { on_plex: number; locked: number; changed: number; taken_over?: number };
 type Field = "enabled" | "spoiler_safe" | "auto_apply";
@@ -156,6 +157,8 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
           </p>
         )}
       </div>
+
+      {server && <OtherServers mainLabel={label} onChanged={onChanged} />}
 
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-4 px-5">

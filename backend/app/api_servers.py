@@ -4,10 +4,13 @@ Jellyfin (step 1b of docs/MediaServers-Plan.md), Emby (step 2) and Tofa (step 3)
 in with an admin's password, Quick Connect (Jellyfin only), or an API key (the only way for Tofa). FrameTxt keeps
 only the token the server gives back; a password is sent to the server once and never stored or logged.
 
-FrameTxt works with one server at a time. Connecting a different server than the one connected
-replaces it: shows found on the new server keep their cards (servers/switch.py), the rest are deleted.
-These routes refuse with 409 and say what would happen (`replacing`, with `keep` once the new server
-has been read) unless the request says `replace: true`.
+One server is the main one. Connecting a different server than the main one replaces it: shows found
+on the new server keep their cards (servers/switch.py), the rest are deleted. These routes refuse with
+409 and say what would happen (`replacing`, with `keep` once the new server has been read) unless the
+request says `replace: true`.
+
+With `extra: true` the server is added as another one that gets every card too (servers/links.py,
+step 4); nothing is replaced. `GET /api/servers` lists them, `DELETE /api/servers/{id}` removes one.
 """
 
 from __future__ import annotations
@@ -21,11 +24,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import servers, settings_store
+from . import events, servers, settings_store, worker
 from .config import get_settings
 from .db import get_db
-from .models import Library, Show
-from .servers import emby, jellyfin, tofa
+from .models import Library, MediaServer, Show
+from .servers import emby, jellyfin, links, tofa
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/servers")
@@ -71,11 +74,13 @@ def _kind(kind: str):
     return _KINDS[kind]
 
 
-def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, replace: bool) -> dict[str, Any]:
+def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, replace: bool, extra: bool = False) -> dict[str, Any]:
     client = _kind(kind)[0](base_url, token, settings_store.client_identifier(db), timeout=_timeout())
     ident = client.identity()  # proves the token works
     name = client.server_name()
     client.tv_libraries()  # admin only: refuses (403) before anything is saved
+    if extra:
+        return add_extra(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version)
     catalog = servers.catalog_for_switch(db, kind, ident.server_uid, client)
     _guard(db, kind, ident.server_uid, replace, catalog)
     server = servers.save_server(
@@ -99,16 +104,19 @@ class ServerPassword(ServerAddress):
     username: str = Field(min_length=1, max_length=200)
     password: str = Field(default="", max_length=500)
     replace: bool = False
+    extra: bool = False  # add it as another server that gets every card, instead of the main one
 
 
 class ServerApiKey(ServerAddress):
     api_key: str = Field(min_length=8, max_length=200)
     replace: bool = False
+    extra: bool = False
 
 
 class JellyfinQuickConnect(ServerAddress):
     secret: str = Field(min_length=1, max_length=200)
     replace: bool = False
+    extra: bool = False
 
 
 @router.post("/{kind}/check")
@@ -135,15 +143,16 @@ def server_password(kind: str, body: ServerPassword, db: Session = Depends(get_d
         raise HTTPException(404, f"{servers.label(kind)} signs in with an API key")
     base = _base_url(body.base_url)
     cid = settings_store.client_identifier(db)
-    _guard(db, kind, str(public_info(base, cid, timeout=_timeout())["Id"]), body.replace)
+    if not body.extra:
+        _guard(db, kind, str(public_info(base, cid, timeout=_timeout())["Id"]), body.replace)
     signed = sign_in(base, cid, body.username, body.password, timeout=_timeout())
-    return _connect(db, kind=kind, base_url=base, token=signed.token, replace=body.replace)
+    return _connect(db, kind=kind, base_url=base, token=signed.token, replace=body.replace, extra=body.extra)
 
 
 @router.post("/{kind}/api-key")
 def server_api_key(kind: str, body: ServerApiKey, db: Session = Depends(get_db)) -> dict[str, Any]:
     _kind(kind)
-    return _connect(db, kind=kind, base_url=_base_url(body.base_url), token=body.api_key.strip(), replace=body.replace)
+    return _connect(db, kind=kind, base_url=_base_url(body.base_url), token=body.api_key.strip(), replace=body.replace, extra=body.extra)
 
 
 @router.post("/jellyfin/quick-connect")
@@ -158,4 +167,68 @@ def jellyfin_quick_connect_finish(body: JellyfinQuickConnect, db: Session = Depe
     signed = jellyfin.quick_connect_finish(base, settings_store.client_identifier(db), body.secret, timeout=_timeout())
     if signed is None:
         return {"authorized": False}
-    return {"authorized": True, **_connect(db, base_url=base, token=signed.token, replace=body.replace)}
+    return {"authorized": True, **_connect(db, base_url=base, token=signed.token, replace=body.replace, extra=body.extra)}
+
+
+# -- the other servers that get every card (step 4) --------------------------------------------
+
+
+def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
+    caps = servers.capabilities_of(server.kind)
+    out: dict[str, Any] = {
+        "id": server.id,
+        "role": server.role,
+        "kind": server.kind,
+        "label": servers.label(server.kind),
+        "name": server.name,
+        "base_url": server.base_url,
+        "version": server.version,
+        "can_lock": caps.can_lock,
+        "last_sync_at": server.last_sync_at.isoformat() + "Z" if server.last_sync_at else None,
+    }
+    if server.role == "extra":
+        out["counts"] = links.server_counts(db, server.id)
+        out["sync"] = links.sync_note(db, server.id)
+    return out
+
+
+def add_extra(db: Session, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None) -> dict[str, Any]:
+    server = servers.save_extra_server(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=server_uid, version=version)
+    log.info("Added %s %s at %s as another server that gets every card", servers.label(kind), name, base_url)
+    return {"server": server_out(db, server), "extra": True}
+
+
+@router.get("")
+def list_media_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """The main server and the other servers that get every card."""
+    main = servers.current_server(db)
+    return {
+        "main": server_out(db, main) if main is not None else None,
+        "extras": [server_out(db, s) for s in servers.extra_servers(db)],
+    }
+
+
+def _extra(db: Session, server_id: int) -> MediaServer:
+    server = db.get(MediaServer, server_id)
+    if server is None or server.role != "extra":
+        raise HTTPException(404, "That server isn't one of the other servers")
+    return server
+
+
+@router.delete("/{server_id:int}")
+def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Stop sending cards to another server. Cards already there stay there."""
+    server = _extra(db, server_id)
+    name, kind, counts = server.name, server.kind, links.server_counts(db, server.id)
+    settings_store.delete(db, links.sync_key(server.id))
+    db.delete(server)  # its links go with it
+    events.log(db, "plex_server", "server_removed", server_id, name=name, kind=kind, left_on_server=counts["sent"] + counts["stale"] + counts["taken_over"])
+    log.info("Removed %s %s; cards already sent there stay there", servers.label(kind), name)
+    return {"removed": True}
+
+
+@router.post("/{server_id:int}/send")
+def send_missing(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Send the cards already on the main server that this server hasn't got (added later, or a send that failed)."""
+    _extra(db, server_id)
+    return worker.enqueue_apply(db, links.cards_to_send(db, server_id))

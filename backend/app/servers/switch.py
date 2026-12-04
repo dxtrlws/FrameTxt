@@ -89,50 +89,73 @@ def _show_keys(tmdb, tvdb, imdb, title, year) -> list[tuple]:
     return keys
 
 
+class Matcher:
+    """Finds FrameTxt's shows and episodes in another server's catalog (switching servers, and the other
+    servers that get every card). Shows by TMDB, TVDB or IMDb id, then title (+ year); a show found once isn't
+    found again. Several shows with the same id are one series the server split up (Jellyfin does this): they
+    count as one and their episodes are pooled. A title two shows share isn't a match. Episodes by season and
+    number, then by file name."""
+
+    def __init__(self, catalog: Catalog) -> None:
+        self.found: dict[tuple, list[tuple[str, ShowInfo]]] = defaultdict(list)
+        for key, shows in catalog.shows.items():
+            for info in shows:
+                for k in _show_keys(info.tmdb_id, info.tvdb_id, info.imdb_id, info.title, info.year):
+                    self.found[k].append((key, info))
+        self.eps_by_show: dict[str, list[EpisodeInfo]] = defaultdict(list)
+        for eps in catalog.episodes.values():
+            for info in eps:
+                self.eps_by_show[info.show_remote_id].append(info)
+        self.taken: set[str] = set()
+        self.parts: dict[str, list[str]] = {}  # show id -> every show id of that series (split up by the server)
+
+    def show(self, show: Show) -> tuple[str, ShowInfo] | None:
+        """(library key, show) on the other server, or None."""
+        for k in _show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
+            hits = [h for h in self.found.get(k, []) if h[1].remote_id not in self.taken]
+            if len(hits) == 1 or (hits and k[0] != "title"):
+                ids = list(dict.fromkeys(h[1].remote_id for h in hits))
+                self.taken.update(ids)
+                self.parts[ids[0]] = ids
+                return hits[0]
+        return None
+
+    def episodes(self, episodes: list[Episode], other_show_id: str) -> dict[int, EpisodeInfo]:
+        """episode id -> the same episode on the other server, for those found."""
+        new_eps = [e for part in self.parts.get(other_show_id, [other_show_id]) for e in self.eps_by_show.get(part, [])]
+        by_number = {(e.season, e.number): e for e in new_eps if e.number is not None}
+        by_file = {n: e for e in new_eps if (n := _file_name(e.file_path))}
+        used: set[str] = set()
+        out: dict[int, EpisodeInfo] = {}
+        for ep in episodes:
+            new = by_number.get((ep.season, ep.number)) if ep.number is not None else None
+            if new is None or new.remote_id in used:
+                new = by_file.get(_file_name(ep.file_path) or "")
+            if new is None or new.remote_id in used:
+                continue
+            used.add(new.remote_id)
+            out[ep.id] = new
+        return out
+
+
 def plan(db: Session, server: MediaServer, catalog: Catalog) -> Plan:
     """Which of the old server's shows and carded episodes are on the new server."""
-    found: dict[tuple, list[tuple[str, ShowInfo]]] = defaultdict(list)
-    for key, shows in catalog.shows.items():
-        for info in shows:
-            for k in _show_keys(info.tmdb_id, info.tvdb_id, info.imdb_id, info.title, info.year):
-                found[k].append((key, info))
-    eps_by_show: dict[str, list[EpisodeInfo]] = defaultdict(list)
-    for eps in catalog.episodes.values():
-        for info in eps:
-            eps_by_show[info.show_remote_id].append(info)
-
     out = Plan()
-    taken: set[str] = set()
+    matcher = Matcher(catalog)
     kept = list(db.scalars(select(Show).where(Show.id.in_(_kept_show_ids(server))).order_by(Show.title)))
     for show in kept:
-        match = None
-        for k in _show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
-            hits = [h for h in found.get(k, []) if h[1].remote_id not in taken]
-            if len(hits) == 1:  # an id or title two shows share isn't a match
-                match = hits[0]
-                break
+        match = matcher.show(show)
         carded = [ep for ep in show.episodes if ep.card is not None]
         if match is None:
             if carded:
                 out.lost_cards += len(carded)
                 out.lost_shows.append(show.title)
             continue
-        taken.add(match[1].remote_id)
         out.shows[show.id] = match
-        new_eps = eps_by_show.get(match[1].remote_id, [])
-        by_number = {(e.season, e.number): e for e in new_eps if e.number is not None}
-        by_file = {n: e for e in new_eps if (n := _file_name(e.file_path))}
-        used: set[str] = set()
-        for ep in carded:
-            new = by_number.get((ep.season, ep.number)) if ep.number is not None else None
-            if new is None or new.remote_id in used:
-                new = by_file.get(_file_name(ep.file_path) or "")
-            if new is None or new.remote_id in used:
-                out.lost_cards += 1
-                continue
-            used.add(new.remote_id)
-            out.episodes[ep.id] = new
-            out.kept_cards += 1
+        found = matcher.episodes(carded, match[1].remote_id)
+        out.episodes.update(found)
+        out.kept_cards += len(found)
+        out.lost_cards += len(carded) - len(found)
     return out
 
 

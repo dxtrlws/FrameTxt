@@ -107,6 +107,8 @@ export type QueueSummary = { running: number; queued: number; failed: number; pa
 export type Status = {
   version: string;
   server: { kind: string; label: string; can_lock: boolean; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
+  /** The other servers that get every card too. */
+  extras: { id: number; kind: string; label: string; name: string }[];
   libraries_total: number;
   libraries_enabled: number;
   setup_complete: boolean;
@@ -145,6 +147,32 @@ export type JellyfinCheck = {
 };
 
 /** What a connect route gives back. */
+/** state: "" (not sent) / sent / stale (replaced there) / taken_over (replaced again) / failed. */
+export type CardOnServer = {
+  server_id: number;
+  name: string;
+  kind: string;
+  found: boolean;
+  state: "" | "sent" | "stale" | "taken_over" | "failed";
+  sent_version_id: number | null;
+  sent_at: string | null;
+  error: string | null;
+};
+
+export type MediaServerRow = {
+  id: number;
+  role: "main" | "extra";
+  kind: string;
+  label: string;
+  name: string;
+  base_url: string;
+  version: string | null;
+  can_lock: boolean;
+  last_sync_at: string | null;
+  counts?: { episodes: number; sent: number; stale: number; taken_over: number; failed: number; failed_why: string | null; to_send: number };
+  sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; error?: string };
+};
+
 export type Connected = { libraries: LibraryInfo[]; switched?: (SwitchKeep & { to_send: number }) | null };
 
 export type EpisodeRow = {
@@ -316,6 +344,8 @@ export type CardDetail = {
     applied_version_id: number | null;
     applied_at: string | null;
     plex_change: PlexChange | null;
+    /** The other servers that get every card, and what each has of this one. */
+    servers: CardOnServer[];
   };
   episode: {
     id: number;

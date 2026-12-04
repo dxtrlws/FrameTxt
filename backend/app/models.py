@@ -32,6 +32,11 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# Pictures are cached in the browser by these ids (card, version, still, asset, episode, show), so an id is
+# never given out again after its row is deleted (SQLite AUTOINCREMENT; migration 0010).
+NEVER_REUSED_IDS = {"sqlite_autoincrement": True}
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -46,12 +51,17 @@ class Setting(Base):
 
 
 class MediaServer(Base):
-    """The connected media server (one at a time). Was `plex_server` until migration 0008."""
+    """A connected media server. Was `plex_server` until migration 0008.
+
+    One is the `main` server: its libraries make up the Library, its posters and stills are used, and its sent
+    state is on `episode` / `card`. Others (`extra`, migration 0009) get every card too; they have no libraries
+    here, and their episodes are matched to the main server's in `episode_link`."""
 
     __tablename__ = "media_server"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(20), default="plex", server_default="plex", nullable=False)  # servers.KINDS
+    role: Mapped[str] = mapped_column(String(10), default="main", server_default="main", nullable=False)  # main / extra
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     base_url: Mapped[str] = mapped_column(String(500), nullable=False)
     token: Mapped[str] = mapped_column(Text, nullable=False)  # encrypted
@@ -84,6 +94,7 @@ class Library(Base):
 
 class Show(Base):
     __tablename__ = "show"
+    __table_args__ = NEVER_REUSED_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     library_id: Mapped[int] = mapped_column(ForeignKey("library.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -111,7 +122,7 @@ class Show(Base):
 
 class Episode(Base):
     __tablename__ = "episode"
-    __table_args__ = (Index("ix_episode_show_season_number", "show_id", "season", "number"),)
+    __table_args__ = (Index("ix_episode_show_season_number", "show_id", "season", "number"), NEVER_REUSED_IDS)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     show_id: Mapped[int] = mapped_column(ForeignKey("show.id", ondelete="CASCADE"), nullable=False)
@@ -140,8 +151,36 @@ class Episode(Base):
     card: Mapped[Card | None] = relationship(back_populates="episode", uselist=False)
 
 
+class EpisodeLink(Base):
+    """An episode as another (`extra`) server knows it, and what FrameTxt sent there.
+
+    `state`: "" (nothing sent) / sent / stale (something replaced the card there) / taken_over (replaced again
+    after being sent again: not sent there in bulk any more) / failed (`error` says why)."""
+
+    __tablename__ = "episode_link"
+    __table_args__ = (UniqueConstraint("episode_id", "server_id", name="uq_episode_link"), Index("ix_episode_link_server", "server_id"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), nullable=False)
+    server_id: Mapped[int] = mapped_column(ForeignKey("media_server.id", ondelete="CASCADE"), nullable=False)
+    remote_id: Mapped[str] = mapped_column(String(100), nullable=False)  # the episode's id on that server
+    library_key: Mapped[str | None] = mapped_column(String(100))  # its library there (Plex needs it to lock)
+    server_thumb: Mapped[str | None] = mapped_column(String(500))  # the picture that server shows now (last sync)
+    original_asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
+    state: Mapped[str] = mapped_column(String(20), default="", server_default="", nullable=False)
+    sent_version_id: Mapped[int | None] = mapped_column(Integer)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sent_thumb: Mapped[str | None] = mapped_column(String(500))  # the picture reference the upload got
+    locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    error: Mapped[str | None] = mapped_column(String(500))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    server: Mapped[MediaServer] = relationship()
+
+
 class Asset(Base):
     __tablename__ = "asset"
+    __table_args__ = NEVER_REUSED_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(30), nullable=False)  # original_thumb / still / render / title_art (PNG)
@@ -155,6 +194,7 @@ class Asset(Base):
 
 class Still(Base):
     __tablename__ = "still"
+    __table_args__ = NEVER_REUSED_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -187,6 +227,7 @@ class Theme(Base):
 
 class Card(Base):
     __tablename__ = "card"
+    __table_args__ = NEVER_REUSED_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), unique=True, nullable=False)
@@ -206,7 +247,7 @@ class Card(Base):
 
 class CardVersion(Base):
     __tablename__ = "card_version"
-    __table_args__ = (UniqueConstraint("card_id", "version_no", name="uq_card_version_no"),)
+    __table_args__ = (UniqueConstraint("card_id", "version_no", name="uq_card_version_no"), NEVER_REUSED_IDS)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     card_id: Mapped[int] = mapped_column(ForeignKey("card.id", ondelete="CASCADE"), nullable=False)
