@@ -7,6 +7,11 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.7.3 · Dec 4, 2026
+
+### Changed
+- **Cleaner episode pictures on a show's page.** The season and episode chip is gone from the picture (it's under the title), and with more than one server the "On Plex" chip is too: the server pills already say it.
+
 ## 1.7.2 · Dec 4, 2026
 
 ### New
