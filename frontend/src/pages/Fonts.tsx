@@ -118,7 +118,7 @@ export function Fonts({ embedded = false }: { embedded?: boolean }) {
   const groups = (["bundled", "google", "yours"] as const).map((src) => ({ src, items: (families ?? []).filter((f) => f.source === src) }));
 
   return (
-    <div className={cx("flex flex-col", embedded ? "gap-5" : "gap-7 px-10 py-9")}>
+    <div className={cx("flex flex-col", embedded ? "gap-5" : "gap-7 px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9")}>
       {embedded ? (
         <p className="text-xs text-muted">A show's font is chosen in Title style; it's the same on every episode.</p>
       ) : (

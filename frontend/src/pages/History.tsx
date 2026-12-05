@@ -145,7 +145,7 @@ export function History() {
   }, []);
 
   return (
-    <div className="flex flex-col gap-7 px-10 py-9">
+    <div className="flex flex-col gap-7 px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9">
       <PageHeader
         title="History"
         subtitle="Everything FrameTxt has done, newest first."

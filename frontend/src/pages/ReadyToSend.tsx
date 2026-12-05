@@ -97,9 +97,9 @@ export function ReadyToSend({ onChanged }: { onChanged?: () => void }) {
 function ShowRow({ row, busy, onSend }: { row: ReadyShow; busy: string | null; onSend: () => void }) {
   const more = row.count - row.cards.length;
   return (
-    <div className="flex items-center gap-5 border-t border-line px-5 py-4 first:border-t-0">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-line px-4 py-4 first:border-t-0 md:flex-nowrap md:px-5">
       <Poster path={row.show.poster} title={row.show.title} />
-      <div className="flex w-[220px] shrink-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 md:w-[220px] md:flex-none md:shrink-0">
         <Link href={`/shows/${row.show.id}`} className="truncate text-[15px] font-semibold hover:text-accent">
           {row.show.title} {row.show.year && <span className="font-normal text-muted">({row.show.year})</span>}
         </Link>
@@ -110,7 +110,7 @@ function ShowRow({ row, busy, onSend }: { row: ReadyShow; busy: string | null; o
           Look them over in Series review
         </Link>
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+      <div className="hidden min-w-0 flex-1 items-center gap-1.5 overflow-hidden md:flex">
         {row.cards.map((c) => (
           <Link key={c.card_id} href={`/cards/${c.card_id}`} className="shrink-0">
             <img
@@ -124,7 +124,7 @@ function ShowRow({ row, busy, onSend }: { row: ReadyShow; busy: string | null; o
         ))}
         {more > 0 && <span className="pl-2 font-mono text-[11px] whitespace-nowrap text-muted">+{fmt(more)}</span>}
       </div>
-      <Button variant="primary" busy={busy === `s${row.show.id}`} disabled={!!busy} onClick={onSend} className="shrink-0">
+      <Button variant="primary" busy={busy === `s${row.show.id}`} disabled={!!busy} onClick={onSend} className="w-full shrink-0 md:w-auto">
         Send {fmt(row.count)} to {server().label}
       </Button>
     </div>

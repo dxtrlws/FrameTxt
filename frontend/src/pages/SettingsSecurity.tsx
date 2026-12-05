@@ -165,7 +165,7 @@ function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: H
           {busy && <Spinner className="text-muted" />}
           <Toggle label="Skip sign-in at home" checked={home.skip_at_home} onChange={(on) => save(on, home.home_networks)} />
         </div>
-        <div className="flex items-center gap-4 border-t border-line px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-3.5 md:flex-nowrap md:px-5">
           <span className="w-[120px] shrink-0 text-xs text-muted">Counts as home</span>
           {editing ? (
             <>
@@ -192,7 +192,7 @@ function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: H
             </>
           )}
         </div>
-        <div className="flex items-center gap-4 border-t border-line px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-3.5 md:flex-nowrap md:px-5">
           <span className="w-[120px] shrink-0 text-xs text-muted">This browser</span>
           <span className="flex-1 font-mono text-xs">
             {home.this_ip ?? "unknown"}{" "}

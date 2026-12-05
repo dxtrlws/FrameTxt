@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { aiCostText, api, ApiError, cardImage, epLabel, plexImage, type EpisodeRow, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
 import { Link, navigate } from "../router";
-import { Banner, Button, cx, Spinner } from "../ui";
+import { Banner, Button, cx, Spinner, useMedia } from "../ui";
 import { TitleStyleDialog } from "./TitleStyle";
 import { usePosterColor } from "../posterColor";
 import type { CSSProperties, ReactNode } from "react";
@@ -111,6 +111,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const posterSrc = plexImage(data?.show.poster ?? null, 300, 450);
   const color = usePosterColor(posterSrc);
   usePageGlow(color?.glow ?? null);
+  const phone = !useMedia("(min-width: 768px)");
 
   const load = useCallback(
     () =>
@@ -140,10 +141,10 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     return () => window.clearTimeout(t);
   }, [data, working, load]);
 
-  if (error) return <div className="px-10 py-9"><Banner tone="error" title={error} /></div>;
+  if (error) return <div className="px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9"><Banner tone="error" title={error} /></div>;
   if (!data)
     return (
-      <div className="flex items-center gap-3 px-10 py-16 text-sm text-muted">
+      <div className="flex items-center gap-3 px-4 py-16 md:px-8 xl:px-10 text-sm text-muted">
         <Spinner /> Loading…
       </div>
     );
@@ -256,23 +257,23 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const toReview = all.filter((e) => ["needs_review", "stale"].includes(e.status)).length;
   // The show's actions: plain text buttons with an icon, split by thin lines (no pill box around them)
   const tool =
-    "flex items-center gap-2.5 px-5 py-1.5 text-[15px] font-medium text-[#c8c8cc] first:pl-0 hover:text-text disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:text-muted [&:hover_svg]:text-text";
-  const main = "flex items-center gap-2.5 px-5 py-1.5 text-[15px] font-bold text-text first:pl-0 enabled:hover:brightness-110 disabled:cursor-default";
+    "flex items-center gap-2.5 px-3 py-1.5 text-[15px] font-medium md:px-5 text-[#c8c8cc] first:pl-0 hover:text-text disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:text-muted [&:hover_svg]:text-text";
+  const main = "flex items-center gap-2.5 px-3 py-1.5 text-[15px] font-bold md:px-5 text-text first:pl-0 enabled:hover:brightness-110 disabled:cursor-default";
 
   return (
-    <div className="flex min-h-screen flex-col gap-9 px-10 pt-8 pb-14" style={pageStyle}>
+    <div className="flex min-h-screen flex-col gap-6 px-4 pt-5 pb-14 md:gap-9 md:px-8 md:pt-8 xl:px-10" style={pageStyle}>
       <Link href="/" className="self-start text-sm font-medium text-[#c8c8cc] hover:text-text">
         ← Library
       </Link>
-      <div className="flex flex-wrap items-start gap-10">
+      <div className="flex flex-wrap items-start gap-6 md:gap-10">
         <div className="relative shrink-0">
-          <Poster path={show.poster} title={show.title} w={260} h={390} className="rounded-2xl shadow-2xl shadow-black/40" />
+          <Poster path={show.poster} title={show.title} w={phone ? 150 : 260} h={phone ? 225 : 390} className="rounded-2xl shadow-2xl shadow-black/40" />
           <span className="absolute -bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-text px-3 py-1 text-[11px] font-extrabold whitespace-nowrap text-ground">
             IN {server().label.toUpperCase()}{show.library_title ? ` · ${show.library_title.toUpperCase()}` : ""}
           </span>
         </div>
-        <div className="flex min-w-[420px] flex-1 flex-col gap-4 pt-1">
-          <h1 className="font-display text-[64px] leading-[66px] font-extrabold tracking-[-0.04em]">{show.title}</h1>
+        <div className="flex min-w-0 flex-1 basis-full flex-col gap-4 pt-1 md:min-w-[420px] md:basis-auto">
+          <h1 className="font-display text-[40px] leading-[44px] font-extrabold tracking-[-0.04em] md:text-[64px] md:leading-[66px]">{show.title}</h1>
           <p className="text-lg text-[#c8c8cc]">
             {[show.year, `${seasons.length} ${seasons.length === 1 ? "season" : "seasons"}`, show.genres.slice(0, 3).join(", ")].filter(Boolean).join(" · ")}
             {" · "}
@@ -376,7 +377,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       {notice && <Banner tone="info" title={notice} />}
 
       {/* Seasons: plain tabs on a thin line; the open one is underlined in the poster's colour, with its episode count */}
-      <div className="-mb-3 flex flex-wrap gap-x-7 border-b border-line">
+      <div className="-mb-3 flex gap-x-7 overflow-x-auto border-b border-line md:flex-wrap">
         {seasons.map((s) => {
           const on = current?.season === s.season;
           return (
@@ -385,7 +386,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               onClick={() => setSeason(s.season)}
               title={`${s.episodes.length} ${s.episodes.length === 1 ? "episode" : "episodes"}`}
               className={cx(
-                "relative -mb-px flex items-baseline gap-2 border-b-2 pt-1 pb-3 text-[18px] font-semibold tracking-[-0.01em]",
+                "relative -mb-px flex shrink-0 items-baseline gap-2 border-b-2 pt-1 pb-3 text-[18px] font-semibold tracking-[-0.01em]",
                 on ? "border-poster text-text" : "border-transparent text-subtle hover:text-text",
               )}
             >

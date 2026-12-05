@@ -46,7 +46,7 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `backups.py`: copies of the database in `/config/backups` (SQLite backup API): one at start-up before migrations
     when the database is behind (`update`), one a day (`daily`, `BackupScheduler`), and "Back up now" (`manual`) in
     Settings → Storage and stats; the newest 5 / 7 / 5 are kept. Restoring is by hand (stop, copy, start).
-  - `applog.py` + `api_logs.py`: the app log (Logs page, `/logs`). Everything logged goes to `docker logs` and
+  - `applog.py` + `api_logs.py`: the app log (Settings → Logs, `/settings/logs`; old `/logs` links redirect). Everything logged goes to `docker logs` and
     `/config/logs/frametxt.log` (2 MB × 5, no request lines); every `events.log` is also a log line with its details.
     History is the short record; log *why* there (e.g. `check_applied` logs each card's path and picture difference).
   - `about.py` + `api_about.py`: Settings → About (version, folders, database revision, what it runs on, and each
@@ -58,6 +58,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     `asset` row; an older card picture is drawn again on demand (`storage.render_path`), so read renders through it.
 - `frontend/src/`: React 19 + Vite + TypeScript + Tailwind v4, with a small custom router (`router.tsx`).
   Pages are in `pages/`; the API client and types are in `api.ts`.
+  - Phone and tablet (`Sidebar.tsx`): the sidebar shows from `xl` (1280px); `md`–`xl` get a rail of icons (`Rail`),
+    phones tabs along the bottom (`TabBar`, height in `--tabbar`; the card editor's Approve bar sits above it).
+    Settings is a list then a page below `lg`, side by side from `lg`. Designs: Paper, page "09 Mobile and tablet".
   - `card/`: the browser card renderer (`render.ts`, `scrim.ts`, `fonts.ts`), a copy of `imaging/render.py`; keep the two
     in step and run `npm run test:pixels` after touching either. `CardStage.tsx` is the react-konva canvas.
   - `pages/CardEditor.tsx` (editor, `/cards/:id`) and `pages/Review.tsx` (`/review`) share one workspace.

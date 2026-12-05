@@ -1,6 +1,7 @@
-import { api, SIGNED_OUT_EVENT, type Status } from "./api";
+import { useEffect, type ReactNode } from "react";
+import { api, fmt, SIGNED_OUT_EVENT, type Status } from "./api";
 import { Link, useSearch } from "./router";
-import { cx, Icons, Logo, Progress } from "./ui";
+import { cx, Icons, Logo, LogoMark, Progress } from "./ui";
 import { server } from "./server";
 
 type SubItem = { href: string; label: string };
@@ -24,7 +25,6 @@ const GROUPS: NavGroup[] = [
     items: [
       { href: "/queue", label: "Queue" },
       { href: "/history", label: "History" },
-      { href: "/logs", label: "Logs" },
     ],
   },
 ];
@@ -50,7 +50,7 @@ function subActive(path: string, search: string, href: string) {
   return path.startsWith(p);
 }
 
-async function signOut() {
+export async function signOut() {
   try {
     await api.post("/api/auth/logout");
   } finally {
@@ -67,7 +67,7 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
   const laying = q && !running && q.running + q.queued > 0;
 
   return (
-    <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-5 px-4 pt-6 pb-6">
+    <aside className="sticky top-0 hidden h-screen w-[232px] shrink-0 flex-col gap-5 px-4 pt-6 pb-6 xl:flex">
       <div className="flex flex-1 flex-col gap-7">
         <div className="px-2">
           <Logo size={20} />
@@ -160,7 +160,7 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
   );
 }
 
-function ReviewBadge({ status }: { status: Status | null }) {
+function ReviewBadge({ status, small }: { status: Status | null; small?: boolean }) {
   const review = status?.review_count ?? 0;
   const ready = status?.ready_to_send ?? 0;
   const n = review || ready;
@@ -172,9 +172,116 @@ function ReviewBadge({ status }: { status: Status | null }) {
           ? `${review} ${review === 1 ? "card is" : "cards are"} waiting for you`
           : `${ready} approved ${ready === 1 ? "card is" : "cards are"} waiting to be sent to ${server().label}`
       }
-      className={cx("rounded-full px-2 py-0.5 text-[12px] leading-4 font-bold text-ground", review ? "bg-text" : "bg-approved")}
+      className={cx(
+        "rounded-full font-bold text-ground",
+        small ? "min-w-[18px] px-1.5 text-center text-[10px] leading-[16px]" : "px-2 py-0.5 text-[12px] leading-4",
+        review ? "bg-text" : "bg-approved",
+      )}
     >
       {n > 999 ? "999+" : n}
     </span>
+  );
+}
+
+// -- Tablet and phone ---------------------------------------------------------------------
+
+type Tab = { href: string; label: string; icon: keyof typeof Icons; on: (path: string) => boolean };
+
+const TABS: Tab[] = [
+  { href: "/", label: "Library", icon: "library", on: inLibrary },
+  { href: "/review", label: "Review", icon: "review", on: (p) => p.startsWith("/review") || p.startsWith("/queue") || p.startsWith("/cards/") },
+  { href: "/history", label: "History", icon: "history", on: (p) => p.startsWith("/history") },
+  { href: "/settings", label: "Settings", icon: "settings", on: (p) => p.startsWith("/settings") },
+];
+
+/** What runs in the background (a sync, or cards being laid out), short enough for the rail and the tab bar. */
+function activity(status: Status | null): { text: string; detail: string; tone: string; href: string } | null {
+  const job = status?.sync;
+  const q = status?.queue;
+  const syncing = job && (job.status === "running" || job.status === "queued");
+  if (q && !syncing && q.running + q.queued > 0) {
+    return {
+      text: q.paused ? "Queue paused" : "Laying out",
+      detail: `${fmt(q.running + q.queued)} left${q.failed ? ` · ${fmt(q.failed)} failed` : ""}`,
+      tone: q.paused ? "var(--color-stale)" : "var(--color-accent)",
+      href: "/queue",
+    };
+  }
+  if (syncing && job) return { text: "Syncing", detail: `${Math.round(job.progress * 100)}%`, tone: "var(--color-accent)", href: "/" };
+  if (job?.status === "failed") return { text: "Sync failed", detail: "See Library", tone: "var(--color-failed)", href: "/" };
+  return null;
+}
+
+/** Tablet: a narrow rail of icons in place of the sidebar. */
+export function Rail({ path, status }: { path: string; status: Status | null }) {
+  const act = activity(status);
+  return (
+    <aside className="sticky top-0 hidden h-screen w-[76px] shrink-0 flex-col items-center gap-6 border-r border-line pt-6 pb-5 md:flex xl:hidden">
+      <Link href="/" aria-label="FrameTxt" className="pb-2">
+        <LogoMark size={26} />
+      </Link>
+      <nav className="flex flex-1 flex-col items-center gap-2">
+        {TABS.slice(0, 3).map((t) => (
+          <RailItem key={t.href} tab={t} on={t.on(path)} badge={t.href === "/review" ? <ReviewBadge status={status} small /> : null} />
+        ))}
+      </nav>
+      {act && (
+        <Link href={act.href} title={`${act.text} · ${act.detail}`} className="flex flex-col items-center gap-1 px-1 text-center">
+          <span className="h-2 w-2 rounded-full" style={{ background: act.tone }} />
+          <span className="text-[10px] leading-3 text-muted">{act.text}</span>
+        </Link>
+      )}
+      <RailItem tab={TABS[3]} on={TABS[3].on(path)} />
+    </aside>
+  );
+}
+
+function RailItem({ tab, on, badge }: { tab: Tab; on: boolean; badge?: ReactNode }) {
+  return (
+    <Link
+      href={tab.href}
+      className={cx("relative flex w-[62px] flex-col items-center gap-1 rounded-xl py-2", on ? "bg-raised text-text" : "text-muted hover:text-text")}
+    >
+      <span className="flex h-6 w-6 items-center justify-center [&>svg]:h-5 [&>svg]:w-5">{Icons[tab.icon]}</span>
+      <span className="text-[11px] font-semibold">{tab.label}</span>
+      {badge && <span className="absolute top-0.5 right-1">{badge}</span>}
+    </Link>
+  );
+}
+
+/** Phone: tabs along the bottom, with what runs in the background just above them. */
+export function TabBar({ path, status }: { path: string; status: Status | null }) {
+  const act = activity(status);
+  // Its height, for bars that sit just above it (the card editor's Approve) and the page's bottom padding.
+  const busy = !!act;
+  useEffect(() => {
+    document.documentElement.style.setProperty("--tabbar", busy ? "93px" : "61px");
+  }, [busy]);
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-ground/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      {act && (
+        <Link href={act.href} className="flex h-8 items-center gap-2 border-b border-line px-4 text-xs">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: act.tone }} />
+          <span className="font-medium text-text">{act.text}</span>
+          <span className="ml-auto font-mono text-muted">{act.detail}</span>
+        </Link>
+      )}
+      <div className="flex h-[60px]">
+        {TABS.map((t) => {
+          const on = t.on(path);
+          return (
+            <Link key={t.href} href={t.href} className={cx("relative flex flex-1 flex-col items-center justify-center gap-1", on ? "text-text" : "text-muted")}>
+              <span className="flex h-6 w-6 items-center justify-center [&>svg]:h-5 [&>svg]:w-5">{Icons[t.icon]}</span>
+              <span className={cx("text-[11px]", on ? "font-bold" : "font-medium")}>{t.label}</span>
+              {t.href === "/review" && (
+                <span className="absolute top-1.5 left-1/2 ml-2">
+                  <ReviewBadge status={status} small />
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </div>
+    </nav>
   );
 }

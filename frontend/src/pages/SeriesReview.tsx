@@ -133,8 +133,8 @@ export function SeriesReview({ id }: { id: number }) {
     setBusy(null);
   };
 
-  if (error) return <div className="px-10 py-9"><Banner tone="error" title={error} /></div>;
-  if (!data) return <div className="flex items-center gap-3 px-10 py-16 text-sm text-muted"><Spinner /> Loading…</div>;
+  if (error) return <div className="px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9"><Banner tone="error" title={error} /></div>;
+  if (!data) return <div className="flex items-center gap-3 px-4 py-16 md:px-8 xl:px-10 text-sm text-muted"><Spinner /> Loading…</div>;
 
   const { show, seasons } = data;
   const count = (eps: EpisodeRow[], ...st: string[]) => eps.filter((e) => st.includes(e.status) && !e.waiting_title).length;
@@ -144,18 +144,18 @@ export function SeriesReview({ id }: { id: number }) {
     (kometa(eps) ? `\n\n${kometa(eps)} carry Kometa's "Overlay" label; Kometa may replace them.` : "");
 
   return (
-    <div className="flex flex-col gap-6 px-10 py-8">
+    <div className="flex flex-col gap-6 px-4 py-5 md:px-8 md:py-8 xl:px-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
           <Link href={`/shows/${show.id}`} className="text-xs text-muted hover:text-text">
             ← {show.title}
           </Link>
-          <h1 className="font-display text-[36px] leading-10 font-extrabold tracking-[-0.03em]">Series review</h1>
+          <h1 className="font-display text-[30px] leading-9 font-extrabold tracking-[-0.03em] md:text-[36px] md:leading-10">Series review</h1>
           <span className="text-sm text-muted">
             {count(all, "needs_review", "stale")} to review · {count(all, "approved")} approved · {count(all, "applied")} on {server().label}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             onClick={() =>
               act("approve", `/api/shows/${show.id}/approve`, {}, `Approve every card that's ready to review in ${show.title}?`, (n) => `${n} cards approved.`)
@@ -188,7 +188,7 @@ export function SeriesReview({ id }: { id: number }) {
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-2">
+        <label className="hidden items-center gap-2 md:flex">
           Size
           <input type="range" min={140} max={480} step={10} value={width} onChange={(e) => setWidth(Number(e.target.value))} className="w-36 accent-[var(--color-accent)]" />
         </label>

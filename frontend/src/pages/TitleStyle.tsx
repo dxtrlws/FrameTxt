@@ -428,11 +428,11 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
   const presetKey = customFormat || !matched ? "custom" : matched;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-8" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 md:items-center md:p-8" onClick={onClose}>
       <div
         role="dialog"
         aria-modal
-        className="flex max-h-full w-[1180px] max-w-full flex-col gap-5 overflow-auto rounded-2xl border border-line bg-surface p-7"
+        className="flex max-h-[92vh] w-[1180px] max-w-full flex-col gap-5 overflow-auto rounded-t-2xl border border-line bg-surface p-4 pb-[calc(16px+env(safe-area-inset-bottom))] md:max-h-full md:rounded-2xl md:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-6">
@@ -454,7 +454,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
             <Spinner /> Loading…
           </div>
         ) : (
-          <div className="grid grid-cols-[340px_1fr] gap-7">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_1fr] lg:gap-7">
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2 rounded-xl border border-line bg-raised/50 p-4">
                 <p className="text-sm font-semibold">Matched to the poster</p>

@@ -612,7 +612,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   if (!detail) {
     return (
-      <div className="flex flex-col gap-4 p-10">
+      <div className="flex flex-col gap-4 p-4 md:p-8 xl:p-10">
         {error ? <Banner tone="error" title={error} /> : <span className="flex items-center gap-3 text-sm text-muted"><Spinner /> Loading…</span>}
       </div>
     );
@@ -629,7 +629,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const change = detail.card.plex_change;
 
   return (
-    <div className="flex flex-col gap-5 px-10 py-8">
+    <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-8 xl:px-10">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -641,7 +641,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           </span>
           <h1 className="font-display truncate text-[32px] leading-9 font-extrabold tracking-[-0.03em]">{ep?.title}</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {v && (
             <span
               title={v.layout_source === "vision_model" ? `Placed by ${v.model_used ?? "your AI model"}` : v.layout_source === "user" ? "Edited by hand" : "Placed by built-in rules"}
@@ -677,10 +677,23 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               {status === "applying" ? "Sending…" : onPlex ? "Send again" : `Send to ${server().label}`}
             </Button>
           )}
-          <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)">
+          <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)" className="max-md:hidden">
             Approve and next
           </Button>
         </div>
+      </div>
+
+      {/* Phone: approve and move between episodes from a bar above the tabs, in reach of a thumb */}
+      <div className="sticky bottom-[calc(var(--tabbar,60px)+env(safe-area-inset-bottom)+10px)] z-30 order-last flex items-center gap-2 md:hidden">
+        <Button onClick={() => go(prevId)} disabled={prevId == null} aria-label="Previous episode" className="h-12 w-12 shrink-0 px-0 text-lg shadow-lg">
+          ‹
+        </Button>
+        <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} className="h-12 flex-1 text-[15px] shadow-lg">
+          Approve and next
+        </Button>
+        <Button onClick={() => go(nextId)} disabled={nextId == null} aria-label="Next episode" className="h-12 w-12 shrink-0 px-0 text-lg shadow-lg">
+          ›
+        </Button>
       </div>
 
       {change && (status === "stale" || status === "taken_over") && (
@@ -742,9 +755,10 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       )}
 
       {/* Original and new */}
-      <div className={cx("grid gap-4", review ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]")}>
+      <div className={cx("grid gap-4", review ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]")}>
+        {/* Narrow screens: the new card first, the server's picture under it */}
         {!review && (
-          <div className="flex flex-col gap-2">
+          <div className="order-2 flex flex-col gap-2 lg:order-none">
             <span className="label-caps">{ep?.has_original ? "Original (backed up)" : `${server().label} now`}</span>
             <div className="aspect-video w-full overflow-hidden rounded-lg bg-raised">
               {original ? <img src={original} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-muted">No thumbnail in {server().label}</div>}
@@ -786,7 +800,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       {/* One settings bar */}
       {doc && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl bg-surface px-4 py-3">
-          <div className="flex items-center gap-1" role="group" aria-label="Where the text goes">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Where the text goes">
             {ZONES.map((z) => (
               <button
                 key={z}
@@ -920,7 +934,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <span className="label-caps">
             {stripTitle} {index >= 0 && <span className="text-muted">· {index + 1} of {strip.length}</span>}
           </span>
-          <span className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+          <span className="hidden flex-wrap items-center gap-2 text-[11px] text-muted lg:flex">
             <Key>A</Key> approve and next <Key>←</Key>
             <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings
           </span>
@@ -1127,9 +1141,9 @@ function StillStrip({
     <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="label-caps">
-          Stills <span className="text-muted">· click one to use it</span>
+          Stills <span className="text-muted">· pick one to use it</span>
         </span>
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           <Button onClick={onFresh} busy={busy === "tmdb"} disabled={disabled} className="px-3 py-1.5 text-xs" title="Download this episode's stills from TMDB again (T)">
             Fresh TMDB still
           </Button>
@@ -1198,7 +1212,7 @@ function StillStrip({
                 title={on ? "On the card" : "Use this still"}
                 className={cx("block overflow-hidden rounded", on ? "outline-2 outline-accent" : "opacity-80 hover:opacity-100 hover:outline-2 hover:outline-text")}
               >
-                <img src={`/api/stills/${st.id}/image?w=320`} alt="" className="h-[90px] w-[160px] object-cover" />
+                <img src={`/api/stills/${st.id}/image?w=320`} alt="" className="h-[72px] w-[128px] object-cover md:h-[90px] md:w-[160px]" />
                 <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 font-mono text-[10px] uppercase">
                   {st.source === "frame" ? "video" : st.source === "upload" ? "yours" : st.source} · {st.width}px
                 </span>
@@ -1242,7 +1256,7 @@ function Strip({ items, current, onPick }: { items: StripItem[]; current: number
             data-card={it.card_id}
             onClick={() => onPick(it.card_id)}
             title={`${it.show_title ? `${it.show_title} · ` : ""}${epLabel(it.season, it.number)} ${it.title}`}
-            className={cx("flex w-[168px] shrink-0 flex-col gap-1.5 text-left", on ? "" : "opacity-70 hover:opacity-100")}
+            className={cx("flex w-[128px] shrink-0 flex-col gap-1.5 text-left md:w-[168px]", on ? "" : "opacity-70 hover:opacity-100")}
           >
             <div className={cx("relative overflow-hidden rounded", on && "outline-2 outline-offset-2 outline-accent")}>
               {it.version_id ? (
@@ -1443,6 +1457,13 @@ function MoreSettings({
   );
 }
 
+function seasonStrip(show: ShowDetailResponse | null, detail: CardDetail | null): StripItem[] {
+  const season = show?.seasons.find((s) => s.season === detail?.episode.season);
+  return (season?.episodes ?? [])
+    .filter((e) => e.card_id)
+    .map((e) => ({ card_id: e.card_id!, version_id: e.version_id, title: e.title, season: e.season, number: e.number, status: e.status }));
+}
+
 /** /cards/:id — the editor with the episode's season as the strip. */
 export function EditorPage({ cardId }: { cardId: number }) {
   const [detail, setDetail] = useState<CardDetail | null>(null);
@@ -1465,17 +1486,15 @@ export function EditorPage({ cardId }: { cardId: number }) {
   }, [cardId]);
 
   const refreshShow = useCallback(async () => {
-    if (detail) setShow(await api.get<ShowDetailResponse>(`/api/shows/${detail.episode.show_id}`).catch(() => show));
+    if (!detail) return show;
+    const fresh = await api.get<ShowDetailResponse>(`/api/shows/${detail.episode.show_id}`).catch(() => show);
+    setShow(fresh);
+    return fresh;
   }, [detail, show]);
 
-  const strip: StripItem[] = useMemo(() => {
-    const season = show?.seasons.find((s) => s.season === detail?.episode.season);
-    return (season?.episodes ?? [])
-      .filter((e) => e.card_id)
-      .map((e) => ({ card_id: e.card_id!, version_id: e.version_id, title: e.title, season: e.season, number: e.number, status: e.status }));
-  }, [show, detail]);
+  const strip: StripItem[] = useMemo(() => seasonStrip(show, detail), [show, detail]);
 
-  if (error) return <div className="p-10"><Banner tone="error" title={error} /></div>;
+  if (error) return <div className="p-4 md:p-8 xl:p-10"><Banner tone="error" title={error} /></div>;
   const seasonName = detail ? (detail.episode.season === 0 ? "Specials" : `Season ${detail.episode.season}`) : "Season";
 
   return (
@@ -1484,11 +1503,14 @@ export function EditorPage({ cardId }: { cardId: number }) {
       strip={strip}
       stripTitle={seasonName}
       onGo={(id) => navigate(`/cards/${id}`)}
-      onApproved={() => {
-        refreshShow();
-        const i = strip.findIndex((s) => s.card_id === cardId);
-        const next = strip.slice(i + 1).find((s) => s.status !== "approved" && s.status !== "applied") ?? strip[i + 1];
-        if (next) navigate(`/cards/${next.card_id}`);
+      onApproved={async () => {
+        // Next card still waiting in this season: later episodes first, then earlier ones skipped on the way.
+        // None left: the season is done, so go to Review, where approved cards are sent.
+        const fresh = seasonStrip(await refreshShow(), detail);
+        const waiting = (s: StripItem) => s.card_id !== cardId && s.status !== "approved" && s.status !== "applied";
+        const i = fresh.findIndex((s) => s.card_id === cardId);
+        const next = fresh.slice(i + 1).find(waiting) ?? fresh.slice(0, Math.max(i, 0)).find(waiting);
+        navigate(next ? `/cards/${next.card_id}` : "/review");
       }}
       onChanged={refreshShow}
       backHref={detail ? `/shows/${detail.episode.show_id}?season=${detail.episode.season}` : "/"}
