@@ -7,6 +7,12 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.7.4 · Dec 5, 2026
+
+### Changed
+- **Cleaner sidebar.** The page you're on is marked with a short bar instead of a grey pill.
+- **Simpler show page.** A show's actions are plain buttons with icons, and the season tabs are plain text with the open one underlined.
+
 ## 1.7.3 · Dec 4, 2026
 
 ### Changed
