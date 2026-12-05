@@ -26,7 +26,12 @@ class MediaError(Exception):
 
 
 def split_path(path: str) -> list[str]:
-    return [p for p in _SEP.split(path) if p]
+    """The parts of a Plex path. A path with a ".." part (or a "." part) is refused: it returns
+    no parts, so nothing maps to a file outside the media folder."""
+    parts = [p for p in _SEP.split(path) if p]
+    if any(p == ".." for p in parts):
+        return []
+    return [p for p in parts if p != "."]
 
 
 def map_path(plex_path: str | None, plex_prefix: str | None, media_root: Path) -> Path | None:

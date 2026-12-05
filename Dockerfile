@@ -51,4 +51,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ.get('FRAMETXT_PORT', '8789'), timeout=4)" || exit 1
 
 ENTRYPOINT ["frametxt-entrypoint"]
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${FRAMETXT_PORT} --no-proxy-headers"]
+# --no-access-log: uvicorn would print every request line, query string included, to docker logs.
+# The webhook address carries its secret code in the query string, so those lines stay out.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${FRAMETXT_PORT} --no-proxy-headers --no-access-log"]
