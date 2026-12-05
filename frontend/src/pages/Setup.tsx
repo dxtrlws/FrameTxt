@@ -89,6 +89,7 @@ export function Setup({
     const cur = railIndex(step);
     return i < cur ? "done" : i === cur ? "current" : "todo";
   };
+  const current = RAIL.findIndex((item) => railState(item.id) === "current");
   const finish = async () => {
     await onChanged();
     navigate("/", true);
@@ -104,10 +105,32 @@ export function Setup({
 
   return (
     <div
-      className="flex min-h-screen items-center justify-center gap-[72px] px-10 py-16"
+      className="flex min-h-screen flex-col gap-6 px-4 pt-6 pb-[calc(32px+env(safe-area-inset-bottom))] md:px-8 md:pt-10 lg:flex-row lg:items-center lg:justify-center lg:gap-[72px] lg:px-10 lg:py-16"
       style={{ background: "radial-gradient(ellipse 70% 60% at 30% 20%, rgba(242,162,58,0.08), transparent 70%), var(--color-ground)" }}
     >
-      <div className="flex w-[300px] flex-col gap-9">
+      {/* Phone and tablet: the steps as a bar across the top */}
+      <div className="flex w-full max-w-[640px] flex-col gap-4 self-center lg:hidden">
+        <Logo size={22} />
+        <div className="flex gap-1.5">
+          {RAIL.map((item) => {
+            const state = railState(item.id);
+            return (
+              <span
+                key={item.id}
+                className={cx("h-1 flex-1 rounded-full", state === "done" ? "bg-approved" : state === "current" ? "bg-accent" : "bg-raised")}
+              />
+            );
+          })}
+        </div>
+        {current >= 0 && (
+          <span className="label-caps">
+            Step {current + 1} of {RAIL.length} · {RAIL[current].label}
+            {RAIL[current].optional && <span className="text-subtle/70"> · optional</span>}
+          </span>
+        )}
+      </div>
+
+      <div className="hidden w-[300px] flex-col gap-9 lg:flex">
         <div className="flex flex-col gap-3">
           <Logo size={30} />
           <p className="text-sm leading-[21px] text-muted">
@@ -139,7 +162,7 @@ export function Setup({
         </ol>
       </div>
 
-      <div className="flex w-[640px] flex-col gap-6 rounded-2xl border border-line bg-surface p-10 shadow-[0_30px_80px_rgba(0,0,0,0.45)]">
+      <div className="flex w-full max-w-[640px] flex-col gap-6 self-center md:rounded-2xl md:border md:border-line md:bg-surface md:p-10 md:shadow-[0_30px_80px_rgba(0,0,0,0.45)] lg:w-[640px]">
         {step === "account" && <AccountStep onMade={() => onAccountMade?.()} />}
         {step === "server" && (
           <ChooseServer

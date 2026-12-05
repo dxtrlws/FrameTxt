@@ -17,7 +17,7 @@ function JobThumb({ job }: { job: QueueJob }) {
 
 function Who({ job }: { job: QueueJob }) {
   return (
-    <div className="flex w-[260px] shrink-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-1 flex-col gap-1 md:w-[260px] md:flex-none md:shrink-0">
       {job.show ? (
         <Link href={`/shows/${job.show.id}`} className="truncate text-sm font-medium hover:text-accent">
           {job.show.title}
@@ -86,7 +86,7 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
 
   if (!q)
     return (
-      <div className="flex items-center gap-3 px-10 py-16 text-sm text-muted">
+      <div className="flex items-center gap-3 px-4 py-16 md:px-8 xl:px-10 text-sm text-muted">
         <Spinner /> Loading…
       </div>
     );
@@ -94,7 +94,7 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
   const retryable = q.failed.filter((j) => !j.needs_fix).length;
 
   return (
-    <div className="flex flex-col gap-7 px-10 py-9">
+    <div className="flex flex-col gap-7 px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9">
       <PageHeader
         title="Queue"
         subtitle={

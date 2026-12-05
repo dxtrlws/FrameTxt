@@ -2,8 +2,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Status } from "../api";
 import { Link, navigate, usePath } from "../router";
 import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
-import { cx, PageHeader } from "../ui";
+import { signOut } from "../Sidebar";
+import { cx, PageHeader, useMedia } from "../ui";
 import { Fonts } from "./Fonts";
+import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
@@ -140,6 +142,13 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         page: () => <StorageSettings />,
       },
       {
+        slug: "logs",
+        label: "Logs",
+        title: "Logs",
+        subtitle: "",
+        page: () => <Logs embedded />,
+      },
+      {
         slug: "about",
         label: "About",
         title: "About",
@@ -149,6 +158,9 @@ const GROUPS: { name: string; sections: Section[] }[] = [
     ],
   },
 ];
+
+/** These pages bring their own heading. */
+const OWN_HEADER = new Set(["storage", "about", "logs"]);
 
 const ALL = GROUPS.flatMap((g) => g.sections);
 /** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement". */
@@ -178,7 +190,7 @@ function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
 
 export function Card({ label, children }: { label?: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-4 rounded-2xl bg-surface p-6">
+    <section className="flex flex-col gap-4 rounded-2xl bg-surface p-4 md:p-6">
       {label && <span className="label-caps">{label}</span>}
       {children}
     </section>
@@ -187,45 +199,93 @@ export function Card({ label, children }: { label?: string; children: ReactNode 
 
 export function Settings(props: Props) {
   const path = usePath();
-  const asked = path.split("/")[2] || "server";
+  // Wide screens show the list and a page side by side; narrower ones show the list first, then one page.
+  const split = useMedia("(min-width: 1024px)");
+  const asked = path.split("/")[2] || (split ? "server" : "");
   const slug = MOVED[asked] ?? asked;
-  const section = ALL.find((s) => s.slug === slug) ?? ALL[0];
+  const section = ALL.find((s) => s.slug === slug) ?? (split ? ALL[0] : null);
   useEffect(() => {
     if (MOVED[asked]) navigate(`/settings/${MOVED[asked]}`, true);
   }, [asked]);
 
+  if (!split && !section) return <SettingsIndex status={props.status} />;
+
   return (
     <div className="flex min-h-screen">
-      <nav className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-7 border-x border-line px-4 pt-9">
-        <h1 className="px-2.5 font-display text-[26px] leading-none font-extrabold tracking-[-0.03em]">Settings</h1>
-        {GROUPS.map((g) => (
-          <div key={g.name} className="flex flex-col gap-1">
-            <span className="label-caps px-2.5 pb-1.5">{g.name}</span>
+      {split && (
+        <nav className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-7 overflow-y-auto border-x border-line px-4 pt-9 pb-6">
+          <h1 className="px-2.5 font-display text-[26px] leading-none font-extrabold tracking-[-0.03em]">Settings</h1>
+          {GROUPS.map((g) => (
+            <div key={g.name} className="flex flex-col gap-1">
+              <span className="label-caps px-2.5 pb-1.5">{g.name}</span>
+              {g.sections.map((s) => (
+                <Link
+                  key={s.slug}
+                  href={`/settings/${s.slug}`}
+                  className={cx(
+                    "rounded-full px-3 py-2 text-sm",
+                    s === section ? "bg-raised font-bold text-text" : "text-muted hover:text-text",
+                  )}
+                >
+                  {s.label}
+                </Link>
+              ))}
+            </div>
+          ))}
+        </nav>
+      )}
+      {section && (
+        <div className="flex min-w-0 max-w-[920px] flex-1 flex-col gap-6 px-4 py-5 md:gap-7 md:px-8 md:py-8 xl:px-10 xl:py-9">
+          {!split && (
+            <Link href="/settings" className="-mb-2 self-start text-sm font-semibold text-muted hover:text-text">
+              ‹ Settings
+            </Link>
+          )}
+          {OWN_HEADER.has(section.slug) ? (
+            section.page(props)
+          ) : (
+            <>
+              <PageHeader title={section.title} subtitle={section.subtitle || undefined} />
+              {section.page(props)}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Phone and tablet: every Settings page in grouped lists, like the phone's own Settings. */
+function SettingsIndex({ status }: { status: Status | null }) {
+  const note: Record<string, string | undefined> = {
+    server: status?.server ? `${status.server.name} · ${status.server.label}` : undefined,
+  };
+  return (
+    <div className="flex max-w-[640px] flex-col gap-6 px-4 py-5 md:px-8 md:py-8">
+      <PageHeader title="Settings" />
+      {GROUPS.map((g) => (
+        <div key={g.name} className="flex flex-col gap-2">
+          <span className="label-caps px-1">{g.name}</span>
+          <div className="flex flex-col overflow-hidden rounded-2xl bg-surface">
             {g.sections.map((s) => (
               <Link
                 key={s.slug}
                 href={`/settings/${s.slug}`}
-                className={cx(
-                  "rounded-full px-3 py-2 text-sm",
-                  s === section ? "bg-raised font-bold text-text" : "text-muted hover:text-text",
-                )}
+                className="flex min-h-[52px] items-center gap-3 border-t border-line px-4 py-3 first:border-t-0 active:bg-raised"
               >
-                {s.label}
+                <span className="flex flex-1 flex-col">
+                  <span className="text-[15px] font-semibold">{s.label}</span>
+                  {note[s.slug] && <span className="text-xs text-muted">{note[s.slug]}</span>}
+                </span>
+                <span aria-hidden className="text-lg text-muted">›</span>
               </Link>
             ))}
           </div>
-        ))}
-      </nav>
-      <div className="flex min-w-0 max-w-[920px] flex-1 flex-col gap-7 px-10 py-9">
-        {section.slug === "storage" || section.slug === "about" ? (
-          section.page(props)
-        ) : (
-          <>
-            <PageHeader title={section.title} subtitle={section.subtitle || undefined} />
-            {section.page(props)}
-          </>
-        )}
-      </div>
+        </div>
+      ))}
+      <button onClick={signOut} className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface text-[15px] font-semibold text-failed">
+        Sign out
+      </button>
     </div>
   );
 }

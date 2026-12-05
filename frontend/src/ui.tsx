@@ -1,4 +1,17 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+
+/** True while the media query matches, e.g. useMedia("(min-width: 1024px)"). */
+export function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const h = () => setOn(m.matches);
+    h();
+    m.addEventListener("change", h);
+    return () => m.removeEventListener("change", h);
+  }, [query]);
+  return on;
+}
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -120,10 +133,10 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="flex flex-col gap-2">
-        <h1 className="font-display text-[44px] leading-[44px] font-extrabold tracking-[-0.035em]">{title}</h1>
+        <h1 className="font-display text-[34px] leading-[38px] font-extrabold tracking-[-0.035em] md:text-[44px] md:leading-[44px]">{title}</h1>
         {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2.5">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
     </div>
   );
 }

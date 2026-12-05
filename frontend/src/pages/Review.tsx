@@ -102,7 +102,7 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
 
   if (!items) {
     return (
-      <div className="flex flex-col gap-6 px-10 py-8">
+      <div className="flex flex-col gap-6 px-4 py-5 md:px-8 md:py-8 xl:px-10">
         <PageHeader title="Review" />
         {error ? (
           <Banner tone="error" title={error} />
@@ -156,7 +156,7 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
   if (showId != null || cardParam != null) {
     // Waiting for the redirect above.
     return (
-      <div className="flex flex-col gap-6 px-10 py-8">
+      <div className="flex flex-col gap-6 px-4 py-5 md:px-8 md:py-8 xl:px-10">
         <PageHeader title="Review" />
         <span className="flex items-center gap-3 text-sm text-muted">
           <Spinner /> Loading…
@@ -167,8 +167,17 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
 
   const groups = groupByShow(items);
   return (
-    <div className="flex flex-col gap-7 px-10 py-8">
-      <PageHeader title="Review" subtitle="Cards wait here after they're laid out, until you approve them. Pick a show to start." />
+    <div className="flex flex-col gap-7 px-4 py-5 md:px-8 md:py-8 xl:px-10">
+      <PageHeader
+        title="Review"
+        subtitle="Cards wait here after they're laid out, until you approve them. Pick a show to start."
+        actions={
+          // The sidebar links the Queue on desktop; the rail and tab bar don't.
+          <Link href="/queue" className="rounded-full bg-raised px-4 py-2.5 text-sm font-semibold xl:hidden">
+            Queue
+          </Link>
+        }
+      />
       {finished && groups.length > 0 && <Banner tone="info" title={finished} />}
       {groups.length ? (
         <div className="flex flex-col gap-4">
@@ -204,9 +213,9 @@ function ShowRow({ group }: { group: ShowGroup }) {
   const { show, cards } = group;
   const more = cards.length - THUMBS;
   return (
-    <div className="flex items-center gap-5 border-t border-line px-5 py-4 first:border-t-0">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-line px-4 py-4 first:border-t-0 md:flex-nowrap md:px-5">
       <Poster path={show.poster ?? null} title={show.title} />
-      <div className="flex w-[220px] shrink-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 md:w-[220px] md:flex-none md:shrink-0">
         <Link href={`/shows/${show.id}`} className="truncate text-[15px] font-semibold hover:text-accent">
           {show.title} {show.year && <span className="font-normal text-muted">({show.year})</span>}
         </Link>
@@ -222,7 +231,7 @@ function ShowRow({ group }: { group: ShowGroup }) {
           Look them over in Series review
         </Link>
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+      <div className="hidden min-w-0 flex-1 items-center gap-1.5 overflow-hidden md:flex">
         {cards.slice(0, THUMBS).map((c) => (
           <Link key={c.card_id} href={reviewUrl(show.id, c.card_id)} className="shrink-0">
             <img
@@ -236,7 +245,7 @@ function ShowRow({ group }: { group: ShowGroup }) {
         ))}
         {more > 0 && <span className="pl-2 font-mono text-[11px] whitespace-nowrap text-muted">+{fmt(more)}</span>}
       </div>
-      <Button variant="primary" onClick={() => navigate(reviewUrl(show.id, cards[0].card_id))} className="shrink-0">
+      <Button variant="primary" onClick={() => navigate(reviewUrl(show.id, cards[0].card_id))} className="w-full shrink-0 md:w-auto">
         Review {fmt(cards.length)}
       </Button>
     </div>

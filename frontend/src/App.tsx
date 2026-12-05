@@ -3,7 +3,6 @@ import { api, ApiError, SIGNED_OUT_EVENT, type AuthStatus, type Status } from ".
 import { EditorPage } from "./pages/CardEditor";
 import { History } from "./pages/History";
 import { Library } from "./pages/Library";
-import { Logs } from "./pages/Logs";
 import { Queue } from "./pages/Queue";
 import { ReviewPage } from "./pages/Review";
 import { SeriesReview } from "./pages/SeriesReview";
@@ -14,7 +13,7 @@ import { ShowDetail } from "./pages/ShowDetail";
 import { navigate, usePath } from "./router";
 import { Banner, Button, Spinner } from "./ui";
 import { setServer } from "./server";
-import { Sidebar } from "./Sidebar";
+import { Rail, Sidebar, TabBar } from "./Sidebar";
 import { WhatsNewPopup } from "./WhatsNew";
 
 export function App() {
@@ -69,10 +68,11 @@ export function App() {
     return () => window.clearTimeout(timer.current);
   }, [status, running, refresh, signedIn]);
 
-  // Fonts and About moved into Settings; old links still work.
+  // Fonts, About and Logs moved into Settings; old links still work.
   useEffect(() => {
     if (path.startsWith("/fonts")) navigate("/settings/fonts", true);
     else if (path.startsWith("/about")) navigate("/settings/about", true);
+    else if (path.startsWith("/logs")) navigate("/settings/logs" + window.location.search, true);
   }, [path]);
 
   // First run: send people to setup until a server and at least one library are chosen.
@@ -89,7 +89,7 @@ export function App() {
     return (
       <div className="flex h-full items-center justify-center p-10">
         {loadError ? (
-          <div className="w-[520px]">
+          <div className="w-[520px] max-w-full">
             <Banner tone="error" title="FrameTxt isn't answering" action={<Button onClick={authState ? refresh : checkAuth}>Retry</Button>}>
               {loadError}
             </Banner>
@@ -113,15 +113,17 @@ export function App() {
   else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
   else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;
   else if (path.startsWith("/history")) page = <History />;
-  else if (path.startsWith("/logs")) page = <Logs />;
   else if (path.startsWith("/queue")) page = <Queue onChanged={refresh} />;
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;
   else page = <Library status={status} onSync={refresh} />;
 
+  // Desktop: the sidebar. Tablet: a rail of icons. Phone: tabs along the bottom (the page leaves room for them).
   return (
     <div className="flex min-h-full">
       <Sidebar path={path} status={status} />
-      <main className="min-w-0 flex-1">{page}</main>
+      <Rail path={path} status={status} />
+      <main className="min-w-0 flex-1 pb-[calc(var(--tabbar,61px)+24px+env(safe-area-inset-bottom))] md:pb-0">{page}</main>
+      <TabBar path={path} status={status} />
       <WhatsNewPopup />
     </div>
   );

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, fmt } from "../api";
-import { Banner, Button, PageHeader, Spinner, Toggle } from "../ui";
+import { Banner, Button, cx, PageHeader, Spinner, Toggle } from "../ui";
 
 type LogEntry = { ts: string; level: "debug" | "info" | "warning" | "error" | "critical"; logger: string; message: string };
 type LogPage = { entries: LogEntry[]; total: number; more: boolean };
@@ -23,7 +23,8 @@ const TONE: Record<string, string> = {
 // "frametxt.plex_apply" -> "plex apply"
 const area = (logger: string) => logger.replace(/^frametxt\.?/, "").replace(/_/g, " ") || "app";
 
-export function Logs() {
+/** Settings → Logs (`embedded`: Settings gives the page its padding). */
+export function Logs({ embedded = false }: { embedded?: boolean }) {
   const [page, setPage] = useState<LogPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState("info");
@@ -69,7 +70,7 @@ export function Logs() {
     });
 
   return (
-    <div className="flex flex-col gap-7 px-10 py-9">
+    <div className={cx("flex flex-col gap-6 md:gap-7", !embedded && "px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9")}>
       <PageHeader
         title="Logs"
         subtitle="What FrameTxt is doing, step by step, newest first. History has the short version."
@@ -92,7 +93,7 @@ export function Logs() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search, e.g. card 31 or plex check"
-          className="w-72 rounded-md border border-line bg-raised px-3 py-2 text-sm"
+          className="w-full rounded-md border border-line bg-raised px-3 py-2 text-sm md:w-72"
         />
         <label className="ml-auto flex items-center gap-2.5 text-muted">
           <Toggle checked={live} onChange={setLive} label="Keep up to date" />
@@ -115,15 +116,15 @@ export function Logs() {
             const [first, ...rest] = e.message.split("\n");
             const expanded = open.has(i);
             return (
-              <div key={`${e.ts}-${i}`} className="flex items-start gap-4 border-t border-line py-2 font-mono text-xs last:border-b">
-                <span className="w-40 shrink-0 text-muted">{e.ts.slice(0, 19)}</span>
+              <div key={`${e.ts}-${i}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-line py-2 font-mono text-xs last:border-b md:flex-nowrap">
+                <span className="shrink-0 text-muted md:w-40">{e.ts.slice(0, 19)}</span>
                 <span className="w-16 shrink-0 font-semibold uppercase" style={{ color: TONE[e.level] }}>
                   {e.level}
                 </span>
-                <span className="w-28 shrink-0 truncate text-muted" title={e.logger}>
+                <span className="shrink-0 truncate text-muted md:w-28" title={e.logger}>
                   {area(e.logger)}
                 </span>
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex min-w-0 flex-1 basis-full flex-col gap-1 md:basis-auto">
                   <span className="break-words whitespace-pre-wrap text-text">{first}</span>
                   {rest.length > 0 && (
                     <>

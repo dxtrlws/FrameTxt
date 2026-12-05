@@ -97,20 +97,20 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   const heading = filter === "all" ? "All shows" : FILTERS.find((f) => f.id === filter)?.label ?? "All shows";
 
   return (
-    <div className="flex flex-col gap-7 px-8 pt-6 pb-12">
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
-        <div className="flex min-w-0 items-center gap-3">
+    <div className="flex flex-col gap-6 px-4 pt-5 pb-12 md:gap-7 md:px-8 md:pt-6">
+      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-4">
+        <div className="order-3 flex min-w-0 items-center gap-3 lg:order-none">
           <SyncPill status={status} />
         </div>
         {libs.length > 1 ? (
-          <div className="flex gap-1 rounded-full bg-surface p-1.5" role="group" aria-label="Library">
+          <div className="order-2 flex max-w-full gap-1 self-start overflow-x-auto rounded-full bg-surface p-1.5 lg:order-none lg:self-auto" role="group" aria-label="Library">
             {[{ id: null as number | null, title: "All" }, ...libs].map((lib) => (
               <button
                 key={lib.id ?? "all"}
                 onClick={() => setLibraryId(lib.id)}
                 aria-pressed={libraryId === lib.id}
                 className={cx(
-                  "rounded-full px-4 py-2 text-sm font-semibold",
+                  "shrink-0 rounded-full px-4 py-2 text-sm font-semibold",
                   libraryId === lib.id ? "bg-raised text-text ring-1 ring-text" : "text-muted hover:text-text",
                 )}
               >
@@ -121,8 +121,8 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
         ) : (
           <span />
         )}
-        <div className="flex items-center justify-end gap-2.5">
-          <label className="flex w-56 items-center gap-2 rounded-full bg-surface px-4 py-2.5 text-muted focus-within:ring-1 focus-within:ring-text">
+        <div className="order-1 flex items-center justify-end gap-2.5 lg:order-none">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full lg:w-56 lg:flex-none bg-surface px-4 py-2.5 text-muted focus-within:ring-1 focus-within:ring-text">
             {Icons.search}
             <input
               value={query}
@@ -133,7 +133,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
           </label>
           <Button variant="primary" onClick={syncNow} busy={syncBusy || running} disabled={running}>
             {!running && !syncBusy && Icons.sync}
-            {running ? "Syncing…" : `Sync with ${server().label}`}
+            {running ? "Syncing…" : <><span className="md:hidden">Sync</span><span className="hidden md:inline">Sync with {server().label}</span></>}
           </Button>
         </div>
       </div>
@@ -180,7 +180,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
             </div>
           )}
           {sent && <Banner tone="info" title={sent} />}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-[18px] gap-y-6">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-3 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(168px,1fr))] md:gap-x-[18px] md:gap-y-6">
             {shows.map((s) => (
               <PosterCard key={s.id} show={s} />
             ))}

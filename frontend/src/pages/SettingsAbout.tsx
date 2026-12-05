@@ -277,8 +277,8 @@ function ConfigPanel({ info }: { info: AboutInfo }) {
     >
       <div className="flex flex-col">
         {rows(info.config).map((r) => (
-          <div key={r.label} className="flex items-baseline gap-4 py-[7px]">
-            <span className="w-[190px] shrink-0 text-sm text-muted">{r.label}</span>
+          <div key={r.label} className="flex flex-col gap-0.5 py-[7px] md:flex-row md:items-baseline md:gap-4">
+            <span className="shrink-0 text-sm text-muted md:w-[190px]">{r.label}</span>
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <span className="font-mono text-[13px] break-all text-text">{r.value}</span>
               {r.detail && <span className={cx("text-[13px]", r.warn ? "text-stale" : "text-subtle")}>{r.detail}</span>}
@@ -300,7 +300,7 @@ function TasksPanel({ tasks }: { tasks: AboutTask[] }) {
   const head = "text-xs font-semibold text-subtle";
   return (
     <Panel label="Scheduled tasks">
-      <div className="flex items-center gap-4 border-b border-line pb-2.5">
+      <div className="hidden items-center gap-4 border-b border-line pb-2.5 md:flex">
         <span className={cx("w-[230px] shrink-0", head)}>Task</span>
         <span className={cx("w-[130px] shrink-0", head)}>Every</span>
         <span className={cx("min-w-0 flex-1", head)}>Last run</span>
@@ -310,8 +310,8 @@ function TasksPanel({ tasks }: { tasks: AboutTask[] }) {
         const link = SETTING_FOR[t.key];
         const name = <span className="text-sm font-semibold text-text">{t.name}</span>;
         return (
-          <div key={t.key} className={cx("flex items-center gap-4 py-3", i < tasks.length - 1 && "border-b border-line")}>
-            <div className="flex w-[230px] shrink-0 items-center gap-2.5">
+          <div key={t.key} className={cx("flex flex-wrap items-center gap-x-4 gap-y-1 py-3 md:flex-nowrap", i < tasks.length - 1 && "border-b border-line")}>
+            <div className="flex w-full shrink-0 items-center gap-2.5 md:w-[230px]">
               <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", DOT[t.state])} />
               {link ? (
                 <Link href={link} className="hover:underline">
@@ -321,14 +321,14 @@ function TasksPanel({ tasks }: { tasks: AboutTask[] }) {
                 name
               )}
             </div>
-            <span className={cx("w-[130px] shrink-0 text-sm", t.on ? "text-muted" : "text-subtle")}>{t.on ? every(t) : "off"}</span>
+            <span className={cx("shrink-0 text-sm md:w-[130px]", t.on ? "text-muted" : "text-subtle")}>{t.on ? every(t) : "off"}</span>
             <span className={cx("min-w-0 flex-1 truncate text-sm", t.state === "failed" ? "text-failed" : "text-muted")} title={t.detail ?? undefined}>
               {t.last_at ? when(t.last_at) : "Never"}
               {t.detail && <span className={t.state === "failed" ? "" : "text-subtle"}> · {t.detail}</span>}
             </span>
             <span
               className={cx(
-                "w-[130px] shrink-0 text-right text-sm",
+                "shrink-0 text-right text-sm md:w-[130px]",
                 t.on && t.next_at && t.every.startsWith("hours") && !t.note ? "font-mono text-[13px] text-text" : "text-muted",
               )}
             >
