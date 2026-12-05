@@ -1,4 +1,4 @@
-# FrameTxt: status (Dec 4, 2026)
+# FrameTxt: status (Dec 5, 2026)
 
 ## Where things stand
 
@@ -57,6 +57,11 @@
   (`worker.enqueue_server_send`, job option `server_id`; a card still changed elsewhere stays in Review,
   `links.settled_status`). Not done: the panel's "ours vs theirs" pictures (no route reads another server's
   picture yet), and the episode's busy overlay still says "Sending to <main server>" during a send to another one.
+- **`v1.8.0` (Dec 5, #52):** phone and tablet layouts (Paper, page "09 Mobile and tablet"). The sidebar shows from
+  1280 px; tablets get a rail of icons, phones tabs along the bottom (`Sidebar.tsx`: `Rail`, `TabBar`). Logs moved
+  into Settings (`/settings/logs`, `/logs` redirects); Settings is a list then a page below 1024 px. On a phone the
+  card editor's Approve sits in a bar above the tabs. Fix: approving the last waiting card of a season in the editor
+  did nothing; it now goes to Review. Frontend only. Not checked on a real phone yet.
 
 ### Latest round (commits `86c8c88` … `452088d`)
 

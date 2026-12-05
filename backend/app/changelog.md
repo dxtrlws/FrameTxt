@@ -7,6 +7,18 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.8.0 · Dec 5, 2026
+
+### New
+- **FrameTxt on your phone and tablet.** Phones get tabs along the bottom (Library, Review, History, Settings), tablets a narrow bar of icons down the side. Every page fits a smaller screen.
+- **Approve with your thumb.** On a phone, "Approve and next" sits just above the tabs, with buttons for the previous and next episode.
+
+### Changed
+- **Logs moved into Settings.** Find them under Settings → Logs; old links still work.
+
+### Fixed
+- **Approving the last card did nothing.** It now goes to the next card still waiting in the season, or to Review when the season is done, ready to send.
+
 ## 1.7.4 · Dec 5, 2026
 
 ### Changed
