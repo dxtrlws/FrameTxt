@@ -22,6 +22,9 @@ const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" 
   failed: { text: "Failed", tone: "stale" },
 };
 
+/** Statuses about the main server: the server pills say these, so the picture doesn't repeat them. */
+const ON_SERVER = new Set(["applied", "stale", "taken_over"]);
+
 const BUSY_TEXT: Record<string, string> = {
   queued: "Queued",
   generating: "Laying out…",
@@ -73,10 +76,8 @@ function EpisodeTile({ ep, onOpen, pills }: { ep: EpisodeRow; onOpen: () => void
             <Spinner /> {BUSY_TEXT[ep.status]}
           </span>
         )}
-        <span className="absolute bottom-2.5 left-2.5 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-text backdrop-blur-sm">
-          {epLabel(ep.season, ep.number)}
-        </span>
-        {status && !busy && (
+        {/* The season and episode are under the picture; with other servers, the pills say where the card is */}
+        {status && !busy && !(pills && ON_SERVER.has(ep.status)) && (
           <span className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-semibold text-text backdrop-blur-sm">
             <span className={cx("h-1.5 w-1.5 rounded-full", DOT[status.tone])} />
             {status.text}
