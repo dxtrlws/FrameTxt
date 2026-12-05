@@ -55,6 +55,21 @@ def test_locate_finds_files_in_other_library_folders(tmp_path):
     assert media.locate(None, "/data", root) is None
 
 
+def test_plex_paths_with_dot_dot_never_leave_the_media_folder(tmp_path):
+    # A file outside the media folder that a crafted Plex path would reach with "..".
+    root = tmp_path / "media"
+    (root / "tv" / "Show").mkdir(parents=True)
+    (tmp_path / "outside.mkv").write_bytes(b"x")
+    for bad in ("/data/tv/../../outside.mkv", "/mnt/x/../../../outside.mkv", "/data/tv/Show/../../../outside.mkv"):
+        assert media.map_path(bad, "/data", root) is None
+        assert media.locate(bad, "/data", root) is None
+    assert media.locate("/mnt/x/tv/Show/../../../outside.mkv", "/data", root) is None
+    assert media.detect_prefix(["/data/tv/../../outside.mkv"], root) is None
+    # A normal path with "." is still fine.
+    (root / "tv" / "Show" / "e1.mkv").write_bytes(b"x")
+    assert media.locate("/data/./tv/Show/e1.mkv", "/data", root) == root / "tv" / "Show" / "e1.mkv"
+
+
 def test_frame_times_spoiler_safe_first_third():
     assert all(t <= 1800 / 3 for t in media.frame_times(1800, spoiler_safe=True))
     assert max(media.frame_times(1800, spoiler_safe=False)) < 1800 * 0.7
