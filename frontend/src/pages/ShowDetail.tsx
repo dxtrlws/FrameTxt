@@ -254,7 +254,10 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   } as CSSProperties;
   const notLaidOut = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
   const toReview = all.filter((e) => ["needs_review", "stale"].includes(e.status)).length;
-  const tool = "rounded-full px-4 py-2.5 text-sm font-semibold text-text hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50";
+  // The show's actions: plain text buttons with an icon, split by thin lines (no pill box around them)
+  const tool =
+    "flex items-center gap-2.5 px-5 py-1.5 text-[15px] font-medium text-[#c8c8cc] first:pl-0 hover:text-text disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:text-muted [&:hover_svg]:text-text";
+  const main = "flex items-center gap-2.5 px-5 py-1.5 text-[15px] font-bold text-text first:pl-0 enabled:hover:brightness-110 disabled:cursor-default";
 
   return (
     <div className="flex min-h-screen flex-col gap-9 px-10 pt-8 pb-14" style={pageStyle}>
@@ -306,33 +309,29 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             {placement.mode === "default" && !placement.fixed && ", using the default from Settings"}.
             {!placement.ai && byAi > 0 && <> {byAi} cards were placed by AI (Redo to use the rules).</>}
           </p>
-          <div className="flex flex-wrap items-center gap-1 self-start rounded-full bg-surface/90 p-1.5">
+          <div className="flex flex-wrap items-center self-start pt-1 [&>*+*]:border-l [&>*+*]:border-line">
             {ready > 0 ? (
               <button
                 onClick={approveAll}
                 disabled={approving || !!working}
                 title={`Mark every card that's ready to review as approved (nothing is sent to ${server().label} yet)`}
-                className="flex items-center gap-2 rounded-full bg-poster px-6 py-2.5 text-[15px] font-bold text-on-poster hover:brightness-95 disabled:opacity-50"
+                className={main}
               >
-                {approving ? <Spinner /> : <Check />} Approve {ready}
+                <span className="text-poster">{approving ? <Spinner /> : <Check />}</span> Approve {ready}
               </button>
             ) : (
-              <button
-                onClick={() => layout(false)}
-                disabled={busy || !todo}
-                className="flex items-center gap-2 rounded-full bg-poster px-6 py-2.5 text-[15px] font-bold text-on-poster hover:brightness-95 disabled:opacity-50"
-              >
-                {busy && <Spinner />}
+              <button onClick={() => layout(false)} disabled={busy || !todo} className={cx(main, todo > 0 && busy && "opacity-60")}>
+                <span className="text-poster">{busy ? <Spinner /> : ToolIcon.grid}</span>
                 {todo ? `Lay out ${todo} episodes` : "All laid out"}
               </button>
             )}
             {ready > 0 && todo > 0 && (
               <button className={tool} onClick={() => layout(false)} disabled={busy}>
-                Lay out {todo}
+                {ToolIcon.grid} Lay out {todo}
               </button>
             )}
             <button className={tool} onClick={() => setStyling(true)} title="Font, colour and label for this show's titles, designed by your AI model or by hand">
-              Title style
+              {ToolIcon.type} Title style
             </button>
             <button
               className={tool}
@@ -346,11 +345,11 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                     : "Download new stills from TMDB, then lay out every episode"
               }
             >
-              Fresh TMDB stills
+              {ToolIcon.stills} Fresh TMDB stills
             </button>
             {done > 0 && (
               <button className={tool} onClick={() => layout(true)} disabled={busy || !!working}>
-                Redo all
+                {ToolIcon.redo} Redo all
               </button>
             )}
           </div>
@@ -376,24 +375,25 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
 
       {notice && <Banner tone="info" title={notice} />}
 
-      <div className="flex flex-wrap items-baseline gap-2">
-        {seasons.map((s) => (
-          <button
-            key={s.season}
-            onClick={() => setSeason(s.season)}
-            className={cx(
-              "rounded-full py-2 font-display text-[22px] font-extrabold tracking-[-0.02em]",
-              seasons.length > 1 ? "px-4" : "px-0",
-              current?.season === s.season ? "text-text" : "text-subtle hover:text-text",
-              seasons.length > 1 && current?.season === s.season && "bg-raised",
-            )}
-          >
-            {s.season === 0 ? "Specials" : `Season ${s.season}`}
-            {current?.season === s.season && (
-              <span className="ml-2.5 font-sans text-[20px] font-medium tracking-normal text-subtle">{s.episodes.length} episodes</span>
-            )}
-          </button>
-        ))}
+      {/* Seasons: plain tabs on a thin line; the open one is underlined in the poster's colour, with its episode count */}
+      <div className="-mb-3 flex flex-wrap gap-x-7 border-b border-line">
+        {seasons.map((s) => {
+          const on = current?.season === s.season;
+          return (
+            <button
+              key={s.season}
+              onClick={() => setSeason(s.season)}
+              title={`${s.episodes.length} ${s.episodes.length === 1 ? "episode" : "episodes"}`}
+              className={cx(
+                "relative -mb-px flex items-baseline gap-2 border-b-2 pt-1 pb-3 text-[18px] font-semibold tracking-[-0.01em]",
+                on ? "border-poster text-text" : "border-transparent text-subtle hover:text-text",
+              )}
+            >
+              {s.season === 0 ? "Specials" : `Season ${s.season}`}
+              {on && <span className="text-[15px] font-medium text-subtle tabular-nums">{s.episodes.length}</span>}
+            </button>
+          );
+        })}
       </div>
 
       {current && (
@@ -452,6 +452,35 @@ function Check() {
     </svg>
   );
 }
+
+const svg = { width: 20, height: 20, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+
+/** Icons for the show's actions. */
+const ToolIcon = {
+  grid: (
+    <svg {...svg}>
+      <rect x="3" y="3" width="5.5" height="5.5" rx="1" />
+      <rect x="11.5" y="3" width="5.5" height="5.5" rx="1" />
+      <rect x="3" y="11.5" width="5.5" height="5.5" rx="1" />
+      <rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1" />
+    </svg>
+  ),
+  type: (
+    <svg {...svg}>
+      <path d="M4 4.5h12M10 4.5v11.5M7.5 16h5" />
+    </svg>
+  ),
+  stills: (
+    <svg {...svg}>
+      <path d="M15.5 8A6 6 0 0 0 4.7 5.3L3.5 6.5M3.5 3.5v3h3M4.5 12a6 6 0 0 0 10.8 2.7l1.2-1.2M16.5 16.5v-3h-3" />
+    </svg>
+  ),
+  redo: (
+    <svg {...svg}>
+      <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
+    </svg>
+  ),
+};
 
 /** Light the window-wide glow (see body::before in index.css) while this page is open. */
 function usePageGlow(glow: string | null) {
