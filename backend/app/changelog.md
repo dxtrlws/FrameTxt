@@ -7,6 +7,12 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.8.1 · Dec 5, 2026
+
+### Fixed
+- **Webhook codes stayed out of Docker's log.** The address that new-episode webhooks use carries a secret code, and the container's request log printed it. Request lines are now off.
+- **Cards saved next to a video.** A path from Plex with `..` in it could point outside the media folder. Those paths are now ignored.
+
 ## 1.8.0 · Dec 5, 2026
 
 ### New
