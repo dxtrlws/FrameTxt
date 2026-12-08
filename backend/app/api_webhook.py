@@ -164,7 +164,8 @@ def _sync_soon(reason: str) -> None:
 async def _receive(request: Request, code: str) -> dict[str, Any]:
     """Always answers quickly; the sync runs in the background."""
     with session_scope() as db:
-        if not secrets.compare_digest(code, _code(db)):
+        # Bytes, not text: compare_digest raises TypeError on non-ASCII text (a 500 instead of a 403).
+        if not secrets.compare_digest(code.encode("utf-8", "replace"), _code(db).encode("utf-8", "replace")):
             raise HTTPException(403, "Wrong webhook code")
         on = settings_store.get(db, settings_store.WEBHOOK_ON_KEY, "0") == "1"
         server = servers.current_server(db)

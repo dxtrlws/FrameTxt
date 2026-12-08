@@ -1,5 +1,7 @@
 """Signing in: the owner account, the guard on /api, forged requests, guessing, home network, reset."""
 
+import ipaddress
+
 import pytest
 
 pytest.importorskip("fastapi")
@@ -168,6 +170,47 @@ def test_skip_sign_in_at_home(client, monkeypatch):
 
     client.put("/api/auth/home", json={"skip_at_home": False, "home_networks": ["192.168.1.0/24"]}, headers=H)
     assert not let_in("192.168.1.20")
+
+
+def test_docker_gateway_is_not_home(tmp_path, monkeypatch):
+    """Docker's port mapping makes every request arrive from the container's gateway (172.17.0.1
+    here), so that address proves nothing: it is not home, even when a range would cover it."""
+    from app import auth
+
+    route = tmp_path / "route"
+    # /proc/net/route stores addresses little-endian: 172.17.0.1 is 010011AC.
+    route.write_text(
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        "eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+        "eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
+    )
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(route))
+    assert auth.container_gateways() == {ipaddress.IPv4Address("172.17.0.1")}
+    assert not auth.is_home(["172.16.0.0/12"], auth.Where("172.17.0.1", False))
+    assert auth.is_home(["172.16.0.0/12"], auth.Where("172.17.0.9", False))  # another container: a listed range
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    assert auth.container_gateways() == set()  # not Linux, or no route table: nothing to exclude
+
+
+def test_default_home_networks_leave_out_docker_bridge_range(monkeypatch, tmp_path):
+    from app import auth
+
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    assert not auth.is_home(list(auth.DEFAULT_HOME), auth.Where("172.17.0.9", False))
+    assert auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.1.20", False))
+
+
+def test_guessing_from_outside_does_not_lock_the_owner_out_at_home(client):
+    from app import auth
+
+    _setup(client)
+    for _ in range(auth.FREE_TRIES + 1):  # a guesser, from one outside address, against the owner's name
+        auth.record_failure("203.0.113.8", "dexter")
+    assert auth.wait_seconds("198.51.100.4", "dexter") > 0  # outside: the name is locked
+    assert auth.wait_seconds("192.168.1.20", "dexter", at_home=True) == 0  # at home: not locked by the name
+    assert auth.wait_seconds("203.0.113.8", "dexter", at_home=True) > 0  # the guesser's own address still waits
+    auth.clear_failures("198.51.100.4", "dexter")  # a sign-in that works clears the name too
+    assert auth.wait_seconds("198.51.100.4", "dexter") == 0
 
 
 def test_reset_password_from_the_command_line(client, capsys, monkeypatch):

@@ -165,3 +165,10 @@ def test_webhook_that_isnt_plex_is_refused(client, fake_plex):
     code = client.get("/api/settings/plex-webhook").json()["code"]
     r = client.post(f"/api/plex/webhook?code={code}", content=b"--x\r\n\r\n--x--", headers={"content-type": "multipart/form-data; boundary=x"})
     assert r.status_code == 400
+
+
+def test_webhook_code_with_non_ascii_text_is_refused(client, fake_plex):
+    # secrets.compare_digest raises TypeError on non-ASCII text: that used to be a 500 for any such code.
+    for code in ("%C3%A9", "%FF%FE", "%E2%82%AC"):
+        r = client.post(f"/api/plex/webhook?code={code}", content=b"{}", headers={"content-type": "application/json"})
+        assert r.status_code == 403
