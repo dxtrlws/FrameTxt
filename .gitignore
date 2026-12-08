@@ -23,3 +23,7 @@ backend/models/
 
 # Local compose settings (media paths, time zone)
 docker-compose.override.yml
+
+# Local notes, kept out of the repo
+docs/SecurityAudit-*.md
+docs/STATUS.md
