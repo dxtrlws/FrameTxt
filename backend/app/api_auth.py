@@ -85,7 +85,8 @@ def setup(body: Credentials, request: Request, response: Response, db: Session =
 @router.post("/login")
 def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
     spot = _where(request)
-    wait = auth.wait_seconds(spot.ip, body.username)
+    _, nets = auth.home_settings(db)
+    wait = auth.wait_seconds(spot.ip, body.username, at_home=auth.is_home(nets, spot))
     if wait:
         raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.", headers={"Retry-After": str(wait)})
     user = auth.check_login(db, body.username, body.password)
@@ -122,7 +123,8 @@ def change_password(body: PasswordBody, request: Request, db: Session = Depends(
     who = _visitor(request)
     user = db.get(User, who.user_id)
     spot = _where(request)
-    wait = auth.wait_seconds(spot.ip, user.username)
+    _, nets = auth.home_settings(db)
+    wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.is_home(nets, spot))
     if wait:
         raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
     if not auth.verify_password(user.password_hash, body.current):

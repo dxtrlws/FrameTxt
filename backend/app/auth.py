@@ -5,7 +5,7 @@
 - Every /api route needs a signed-in browser (see `main.guard`), except a few listed in OPEN.
 - Requests that change something must carry the `X-FrameTxt` header. Another site can't add
   a custom header without a CORS preflight, which FrameTxt never allows.
-- Failed sign-ins slow down per address and per username.
+- Failed sign-ins slow down per address and per username (the username part not for a browser at home).
 - "Skip sign-in at home" (off by default) trusts only the real peer address, or the address a
   proxy reports when that proxy is listed in FRAMETXT_TRUSTED_PROXIES.
 """
@@ -21,6 +21,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -48,7 +49,10 @@ COMMON = {
 
 SKIP_AT_HOME_KEY = "auth.skip_at_home"  # "1" or "0" (default)
 HOME_NETWORKS_KEY = "auth.home_networks"  # comma-separated networks
-DEFAULT_HOME = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+# Docker's bridge networks live in 172.16.0.0/12 (172.17.0.0/16 by default), so that range isn't home by
+# default: a request that Docker passes in from the internet would look like one from the house.
+# Add it in Settings if your own network is in it.
+DEFAULT_HOME = ("10.0.0.0/8", "192.168.0.0/16", "fc00::/7")
 
 _hasher = PasswordHasher()  # Argon2id with the library's current recommended cost
 _DUMMY = _hasher.hash("frametxt-no-such-user")  # verify against this so a wrong username takes as long
@@ -182,12 +186,16 @@ def _keys(ip: str | None, username: str) -> list[str]:
     return [f"ip:{ip or '?'}", f"user:{username.strip().lower()}"]
 
 
-def wait_seconds(ip: str | None, username: str) -> int:
-    """How long before another try is allowed (0 = now)."""
+def wait_seconds(ip: str | None, username: str, *, at_home: bool = False) -> int:
+    """How long before another try is allowed (0 = now). At home, the username key doesn't apply: someone
+    guessing the owner's name from outside can't lock the owner out of sign-in from home. The address
+    key still applies to whoever is guessing."""
     now = time.monotonic()
     worst = 0.0
     with _lock:
         for key in _keys(ip, username):
+            if at_home and key.startswith("user:"):
+                continue
             fails = [t for t in _fails.get(key, []) if now - t < WINDOW]
             _fails[key] = fails
             if len(fails) >= FREE_TRIES:
@@ -295,12 +303,34 @@ def home_settings(db: Session) -> tuple[bool, list[str]]:
     return on, nets
 
 
+ROUTE_TABLE = "/proc/net/route"  # Linux: this machine's routing table (tests point it elsewhere)
+
+
+def container_gateways() -> set[ipaddress.IPv4Address]:
+    """The default gateway(s) of this machine. In Docker's bridge mode, a request that comes in through a
+    published port arrives from this address, whoever sent it, so it proves nothing about where they are."""
+    try:
+        text = Path(ROUTE_TABLE).read_text()
+    except OSError:
+        return set()
+    out: set[ipaddress.IPv4Address] = set()
+    for line in text.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 3 and fields[1] == "00000000" and fields[2] != "00000000":
+            try:
+                out.add(ipaddress.IPv4Address(bytes.fromhex(fields[2])[::-1]))  # little-endian hex
+            except ValueError:
+                continue
+    return out
+
+
 def is_home(networks: list[str], spot: Where) -> bool:
-    """Loopback never counts: a proxy on the same machine would make everyone look local."""
+    """Loopback never counts: a proxy on the same machine would make everyone look local. Neither does
+    this machine's own gateway (see `container_gateways`)."""
     if spot.via_untrusted_proxy:
         return False
     addr = _ip(spot.ip)
-    if addr is None or addr.is_loopback:
+    if addr is None or addr.is_loopback or addr in container_gateways():
         return False
     try:
         return _within(addr, parse_networks(networks))
