@@ -7,6 +7,12 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.9.0 · Dec 8, 2026
+
+### New
+- **Kometa and labels.** If you use Kometa overlays with Plex, turn this on under Settings → Media server → Kometa and labels. Sending a card takes the `Overlay` label off and adds `FrameTxt`, so Kometa draws its badges on top of your card, or skips it if you prefer. Restore puts the labels back. "How it works" on that page explains it.
+- **Kometa's badges don't send a card back to Review.** When Kometa redraws its badges on a card you sent, the card still counts as sent.
+
 ## 1.8.3 · Dec 7, 2026
 
 ### Fixed
