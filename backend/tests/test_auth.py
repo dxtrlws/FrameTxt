@@ -185,6 +185,7 @@ def test_docker_gateway_is_not_home(tmp_path, monkeypatch):
         "eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
     )
     monkeypatch.setattr(auth, "ROUTE_TABLE", str(route))
+    monkeypatch.setattr(auth, "ROUTE6_TABLE", str(tmp_path / "no-such-file"))
     assert auth.container_gateways() == {ipaddress.IPv4Address("172.17.0.1")}
     assert not auth.is_home(["172.16.0.0/12"], auth.Where("172.17.0.1", False))
     assert auth.is_home(["172.16.0.0/12"], auth.Where("172.17.0.9", False))  # another container: a listed range
@@ -192,11 +193,32 @@ def test_docker_gateway_is_not_home(tmp_path, monkeypatch):
     assert auth.container_gateways() == set()  # not Linux, or no route table: nothing to exclude
 
 
-def test_default_home_networks_leave_out_docker_bridge_range(monkeypatch, tmp_path):
+def test_docker_ipv6_gateway_is_not_home(tmp_path, monkeypatch):
+    """A Docker network with IPv6 has a gateway like fd00:dead:beef::1. /proc/net/route lists only IPv4,
+    so the IPv6 gateway comes from /proc/net/ipv6_route (no header; addresses in network order)."""
+    from app import auth
+
+    zero = "0" * 32
+    route6 = tmp_path / "ipv6_route"
+    route6.write_text(
+        f"{zero} 00 {zero} 00 fd00deadbeef00000000000000000001 00000400 00000001 00000000 00000003 eth0\n"
+        f"fd00deadbeef00000000000000000000 40 {zero} 00 {zero} 00000100 00000001 00000000 00000001 eth0\n"
+        f"{zero} 00 {zero} 00 {zero} ffffffff 00000001 00000000 00200200 lo\n"  # unreachable default: no next hop
+    )
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "ROUTE6_TABLE", str(route6))
+    assert auth.container_gateways() == {ipaddress.IPv6Address("fd00:dead:beef::1")}
+    assert not auth.is_home(["fc00::/7"], auth.Where("fd00:dead:beef::1", False))
+    assert auth.is_home(["fc00::/7"], auth.Where("fd00:dead:beef::9", False))  # another address: a listed range
+
+
+def test_default_home_networks_leave_out_docker_ranges(monkeypatch, tmp_path):
     from app import auth
 
     monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "ROUTE6_TABLE", str(tmp_path / "no-such-file"))
     assert not auth.is_home(list(auth.DEFAULT_HOME), auth.Where("172.17.0.9", False))
+    assert not auth.is_home(list(auth.DEFAULT_HOME), auth.Where("fd00:dead:beef::9", False))  # Docker IPv6
     assert auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.1.20", False))
 
 
@@ -211,6 +233,28 @@ def test_guessing_from_outside_does_not_lock_the_owner_out_at_home(client):
     assert auth.wait_seconds("203.0.113.8", "dexter", at_home=True) > 0  # the guesser's own address still waits
     auth.clear_failures("198.51.100.4", "dexter")  # a sign-in that works clears the name too
     assert auth.wait_seconds("198.51.100.4", "dexter") == 0
+
+
+def test_home_skips_the_name_limit_only_when_home_is_trusted(client, monkeypatch, tmp_path):
+    """With Skip sign-in at home off, the home networks are only defaults nobody chose. A device on them
+    that changes its address for each guess must still hit the per-username limit."""
+    from app import auth
+    from app.db import session_scope
+
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "ROUTE6_TABLE", str(tmp_path / "no-such-file"))
+    _setup(client)  # this browser stays signed in, to change the setting below
+
+    def login_from(peer):
+        with session_scope() as db:
+            return auth.wait_seconds(peer, "dexter", at_home=auth.trusted_home(db, auth.where(peer, {})))
+
+    for i in range(auth.FREE_TRIES + 1):  # one wrong guess from each of several LAN addresses
+        auth.record_failure(f"192.168.1.{100 + i}", "dexter")
+    assert login_from("192.168.1.200") > 0  # off (the default): the name is locked, even from a LAN address
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["192.168.1.0/24"]}, headers=H).status_code == 200
+    assert login_from("192.168.1.200") == 0  # on: a browser at home isn't held back by the name
+    assert login_from("203.0.113.8") > 0  # outside: still locked
 
 
 def test_reset_password_from_the_command_line(client, capsys, monkeypatch):

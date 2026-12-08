@@ -5,7 +5,8 @@
 - Every /api route needs a signed-in browser (see `main.guard`), except a few listed in OPEN.
 - Requests that change something must carry the `X-FrameTxt` header. Another site can't add
   a custom header without a CORS preflight, which FrameTxt never allows.
-- Failed sign-ins slow down per address and per username (the username part not for a browser at home).
+- Failed sign-ins slow down per address and per username (the username part not for a browser at home,
+  and only when "Skip sign-in at home" is on).
 - "Skip sign-in at home" (off by default) trusts only the real peer address, or the address a
   proxy reports when that proxy is listed in FRAMETXT_TRUSTED_PROXIES.
 """
@@ -49,10 +50,10 @@ COMMON = {
 
 SKIP_AT_HOME_KEY = "auth.skip_at_home"  # "1" or "0" (default)
 HOME_NETWORKS_KEY = "auth.home_networks"  # comma-separated networks
-# Docker's bridge networks live in 172.16.0.0/12 (172.17.0.0/16 by default), so that range isn't home by
-# default: a request that Docker passes in from the internet would look like one from the house.
-# Add it in Settings if your own network is in it.
-DEFAULT_HOME = ("10.0.0.0/8", "192.168.0.0/16", "fc00::/7")
+# Docker's bridge networks live in 172.16.0.0/12 (172.17.0.0/16 by default), and its IPv6 networks in
+# fc00::/7 (fd00::/8 addresses), so neither range is home by default: a request that Docker passes in from
+# the internet would look like one from the house. Add one in Settings if your own network is in it.
+DEFAULT_HOME = ("10.0.0.0/8", "192.168.0.0/16")
 
 _hasher = PasswordHasher()  # Argon2id with the library's current recommended cost
 _DUMMY = _hasher.hash("frametxt-no-such-user")  # verify against this so a wrong username takes as long
@@ -187,9 +188,9 @@ def _keys(ip: str | None, username: str) -> list[str]:
 
 
 def wait_seconds(ip: str | None, username: str, *, at_home: bool = False) -> int:
-    """How long before another try is allowed (0 = now). At home, the username key doesn't apply: someone
-    guessing the owner's name from outside can't lock the owner out of sign-in from home. The address
-    key still applies to whoever is guessing."""
+    """How long before another try is allowed (0 = now). At home (see `trusted_home`), the username key
+    doesn't apply: someone guessing the owner's name from outside can't lock the owner out of sign-in from
+    home. The address key still applies to whoever is guessing."""
     now = time.monotonic()
     worst = 0.0
     with _lock:
@@ -303,22 +304,37 @@ def home_settings(db: Session) -> tuple[bool, list[str]]:
     return on, nets
 
 
-ROUTE_TABLE = "/proc/net/route"  # Linux: this machine's routing table (tests point it elsewhere)
+ROUTE_TABLE = "/proc/net/route"  # Linux: this machine's routing tables (tests point them elsewhere)
+ROUTE6_TABLE = "/proc/net/ipv6_route"
+_ZERO6 = "0" * 32
 
 
-def container_gateways() -> set[ipaddress.IPv4Address]:
-    """The default gateway(s) of this machine. In Docker's bridge mode, a request that comes in through a
-    published port arrives from this address, whoever sent it, so it proves nothing about where they are."""
+def _read(path: str) -> str:
     try:
-        text = Path(ROUTE_TABLE).read_text()
+        return Path(path).read_text()
     except OSError:
-        return set()
-    out: set[ipaddress.IPv4Address] = set()
-    for line in text.splitlines()[1:]:
+        return ""
+
+
+def container_gateways() -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """The default gateway(s) of this machine, IPv4 and IPv6. In Docker's bridge mode, a request that Docker's
+    proxy passes in through a published port arrives from this address, whoever sent it, so it proves nothing
+    about where they are."""
+    out: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+    for line in _read(ROUTE_TABLE).splitlines()[1:]:
         fields = line.split()
         if len(fields) >= 3 and fields[1] == "00000000" and fields[2] != "00000000":
             try:
                 out.add(ipaddress.IPv4Address(bytes.fromhex(fields[2])[::-1]))  # little-endian hex
+            except ValueError:
+                continue
+    # ipv6_route has no header: destination, its prefix length, source, its prefix length, next hop, ...
+    # (addresses as 32 hex digits in network order). A default route is ::/0 with a next hop.
+    for line in _read(ROUTE6_TABLE).splitlines():
+        fields = line.split()
+        if len(fields) >= 5 and fields[0] == _ZERO6 and fields[1] == "00" and fields[4] != _ZERO6:
+            try:
+                out.add(ipaddress.IPv6Address(bytes.fromhex(fields[4])))
             except ValueError:
                 continue
     return out
@@ -336,6 +352,14 @@ def is_home(networks: list[str], spot: Where) -> bool:
         return _within(addr, parse_networks(networks))
     except ValueError:
         return False
+
+
+def trusted_home(db: Session, spot: Where) -> bool:
+    """At home, and the owner trusts home (Skip sign-in at home is on). With it off, the home networks are
+    only the defaults nobody chose, and any device on them could change its address for each wrong guess,
+    so the per-username limit on sign-in stays."""
+    on, nets = home_settings(db)
+    return on and is_home(nets, spot)
 
 
 # -- who is asking --------------------------------------------------------------------
