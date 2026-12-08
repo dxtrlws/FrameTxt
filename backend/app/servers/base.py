@@ -38,6 +38,7 @@ class Capabilities:
     has_file_paths: bool = True  # episodes come with their video file's path (frame grabs, files next to the video)
     has_webhook: bool = True  # the server can tell FrameTxt about new episodes
     removes_upload: bool = False  # Restore deletes the card's upload (`remove_upload`) instead of uploading the original
+    can_label: bool = False  # an episode's labels can be read and changed (Plex: Kometa's "Overlay" label)
 
 
 @dataclass(frozen=True)
@@ -133,3 +134,8 @@ class ServerClient(Protocol):
     def remove_upload(self, remote_id: str, ref: str) -> None: ...  # only if capabilities.removes_upload
 
     def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None: ...  # only if capabilities.can_lock
+
+    # only if capabilities.can_label
+    def item_labels(self, remote_id: str) -> list[str]: ...
+
+    def change_labels(self, library_key: str, remote_id: str, add: list[str], remove: list[str]) -> tuple[list[str], list[str]]: ...

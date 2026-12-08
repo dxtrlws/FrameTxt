@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Status } from "../api";
+import { api, hasPlex, type KometaSettings, type Status } from "../api";
 import { Link, navigate, usePath } from "../router";
 import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { signOut } from "../Sidebar";
@@ -7,6 +7,7 @@ import { cx, PageHeader, useMedia } from "../ui";
 import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
+import { KometaPage } from "./SettingsKometa";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
@@ -15,7 +16,19 @@ import { DefaultTitleStyle } from "./SettingsTitleStyle";
 
 type Props = { status: Status | null; onChanged: () => Promise<void> };
 
-type Section = { slug: string; label: string; title: string; subtitle: string; page: (p: Props) => ReactNode };
+type Section = {
+  slug: string;
+  label: string;
+  title: string;
+  subtitle: string;
+  page: (p: Props) => ReactNode;
+  /** Shown indented under another section (its slug), with a branch line. */
+  parent?: string;
+  /** A small tag after the label in the list (e.g. "Plex"). */
+  tag?: string;
+  /** Only listed (and opened) when this says so. */
+  when?: (status: Status | null) => boolean;
+};
 
 const GROUPS: { name: string; sections: Section[] }[] = [
   {
@@ -27,6 +40,17 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         title: "Media server",
         subtitle: "The server FrameTxt reads episodes from and sends cards to, and which libraries it looks at.",
         page: (p) => <PlexSettings {...p} />,
+      },
+      {
+        slug: "kometa",
+        label: "Kometa and labels",
+        title: "Kometa and labels",
+        subtitle: "",
+        parent: "server",
+        tag: "Plex",
+        // Kometa only works with Plex: shown when a Plex server gets cards (the main one or another).
+        when: hasPlex,
+        page: ({ status }) => <KometaPage status={status} />,
       },
       {
         slug: "media-servers",
@@ -160,9 +184,25 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 ];
 
 /** These pages bring their own heading. */
-const OWN_HEADER = new Set(["storage", "about", "logs"]);
+const OWN_HEADER = new Set(["storage", "about", "logs", "kometa"]);
 
 const ALL = GROUPS.flatMap((g) => g.sections);
+
+/** Listed only once the status says so (a section with `when` stays out of the list until then). */
+const listed = (s: Section, status: Status | null) => !s.when || (status !== null && s.when(status));
+
+/** The branch line from a parent item down to its indented child. */
+function Branch({ className }: { className: string }) {
+  return (
+    <svg width="12" height="26" viewBox="0 0 12 26" aria-hidden className={cx("absolute", className)}>
+      <path d="M1 0v17a4 4 0 0 0 4 4h6" fill="none" stroke="#4a4a50" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Tag({ children }: { children: ReactNode }) {
+  return <span className="shrink-0 rounded-full border border-[#3a3a40] px-[7px] py-px text-[11px] leading-[15px] font-semibold text-muted">{children}</span>;
+}
 /** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement". */
 const MOVED: Record<string, string> = { placement: "fonts", plex: "server" };
 
@@ -207,29 +247,39 @@ export function Settings(props: Props) {
   useEffect(() => {
     if (MOVED[asked]) navigate(`/settings/${MOVED[asked]}`, true);
   }, [asked]);
+  // A page that doesn't apply (Kometa with no Plex server) goes to its parent once the status is known.
+  const away = section?.when && props.status !== null && !section.when(props.status) ? (section.parent ?? "server") : null;
+  useEffect(() => {
+    if (away) navigate(`/settings/${away}`, true);
+  }, [away]);
 
   if (!split && !section) return <SettingsIndex status={props.status} />;
 
   return (
     <div className="flex min-h-screen">
       {split && (
-        <nav className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-7 overflow-y-auto border-x border-line px-4 pt-9 pb-6">
+        <nav className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col gap-7 overflow-y-auto border-x border-line px-4 pt-9 pb-6">
           <h1 className="px-2.5 font-display text-[26px] leading-none font-extrabold tracking-[-0.03em]">Settings</h1>
           {GROUPS.map((g) => (
             <div key={g.name} className="flex flex-col gap-1">
               <span className="label-caps px-2.5 pb-1.5">{g.name}</span>
-              {g.sections.map((s) => (
-                <Link
-                  key={s.slug}
-                  href={`/settings/${s.slug}`}
-                  className={cx(
-                    "rounded-full px-3 py-2 text-sm",
-                    s === section ? "bg-raised font-bold text-text" : "text-muted hover:text-text",
-                  )}
-                >
-                  {s.label}
-                </Link>
-              ))}
+              {g.sections
+                .filter((s) => listed(s, props.status))
+                .map((s) => (
+                  <Link
+                    key={s.slug}
+                    href={`/settings/${s.slug}`}
+                    className={cx(
+                      "rounded-full py-2 text-sm",
+                      s.parent ? "relative flex items-center justify-between gap-2 pr-2.5 pl-[30px] whitespace-nowrap" : "px-3",
+                      s === section ? "bg-raised font-bold text-text" : "text-muted hover:text-text",
+                    )}
+                  >
+                    {s.parent && <Branch className="top-[-6px] left-[14px]" />}
+                    {s.label}
+                    {s.tag && <Tag>{s.tag}</Tag>}
+                  </Link>
+                ))}
             </div>
           ))}
         </nav>
@@ -241,7 +291,7 @@ export function Settings(props: Props) {
               ‹ Settings
             </Link>
           )}
-          {OWN_HEADER.has(section.slug) ? (
+          {away ? null : OWN_HEADER.has(section.slug) ? (
             section.page(props)
           ) : (
             <>
@@ -257,8 +307,14 @@ export function Settings(props: Props) {
 
 /** Phone and tablet: every Settings page in grouped lists, like the phone's own Settings. */
 function SettingsIndex({ status }: { status: Status | null }) {
+  const plex = hasPlex(status);
+  const [kometa, setKometa] = useState<KometaSettings | null>(null);
+  useEffect(() => {
+    if (plex) api.get<KometaSettings>("/api/kometa").then(setKometa).catch(() => undefined);
+  }, [plex]);
   const note: Record<string, string | undefined> = {
     server: status?.server ? `${status.server.name} · ${status.server.label}` : undefined,
+    kometa: kometa ? (!kometa.on ? "Off" : kometa.mode === "on_top" ? "Overlays on top of the card" : "Kometa skips sent cards") : undefined,
   };
   return (
     <div className="flex max-w-[640px] flex-col gap-6 px-4 py-5 md:px-8 md:py-8">
@@ -267,12 +323,19 @@ function SettingsIndex({ status }: { status: Status | null }) {
         <div key={g.name} className="flex flex-col gap-2">
           <span className="label-caps px-1">{g.name}</span>
           <div className="flex flex-col overflow-hidden rounded-2xl bg-surface">
-            {g.sections.map((s) => (
+            {g.sections
+              .filter((s) => listed(s, status))
+              .map((s) => (
               <Link
                 key={s.slug}
                 href={`/settings/${s.slug}`}
-                className="flex min-h-[52px] items-center gap-3 border-t border-line px-4 py-3 first:border-t-0 active:bg-raised"
+                className={cx(
+                  "flex min-h-[52px] items-center gap-3 px-4 py-3 active:bg-raised",
+                  // A child sits right under its parent, indented, with no line between them.
+                  s.parent ? "relative pt-1.5 pl-[34px]" : "border-t border-line first:border-t-0",
+                )}
               >
+                {s.parent && <Branch className="top-[-4px] left-[18px]" />}
                 <span className="flex flex-1 flex-col">
                   <span className="text-[15px] font-semibold">{s.label}</span>
                   {note[s.slug] && <span className="text-xs text-muted">{note[s.slug]}</span>}

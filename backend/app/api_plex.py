@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import assets, worker
+from . import assets, kometa, worker
 from .db import get_db
 from .models import Asset, Card, Episode, Show
 
@@ -126,6 +126,9 @@ def _approved(db: Session, show_id: int | None = None):
 def ready_to_send(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Approved cards not sent to Plex yet, show by show."""
     shows: dict[int, dict[str, Any]] = {}
+    # With Kometa and labels on, a send takes `Overlay` off, so Kometa draws on top instead of over the card.
+    label_plan = kometa.plan(db)
+    labels_on = label_plan is not None and kometa.removed_overlay({"removed": label_plan[1]})
     for card, ep, show in _approved(db):
         row = shows.setdefault(
             show.id,
@@ -139,7 +142,7 @@ def ready_to_send(db: Session = Depends(get_db)) -> dict[str, Any]:
             },
         )
         row["count"] += 1
-        row["kometa"] += 1 if ep.kometa_overlay else 0
+        row["kometa"] += 1 if ep.kometa_overlay and not labels_on else 0
         row["seasons"].add(ep.season)
         if len(row["cards"]) < 8:
             row["cards"].append(

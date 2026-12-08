@@ -10,7 +10,7 @@ import { server, sendNote } from "../server";
 
 function confirmText(count: number, kometa: number, where: string) {
   const warn = kometa
-    ? `\n\n${kometa} of them ${kometa === 1 ? "carries" : "carry"} Kometa's "Overlay" label. Kometa may replace ${kometa === 1 ? "it" : "them"} on its next run.`
+    ? `\n\n${kometa} of them ${kometa === 1 ? "carries" : "carry"} Kometa's "Overlay" label. Kometa may replace ${kometa === 1 ? "it" : "them"} on its next run. Settings → Kometa and labels takes the label off when a card is sent.`
     : "";
   return `Send ${count} approved ${count === 1 ? "card" : "cards"} ${where} to ${server().label}?${sendNote(true)}${warn}`;
 }

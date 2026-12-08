@@ -359,10 +359,11 @@ export type Box = { x: number; y: number; w: number; h: number; score?: number }
 export type ZoneScore = { zone: string; eligible: boolean; face_overlap: number; busy: number; salient: number; brightness: number; score: number };
 
 /** What replaced a card on Plex (from the check after each sync). */
-export type PlexChange = { source: "another_app" | "media_folder" | "plex_agent" | "unknown"; provider: string; times: number };
+export type PlexChange = { source: "another_app" | "kometa" | "media_folder" | "plex_agent" | "unknown"; provider: string; times: number };
 
 export const REPLACED_BY: Record<string, string> = {
   another_app: "another app uploaded its own picture (Kometa, Title Card Maker or similar)",
+  kometa: "Kometa put its own picture back (its Overlay label came back)",
   media_folder: "Plex switched to a picture in the media folder",
   plex_agent: "Plex switched to its metadata agent's picture",
   unknown: "something else changed it",
@@ -703,3 +704,28 @@ export type AboutInfo = { version: string; update: UpdateState; config: AboutCon
 export type ChangelogEntry = { version: string; date: string | null; sections: { title: string; items: string[] }[] };
 
 export type WhatsNew = { version: string; since: string | null; show: boolean; entries: ChangelogEntry[] };
+
+/** Settings → Media server → Kometa and labels (GET/PUT /api/kometa). */
+export type KometaSettings = {
+  on: boolean;
+  mode: "on_top" | "skip";
+  add: string[];
+  remove: string[];
+  undo_on_restore: boolean;
+  /** A Plex server gets cards (the main one or an extra). */
+  available: boolean;
+  main_is_plex: boolean;
+  max_labels: number;
+  stats: {
+    found_overlay: number;
+    sent: number;
+    overlays_on_top: number;
+    waiting: number;
+    labelled: number;
+    with_overlay: number;
+  };
+};
+
+/** Kometa only works with Plex: its settings show when a Plex server gets cards. */
+export const hasPlex = (status: Status | null) =>
+  !!status && (status.server?.kind === "plex" || status.extras.some((e) => e.kind === "plex"));

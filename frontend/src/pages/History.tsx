@@ -10,6 +10,8 @@ const DOT: Record<string, string> = {
   sync_started: "var(--color-accent)",
   card_applied: "var(--color-approved)",
   card_restored: "var(--color-review)",
+  kometa_redrawn: "var(--color-approved)",
+  labels_failed: "var(--color-stale)",
   plex_changed: "var(--color-stale)",
   plex_taken_over: "var(--color-stale)",
   card_apply_failed: "var(--color-failed)",
@@ -25,6 +27,14 @@ const KINDS = [
   { value: "review", label: "Layouts, edits and approvals" },
   { value: "sync", label: "Syncs" },
 ];
+
+/** "Overlay off, FrameTxt on": the labels a send or restore changed (Settings → Kometa and labels). */
+function labelsNote(d: Record<string, any>): string | null {
+  const off = (d.labels_removed as string[] | undefined) ?? [];
+  const on = (d.labels_added as string[] | undefined) ?? [];
+  const parts = [off.length ? `${off.join(", ")} off` : null, on.length ? `${on.join(", ")} on` : null].filter(Boolean);
+  return parts.length ? `labels: ${parts.join(", ")}` : null;
+}
 
 function describe(e: EventRow): { title: string; note?: string } {
   const d = e.details as Record<string, any>;
@@ -77,9 +87,24 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "original_backed_up":
       return { title: "Original thumbnail backed up" };
     case "card_applied":
-      return { title: `Sent to ${server().label} (version ${d.version})`, note: server().canLock ? "thumbnail locked" : undefined };
+      return {
+        title: `Sent to ${server().label} (version ${d.version})`,
+        note: [server().canLock ? "thumbnail locked" : null, labelsNote(d)].filter(Boolean).join(" · ") || undefined,
+      };
     case "card_restored":
-      return { title: `Original put back in ${server().label}`, note: d.had_backup ? "thumbnail unlocked" : "no original to put back; thumbnail unlocked" };
+      return {
+        title: `Original put back in ${server().label}`,
+        note: [d.had_backup ? "thumbnail unlocked" : "no original to put back; thumbnail unlocked", labelsNote(d)].filter(Boolean).join(" · "),
+      };
+    case "kometa_redrawn":
+      return { title: `Kometa added its overlays${d.server ? ` on ${d.server}` : ""}`, note: "on top of the card, so it still counts as sent" };
+    case "labels_failed":
+      return {
+        title: `Labels not changed${d.server ? ` on ${d.server}` : ""}`,
+        note: [d.when === "restore" ? "the original was put back" : "the card was sent", d.error].filter(Boolean).join(" · "),
+      };
+    case "kometa_saved":
+      return { title: "Changed Kometa and labels", note: d.on ? "on" : "off" };
     case "plex_changed":
       return { title: `Changed in ${server().label} by something else`, note: [d.source ? REPLACED_BY[d.source] : null, "back in review"].filter(Boolean).join(" · ") };
     case "plex_taken_over":

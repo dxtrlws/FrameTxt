@@ -45,7 +45,7 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
 class PlexServerClient:
     kind = "plex"
     label = "Plex"
-    capabilities = Capabilities()
+    capabilities = Capabilities(can_label=True)
 
     def __init__(self, client: PlexClient) -> None:
         self.plex = client
@@ -94,3 +94,9 @@ class PlexServerClient:
 
     def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None:
         self.plex.set_thumb_lock(library_key, remote_id, locked)
+
+    def item_labels(self, remote_id: str) -> list[str]:
+        return self.plex.item_labels(remote_id)
+
+    def change_labels(self, library_key: str, remote_id: str, add: list[str], remove: list[str]) -> tuple[list[str], list[str]]:
+        return self.plex.change_labels(library_key, remote_id, add, remove)
