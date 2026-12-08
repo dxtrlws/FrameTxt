@@ -7,6 +7,13 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.8.2 · Dec 7, 2026
+
+### Fixed
+- **Skip sign-in at home let in traffic from the internet.** Behind Docker's port mapping, outside requests look as if they come from the container's own gateway, and that counted as home. It doesn't now, and Docker's usual 172.16.0.0/12 range is no longer a default home network. With Docker's bridge networking, sign in from home rather than relying on the skip.
+- **Someone guessing your username from outside can't block sign-in at home.** The wrong tries from elsewhere no longer hold back sign-in from home.
+- **A webhook code with non-ASCII characters got a server error.** It is now refused like any other wrong code.
+
 ## 1.8.1 · Dec 5, 2026
 
 ### Fixed
