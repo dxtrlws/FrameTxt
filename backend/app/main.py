@@ -25,6 +25,7 @@ from .api import router
 from .api_about import router as about_router
 from .api_auth import router as auth_router
 from .api_cards import router as cards_router
+from .api_kometa import router as kometa_router
 from .api_layout import router as layout_router
 from .api_logs import router as logs_router
 from .api_plex import router as plex_router
@@ -83,6 +84,7 @@ app.include_router(style_router)
 app.include_router(style_defaults_router)
 app.include_router(cards_router)
 app.include_router(plex_router)
+app.include_router(kometa_router)
 app.include_router(servers_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)

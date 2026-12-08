@@ -23,7 +23,7 @@ from PIL import Image
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import assets, events, settings_store, storage
+from .. import assets, events, kometa, settings_store, storage
 from ..db import session_scope
 from ..models import (
     Asset,
@@ -415,10 +415,13 @@ def send(
 ) -> dict:
     """Send the card to every other server that has the episode (`server_id`: only to that one).
     Problems stay on the link."""
+    from ..plex_apply import labels_on_send
+
     say = say or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
         link_ids = to_send(db, card.episode_id, version_id, by_hand, server_id)
+        label_plan = kometa.plan(db)
     sent = failed = 0
     for link_id in link_ids:
         with session_scope() as db:
@@ -450,6 +453,7 @@ def send(
             continue
         sent += 1
         log.info("Card %s: on %s item %s%s; its picture is now %s", card_id, name, remote_id, " and locked" if locked else "", thumb)
+        added, removed, label_error = labels_on_send(client, section, remote_id, label_plan, say, card_id)
         with session_scope() as db:
             link = db.get(EpisodeLink, link_id)
             if link is None:
@@ -461,12 +465,25 @@ def send(
             link.sent_thumb = thumb
             link.server_thumb = thumb
             link.locked = locked
-            events.log(db, "card", "card_applied", card_id, episode_id=link.episode_id, server_id=link.server_id, server=name, locked=locked)
+            labels = {}
+            if added or removed:
+                link.label_changes = kometa.merge(link.label_changes, added, removed)
+                labels = {"labels_added": added, "labels_removed": removed}
+            events.log(
+                db, "card", "card_applied", card_id, episode_id=link.episode_id, server_id=link.server_id, server=name, locked=locked, **labels
+            )
+            if label_error:
+                events.log(
+                    db, "card", "labels_failed", card_id, episode_id=link.episode_id, server_id=link.server_id, server=name,
+                    when="send", error=label_error[:300],
+                )
     return {"sent": sent, "failed": failed}
 
 
 def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
     """Put the original picture back on every other server the card was sent to (not where their picture is kept)."""
+    from ..plex_apply import labels_on_restore
+
     say = say or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -474,6 +491,7 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             link.id for link in db.scalars(select(EpisodeLink).where(EpisodeLink.episode_id == card.episode_id))
             if link.state != KEPT and (link.state in SENT or link.sent_thumb)
         ]
+        undo_labels = kometa.undo_on_restore(db)
     done = failed = 0
     for link_id in link_ids:
         with session_scope() as db:
@@ -482,6 +500,7 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             name, remote_id, section, sent = server.name, link.remote_id, link.library_key, link.sent_thumb
             row = db.get(Asset, link.original_asset_id) if link.original_asset_id else None
             original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
+            label_changes = link.label_changes
             client = client_for(db, server, timeout=60)
         try:
             say(f"Putting the original back on {name}")
@@ -506,6 +525,7 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
                 events.log(db, "card", "card_restore_failed", card_id, server_id=link.server_id if link else None, server=name, error=msg[:300])
             continue
         done += 1
+        put_back, label_error = labels_on_restore(client, section, remote_id, label_changes, undo_labels, say, card_id)
         with session_scope() as db:
             link = db.get(EpisodeLink, link_id)
             if link is None:
@@ -517,7 +537,20 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             link.sent_thumb = None
             link.server_thumb = thumb
             link.locked = False
-            events.log(db, "card", "card_restored", card_id, episode_id=link.episode_id, server_id=link.server_id, server=name, had_backup=original is not None)
+            labels = {}
+            if label_error is None:
+                link.label_changes = None
+                if put_back:
+                    labels = {"labels_added": put_back[0], "labels_removed": put_back[1]}
+            events.log(
+                db, "card", "card_restored", card_id, episode_id=link.episode_id, server_id=link.server_id, server=name,
+                had_backup=original is not None, **labels,
+            )
+            if label_error:
+                events.log(
+                    db, "card", "labels_failed", card_id, episode_id=link.episode_id, server_id=link.server_id, server=name,
+                    when="restore", error=label_error[:300],
+                )
     return {"restored": done, "failed": failed}
 
 
@@ -545,10 +578,10 @@ def check_links(server_id: int, client) -> dict:
     with session_scope() as db:
         name = db.get(MediaServer, server_id).name
         rows = [
-            (link.id, link.episode_id, link.remote_id, link.server_thumb, link.sent_thumb, link.sent_version_id)
+            (link.id, link.episode_id, link.remote_id, link.server_thumb, link.sent_thumb, link.sent_version_id, link.label_changes)
             for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, EpisodeLink.state == "sent"))
         ]
-    for link_id, ep_id, remote_id, now, ours, version_id in rows:
+    for link_id, ep_id, remote_id, now, ours, version_id, label_changes in rows:
         checked += 1
         if not now or now == ours or version_id is None:  # None: another episode's card, being replaced
             continue
@@ -567,7 +600,8 @@ def check_links(server_id: int, client) -> dict:
         if diff is None:
             log.warning("%s item %s: pictures couldn't be compared; left as sent", name, remote_id)
             continue
-        replaced = what_replaced(client, remote_id) if diff >= SAME_PICTURE else None
+        by_kometa = kometa.after_change(client, remote_id, diff, label_changes) if diff >= SAME_PICTURE else None
+        replaced = what_replaced(client, remote_id) if diff >= SAME_PICTURE and by_kometa is None else None
         with session_scope() as db:
             link = db.get(EpisodeLink, link_id)
             card = db.scalars(select(Card).where(Card.episode_id == ep_id)).first()
@@ -576,9 +610,17 @@ def check_links(server_id: int, client) -> dict:
             if diff < SAME_PICTURE:
                 link.sent_thumb = now
                 continue
+            if by_kometa == "redrawn":
+                link.sent_thumb = now  # the card with Kometa's badges on top: still ours
+                log.info("Card %s: Kometa drew its overlays on the card on %s (difference %.1f); still sent", card.id, name, diff)
+                events.log(
+                    db, "card", "kometa_redrawn", card.id, episode_id=ep_id, server_id=server_id, server=name, thumb=now, was=ours,
+                    difference=round(diff, 1),
+                )
+                continue
             changed += 1
             earlier = earlier_changes(db, card.id, server_id)
-            who = replaced or {"source": "unknown", "provider": ""}
+            who = {"source": "kometa", "provider": ""} if by_kometa == "replaced" else (replaced or {"source": "unknown", "provider": ""})
             details = dict(
                 episode_id=ep_id, server_id=server_id, server=name, thumb=now, was=ours,
                 difference=round(diff, 1), times=earlier + 1, **who,

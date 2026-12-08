@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import requests
 
@@ -198,3 +199,37 @@ class PlexClient:
             f"/library/sections/{section_key}/all",
             {"type": EPISODE_TYPE, "id": rating_key, "thumb.locked": 1 if locked else 0},
         )
+
+    # -- labels (Kometa) ---------------------------------------------------------
+
+    def item_labels(self, rating_key: str) -> list[str]:
+        """The episode's Plex labels as they are now (Kometa marks the items it drew on with "Overlay")."""
+        items = container(self._json(f"/library/metadata/{rating_key}")).get("Metadata") or []
+        if not items:
+            return []
+        return [str(t["tag"]) for t in items[0].get("Label") or [] if t.get("tag")]
+
+    def change_labels(self, section_key: str, rating_key: str, add: list[str], remove: list[str]) -> tuple[list[str], list[str]]:
+        """Add and remove labels on the episode, leaving its other labels alone. Names match without
+        regard to case. Returns (added, removed): only what actually changed, as Plex spells it.
+
+        Plex replaces the whole list when labels are set (`label[0].tag.tag=…`), so adding sends the labels
+        that stay as well; removing uses `label[].tag.tag-=` with each name quoted (as python-plexapi does).
+        The label field's lock is left as it is."""
+        current = self.item_labels(rating_key)
+        gone = {r.casefold() for r in remove}
+        removed = [c for c in current if c.casefold() in gone]
+        kept = [c for c in current if c.casefold() not in gone]
+        have = {k.casefold() for k in kept}
+        added: list[str] = []
+        for name in add:
+            if name.casefold() not in have:
+                have.add(name.casefold())
+                added.append(name)
+        where = f"/library/sections/{section_key}/all"
+        base = {"type": EPISODE_TYPE, "id": rating_key}
+        if removed:
+            self._request("PUT", where, {**base, "label[].tag.tag-": ",".join(quote(r, safe="") for r in removed)})
+        if added:
+            self._request("PUT", where, {**base, **{f"label[{i}].tag.tag": name for i, name in enumerate(kept + added)}})
+        return added, removed

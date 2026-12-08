@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -219,3 +219,6 @@ def test_upgrading_keeps_cards(tmp_path, start):
     con.execute(link, (ep, other, "4k-copy"))
     with pytest.raises(sqlite3.IntegrityError):
         con.execute(link, (ep, other, "tv-copy"))
+    # 0012: what a send changed in Plex labels, on the card and on each link (empty until a send changes some)
+    assert con.execute("select label_changes from card").fetchone() == (None,)
+    assert "label_changes" in {r[1] for r in con.execute("pragma table_info(episode_link)")}

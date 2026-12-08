@@ -183,6 +183,7 @@ class EpisodeLink(Base):
     locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     error: Mapped[str | None] = mapped_column(String(500))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    label_changes: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # like card.label_changes, on this server
 
     server: Mapped[MediaServer] = relationship()
 
@@ -250,6 +251,9 @@ class Card(Base):
     # Title style settings changed by hand for this episode only (see theme.OVERRIDE_KEYS);
     # they're kept when the card is laid out again. Empty = the show's style.
     style_overrides: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    # The Plex labels sending this card changed on the main server, {"added": [...], "removed": [...]},
+    # so Restore can undo them (kometa.py). None = nothing changed.
+    label_changes: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     episode: Mapped[Episode] = relationship(back_populates="card")
 

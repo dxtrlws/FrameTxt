@@ -31,6 +31,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     sent again is `taken_over`: out of Review, not checked or sent in bulk, only sent again one by one). `what_replaced`
     reads which Plex picture is selected (another app's upload, media folder, agent). Jobs `apply` / `restore` run in
     `worker.py` next to `layout`. API in `api_plex.py`.
+  - `kometa.py` + `api_kometa.py`: Settings → Media server → Kometa and labels (Plex only, off by default). A send takes
+    the `Overlay` label off and adds `FrameTxt` (`card.label_changes`, `episode_link.label_changes`), Restore undoes it,
+    and the change check keeps a card Kometa drew its badges on as sent (`kometa_redrawn`). docs/Kometa-Plan.md.
   - `local_thumbs.py`: Settings → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is
     also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file
     FrameTxt didn't write is copied into `/assets` first and put back; one changed since is left alone. Problems never

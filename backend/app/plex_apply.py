@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 from sqlalchemy import select
 
-from . import assets, events, local_thumbs, servers, storage
+from . import assets, events, kometa, local_thumbs, servers, storage
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
 from .servers import links
@@ -109,6 +109,7 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
 
     with session_scope() as db:
         client = _client(db)
+        label_plan = kometa.plan(db)
     say(f"Uploading to {client.label}")
     log.info("Card %s: uploading version %s to %s item %s (%d bytes)", card_id, version_id, client.label, remote_id, len(jpeg))
     client.upload_thumb(remote_id, jpeg)
@@ -120,6 +121,7 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
     if client.capabilities.removes_upload and sent_before and sent_before != thumb:
         client.remove_upload(remote_id, sent_before)  # Tofa keeps every upload; don't pile up old versions
     log.info("Card %s: on %s%s; its thumbnail path is now %s", card_id, client.label, " and locked" if locked else " (not locked)", thumb)
+    added, removed, label_error = labels_on_send(client, section, remote_id, label_plan, say, card_id)
 
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -130,8 +132,18 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
         card.applied_thumb_url = thumb
         ep.server_thumb = thumb
         ep.thumb_locked = locked
+        labels = {}
+        if added or removed:
+            card.label_changes = kometa.merge(card.label_changes, added, removed)
+            labels = {"labels_added": added, "labels_removed": removed}
+            if kometa.has_overlay(removed):
+                ep.kometa_overlay = False
         version = db.get(CardVersion, version_id)
-        events.log(db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=locked)
+        events.log(
+            db, "card", "card_applied", card.id, episode_id=ep.id, version=version.version_no if version else None, locked=locked, **labels
+        )
+        if label_error:
+            events.log(db, "card", "labels_failed", card.id, episode_id=ep.id, when="send", error=label_error[:300])
 
     local_thumbs.after_apply(episode_id, jpeg, say)  # other media servers: never undoes the Plex send
     links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)  # problems stay on each server's link
@@ -149,6 +161,8 @@ def restore_card(card_id: int, progress=None) -> None:
         row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
         original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
         sent = card.applied_thumb_url
+        label_changes = card.label_changes
+        undo_labels = kometa.undo_on_restore(db)
         client = _client(db)
     if client.capabilities.removes_upload:
         # Tofa: delete the card's upload and Tofa shows what it would by itself (nothing is uploaded back)
@@ -167,6 +181,7 @@ def restore_card(card_id: int, progress=None) -> None:
         client.set_thumb_lock(section, remote_id, False)
     thumb = client.episode_thumb(remote_id)
     log.info("Card %s: %s item %s restored (%s); thumbnail path %s", card_id, client.label, remote_id, how, thumb)
+    put_back, label_error = labels_on_restore(client, section, remote_id, label_changes, undo_labels, say, card_id)
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
@@ -176,10 +191,52 @@ def restore_card(card_id: int, progress=None) -> None:
         card.applied_thumb_url = None
         ep.server_thumb = thumb
         ep.thumb_locked = False
-        events.log(db, "card", "card_restored", card.id, episode_id=ep.id, had_backup=original is not None)
+        labels = {}
+        if label_error is None:
+            card.label_changes = None  # put back (or, with "Put labels back on Restore" off, left as they are)
+            if put_back:
+                labels = {"labels_added": put_back[0], "labels_removed": put_back[1]}
+                if kometa.has_overlay(put_back[0]):
+                    ep.kometa_overlay = True
+        events.log(db, "card", "card_restored", card.id, episode_id=ep.id, had_backup=original is not None, **labels)
+        if label_error:
+            events.log(db, "card", "labels_failed", card.id, episode_id=ep.id, when="restore", error=label_error[:300])
 
     local_thumbs.after_restore(episode_id, say)
     links.restore(card_id, say)
+
+
+def labels_on_send(client, section, remote_id, plan, say, card_id) -> tuple[list[str], list[str], str | None]:
+    """Kometa and labels: change the episode's labels after the upload. Never fails the send: returns
+    (added, removed, error)."""
+    if plan is None or not client.capabilities.can_label:
+        return [], [], None
+    say("Changing labels")
+    try:
+        added, removed = kometa.change(client, section, remote_id, *plan)
+    except Exception as exc:  # noqa: BLE001 - the card is on the server; only the labels are missing
+        msg = str(exc) if isinstance(exc, ServerError) else f"Unexpected error: {exc.__class__.__name__}: {exc}"
+        log.warning("Card %s: sent to %s, but its labels couldn't be changed: %s", card_id, client.label, msg)
+        return [], [], msg
+    if added or removed:
+        log.info("Card %s: %s item %s labels: added %s, removed %s", card_id, client.label, remote_id, added, removed)
+    return added, removed, None
+
+
+def labels_on_restore(client, section, remote_id, changes, undo, say, card_id) -> tuple[tuple[list[str], list[str]] | None, str | None]:
+    """Put back the labels sending the card changed (when "Put labels back on Restore" is on). Never fails
+    the restore: returns ((added, removed) or None, error)."""
+    if not changes or not undo or not client.capabilities.can_label:
+        return None, None
+    say("Putting the labels back")
+    try:
+        added, removed = kometa.undo(client, section, remote_id, changes)
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc) if isinstance(exc, ServerError) else f"Unexpected error: {exc.__class__.__name__}: {exc}"
+        log.warning("Card %s: restored on %s, but its labels couldn't be put back: %s", card_id, client.label, msg)
+        return None, msg
+    log.info("Card %s: %s item %s labels put back: added %s, removed %s", card_id, client.label, remote_id, added, removed)
+    return (added, removed), None
 
 
 # -- noticing changes ---------------------------------------------------------------
@@ -265,16 +322,16 @@ def check_applied(client=None) -> dict:
 
     A card is only sent back when FrameTxt could compare both pictures and they differ: if
     its own picture or Plex's can't be read, the card stays on Plex and the log says why."""
-    changed = checked = moved = skipped = taken = 0
+    changed = checked = moved = skipped = taken = redrawn = 0
     with session_scope() as db:
         rows = [
-            (c.id, e.id, e.remote_id, e.server_thumb, c.applied_thumb_url, c.applied_version_id)
+            (c.id, e.id, e.remote_id, e.server_thumb, c.applied_thumb_url, c.applied_version_id, c.label_changes)
             for c, e in db.execute(select(Card, Episode).join(Episode, Episode.id == Card.episode_id).where(Card.status == "applied"))
         ]
         if rows and client is None:
             client = _client(db)
     log.info("Checking %d cards on Plex for changes", len(rows))
-    for card_id, ep_id, remote_id, now, ours, version_id in rows:
+    for card_id, ep_id, remote_id, now, ours, version_id, label_changes in rows:
         checked += 1
         if not now:
             log.info("Card %s (Plex item %s): Plex has no thumbnail path for it; left as sent", card_id, remote_id)
@@ -303,7 +360,9 @@ def check_applied(client=None) -> dict:
             skipped += 1
             continue
         diff = picture_diff(current, mine)
-        replaced = what_replaced(client, remote_id) if diff is not None and diff >= SAME_PICTURE else None
+        different = diff is not None and diff >= SAME_PICTURE
+        by_kometa = kometa.after_change(client, remote_id, diff, label_changes) if different else None
+        replaced = what_replaced(client, remote_id) if different and by_kometa is None else None
         with session_scope() as db:
             card = db.get(Card, card_id)
             if card is None or card.status != "applied":
@@ -317,9 +376,19 @@ def check_applied(client=None) -> dict:
                 moved += 1
                 log.info("Card %s: same picture under a new path (difference %.1f, limit %.1f); still on Plex", card_id, diff, SAME_PICTURE)
                 continue
+            if by_kometa == "redrawn":
+                card.applied_thumb_url = now  # the card with Kometa's badges on top: still ours
+                card.episode.kometa_overlay = True
+                redrawn += 1
+                log.info(
+                    "Card %s (Plex item %s): Kometa drew its overlays on the card (Overlay label is back, difference %.1f, "
+                    "limit %.1f); still sent", card_id, remote_id, diff, kometa.KOMETA_SIMILAR,
+                )
+                events.log(db, "card", "kometa_redrawn", card_id, episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1))
+                continue
             changed += 1
             earlier = links.earlier_changes(db, card_id, None)  # on the main server only
-            who = replaced or {"source": "unknown", "provider": ""}
+            who = {"source": "kometa", "provider": ""} if by_kometa == "replaced" else (replaced or {"source": "unknown", "provider": ""})
             details = dict(episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1), times=earlier + 1, **who)
             if earlier:
                 card.status = "taken_over"
@@ -340,7 +409,7 @@ def check_applied(client=None) -> dict:
                 events.log(db, "card", "plex_changed", card_id, **details)
     log.info(
         "Plex check done: %d checked, %d changed (%d taken over by another app), %d same picture under a new path, "
-        "%d couldn't be checked",
-        checked, changed, taken, moved, skipped,
+        "%d redrawn by Kometa, %d couldn't be checked",
+        checked, changed, taken, moved, redrawn, skipped,
     )
-    return {"checked": checked, "changed": changed, "taken_over": taken}
+    return {"checked": checked, "changed": changed, "taken_over": taken, "kometa_redrawn": redrawn}

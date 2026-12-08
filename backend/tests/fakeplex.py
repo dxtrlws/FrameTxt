@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "good-token"
 
@@ -84,12 +85,14 @@ class FakePlex:
     """Also keeps uploaded thumbnails and field locks, and can simulate "Refresh all metadata"
     (resets every unlocked thumbnail to the agent's) and another app changing a thumbnail."""
 
-    def __init__(self) -> None:
+    def __init__(self, machine_id: str = MACHINE_ID) -> None:
+        self.machine_id = machine_id  # another FakePlex can be added as a second server
         self.shows = list(SHOWS)
         self.episodes = _episodes()
         self.requests: list[str] = []
         self.uploads: dict[str, bytes] = {}  # thumb path -> uploaded bytes
         self.locked: set[str] = set()  # episode rating keys with thumb.locked
+        self.fail_labels = False  # label changes answer 500 (a Plex that won't change labels)
         self.agent_thumbs = {e["ratingKey"]: e["thumb"] for e in self.episodes}
         self._n = 0
         state = self
@@ -140,6 +143,18 @@ class FakePlex:
                 state.requests.append(f"PUT {self.path}")
                 if not self._authed(qs):
                     return None
+                if url.path == "/library/sections/1/all" and qs.get("type") == "4" and any(k.startswith("label[") for k in qs):
+                    if state.episode(qs.get("id", "")) is None:
+                        return self._send(404, b"not found", "text/plain")
+                    if state.fail_labels:
+                        return self._send(500, b"labels broken", "text/plain")
+                    if "label[].tag.tag-" in qs:  # like python-plexapi: names quoted one by one, joined with commas
+                        gone = {unquote(n).casefold() for n in qs["label[].tag.tag-"].split(",")}
+                        state.set_labels(qs["id"], [t for t in state.labels(qs["id"]) if t.casefold() not in gone])
+                    else:  # the whole list: label[0].tag.tag, label[1].tag.tag, ...
+                        keys = [k for k in qs if re.fullmatch(r"label\[\d+\]\.tag\.tag", k)]
+                        state.set_labels(qs["id"], [qs[k] for k in sorted(keys, key=lambda k: int(k[6:k.index("]")]))])
+                    return self._send(200, b"", "text/plain")
                 if url.path == "/library/sections/1/all" and qs.get("type") == "4" and "thumb.locked" in qs:
                     if qs["thumb.locked"] == "1":
                         state.locked.add(qs["id"])
@@ -156,11 +171,11 @@ class FakePlex:
                 qs = {k: v[0] for k, v in parse_qs(url.query).items()}
                 state.requests.append(self.path)
                 if url.path == "/identity":
-                    return self._json({"MediaContainer": {"machineIdentifier": MACHINE_ID, "version": "1.41.0"}})
+                    return self._json({"MediaContainer": {"machineIdentifier": state.machine_id, "version": "1.41.0"}})
                 if not self._authed(qs):
                     return None
                 if url.path == "/":
-                    return self._json({"MediaContainer": {"friendlyName": "Fake Plex", "machineIdentifier": MACHINE_ID}})
+                    return self._json({"MediaContainer": {"friendlyName": "Fake Plex", "machineIdentifier": state.machine_id}})
                 if url.path == "/library/sections":
                     return self._json(
                         {
@@ -213,6 +228,12 @@ class FakePlex:
 
     def episode(self, rating_key: str) -> dict | None:
         return next((e for e in self.episodes if e["ratingKey"] == rating_key), None)
+
+    def labels(self, rating_key: str) -> list[str]:
+        return [t["tag"] for t in self.episode(rating_key).get("Label") or []]
+
+    def set_labels(self, rating_key: str, names: list[str]) -> None:
+        self.episode(rating_key)["Label"] = [{"tag": n} for n in names]
 
     def refresh_all_metadata(self) -> None:
         """Like Plex's "Refresh all metadata": unlocked thumbnails go back to the agent's."""
