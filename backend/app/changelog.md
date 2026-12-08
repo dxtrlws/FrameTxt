@@ -7,6 +7,12 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.8.3 · Dec 7, 2026
+
+### Fixed
+- **Skip sign-in at home could still let in traffic from the internet over IPv6.** On a Docker network with IPv6, outside requests could arrive from the container's IPv6 gateway, and that counted as home. It doesn't now, and Docker's IPv6 range fc00::/7 is no longer a default home network.
+- **Wrong passwords from home are slowed down again when Skip sign-in at home is off.** Since 1.8.2, a device at home could keep guessing by changing its address. The limit on your username is now lifted at home only when the skip is on.
+
 ## 1.8.2 · Dec 7, 2026
 
 ### Fixed
