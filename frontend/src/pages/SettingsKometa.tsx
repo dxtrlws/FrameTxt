@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, fmt, type KometaSettings, type Status } from "../api";
 import { Banner, cx, Spinner, Toggle } from "../ui";
 
-/** Settings → Media server → Kometa and labels (docs/Kometa-Plan.md). Designs: Paper, page "10 Kometa and labels". */
+/** Settings → Media server, "Kometa and labels" section (Plex only; docs/Kometa-Plan.md). Designs: Paper, page "10 Kometa and labels". */
 
 const GUIDE = "https://kometa.wiki/en/latest/files/overlays/";
 
@@ -23,7 +23,7 @@ const has = (list: string[], name: string) => list.some((x) => x.toLowerCase() =
 const andList = (names: string[]) =>
   names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
-export function KometaPage({ status }: { status: Status | null }) {
+export function KometaSection({ status }: { status: Status | null }) {
   const [st, setSt] = useState<KometaSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -89,30 +89,31 @@ export function KometaPage({ status }: { status: Status | null }) {
   };
 
   const intro = (
-    <div className="flex flex-col gap-1.5">
-      <h1 className="font-display text-[34px] leading-[38px] font-extrabold tracking-[-0.035em] md:text-[32px] md:leading-[36px]">
-        Kometa and labels
-      </h1>
-      <p className="text-sm text-muted">
+    <div className="flex flex-col gap-1.5 px-1">
+      <div className="flex items-center gap-3">
+        <span className="label-caps flex-1">Kometa and labels</span>
+        <button
+          type="button"
+          onClick={() => setHowOpen(true)}
+          className="flex items-center gap-1.5 text-sm font-bold text-text hover:underline"
+        >
+          <InfoIcon />
+          How it works
+        </button>
+      </div>
+      <p className="text-xs text-muted">
         Change Plex labels when a card is sent, so Kometa puts its overlays on top of the card instead of over it.
       </p>
-      <button
-        type="button"
-        onClick={() => setHowOpen(true)}
-        className="flex items-center gap-1.5 self-start pt-1 text-sm font-bold text-text hover:underline"
-      >
-        <InfoIcon />
-        How it works
-      </button>
     </div>
   );
 
   if (!st)
     return (
-      <>
+      <section className="flex flex-col gap-3" aria-label="Kometa and labels">
         {intro}
         {error ? <Banner tone="error" title={error} /> : <Spinner className="text-muted" />}
-      </>
+        {howOpen && <HowItWorks onClose={() => setHowOpen(false)} />}
+      </section>
     );
 
   const tag = st.add[0] ?? "FrameTxt";
@@ -131,7 +132,7 @@ export function KometaPage({ status }: { status: Status | null }) {
   const plexExtras = (status?.extras ?? []).filter((e) => e.kind === "plex");
 
   return (
-    <>
+    <section className="flex flex-col gap-3" aria-label="Kometa and labels">
       {intro}
       {error && <Banner tone="error" title={error} />}
 
@@ -185,79 +186,83 @@ export function KometaPage({ status }: { status: Status | null }) {
         )}
       </div>
 
-      <div className={cx("flex flex-col gap-6 transition-opacity md:gap-7", !st.on && "pointer-events-none opacity-45")} inert={!st.on}>
-        <div className="flex flex-col rounded-[14px] bg-surface px-1.5 pb-1.5" role="radiogroup" aria-label="When a card is sent">
-          <div className="px-3 pt-3.5 pb-2.5">
-            <span className="label-caps">When a card is sent</span>
-          </div>
-          <ModeRow
-            selected={st.mode === "on_top"}
-            onPick={() => pickMode("on_top")}
-            title="Kometa's overlays go on top of the card"
-            tag="Recommended"
-          >
-            Removes the <Mono>Overlay</Mono> label, so Kometa's next run treats the card as the new picture and adds its badges
-            over it.
-          </ModeRow>
-          <ModeRow selected={st.mode === "skip"} onPick={() => pickMode("skip")} title="Keep the card clean, no overlays">
-            Adds a <Mono>{tag}</Mono> label. Tell Kometa to skip it with one line in your overlay file.
-          </ModeRow>
-          {st.mode === "skip" && <Snippet label={tag} />}
-        </div>
-
-        <div className="flex flex-col rounded-[14px] bg-surface">
-          <div className="px-[18px] pt-3.5 pb-2.5">
-            <span className="label-caps">Plex labels on the episode</span>
-          </div>
-          <div className="flex flex-col gap-2 border-b border-line px-[18px] pt-2.5 pb-3.5 sm:flex-row sm:items-center sm:gap-4">
-            <span className="w-24 shrink-0 text-base leading-tight font-bold">Add</span>
-            <LabelList
-              names={st.add}
-              max={st.max_labels}
-              onChange={(add) => !sameList(add, st.add) && void save({ add, remove: st.remove.filter((r) => !has(add, r)) })}
-            />
-          </div>
-          <div className="flex flex-col gap-2 border-b border-line px-[18px] py-3.5 sm:flex-row sm:items-center sm:gap-4">
-            <span className="w-24 shrink-0 text-base leading-tight font-bold">Remove</span>
-            <LabelList
-              names={st.remove}
-              max={st.max_labels}
-              warm
-              onChange={(remove) => !sameList(remove, st.remove) && void save({ remove, add: st.add.filter((a) => !has(remove, a)) })}
-            />
-          </div>
-          <div className="flex items-center gap-4 px-[18px] pt-3.5 pb-4">
-            <div className="flex flex-1 flex-col gap-0.5">
-              <span className="text-base leading-tight font-bold">Put labels back on Restore</span>
-              <span className="text-sm leading-[18px] text-muted">
-                {st.add.length || st.remove.length ? (
-                  <>
-                    Restore {st.add.length ? `takes ${andList(st.add)} off` : ""}
-                    {st.add.length && st.remove.length ? " and " : ""}
-                    {st.remove.length ? `adds ${andList(st.remove)} back` : ""}
-                    {has(st.remove, "Overlay") ? ", so Kometa goes back to its own picture." : "."}
-                  </>
-                ) : (
-                  "Restore undoes the labels a send changed."
-                )}
-              </span>
+      {st.on && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col rounded-[14px] bg-surface px-1.5 pb-1.5" role="radiogroup" aria-label="When a card is sent">
+            <div className="px-3 pt-3.5 pb-2.5">
+              <span className="label-caps">When a card is sent</span>
             </div>
-            <Toggle checked={st.undo_on_restore} onChange={(undo_on_restore) => void save({ undo_on_restore })} label="Put labels back on Restore" />
+            <ModeRow
+              selected={st.mode === "on_top"}
+              onPick={() => pickMode("on_top")}
+              title="Kometa's overlays go on top of the card"
+              tag="Recommended"
+            >
+              Removes the <Mono>Overlay</Mono> label, so Kometa's next run treats the card as the new picture and adds its badges
+              over it.
+            </ModeRow>
+            <ModeRow selected={st.mode === "skip"} onPick={() => pickMode("skip")} title="Keep the card clean, no overlays">
+              Adds a <Mono>{tag}</Mono> label. Tell Kometa to skip it with one line in your overlay file.
+            </ModeRow>
+            {st.mode === "skip" && <Snippet label={tag} />}
+          </div>
+
+          <div className="flex flex-col rounded-[14px] bg-surface">
+            <div className="px-[18px] pt-3.5 pb-2.5">
+              <span className="label-caps">Plex labels on the episode</span>
+            </div>
+            <div className="flex flex-col gap-2 border-b border-line px-[18px] pt-2.5 pb-3.5 sm:flex-row sm:items-center sm:gap-4">
+              <span className="w-24 shrink-0 text-base leading-tight font-bold">Add</span>
+              <LabelList
+                names={st.add}
+                max={st.max_labels}
+                onChange={(add) => !sameList(add, st.add) && void save({ add, remove: st.remove.filter((r) => !has(add, r)) })}
+              />
+            </div>
+            <div className="flex flex-col gap-2 border-b border-line px-[18px] py-3.5 sm:flex-row sm:items-center sm:gap-4">
+              <span className="w-24 shrink-0 text-base leading-tight font-bold">Remove</span>
+              <LabelList
+                names={st.remove}
+                max={st.max_labels}
+                warm
+                onChange={(remove) => !sameList(remove, st.remove) && void save({ remove, add: st.add.filter((a) => !has(remove, a)) })}
+              />
+            </div>
+            <div className="flex items-center gap-4 px-[18px] pt-3.5 pb-4">
+              <div className="flex flex-1 flex-col gap-0.5">
+                <span className="text-base leading-tight font-bold">Put labels back on Restore</span>
+                <span className="text-sm leading-[18px] text-muted">
+                  {st.add.length || st.remove.length ? (
+                    <>
+                      Restore {st.add.length ? `takes ${andList(st.add)} off` : ""}
+                      {st.add.length && st.remove.length ? " and " : ""}
+                      {st.remove.length ? `adds ${andList(st.remove)} back` : ""}
+                      {has(st.remove, "Overlay") ? ", so Kometa goes back to its own picture." : "."}
+                    </>
+                  ) : (
+                    "Restore undoes the labels a send changed."
+                  )}
+                </span>
+              </div>
+              <Toggle checked={st.undo_on_restore} onChange={(undo_on_restore) => void save({ undo_on_restore })} label="Put labels back on Restore" />
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
-      <div className="flex items-start gap-3 rounded-lg border border-line px-4 py-3.5">
-        <InfoIcon color="var(--color-muted)" />
-        <p className="flex-1 text-sm leading-[19px] text-[#c9c9ce]">
-          {st.mode === "skip" && st.on
-            ? "Overlay is removed in both modes: if Kometa still saw it on a skipped episode, it would put its old picture back over the card."
-            : "FrameTxt never runs Kometa. When Kometa redraws a card with its overlays, FrameTxt knows, and the card doesn't go back to Review."}
-        </p>
-      </div>
+      {st.on && (
+        <div className="flex items-start gap-3 rounded-lg border border-line px-4 py-3.5">
+          <InfoIcon color="var(--color-muted)" />
+          <p className="flex-1 text-sm leading-[19px] text-[#c9c9ce]">
+            {st.mode === "skip" && st.on
+              ? "Overlay is removed in both modes: if Kometa still saw it on a skipped episode, it would put its old picture back over the card."
+              : "FrameTxt never runs Kometa. When Kometa redraws a card with its overlays, FrameTxt knows, and the card doesn't go back to Review."}
+          </p>
+        </div>
+      )}
 
       {howOpen && <HowItWorks onClose={() => setHowOpen(false)} />}
-    </>
+    </section>
   );
 }
 
