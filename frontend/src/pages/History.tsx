@@ -28,7 +28,7 @@ const KINDS = [
   { value: "sync", label: "Syncs" },
 ];
 
-/** "Overlay off, FrameTxt on": the labels a send or restore changed (Settings → Kometa and labels). */
+/** "Overlay off, FrameTxt on": the labels a send or restore changed (Settings → Media server → Kometa and labels). */
 function labelsNote(d: Record<string, any>): string | null {
   const off = (d.labels_removed as string[] | undefined) ?? [];
   const on = (d.labels_added as string[] | undefined) ?? [];

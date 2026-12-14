@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, hasPlex, type KometaSettings, type Status } from "../api";
+import { type Status } from "../api";
 import { Link, navigate, usePath } from "../router";
 import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
 import { signOut } from "../Sidebar";
@@ -7,7 +7,6 @@ import { cx, PageHeader, useMedia } from "../ui";
 import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
-import { KometaPage } from "./SettingsKometa";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
@@ -40,17 +39,6 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         title: "Media server",
         subtitle: "The server FrameTxt reads episodes from and sends cards to, and which libraries it looks at.",
         page: (p) => <PlexSettings {...p} />,
-      },
-      {
-        slug: "kometa",
-        label: "Kometa and labels",
-        title: "Kometa and labels",
-        subtitle: "",
-        parent: "server",
-        tag: "Plex",
-        // Kometa only works with Plex: shown when a Plex server gets cards (the main one or another).
-        when: hasPlex,
-        page: ({ status }) => <KometaPage status={status} />,
       },
       {
         slug: "media-servers",
@@ -184,7 +172,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 ];
 
 /** These pages bring their own heading. */
-const OWN_HEADER = new Set(["storage", "about", "logs", "kometa"]);
+const OWN_HEADER = new Set(["storage", "about", "logs"]);
 
 const ALL = GROUPS.flatMap((g) => g.sections);
 
@@ -203,8 +191,8 @@ function Branch({ className }: { className: string }) {
 function Tag({ children }: { children: ReactNode }) {
   return <span className="shrink-0 rounded-full border border-[#3a3a40] px-[7px] py-px text-[11px] leading-[15px] font-semibold text-muted">{children}</span>;
 }
-/** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement". */
-const MOVED: Record<string, string> = { placement: "fonts", plex: "server" };
+/** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement"; Kometa is on Media server. */
+const MOVED: Record<string, string> = { placement: "fonts", plex: "server", kometa: "server" };
 
 /** Still sources and the media folder change each other ("Video frames" first turns frame grabs on, and back). */
 function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
@@ -247,7 +235,7 @@ export function Settings(props: Props) {
   useEffect(() => {
     if (MOVED[asked]) navigate(`/settings/${MOVED[asked]}`, true);
   }, [asked]);
-  // A page that doesn't apply (Kometa with no Plex server) goes to its parent once the status is known.
+  // A page that doesn't apply (its `when` says no) goes to its parent once the status is known.
   const away = section?.when && props.status !== null && !section.when(props.status) ? (section.parent ?? "server") : null;
   useEffect(() => {
     if (away) navigate(`/settings/${away}`, true);
@@ -307,14 +295,8 @@ export function Settings(props: Props) {
 
 /** Phone and tablet: every Settings page in grouped lists, like the phone's own Settings. */
 function SettingsIndex({ status }: { status: Status | null }) {
-  const plex = hasPlex(status);
-  const [kometa, setKometa] = useState<KometaSettings | null>(null);
-  useEffect(() => {
-    if (plex) api.get<KometaSettings>("/api/kometa").then(setKometa).catch(() => undefined);
-  }, [plex]);
   const note: Record<string, string | undefined> = {
     server: status?.server ? `${status.server.name} · ${status.server.label}` : undefined,
-    kometa: kometa ? (!kometa.on ? "Off" : kometa.mode === "on_top" ? "Overlays on top of the card" : "Kometa skips sent cards") : undefined,
   };
   return (
     <div className="flex max-w-[640px] flex-col gap-6 px-4 py-5 md:px-8 md:py-8">

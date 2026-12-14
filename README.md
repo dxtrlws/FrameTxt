@@ -5,10 +5,7 @@ puts the episode title and number on it in the show's own colours, keeps the tex
 approve it, sends it to your media servers as the episode thumbnail. The original thumbnail is backed up first
 and can always be put back.
 
-![A finished card: the episode number and title in the show's lettering, bottom left, clear of faces](docs/screenshots/card.jpg)
-
-The full plan and the decisions behind it are in [docs/FrameTxt-Plan.md](docs/FrameTxt-Plan.md);
-where things stand is in [docs/STATUS.md](docs/STATUS.md).
+![A finished card: the episode number and title in the show's lettering, to the right, clear of faces](docs/screenshots/card.jpg)
 
 ## What it does
 
@@ -46,11 +43,11 @@ where things stand is in [docs/STATUS.md](docs/STATUS.md).
 
 ## Screenshots
 
-**Library:** your Plex shows as posters, each with how many episodes have cards.
+**Library:** your shows as posters, each with how many episodes have cards and how many are waiting for review.
 
 ![Library page with a grid of show posters, each with an episode count and progress bar](docs/screenshots/library.png)
 
-**A show:** every episode's card, which are on Plex, and whether the rules or the AI model placed the text. The page
+**A show:** every episode's card, which are approved or on your server, and whether the rules or the AI model placed the text. The page
 takes its colour from the show's poster.
 
 ![Show page for one series, tinted in the poster's colour, with its poster, buttons and episode cards](docs/screenshots/show.png)
@@ -63,13 +60,17 @@ takes its colour from the show's poster.
 
 ![Card editor with the original and new card side by side, spot buttons and a row of stills](docs/screenshots/editor.png)
 
-**Series review:** a whole show at once, season by season, then send it to Plex.
+**Series review:** a whole show at once, season by season, then send it to your server.
 
 ![Series review with two seasons of cards in a grid](docs/screenshots/series-review.png)
 
 **Settings → Default title style:** what a new show starts with, on a sample card.
 
 ![Settings page for the default title style with a sample card](docs/screenshots/settings-title-style.png)
+
+**Settings → Media server:** the TV libraries FrameTxt looks at and, with Plex, Kometa and labels.
+
+![Media server settings with the TV libraries and the Kometa and labels section turned on](docs/screenshots/settings-media-server.png)
 
 ## Run it with Docker
 
@@ -139,8 +140,10 @@ and start it again. Keep `secret.key`: the backup needs it. These copies are on 
   replaces that file, so it needs write access to the media folder. Otherwise the card isn't sent there and the
   card says why.
 - Libraries with **Auto-apply** on (Settings, off by default) send new cards to Plex without review.
-- Kometa makes show and season posters; FrameTxt only changes episode thumbnails. Episodes with
-  Kometa's "Overlay" label get a warning before sending.
+- Kometa makes show and season posters; FrameTxt only changes episode thumbnails. If you use Kometa overlays,
+  turn on **Settings → Media server → Kometa and labels** (Plex only): sending a card then changes the episode's
+  labels so Kometa draws on top of the card, or skips it. With it off, episodes with Kometa's "Overlay" label get a
+  warning before sending.
 
 ### Signing in
 
@@ -226,7 +229,7 @@ backend/app/migrations/  database schema versions (applied on start)
 backend/tests/        pytest suite with fake media servers
 frontend/src/         React + Tailwind web UI; src/card is the browser copy of the renderer
 docker/               Unraid template
-docs/                 plan, status, release checklist, README screenshots
+docs/                 release checklist, README screenshots
 ```
 
 ## Credits
@@ -234,3 +237,7 @@ docs/                 plan, status, release checklist, README screenshots
 This product uses the TMDB API but is not endorsed or certified by TMDB. Fonts are under the SIL
 Open Font License (see each font folder). Face detection uses OpenCV's YuNet model. FrameTxt is not
 affiliated with Plex Inc., Jellyfin, Emby or Tofa.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

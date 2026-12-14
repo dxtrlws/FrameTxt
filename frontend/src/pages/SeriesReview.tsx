@@ -70,11 +70,11 @@ function Tile({ ep, width, view }: { ep: EpisodeRow; width: number; view: "new" 
           <span className="absolute top-1 right-1 rounded bg-stale px-1 font-mono text-[9px] font-semibold text-ground">!</span>
         )}
       </div>
-      <span className="truncate font-mono text-[10px] text-muted">
+      <span className="w-full truncate font-mono text-[10px] text-muted">
         {epLabel(ep.season, ep.number)} · {ep.title}
       </span>
       {!done && (flags.length > 0 || ep.status === "stale" || ep.status === "failed") && (
-        <span className={cx("truncate text-[11px]", ep.status === "failed" ? "text-failed" : "text-stale")}>
+        <span className={cx("w-full truncate text-[11px]", ep.status === "failed" ? "text-failed" : "text-stale")}>
           {ep.status === "stale" ? `Changed in ${server().label}` : ep.status === "failed" ? "Layout failed" : flags.map(flagText).join(" · ")}
         </span>
       )}

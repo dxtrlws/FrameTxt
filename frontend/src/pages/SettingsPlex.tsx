@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, timeAgo, type LibraryInfo, type Status } from "../api";
+import { api, ApiError, hasPlex, timeAgo, type LibraryInfo, type Status } from "../api";
 import { navigate } from "../router";
 import { Banner, Button, Spinner, Toggle } from "../ui";
+import { KometaSection } from "./SettingsKometa";
 import { OtherServers } from "./SettingsServers";
 
 type Summary = { on_plex: number; locked: number; changed: number; taken_over?: number };
@@ -13,7 +14,7 @@ const COLUMNS: { field: Field; label: string; hint: string }[] = [
   { field: "auto_apply", label: "Auto-send", hint: "Send new cards without review for" },
 ];
 
-/** Settings → Media server: the connected server (Plex or Jellyfin), its cards, and its TV libraries. */
+/** Settings → Media server: the connected server, the others that get cards, its TV libraries, and Kometa (Plex only). */
 export function PlexSettings({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
   const label = status?.server?.label ?? "the server";
   const canLock = status?.server?.can_lock ?? true;
@@ -202,6 +203,9 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
           puts each new card on {label} as soon as it's laid out, without review.
         </p>
       </div>
+
+      {/* Kometa only works with Plex: shown when a Plex server gets cards (the main one or another). */}
+      {hasPlex(status) && <KometaSection status={status} />}
     </>
   );
 }
