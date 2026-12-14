@@ -13,28 +13,9 @@ permissions:
   packages: write
 
 jobs:
+  # The same checks as every pull request (checks.yml).
   test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Backend tests and lint
-        working-directory: backend
-        run: |
-          pip install -q -r requirements-dev.txt ruff
-          ruff check --select F,E9,B,UP,I001 --ignore B008,UP017 --target-version py312 app tests
-          pytest -q
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Frontend typecheck and build
-        working-directory: frontend
-        run: |
-          npm ci --no-audit --no-fund
-          npm run typecheck
-          npm run build
+    uses: ./.github/workflows/checks.yml
 
   image:
     needs: test
