@@ -7,6 +7,14 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.9.1 · Dec 14, 2026
+
+### Changed
+- **Kometa and labels is now on the Media server page.** It's a section at the bottom of Settings → Media server, shown when you use Plex, instead of a page of its own. With it off you see just the switch.
+
+### Fixed
+- **Long episode titles in Series review ran into the next card in some browsers.** They now end in "…".
+
 ## 1.9.0 · Dec 8, 2026
 
 ### New
