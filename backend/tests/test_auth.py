@@ -212,6 +212,58 @@ def test_docker_ipv6_gateway_is_not_home(tmp_path, monkeypatch):
     assert auth.is_home(["fc00::/7"], auth.Where("fd00:dead:beef::9", False))  # another address: a listed range
 
 
+def test_docker_desktop_network_is_not_home(monkeypatch, tmp_path):
+    """Docker Desktop (Mac, Windows) passes every connection to a published port in from its VM network
+    (192.168.65.1), inside the default home 192.168.0.0/16. Found by the names it gives containers."""
+    from app import auth
+
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "ROUTE6_TABLE", str(tmp_path / "no-such-file"))
+    names = {"gateway.docker.internal": ["192.168.65.1"], "host.docker.internal": ["192.168.65.254"]}
+    monkeypatch.setattr(auth, "_resolve", lambda name: names.get(name, []))
+    auth.docker_desktop_networks.cache_clear()
+    assert auth.docker_desktop_networks() == (ipaddress.ip_network("192.168.65.0/24"),)
+    assert not auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.65.1", False))
+    assert auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.1.20", False))  # a real home address still is
+
+    # A range changed in Docker Desktop's settings is found the same way.
+    names = {"gateway.docker.internal": ["192.168.70.1"]}
+    auth.docker_desktop_networks.cache_clear()
+    assert not auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.70.1", False))
+    assert auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.65.1", False))  # not Docker Desktop's here
+
+
+def test_docker_desktop_kernel_without_the_names(monkeypatch, tmp_path):
+    """If the names don't answer (another DNS server), Docker Desktop's kernel still gives it away."""
+    from app import auth
+
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "ROUTE6_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "_kernel_release", lambda: "7.0.14-linuxkit")
+    auth.docker_desktop_networks.cache_clear()
+    assert not auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.65.1", False))
+    monkeypatch.setattr(auth, "_kernel_release", lambda: "6.8.0-49-generic")  # Linux: a LAN in that range is home
+    auth.docker_desktop_networks.cache_clear()
+    assert auth.is_home(list(auth.DEFAULT_HOME), auth.Where("192.168.65.20", False))
+
+
+def test_skip_sign_in_at_home_on_docker_desktop(client, monkeypatch, tmp_path):
+    """The bypass this closes: on Docker Desktop with Skip sign-in at home on, a browser with no cookie
+    was let in, because every request arrived from 192.168.65.1."""
+    from app import auth
+    from app.db import session_scope
+
+    monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "ROUTE6_TABLE", str(tmp_path / "no-such-file"))
+    monkeypatch.setattr(auth, "_resolve", lambda name: ["192.168.65.1"] if name == "gateway.docker.internal" else [])
+    auth.docker_desktop_networks.cache_clear()
+    _setup(client)
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["192.168.0.0/16"]}, headers=H).status_code == 200
+    with session_scope() as db:
+        assert auth.identify(db, None, auth.where("192.168.65.1", {})) is None
+        assert auth.identify(db, None, auth.where("192.168.1.20", {})) is not None
+
+
 def test_default_home_networks_leave_out_docker_ranges(monkeypatch, tmp_path):
     from app import auth
 

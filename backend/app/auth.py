@@ -16,12 +16,15 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import os
+import platform
 import re
 import secrets
+import socket
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 from argon2 import PasswordHasher
@@ -340,13 +343,48 @@ def container_gateways() -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     return out
 
 
+# Docker Desktop (Mac, Windows) runs containers in a small VM with its own network, 192.168.65.0/24 unless changed
+# in its settings. It passes every connection to a published port in from that network (192.168.65.1), whoever
+# sent it, and that address is inside 192.168.0.0/16, a default home network.
+DOCKER_DESKTOP_NAMES = ("gateway.docker.internal", "host.docker.internal")
+DOCKER_DESKTOP_DEFAULT = "192.168.65.0/24"
+
+
+def _resolve(name: str) -> list[str]:
+    try:
+        return sorted({info[4][0] for info in socket.getaddrinfo(name, None, socket.AF_INET)})
+    except OSError:
+        return []
+
+
+def _kernel_release() -> str:
+    return platform.release()
+
+
+@lru_cache(maxsize=1)
+def docker_desktop_networks() -> tuple[Network, ...]:
+    """Docker Desktop's VM network, found from the names it gives containers (so a changed range is found too),
+    and its default range when the kernel is Docker Desktop's (LinuxKit) even if the names don't answer. Like
+    `container_gateways`, an address there proves nothing about where a browser is. Looked up once: the range
+    only changes when Docker Desktop restarts, which restarts the container too."""
+    nets: set[Network] = {
+        ipaddress.ip_network(f"{addr}/24", strict=False) for name in DOCKER_DESKTOP_NAMES for addr in _resolve(name)
+    }
+    if "linuxkit" in _kernel_release().lower():
+        nets.add(ipaddress.ip_network(DOCKER_DESKTOP_DEFAULT))
+    return tuple(sorted(nets, key=str))
+
+
 def is_home(networks: list[str], spot: Where) -> bool:
     """Loopback never counts: a proxy on the same machine would make everyone look local. Neither does
-    this machine's own gateway (see `container_gateways`)."""
+    this machine's own gateway (see `container_gateways`), or Docker Desktop's network (see
+    `docker_desktop_networks`)."""
     if spot.via_untrusted_proxy:
         return False
     addr = _ip(spot.ip)
     if addr is None or addr.is_loopback or addr in container_gateways():
+        return False
+    if _within(addr, list(docker_desktop_networks())):
         return False
     try:
         return _within(addr, parse_networks(networks))
