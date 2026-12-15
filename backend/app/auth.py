@@ -16,12 +16,15 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import os
+import platform
 import re
 import secrets
+import socket
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 from argon2 import PasswordHasher
@@ -56,6 +59,9 @@ HOME_NETWORKS_KEY = "auth.home_networks"  # comma-separated networks
 DEFAULT_HOME = ("10.0.0.0/8", "192.168.0.0/16")
 
 _hasher = PasswordHasher()  # Argon2id with the library's current recommended cost
+# Each hash or check takes 64 MiB for a moment. FastAPI runs up to 40 requests at once, so a burst of
+# sign-ins could take gigabytes before the guess limiter has seen a single failure; two at a time is plenty.
+_HASHING = threading.BoundedSemaphore(2)
 _DUMMY = _hasher.hash("frametxt-no-such-user")  # verify against this so a wrong username takes as long
 
 
@@ -63,14 +69,16 @@ _DUMMY = _hasher.hash("frametxt-no-such-user")  # verify against this so a wrong
 
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with _HASHING:
+        return _hasher.hash(password)
 
 
 def verify_password(stored: str, password: str) -> bool:
-    try:
-        return _hasher.verify(stored, password)
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
-        return False
+    with _HASHING:
+        try:
+            return _hasher.verify(stored, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
 
 
 def password_problem(password: str, username: str = "") -> str | None:
@@ -226,7 +234,7 @@ def reset_limits() -> None:
 # -- where a browser is ---------------------------------------------------------------
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
-PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip")
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip")
 
 
 def parse_networks(text: str | list[str] | tuple[str, ...]) -> list[Network]:
@@ -340,13 +348,48 @@ def container_gateways() -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     return out
 
 
+# Docker Desktop (Mac, Windows) runs containers in a small VM with its own network, 192.168.65.0/24 unless changed
+# in its settings. It passes every connection to a published port in from that network (192.168.65.1), whoever
+# sent it, and that address is inside 192.168.0.0/16, a default home network.
+DOCKER_DESKTOP_NAMES = ("gateway.docker.internal", "host.docker.internal")
+DOCKER_DESKTOP_DEFAULT = "192.168.65.0/24"
+
+
+def _resolve(name: str) -> list[str]:
+    try:
+        return sorted({info[4][0] for info in socket.getaddrinfo(name, None, socket.AF_INET)})
+    except OSError:
+        return []
+
+
+def _kernel_release() -> str:
+    return platform.release()
+
+
+@lru_cache(maxsize=1)
+def docker_desktop_networks() -> tuple[Network, ...]:
+    """Docker Desktop's VM network, found from the names it gives containers (so a changed range is found too),
+    and its default range when the kernel is Docker Desktop's (LinuxKit) even if the names don't answer. Like
+    `container_gateways`, an address there proves nothing about where a browser is. Looked up once: the range
+    only changes when Docker Desktop restarts, which restarts the container too."""
+    nets: set[Network] = {
+        ipaddress.ip_network(f"{addr}/24", strict=False) for name in DOCKER_DESKTOP_NAMES for addr in _resolve(name)
+    }
+    if "linuxkit" in _kernel_release().lower():
+        nets.add(ipaddress.ip_network(DOCKER_DESKTOP_DEFAULT))
+    return tuple(sorted(nets, key=str))
+
+
 def is_home(networks: list[str], spot: Where) -> bool:
     """Loopback never counts: a proxy on the same machine would make everyone look local. Neither does
-    this machine's own gateway (see `container_gateways`)."""
+    this machine's own gateway (see `container_gateways`), or Docker Desktop's network (see
+    `docker_desktop_networks`)."""
     if spot.via_untrusted_proxy:
         return False
     addr = _ip(spot.ip)
     if addr is None or addr.is_loopback or addr in container_gateways():
+        return False
+    if _within(addr, list(docker_desktop_networks())):
         return False
     try:
         return _within(addr, parse_networks(networks))

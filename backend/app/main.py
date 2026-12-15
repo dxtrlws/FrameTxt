@@ -75,7 +75,13 @@ async def lifespan(_app: FastAPI):
     checker.stop()
 
 
-app = FastAPI(title="FrameTxt", version=__version__, lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+# The biggest request is a 25 MB still (fonts 20 MB). Sign-in and webhooks set lower limits on their routers.
+MAX_BODY = 30 * 1024 * 1024
+
+app = FastAPI(
+    title="FrameTxt", version=__version__, lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json",
+    max_body_size=MAX_BODY,
+)
 app.include_router(auth_router)
 app.include_router(router)
 app.include_router(settings_router)

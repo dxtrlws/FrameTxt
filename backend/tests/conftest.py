@@ -41,6 +41,22 @@ def fake_plex():
 
 
 @pytest.fixture(autouse=True)
+def no_docker_desktop_lookup(monkeypatch):
+    """`auth.docker_desktop_networks` asks DNS and the kernel; tests never do. A test that needs Docker Desktop
+    sets `_resolve` / `_kernel_release` itself and clears the cache."""
+    try:
+        from app import auth
+    except ImportError:  # argon2 missing
+        yield
+        return
+    monkeypatch.setattr(auth, "_resolve", lambda _name: [])
+    monkeypatch.setattr(auth, "_kernel_release", lambda: "")
+    auth.docker_desktop_networks.cache_clear()
+    yield
+    auth.docker_desktop_networks.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def signed_in_everywhere(monkeypatch, request):
     """Most tests are about cards, not signing in: the sign-in guard is off for them.
     test_auth.py turns it back on."""
