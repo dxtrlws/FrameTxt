@@ -7,6 +7,15 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.9.2 · Dec 15, 2026
+
+### Fixed
+- **On Docker Desktop (Mac, Windows), Skip sign-in at home let everyone in.** Docker Desktop makes every browser look like it's on your home network, so FrameTxt can't tell who is at home there. On Docker Desktop, everyone signs in now.
+- **A flood of big or simultaneous sign-in requests could crash FrameTxt.** Requests have a size limit now, and sign-in checks run two at a time.
+
+### Changed
+- **A safer `docker-compose.yml`.** The container is read-only apart from its folders, keeps only the powers it needs to start, and is capped at 2 GB of memory and 2 CPU cores. Updating the image doesn't change your compose file: download the new one, or copy the new lines into yours. Lines for a reverse proxy are in it too, commented out.
+
 ## 1.9.1 · Dec 14, 2026
 
 ### Changed
