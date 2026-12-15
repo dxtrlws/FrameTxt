@@ -70,8 +70,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 
 ## Commands
 
-- Tests (full, in Docker): `docker compose run --rm --no-deps -e PUID= frametxt sh -c "pip install -q pytest httpx && pytest -q"`
-  (`-e PUID=` keeps it root so pip can install; `docker/entrypoint.sh` otherwise drops to `PUID:PGID`)
+- Tests (full, in Docker): `docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx && pytest -q"`
+  (`-e PUID=` keeps it root so pip can install; `docker/entrypoint.sh` otherwise drops to `PUID:PGID`. Not
+  `docker compose run`: the compose file makes the container read-only, so pip can't install there.)
 - Backend tests without FastAPI installed skip the API/pipeline tests (`test_api.py`, `test_pipeline.py`, `test_imports.py`).
   Run the full suite before saying something works.
 - Lint: `ruff check --select F,E9,B,UP,I001 --ignore B008,UP017 --target-version py312 backend/app backend/tests`

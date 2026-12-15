@@ -101,7 +101,11 @@ To build from source instead: clone the repository and run `docker compose up -d
 FrameTxt runs as the user and group in `PUID` and `PGID` (1000 in `docker-compose.yml`; `id` on the host shows
 yours), so what it writes belongs to you. On start it gives `/config` and `/assets` to that user if anything in them
 belongs to someone else, such as after an update from a version that ran as root. It never changes `/media`: to save
-cards next to the videos, that user needs write access there. Leave out `PUID` to run as root.
+cards next to the videos, that user needs write access there. To run as root, leave out `PUID` and `PGID` and the
+`cap_drop` / `cap_add` lines too: with them, root can't write to folders another user owns.
+
+`docker-compose.yml` also makes the rest of the container read-only, drops the root privileges FrameTxt doesn't
+need, and caps it at 2 GB of memory and 2 CPU cores. The comments there say what each line does.
 
 ### Unraid
 
@@ -154,7 +158,8 @@ and start it again. Keep `secret.key`: the backup needs it. These copies are on 
   and (off by default) **Skip sign-in at home** for browsers on your home network.
 - **Behind a reverse proxy** (Nginx Proxy Manager, SWAG, Traefik, Caddy): set `FRAMETXT_TRUSTED_PROXIES` to the
   proxy's address so FrameTxt sees each browser's real address. Until then, no one coming through the proxy
-  skips sign-in. Serve FrameTxt over HTTPS when it's reachable from outside your home.
+  skips sign-in. Serve FrameTxt over HTTPS when it's reachable from outside your home. `docker-compose.yml` has
+  the lines for a proxy in Docker, commented out: FrameTxt joins the proxy's network, trusts it, and drops `ports`.
 
 ### Update
 
@@ -185,10 +190,12 @@ change the port mapping instead.
 ## Tests
 
 ```bash
-docker compose run --rm --no-deps -e PUID= frametxt sh -c "pip install -q pytest httpx && pytest -q"
+docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx && pytest -q"
 ```
 
-(`-e PUID=` runs the tests as root, so `pip install` can add the test tools.)
+This builds the source into its own `frametxt:test` image (your `latest` stays as it is). `-e PUID=` runs the tests as
+root so `pip install` can add the test tools. It uses `docker run`, not `docker compose run`, because the compose file
+makes the container read-only.
 
 The tests use built-in fake Plex, Jellyfin, Emby and Tofa servers, so they never touch your real ones. The preview-vs-render
 pixel test runs on a development machine: `cd frontend && npx playwright install chromium && npm run test:pixels`.

@@ -7,17 +7,21 @@ services:
     container_name: frametxt
     ports:
       - "8789:8789"
+      # Behind a reverse proxy on this machine? Then publish to this machine only, instead of the line above:
+      # - "127.0.0.1:8789:8789"
     environment:
       - TZ=Etc/UTC   # your time zone, e.g. America/New_York or Europe/London
       # The user and group FrameTxt runs as, so its files in /config, /assets and /media are yours.
-      # `id` on the host shows yours (often 1000; Unraid uses 99 and 100). Remove both to run as root.
+      # `id` on the host shows yours (often 1000; Unraid uses 99 and 100).
+      # To run as root instead, remove both, and the cap_drop and cap_add lines below.
       - PUID=1000
       - PGID=1000
       # Hours between automatic syncs with Plex (0 turns them off).
       - FRAMETXT_SYNC_HOURS=6
       # Cards laid out at the same time.
       - FRAMETXT_WORKERS=2
-      # Behind a reverse proxy? Its address, so FrameTxt sees each browser's real address.
+      # Behind a reverse proxy? Its address (or its Docker network, e.g. 172.18.0.0/16), so FrameTxt sees
+      # each browser's real address and marks its sign-in cookie as HTTPS-only.
       # - FRAMETXT_TRUSTED_PROXIES=172.18.0.2
       # Seconds to wait for Plex before giving up (raise it for a slow or remote server).
       # - FRAMETXT_PLEX_TIMEOUT=15
@@ -35,4 +39,33 @@ services:
       # To also save cards next to the videos for Jellyfin/Emby/Kodi (Settings -> Files next to the video),
       # leave off ":ro" so FrameTxt can write there, e.g. "D:/Media/TV:/media".
       # - /path/to/tv:/media:ro
+    # Safety: FrameTxt only writes to the folders above, so the rest of the container is read-only, and it
+    # keeps none of root's powers except the three it needs at start-up to hand its folders to PUID:PGID.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    # Upper limits, so FrameTxt can't take over the whole machine (it stayed under 500 MB in testing).
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+          pids: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"   # keeps `docker logs` from filling the disk
+        max-file: "3"
     restart: unless-stopped
+    # Reverse proxy in Docker (Nginx Proxy Manager, SWAG, Traefik, Caddy, cloudflared)? Uncomment the next line
+    # and the networks block at the end (with your proxy's network name), point the proxy at
+    # http://frametxt:8789, set FRAMETXT_TRUSTED_PROXIES above, and remove "ports".
+    # networks: [proxy]
+
+# networks:
+#   proxy:
+#     external: true   # the network your proxy is on (`docker network ls` shows it), under its real name
