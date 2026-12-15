@@ -15,7 +15,7 @@ from . import auth, events, settings_store
 from .db import get_db
 from .models import AuthSession, User, utcnow
 
-router = APIRouter(prefix="/api/auth")
+router = APIRouter(prefix="/api/auth", max_body_size=64 * 1024)  # signed out: a username and a password
 
 
 def _where(request: Request) -> auth.Where:

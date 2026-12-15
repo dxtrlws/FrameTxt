@@ -59,6 +59,9 @@ HOME_NETWORKS_KEY = "auth.home_networks"  # comma-separated networks
 DEFAULT_HOME = ("10.0.0.0/8", "192.168.0.0/16")
 
 _hasher = PasswordHasher()  # Argon2id with the library's current recommended cost
+# Each hash or check takes 64 MiB for a moment. FastAPI runs up to 40 requests at once, so a burst of
+# sign-ins could take gigabytes before the guess limiter has seen a single failure; two at a time is plenty.
+_HASHING = threading.BoundedSemaphore(2)
 _DUMMY = _hasher.hash("frametxt-no-such-user")  # verify against this so a wrong username takes as long
 
 
@@ -66,14 +69,16 @@ _DUMMY = _hasher.hash("frametxt-no-such-user")  # verify against this so a wrong
 
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with _HASHING:
+        return _hasher.hash(password)
 
 
 def verify_password(stored: str, password: str) -> bool:
-    try:
-        return _hasher.verify(stored, password)
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
-        return False
+    with _HASHING:
+        try:
+            return _hasher.verify(stored, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
 
 
 def password_problem(password: str, username: str = "") -> str | None:
@@ -229,7 +234,7 @@ def reset_limits() -> None:
 # -- where a browser is ---------------------------------------------------------------
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
-PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip")
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip")
 
 
 def parse_networks(text: str | list[str] | tuple[str, ...]) -> list[Network]:

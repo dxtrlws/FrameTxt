@@ -39,7 +39,7 @@ from .servers import tofa as tofa_server
 from .servers.base import WebhookEvent
 
 log = logging.getLogger("frametxt.webhook")
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", max_body_size=10 * 1024 * 1024)  # JSON, and sometimes a small poster from Plex
 
 # Plex often sends library.new before it has fetched the episode's title, and one season can
 # arrive as many calls in a row: wait a little, then sync once.
