@@ -7,13 +7,14 @@ from collections import defaultdict
 from datetime import date, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import (
     __version__,
+    auth,
     display,
     events,
     placement,
@@ -98,8 +99,15 @@ def health_check() -> dict[str, Any]:
     return health_checks.check()
 
 
+def _new_browsers(request: Request, db: Session) -> int:
+    """Browsers that signed in from outside the home network and wait for "Yes, it was me" (the dot on
+    Settings → Sign-in and security)."""
+    who = getattr(request.state, "visitor", None)
+    return len(auth.unconfirmed(db, who.user_id, who.session_id)) if who is not None else 0
+
+
 @router.get("/status")
-def status(db: Session = Depends(get_db)) -> dict[str, Any]:
+def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     server = servers.current_server(db)
     libs = list(db.scalars(select(Library).where(Library.server_id == server.id))) if server else []
     enabled = [lib for lib in libs if lib.enabled]
@@ -126,6 +134,7 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "queue": worker.summary(db),
         "review_count": review_count(db),
         "health": health_checks.dot(),
+        "new_browsers": _new_browsers(request, db),
         "ready_to_send": db.scalar(
             select(func.count(Card.id)).where(Card.status == "approved", Card.current_version_id.is_not(None))
         )

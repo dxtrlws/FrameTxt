@@ -130,7 +130,9 @@ def _digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def start_session(db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None) -> tuple[str, AuthSession]:
+def start_session(
+    db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None, confirmed: bool = True
+) -> tuple[str, AuthSession]:
     token = secrets.token_urlsafe(32)
     now = utcnow()
     row = AuthSession(
@@ -142,6 +144,7 @@ def start_session(db: Session, user: User, *, persistent: bool, user_agent: str 
         created_at=now,
         last_seen_at=now,
         expires_at=now + (LONG if persistent else SHORT),
+        confirmed=confirmed,
     )
     db.add(row)
     db.flush()
@@ -229,6 +232,22 @@ def clear_failures(ip: str | None, username: str) -> None:
 def reset_limits() -> None:
     with _lock:
         _fails.clear()
+        _blocked_noted.clear()
+
+
+_blocked_noted: dict[str, float] = {}
+
+
+def note_blocked(ip: str | None) -> bool:
+    """True the first time an address is made to wait in a window, so a guesser that keeps trying while
+    it waits adds one line to Recent sign-ins, not one per try."""
+    now = time.monotonic()
+    key = ip or "?"
+    with _lock:
+        if now - _blocked_noted.get(key, -WINDOW) < WINDOW:
+            return False
+        _blocked_noted[key] = now
+        return True
 
 
 # -- where a browser is ---------------------------------------------------------------
@@ -427,6 +446,50 @@ def identify(db: Session, token: str | None, spot: Where) -> Visitor | None:
         if user is not None:
             return Visitor(user.id, user.username, None)
     return None
+
+
+def at_home(db: Session, ip: str | None) -> bool:
+    """Whether a stored address is on the home network (for showing where a browser signed in from)."""
+    _, nets = home_settings(db)
+    return is_home(nets, Where(ip, False))
+
+
+def needs_confirming(db: Session, user_id: int, spot: Where, user_agent: str | None) -> bool:
+    """A new sign-in from outside the home network waits for "Yes, it was me", unless the same browser
+    signed in from the same address before and was confirmed."""
+    _, nets = home_settings(db)
+    if is_home(nets, spot):
+        return False
+    ua = (user_agent or "")[:300] or None
+    seen = db.scalars(
+        select(AuthSession.id).where(
+            AuthSession.user_id == user_id,
+            AuthSession.confirmed.is_(True),
+            AuthSession.ip == spot.ip,
+            AuthSession.user_agent == ua,
+        )
+    ).first()
+    return seen is None
+
+
+def unconfirmed(db: Session, user_id: int, current_session: int | None) -> list[AuthSession]:
+    """Browsers waiting for "Yes, it was me", other than the one asking: a browser can't vouch for itself."""
+    rows = db.scalars(
+        select(AuthSession).where(
+            AuthSession.user_id == user_id, AuthSession.confirmed.is_(False), AuthSession.expires_at > utcnow()
+        ).order_by(AuthSession.created_at.desc())
+    )
+    return [r for r in rows if r.id != current_session]
+
+
+def device_kind(ua: str | None) -> str:
+    """"phone", "tablet" or "computer", for the icon in the list of signed-in browsers."""
+    ua = ua or ""
+    if "iPad" in ua or ("Android" in ua and "Mobile" not in ua):
+        return "tablet"
+    if any(k in ua for k in ("iPhone", "Android", "Mobile")):
+        return "phone"
+    return "computer"
 
 
 def describe_agent(ua: str | None) -> str:

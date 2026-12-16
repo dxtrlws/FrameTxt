@@ -63,7 +63,16 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "server_replaced":
       return { title: `Switched server from ${d.old} to ${d.new}` };
     case "signed_in":
-      return { title: "Signed in with Plex" };
+      if (e.entity_type === "plex_account") return { title: "Signed in with Plex" };
+      return { title: d.new ? "Signed in from a new browser" : "Signed in", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "sign_in_failed":
+      return { title: "Wrong password", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "sign_in_blocked":
+      return { title: "Made to wait after too many wrong tries", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "confirmed_browser":
+      return { title: "Said a new browser was you", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "signed_out_browser":
+      return { title: "Signed a browser out", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "library_settings_changed":
       return {
         title: `Changed ${d.title}`,
