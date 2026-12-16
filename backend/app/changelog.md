@@ -8,6 +8,18 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.12.0 · Dec 16, 2026
+
+### New
+- **Settings → Schedules.** Pick when the sync runs (every 1, 3, 6 or 12 hours, once a day at a time you choose, or never) and when the daily backup is made. A backup missed while FrameTxt was off is made when it starts.
+- **See who is signed in, and from where.** Settings → Sign-in and security shows each browser as a phone, tablet or computer, whether it's on your home network, and when it signs out by itself.
+- **Recent sign-ins.** The last 30 days of sign-ins on the same page, wrong passwords included, so you can see if someone is guessing.
+- **A heads-up when a new browser signs in from outside your home network.** A dot in Settings until you say it was you, or sign it out and change your password.
+- **Accessibility.** Settings → Appearance: bigger text everywhere, less motion (it follows your device's setting to start with), and stronger contrast. Kept in each browser, like the theme.
+
+### Fixed
+- **History called your own sign-ins "Signed in with Plex".** It says Signed in now, and lists wrong passwords and new browsers too.
+
 ## 1.11.0 · Dec 16, 2026
 
 ### New
