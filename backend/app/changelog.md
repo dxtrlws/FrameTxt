@@ -8,6 +8,15 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.10.0 · Dec 15, 2026
+
+### New
+- **Releases on Settings → About.** The newest releases are listed under Version and updates: one that's out but not installed yet, the one you have, and the one before. Switch between Headlines and Everything, or open the full list.
+- **See what's in an update before you install it.** When a new version is out, About shows the headlines of its release notes.
+
+### Fixed
+- **`code` inside a bold start showed backticks in What's new.** It shows as code now.
+
 ## 1.9.2 · Dec 15, 2026
 
 ### Fixed
