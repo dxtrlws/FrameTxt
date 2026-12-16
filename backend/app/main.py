@@ -18,6 +18,7 @@ from . import (
     backups,
     changelog,
     events,
+    health,
     local_thumbs,
     updates,
     worker,
@@ -71,6 +72,8 @@ async def lifespan(_app: FastAPI):
     daily.start()
     checker = updates.UpdateChecker()
     checker.start()
+    doctor = health.HealthChecker()
+    doctor.start()
     pool = worker.WorkerPool()
     pool.start()
     yield
@@ -78,6 +81,7 @@ async def lifespan(_app: FastAPI):
     scheduler.stop()
     daily.stop()
     checker.stop()
+    doctor.stop()
 
 
 # The biggest request is a 25 MB still (fonts 20 MB). Sign-in and webhooks set lower limits on their routers.

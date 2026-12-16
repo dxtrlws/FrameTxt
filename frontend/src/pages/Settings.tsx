@@ -8,6 +8,7 @@ import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
 import { BackupsSettings } from "./SettingsBackups";
+import { HealthDot, HealthSettings } from "./SettingsHealth";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
@@ -26,6 +27,8 @@ type Section = {
   parent?: string;
   /** A small tag after the label in the list (e.g. "Plex"). */
   tag?: string;
+  /** A coloured dot after the label (e.g. Health when something needs a look). */
+  dot?: (status: Status | null) => { state: "ok" | "warning" | "problem"; label: string } | null;
   /** Only listed (and opened) when this says so. */
   when?: (status: Status | null) => boolean;
 };
@@ -141,6 +144,18 @@ const GROUPS: { name: string; sections: Section[] }[] = [
     name: "System",
     sections: [
       {
+        slug: "health",
+        label: "Health",
+        title: "Health",
+        subtitle: "",
+        page: ({ onChanged }) => <HealthSettings onChanged={onChanged} />,
+        dot: (status) => {
+          const h = status?.health;
+          if (!h) return null;
+          return { state: h.state, label: h.state === "ok" ? "Everything is working" : `${h.issues} ${h.issues === 1 ? "thing needs" : "things need"} a look` };
+        },
+      },
+      {
         slug: "security",
         label: "Sign-in and security",
         title: "Sign-in and security",
@@ -180,12 +195,24 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 ];
 
 /** These pages bring their own heading. */
-const OWN_HEADER = new Set(["storage", "backups", "about", "logs"]);
+const OWN_HEADER = new Set(["health", "storage", "backups", "about", "logs"]);
 
 const ALL = GROUPS.flatMap((g) => g.sections);
 
 /** Listed only once the status says so (a section with `when` stays out of the list until then). */
 const listed = (s: Section, status: Status | null) => !s.when || (status !== null && s.when(status));
+
+/** The dot a section asks for (`Section.dot`), with its meaning for screen readers and on hover. */
+function navDot(s: Section, status: Status | null) {
+  const d = s.dot?.(status);
+  if (!d) return null;
+  return (
+    <span title={d.label} className="flex items-center">
+      <HealthDot state={d.state} />
+      <span className="sr-only">{d.label}</span>
+    </span>
+  );
+}
 
 /** The branch line from a parent item down to its indented child. */
 function Branch({ className }: { className: string }) {
@@ -267,13 +294,14 @@ export function Settings(props: Props) {
                     href={`/settings/${s.slug}`}
                     className={cx(
                       "rounded-full py-2 text-sm",
-                      s.parent ? "relative flex items-center justify-between gap-2 pr-2.5 pl-[30px] whitespace-nowrap" : "px-3",
+                      s.parent ? "relative flex items-center justify-between gap-2 pr-2.5 pl-[30px] whitespace-nowrap" : "flex items-center justify-between gap-2 px-3",
                       s === section ? "bg-raised font-bold text-text" : "text-muted hover:text-text",
                     )}
                   >
                     {s.parent && <Branch className="top-[-6px] left-[14px]" />}
                     {s.label}
                     {s.tag && <Tag>{s.tag}</Tag>}
+                    {navDot(s, props.status)}
                   </Link>
                 ))}
             </div>
@@ -330,6 +358,7 @@ function SettingsIndex({ status }: { status: Status | null }) {
                   <span className="text-[15px] font-semibold">{s.label}</span>
                   {note[s.slug] && <span className="text-xs text-muted">{note[s.slug]}</span>}
                 </span>
+                {navDot(s, status)}
                 <span aria-hidden className="text-lg text-muted">›</span>
               </Link>
             ))}
