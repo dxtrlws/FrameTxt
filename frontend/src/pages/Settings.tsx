@@ -8,6 +8,7 @@ import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
 import { AppearanceSettings } from "./SettingsAppearance";
+import { SchedulesSettings } from "./SettingsSchedules";
 import { BackupsSettings } from "./SettingsBackups";
 import { HealthDot, HealthSettings } from "./SettingsHealth";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
@@ -162,6 +163,13 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         title: "Appearance",
         subtitle: "Dark or light, and how dates and times are shown.",
         page: (p) => <AppearanceSettings {...p} />,
+      },
+      {
+        slug: "schedules",
+        label: "Schedules",
+        title: "Schedules",
+        subtitle: "When FrameTxt syncs, backs up and checks for updates.",
+        page: () => <SchedulesSettings />,
       },
       {
         slug: "security",

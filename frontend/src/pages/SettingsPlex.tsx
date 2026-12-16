@@ -198,8 +198,8 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
           </div>
         )}
         <p className="px-1 text-xs text-muted">
-          Changes are saved as you make them and start a sync. FrameTxt also syncs on its own every 6 hours (change it with
-          FRAMETXT_SYNC_HOURS). Spoiler-safe stills use only TMDB stills and frames from the first third of each episode. Auto-send
+          Changes are saved as you make them and start a sync. FrameTxt also syncs on its own (every 6 hours unless you change it in
+          Settings → Schedules). Spoiler-safe stills use only TMDB stills and frames from the first third of each episode. Auto-send
           puts each new card on {label} as soon as it's laid out, without review.
         </p>
       </div>

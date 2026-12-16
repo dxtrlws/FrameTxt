@@ -16,7 +16,7 @@ services:
       # To run as root instead, remove both, and the cap_drop and cap_add lines below.
       - PUID=1000
       - PGID=1000
-      # Hours between automatic syncs with Plex (0 turns them off).
+      # Hours between automatic syncs with Plex (0 turns them off), until it's changed in Settings → Schedules.
       - FRAMETXT_SYNC_HOURS=6
       # Cards laid out at the same time.
       - FRAMETXT_WORKERS=2
