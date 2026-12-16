@@ -94,7 +94,7 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
                   <Link
                     key={it.href}
                     href={it.href}
-                    className={cx("relative py-1.5 pr-2 pl-[44px] text-sm", on ? "font-semibold text-text" : "text-[#a8a8ae] hover:text-text")}
+                    className={cx("relative py-1.5 pr-2 pl-[44px] text-sm", on ? "font-semibold text-text" : "text-dim hover:text-text")}
                   >
                     {/* The selected item: a short bar on the left, not a filled pill */}
                     {on && <span className="absolute top-1/2 left-[18px] h-4 w-[3px] -translate-y-1/2 rounded-full bg-text" />}

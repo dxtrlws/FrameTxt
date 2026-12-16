@@ -32,6 +32,7 @@ import { fontBook, loadArt, loadIcon, loadImage, stillCanvasUrl, stillOf } from 
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { server, sendNote } from "../server";
+import { formatDateTime } from "../time";
 
 export type StripItem = {
   card_id: number;
@@ -1423,7 +1424,7 @@ function MoreSettings({
                   <span className="text-xs">
                     Version {ver.version_no} · {sourceLabel(ver.layout_source)}
                   </span>
-                  <span className="text-[10px] text-muted">{new Date(ver.created_at).toLocaleString()}</span>
+                  <span className="text-[10px] text-muted">{formatDateTime(ver.created_at)}</span>
                 </div>
                 {on ? (
                   <span className="text-[11px] text-accent">In use</span>

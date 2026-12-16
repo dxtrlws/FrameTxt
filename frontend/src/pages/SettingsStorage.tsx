@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, timeAgo } from "../api";
 import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
+import { formatDateTime } from "../time";
 
 type Row = {
   key: string;
@@ -32,15 +33,15 @@ type Storage = {
 };
 
 const COLOURS: Record<string, string> = {
-  stills: "#9D9DA6",
-  renders: "#5AA9FF",
-  originals: "#F1C46B",
-  title_art: "#E0A86A",
-  database: "#4CC38A",
-  backups: "#C8C8CC",
-  fonts: "#85858C",
-  cache: "#4A4A50",
-  other: "#2A2A2E",
+  stills: "var(--color-muted)",
+  renders: "var(--color-review)",
+  originals: "var(--color-gold)",
+  title_art: "var(--color-stale)",
+  database: "var(--color-approved)",
+  backups: "var(--color-soft)",
+  fonts: "var(--color-subtle)",
+  cache: "var(--color-edge-strong)",
+  other: "var(--color-raised)",
 };
 
 const SOURCES: Record<string, string> = { tmdb: "from TMDB", get plex() { return `from ${server().label}`; }, frame: "frame grabs", upload: "uploaded" };
@@ -288,7 +289,7 @@ function BackupList({ rev }: { rev: number }) {
               <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted" title={b.name}>
                 {b.name}
               </span>
-              <span className="shrink-0 text-xs text-muted" title={new Date(b.made_at).toLocaleString()}>
+              <span className="shrink-0 text-xs text-muted" title={formatDateTime(b.made_at, { full: true })}>
                 {timeAgo(b.made_at)}
               </span>
               <span className="w-20 shrink-0 text-right font-mono text-xs">{formatBytes(b.bytes)}</span>

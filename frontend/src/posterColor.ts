@@ -7,6 +7,9 @@ export type PosterColor = {
   glow: string;
   /** Light enough to read on the dark page: buttons, rings, links. */
   accent: string;
+  /** The same two for the light theme: a pale glow, and a darker colour that reads on white. */
+  glowLight: string;
+  accentLight: string;
 };
 
 const cache = new Map<string, PosterColor | null>();
@@ -70,7 +73,12 @@ export function readPosterColor(img: HTMLImageElement): PosterColor | null {
   if (total < 0.5) return null; // a grey poster: keep the page neutral
   const [hue, sat] = hsl(r / total, g / total, b / total);
   const s = Math.max(0.45, Math.min(0.8, sat));
-  return { glow: hex(hue, s, 0.34), accent: hex(hue, Math.min(0.7, s), 0.63) };
+  return {
+    glow: hex(hue, s, 0.34),
+    accent: hex(hue, Math.min(0.7, s), 0.63),
+    glowLight: hex(hue, s, 0.82),
+    accentLight: hex(hue, Math.min(0.7, s), 0.36),
+  };
 }
 
 export function usePosterColor(src: string | undefined): PosterColor | null {

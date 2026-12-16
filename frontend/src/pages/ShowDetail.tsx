@@ -4,6 +4,7 @@ import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner, useMedia } from "../ui";
 import { TitleStyleDialog } from "./TitleStyle";
 import { usePosterColor } from "../posterColor";
+import { useTheme } from "../theme";
 import type { CSSProperties, ReactNode } from "react";
 import { Poster, Thumb } from "./Library";
 import { server, sendNote } from "../server";
@@ -110,7 +111,8 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
 
   const posterSrc = plexImage(data?.show.poster ?? null, 300, 450);
   const color = usePosterColor(posterSrc);
-  usePageGlow(color?.glow ?? null);
+  const light = useTheme() === "light";
+  usePageGlow((light ? color?.glowLight : color?.glow) ?? null);
   const phone = !useMedia("(min-width: 768px)");
 
   const load = useCallback(
@@ -251,18 +253,18 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   };
 
   const pageStyle = {
-    "--color-poster": color?.accent ?? "var(--color-text)",
+    "--color-poster": (light ? color?.accentLight : color?.accent) ?? "var(--color-text)",
   } as CSSProperties;
   const notLaidOut = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
   const toReview = all.filter((e) => ["needs_review", "stale"].includes(e.status)).length;
   // The show's actions: plain text buttons with an icon, split by thin lines (no pill box around them)
   const tool =
-    "flex items-center gap-2.5 px-3 py-1.5 text-[15px] font-medium md:px-5 text-[#c8c8cc] first:pl-0 hover:text-text disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:text-muted [&:hover_svg]:text-text";
+    "flex items-center gap-2.5 px-3 py-1.5 text-[15px] font-medium md:px-5 text-soft first:pl-0 hover:text-text disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:text-muted [&:hover_svg]:text-text";
   const main = "flex items-center gap-2.5 px-3 py-1.5 text-[15px] font-bold md:px-5 text-text first:pl-0 enabled:hover:brightness-110 disabled:cursor-default";
 
   return (
     <div className="flex min-h-screen flex-col gap-6 px-4 pt-5 pb-14 md:gap-9 md:px-8 md:pt-8 xl:px-10" style={pageStyle}>
-      <Link href="/" className="self-start text-sm font-medium text-[#c8c8cc] hover:text-text">
+      <Link href="/" className="self-start text-sm font-medium text-soft hover:text-text">
         ← Library
       </Link>
       <div className="flex flex-wrap items-start gap-6 md:gap-10">
@@ -274,7 +276,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         </div>
         <div className="flex min-w-0 flex-1 basis-full flex-col gap-4 pt-1 md:min-w-[420px] md:basis-auto">
           <h1 className="font-display text-[40px] leading-[44px] font-extrabold tracking-[-0.04em] md:text-[64px] md:leading-[66px]">{show.title}</h1>
-          <p className="text-lg text-[#c8c8cc]">
+          <p className="text-lg text-soft">
             {[show.year, `${seasons.length} ${seasons.length === 1 ? "season" : "seasons"}`, show.genres.slice(0, 3).join(", ")].filter(Boolean).join(" · ")}
             {" · "}
             {show.tmdb_id ? <span className="text-poster">TMDB {show.tmdb_id}</span> : <span className="text-stale">No TMDB match yet</span>}
@@ -300,7 +302,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               }}
             />
           )}
-          <p className="max-w-[640px] text-[15px] leading-[26px] text-[#c8c8cc]">
+          <p className="max-w-[640px] text-[15px] leading-[26px] text-soft">
             Text goes where{" "}
             {placement.fixed
               ? "the show's fixed spot puts it"

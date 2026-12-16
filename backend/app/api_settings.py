@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     crypto,
+    display,
     events,
     local_thumbs,
     media,
@@ -493,3 +494,27 @@ def put_placement(body: PlacementBody, db: Session = Depends(get_db)) -> dict[st
     settings_store.put(db, settings_store.PLACEMENT_KEY, body.mode)
     events.log(db, "settings", "placement_saved", None, mode=body.mode)
     return _placement_out(db)
+
+
+# -- appearance: dates and times -------------------------------------------------------
+
+
+class DisplayBody(BaseModel):
+    timezone: str | None = None
+    date: str | None = None
+    clock: str | None = None
+
+
+@router.get("/settings/display")
+def get_display(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return display.read(db)
+
+
+@router.put("/settings/display")
+def put_display(body: DisplayBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        display.save(db, timezone=body.timezone, date=body.date, clock=body.clock)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    events.log(db, "settings", "display_saved", **body.model_dump(exclude_none=True))
+    return display.read(db)

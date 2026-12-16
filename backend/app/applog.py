@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -72,6 +73,15 @@ def files() -> list[Path]:
     return [p for p in [*rotated, path] if p.exists()]
 
 
+def _iso(ts: str) -> str:
+    """A log line's time ("2026-12-15 16:00:01,234", the server's local time) with its UTC offset, so the
+    browser can show it in the time zone picked in Settings → Appearance."""
+    try:
+        return datetime.strptime(ts, "%Y-%m-%d %H:%M:%S,%f").astimezone().isoformat(timespec="milliseconds")
+    except ValueError:
+        return ts.replace(",", ".")
+
+
 def _entries(path: Path) -> list[dict]:
     out: list[dict] = []
     try:
@@ -82,7 +92,7 @@ def _entries(path: Path) -> list[dict]:
         m = _LINE.match(line)
         if m:
             ts, level, name, message = m.groups()
-            out.append({"ts": ts.replace(",", "."), "level": level.lower(), "logger": name, "message": message})
+            out.append({"ts": _iso(ts), "level": level.lower(), "logger": name, "message": message})
         elif out and line.strip():
             out[-1]["message"] += "\n" + line  # a traceback or a multi-line message
     return out

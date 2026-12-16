@@ -13,6 +13,7 @@ import { ShowDetail } from "./pages/ShowDetail";
 import { navigate, usePath } from "./router";
 import { Banner, Button, Spinner } from "./ui";
 import { setServer } from "./server";
+import { setDisplay } from "./time";
 import { Rail, Sidebar, TabBar } from "./Sidebar";
 import { WhatsNewPopup } from "./WhatsNew";
 
@@ -102,6 +103,7 @@ export function App() {
   }
 
   setServer(status); // wording for every page below ("Send to Jellyfin")
+  setDisplay(status); // how every page below shows dates and times (Settings → Appearance)
   if (path === "/setup") return <Setup status={status} onChanged={refresh} />;
 
   const showMatch = path.match(/^\/shows\/(\d+)/);

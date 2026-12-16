@@ -41,7 +41,7 @@ const NONE: Record<Filter, string> = {
 function chipClass(on: boolean) {
   return cx(
     "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px]",
-    on ? "bg-text text-ground" : "bg-surface text-[#c8c8cc] hover:text-text",
+    on ? "bg-text text-ground" : "bg-surface text-soft hover:text-text",
   );
 }
 
@@ -212,7 +212,7 @@ function SyncPill({ status }: { status: Status | null }) {
   const at = status?.server?.last_sync_at;
   if (!running && !failed && !at) return null;
   return (
-    <span className="flex items-center gap-2 truncate rounded-full bg-surface px-3.5 py-1.5 text-[13px] text-[#c8c8cc]">
+    <span className="flex items-center gap-2 truncate rounded-full bg-surface px-3.5 py-1.5 text-[13px] text-soft">
       <span className={cx("h-2 w-2 shrink-0 rounded-full", failed ? "bg-failed" : running ? "bg-text" : "bg-approved")} />
       {running ? `Syncing with ${server().label}…` : failed ? "Last sync failed" : `${server().label} synced ${timeAgo(at!)}`}
     </span>

@@ -15,6 +15,7 @@ import { Banner, Button, cx, Spinner, Toggle } from "../ui";
 import { ChangelogDialog, headline, Inline, sectionColor, YouHaveThis } from "../WhatsNew";
 import { formatBytes } from "./SettingsStorage";
 import { server } from "../server";
+import { formatDate, formatWhen } from "../time";
 
 /** TMDB asks every app that uses its API to show its logo and this notice. */
 export const TMDB_NOTICE = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
@@ -31,19 +32,9 @@ function TmdbLogo() {
 
 // -- times ---------------------------------------------------------------------------
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** "Today, 14:02", "Yesterday, 21:14" or "Nov 28, 19:42" (the browser's time zone). */
+/** "Today, 4:02 PM", "Yesterday, 9:14 PM" or "Nov 28, 7:42 PM" (as Settings → Appearance says). */
 function when(iso: string | null): string {
-  if (!iso) return "Never";
-  const d = new Date(iso);
-  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (day === today) return `Today, ${hm}`;
-  if (day === today - 86_400_000) return `Yesterday, ${hm}`;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hm}`;
+  return iso ? formatWhen(iso) : "Never";
 }
 
 /** "in 3 h 12 m", "in 4 m", "any minute". */
@@ -270,11 +261,7 @@ function shortDate(date: string | null): string {
 
 /** A GitHub time ("2026-12-16T10:00:00Z") as "Dec 16" (with the year when it isn't this year). */
 function isoDate(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const day = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
-  return d.getFullYear() === new Date().getFullYear() ? day : `${day}, ${d.getFullYear()}`;
+  return formatDate(iso, true);
 }
 
 type Release = {
@@ -286,11 +273,11 @@ type Release = {
   url?: string | null;
 };
 
-const VERSION_COLOR: Record<Release["kind"], string> = { available: "text-stale", installed: "text-text", older: "text-[#c9c9ce]" };
+const VERSION_COLOR: Record<Release["kind"], string> = { available: "text-stale", installed: "text-text", older: "text-soft" };
 const DOT_STYLE: Record<Release["kind"], string> = {
   available: "border-2 border-stale",
   installed: "bg-text",
-  older: "border-2 border-[#55555c]",
+  older: "border-2 border-edge-strong",
 };
 
 function ReleaseRow({ release: r, everything }: { release: Release; everything: boolean }) {
@@ -322,7 +309,7 @@ function ReleaseRow({ release: r, everything }: { release: Release; everything: 
               className={cx(
                 "min-w-0 flex-1 text-sm",
                 everything ? "leading-[22px] text-muted" : "leading-5",
-                !everything && (r.kind === "older" ? "text-[#c9c9ce]" : "font-medium text-text"),
+                !everything && (r.kind === "older" ? "text-soft" : "font-medium text-text"),
               )}
             >
               <Inline text={everything ? l.item : headline(l.item)} />

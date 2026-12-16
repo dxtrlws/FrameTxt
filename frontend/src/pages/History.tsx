@@ -3,6 +3,7 @@ import { api, ApiError, cardImage, epLabel, fmt, REPLACED_BY, type EventRow, typ
 import { Link } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
+import { formatDateTime } from "../time";
 
 const DOT: Record<string, string> = {
   sync_finished: "var(--color-approved)",
@@ -212,7 +213,7 @@ export function History() {
             return (
               <div key={e.id} className="flex items-center gap-5 border-t border-line py-3 last:border-b">
                 <span className="w-36 shrink-0 font-mono text-xs text-muted">
-                  {new Date(e.ts).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                  {formatDateTime(e.ts)}
                 </span>
                 <span className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: DOT[e.action] ?? "var(--color-queued)" }} />
                 {e.card_id ? (
