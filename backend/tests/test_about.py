@@ -199,7 +199,7 @@ def test_about_api(client):
     assert cfg["database"]["up_to_date"] is True and cfg["database"]["revision"]
     assert cfg["database"]["path"].endswith("frametxt.db")
     assert cfg["log"]["path"].endswith("frametxt.log")
-    assert cfg["backups"]["keep"] == {"update": 5, "daily": 7, "manual": 5}
+    assert cfg["backups"]["keep"] == {"update": 5, "daily": 7, "manual": 5, "restore": 3, "reset": 3}
     assert cfg["sync_hours"] == 0 and cfg["workers"] == 0  # from conftest
     assert cfg["platform"]["python"] and cfg["platform"]["sqlite"]
     keys = [t["key"] for t in body["tasks"]]
