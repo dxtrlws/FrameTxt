@@ -666,6 +666,10 @@ export type UpdateState = {
   latest: string | null;
   url: string | null;
   published_at: string | null;
+  /** The New / Fixed / Changed points of the latest release on GitHub (for a version not installed yet). */
+  notes: ChangelogSection[];
+  /** Every release on GitHub. */
+  releases_url: string;
   error: string | null;
   newer: boolean;
 };
@@ -701,7 +705,9 @@ export type AboutConfig = {
 
 export type AboutInfo = { version: string; update: UpdateState; config: AboutConfig; tasks: AboutTask[] };
 
-export type ChangelogEntry = { version: string; date: string | null; sections: { title: string; items: string[] }[] };
+export type ChangelogSection = { title: string; items: string[] };
+
+export type ChangelogEntry = { version: string; date: string | null; sections: ChangelogSection[] };
 
 export type WhatsNew = { version: string; since: string | null; show: boolean; entries: ChangelogEntry[] };
 

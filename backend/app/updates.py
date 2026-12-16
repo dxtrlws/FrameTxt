@@ -1,7 +1,8 @@
 """Is there a newer FrameTxt? Asks GitHub for the latest release once a day (Settings → About can turn it
 off or check now). FrameTxt never updates itself: people pull the new image when they're ready.
 
-Only the version number is read; nothing about this install is sent (the request is an anonymous GET).
+Only the release itself is read (its version number and the headlines of its notes); nothing about this install
+is sent (the request is an anonymous GET).
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ from .models import utcnow
 log = logging.getLogger("frametxt.updates")
 
 RELEASES_URL = "https://api.github.com/repos/dxtrlws/FrameTxt/releases/latest"
+RELEASES_PAGE = "https://github.com/dxtrlws/FrameTxt/releases"  # every release, for people to read
 CHECK_KEY = "updates.check"  # "1" (default) or "0": check GitHub once a day
-LAST_KEY = "updates.last"  # JSON: the last check (checked_at, latest, url, published_at, error)
+LAST_KEY = "updates.last"  # JSON: the last check (checked_at, latest, url, published_at, notes, error)
 EVERY = timedelta(hours=24)
 TIMEOUT = 10.0
 
@@ -78,9 +80,50 @@ def state(db: Session) -> dict[str, Any]:
         "latest": latest,
         "url": found.get("url"),
         "published_at": found.get("published_at"),
+        "notes": found.get("notes") or [],
+        "releases_url": RELEASES_PAGE,
         "error": found.get("error"),
         "newer": bool(latest) and version_key(latest) > version_key(__version__),
     }
+
+
+# The sections the changelog uses; a release's other sections ("Things to know", "Update") stay on GitHub.
+NOTE_SECTIONS = ("New", "Fixed", "Changed")
+_HEADING = re.compile(r"^#{2,4}\s+(.+?)\s*#*\s*$")
+_BULLET = re.compile(r"^[-*]\s+(.*)$")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+
+
+def release_notes(body: str | None) -> list[dict[str, Any]]:
+    """The New / Fixed / Changed points of a GitHub release, in the changelog's shape ([{title, items}]).
+
+    Only top-level "- " lines count (sub-points and paragraphs stay on GitHub), a wrapped line carries on the
+    point above, and links keep their text. The About page shows these for a version that isn't installed yet,
+    whose changelog entry this install doesn't have."""
+    sections: list[dict[str, Any]] = []
+    section: dict[str, Any] | None = None
+    open_item = False  # the last line was part of a point, so a wrapped line carries on
+    for raw in (body or "").splitlines()[:400]:
+        line = raw.rstrip()
+        if m := _HEADING.match(line):
+            title = next((t for t in NOTE_SECTIONS if t.lower() == m.group(1).strip().lower()), None)
+            section = {"title": title, "items": []} if title else None
+            if section:
+                sections.append(section)
+            open_item = False
+        elif section is not None and (m := _BULLET.match(line)):
+            section["items"].append(m.group(1).strip())
+            open_item = True
+        elif section is not None and open_item and line.strip() and not _BULLET.match(line.strip()):
+            section["items"][-1] += " " + line.strip()
+        else:
+            open_item = False
+    out = []
+    for s in sections:
+        items = [_LINK.sub(r"\1", item)[:600] for item in s["items"] if item][:12]
+        if items:
+            out.append({"title": s["title"], "items": items})
+    return out
 
 
 def fetch_latest() -> dict[str, Any]:
@@ -107,7 +150,13 @@ def fetch_latest() -> dict[str, Any]:
     tag = str(data.get("tag_name") or "").lstrip("v")
     if version_key(tag) == (0, 0, 0):
         return {"error": "GitHub's latest release has no version number"}
-    return {"latest": tag, "url": data.get("html_url"), "published_at": data.get("published_at")}
+    body = data.get("body")
+    return {
+        "latest": tag,
+        "url": data.get("html_url"),
+        "published_at": data.get("published_at"),
+        "notes": release_notes(body if isinstance(body, str) else None),
+    }
 
 
 def check_now() -> dict[str, Any]:
