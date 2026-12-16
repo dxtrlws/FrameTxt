@@ -32,6 +32,7 @@ from .api_kometa import router as kometa_router
 from .api_layout import router as layout_router
 from .api_logs import router as logs_router
 from .api_plex import router as plex_router
+from .api_schedules import router as schedules_router
 from .api_servers import router as servers_router
 from .api_settings import router as settings_router
 from .api_storage import router as storage_router
@@ -42,7 +43,7 @@ from .config import get_settings
 from .crypto import SecretUnreadable
 from .db import init_engine, run_migrations, session_scope
 from .servers.base import ServerError
-from .sync import SyncScheduler, recover_interrupted_jobs, schedule_hours
+from .sync import SyncScheduler, recover_interrupted_jobs
 
 applog.configure()
 log = logging.getLogger("frametxt")
@@ -66,7 +67,7 @@ async def lifespan(_app: FastAPI):
     recover_interrupted_jobs()
     worker.recover()
     local_thumbs.recover_interrupted()
-    scheduler = SyncScheduler(schedule_hours())
+    scheduler = SyncScheduler()
     scheduler.start()
     daily = backups.BackupScheduler()
     daily.start()
@@ -106,6 +107,7 @@ app.include_router(storage_router)
 app.include_router(data_router)
 app.include_router(logs_router)
 app.include_router(about_router)
+app.include_router(schedules_router)
 
 
 # -- signing in and browser hardening --------------------------------------------------

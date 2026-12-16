@@ -129,8 +129,9 @@ deleted. "Save N cards now" does the cards already on Plex. Then refresh the epi
 
 ### Database backups
 
-FrameTxt copies its database to `/config/backups` before every update that changes it, and once a day. It keeps
-the last 5 from updates, 7 daily ones and 5 made with **Back up now** (Settings → Storage and stats). To put one back:
+FrameTxt copies its database to `/config/backups` before every update that changes it, and once a day (at 3:00 AM
+unless changed in Settings → Schedules). It keeps the last 5 from updates, 7 daily ones and 5 made with **Back up now**
+(Settings → Backups and data). To put one back:
 stop the container, copy the backup over `/config/frametxt.db`, delete `frametxt.db-wal` and `frametxt.db-shm`,
 and start it again. Keep `secret.key`: the backup needs it. These copies are on the same disk, so still back up
 `/config` and `/assets` somewhere else.
@@ -175,7 +176,7 @@ Database changes apply themselves when the container starts.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `FRAMETXT_TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxies (addresses or networks, comma-separated) whose `X-Forwarded-For` / `X-Forwarded-Proto` FrameTxt believes |
-| `FRAMETXT_SYNC_HOURS` | `6` | Hours between automatic syncs (each also checks the cards on every server); `0` turns them off |
+| `FRAMETXT_SYNC_HOURS` | `6` | Hours between automatic syncs (each also checks the cards on every server); `0` turns them off. Once it's picked in Settings → Schedules, that wins |
 | `FRAMETXT_WORKERS` | `2` | Cards laid out (or sent to Plex) at the same time |
 | `FRAMETXT_PORT` | `8789` | Port inside the container |
 | `FRAMETXT_PLEX_TIMEOUT` | `15` | Seconds to wait for the media server |

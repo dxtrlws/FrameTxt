@@ -21,6 +21,7 @@ from . import (
     auth,
     backups,
     gfonts,
+    schedules,
     servers,
     settings_store,
     sync,
@@ -118,6 +119,7 @@ def configuration(db: Session) -> dict[str, Any]:
     s = get_settings()
     current, head = _revisions(db)
     skip_at_home, _ = auth.home_settings(db)
+    plan = schedules.sync_plan(db)
     found = backups.listing()
     level = logging.getLevelName(logging.getLogger().getEffectiveLevel())
     return {
@@ -136,7 +138,8 @@ def configuration(db: Session) -> dict[str, Any]:
         "port": s.port,
         "sign_in": {"skip_at_home": skip_at_home},
         "workers": worker.pool_size(),
-        "sync_hours": sync.schedule_hours(),
+        "sync_hours": plan["hours"] if plan["mode"] == "hours" else (24.0 if plan["mode"] == "daily" else 0.0),
+        "sync": {"mode": plan["mode"], "hours": plan["hours"], "at": plan["at"], "from_env": plan["from_env"]},
         "timezone": _timezone(),
         "platform": {
             "docker": _in_docker(),
@@ -160,7 +163,7 @@ def _task(key: str, name: str, *, every: str, on: bool, last_at: str | None = No
 def tasks(db: Session) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     server = servers.current_server(db)
-    hours = sync.schedule_hours()
+    plan = schedules.sync_plan(db)
     libraries_on = server is not None and db.scalars(
         select(Library.id).where(Library.server_id == server.id, Library.enabled.is_(True))
     ).first() is not None
@@ -177,14 +180,17 @@ def tasks(db: Session) -> list[dict[str, Any]]:
         else:
             sync_detail = job.message
     next_sync = None
-    if hours > 0 and libraries_on:
-        last_sync = server.last_sync_at if server else None
-        next_sync = _iso(max(last_sync + timedelta(hours=hours), utcnow()) if last_sync else utcnow())
+    if plan["mode"] != "off" and libraries_on:
+        found = schedules.next_sync(db, server.last_sync_at if server else None, utcnow())
+        if found and job is not None and job.status == "failed" and job.finished_at:
+            found = max(found, job.finished_at + timedelta(minutes=15))  # the scheduler waits after a failure
+        next_sync = _iso(found) if found else None
     who = servers.label(server.kind) if server is not None else "the media server"
+    sync_every = f"daily:{plan['at']}" if plan["mode"] == "daily" else f"hours:{plan['hours']:g}"
     note = None if server is not None else "No media server yet"
     if server is not None and not libraries_on:
         note = "No libraries turned on"
-    out.append(_task("sync", f"Sync with {who}", every=f"hours:{hours:g}", on=hours > 0, last_at=sync_last,
+    out.append(_task("sync", f"Sync with {who}", every=sync_every, on=plan["mode"] != "off", last_at=sync_last,
                      detail=sync_detail, next_at=next_sync, state=sync_state, note=note))
 
     # Check the cards on Plex (after every sync)
@@ -206,11 +212,11 @@ def tasks(db: Session) -> list[dict[str, Any]]:
 
     # Daily database backup
     daily = next((b for b in backups.listing() if b.kind == "daily"), None)
-    out.append(_task("backup", "Back up the database", every="hours:24", on=True,
+    out.append(_task("backup", "Back up the database", every=f"daily:{schedules.backup_at(db)}", on=True,
                      last_at=_iso(daily.made.replace(tzinfo=None)) if daily else None,
                      detail=_human(daily.size) if daily else None,
-                     # The first one is made a minute after start-up.
-                     next_at=_iso(max(daily.made.replace(tzinfo=None) + backups.DAILY_EVERY, utcnow()) if daily else utcnow())))
+                     # The first one is made a minute after start-up; then at the time set in Schedules.
+                     next_at=_iso(schedules.next_backup(db, daily.made if daily else None, utcnow()))))
 
     # Plex webhook (Plex Pass)
     hook_on = settings_store.get(db, settings_store.WEBHOOK_ON_KEY) == "1"
