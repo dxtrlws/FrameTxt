@@ -22,6 +22,7 @@ from . import (
     sync,
     worker,
 )
+from . import health as health_checks  # `health` is also the /api/health route below
 from .config import get_settings
 from .db import get_db
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show
@@ -85,6 +86,18 @@ def health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
+@router.get("/health/report")
+def health_report() -> dict[str, Any]:
+    """Settings → Health: the newest check (one is made now if there's none yet)."""
+    return health_checks.last() or health_checks.check()
+
+
+@router.post("/health/check")
+def health_check() -> dict[str, Any]:
+    """Check everything again now (asks the media servers and TMDB; never the AI model)."""
+    return health_checks.check()
+
+
 @router.get("/status")
 def status(db: Session = Depends(get_db)) -> dict[str, Any]:
     server = servers.current_server(db)
@@ -112,6 +125,7 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "sync": job_out(sync.latest_job(db)),
         "queue": worker.summary(db),
         "review_count": review_count(db),
+        "health": health_checks.dot(),
         "ready_to_send": db.scalar(
             select(func.count(Card.id)).where(Card.status == "approved", Card.current_version_id.is_not(None))
         )

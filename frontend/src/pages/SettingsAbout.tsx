@@ -13,6 +13,7 @@ import {
 import { Link } from "../router";
 import { Banner, Button, cx, Spinner, Toggle } from "../ui";
 import { ChangelogDialog, headline, Inline, sectionColor, YouHaveThis } from "../WhatsNew";
+import { ShortcutsDialog } from "../Shortcuts";
 import { formatBytes } from "./SettingsStorage";
 import { server } from "../server";
 import { formatDate, formatWhen } from "../time";
@@ -488,18 +489,138 @@ function TasksPanel({ tasks }: { tasks: AboutTask[] }) {
   );
 }
 
+const REPO = "https://github.com/dxtrlws/FrameTxt";
+const ISSUE_LIMIT = 6000; // GitHub refuses very long new-issue addresses
+
+/** A new GitHub issue with this install's setup filled in. Nothing is sent until the person submits it there. */
+function issueUrl(info: AboutInfo): string {
+  let setup = reportText(info);
+  if (setup.length > ISSUE_LIMIT) setup = setup.slice(0, ISSUE_LIMIT) + "\n…";
+  const body = [
+    "**What happened?**",
+    "",
+    "",
+    "**What did you expect?**",
+    "",
+    "",
+    "**How can it be tried?**",
+    "",
+    "",
+    "<details><summary>FrameTxt setup (from Settings → About)</summary>",
+    "",
+    "```",
+    setup,
+    "```",
+    "</details>",
+  ].join("\n");
+  return `${REPO}/issues/new?body=${encodeURIComponent(body)}`;
+}
+
+const linkClass = "text-[13px] font-semibold text-text hover:underline";
+
+function HelpRow({ title, note, action, first }: { title: string; note: string; action: ReactNode; first?: boolean }) {
+  return (
+    <div className={cx("flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6", !first && "border-t border-line")}>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-[15px] leading-[22px] font-semibold text-text">{title}</span>
+        <span className="text-[13px] text-muted">{note}</span>
+      </div>
+      <div className="shrink-0">{action}</div>
+    </div>
+  );
+}
+
+function HelpPanel({ info }: { info: AboutInfo }) {
+  const [keys, setKeys] = useState(false);
+  const pill = "inline-flex items-center rounded-full px-4 py-2 text-[13px] whitespace-nowrap transition-colors";
+  return (
+    <Panel label="Help">
+      <HelpRow
+        first
+        title="Something not working?"
+        note="Opens an issue on GitHub with your version and setup filled in. You see it all before you send it."
+        action={
+          <a href={issueUrl(info)} target="_blank" rel="noreferrer" className={cx(pill, "bg-accent font-bold text-on-accent hover:brightness-90")}>
+            Report a bug ↗
+          </a>
+        }
+      />
+      <HelpRow
+        title="Diagnostics file"
+        note="The app log, settings and setup in one zip, with keys, tokens and passwords taken out. Attach it to a bug report."
+        action={
+          <a href="/api/about/diagnostics" download className={cx(pill, "bg-raised font-semibold text-text hover:bg-hover")}>
+            Download
+          </a>
+        }
+      />
+      <div className="flex flex-wrap gap-x-7 gap-y-2 border-t border-line pt-4 pb-1">
+        <a href={`${REPO}#readme`} target="_blank" rel="noreferrer" className={linkClass}>
+          Guide ↗
+        </a>
+        <a href={REPO} target="_blank" rel="noreferrer" className={linkClass}>
+          Source code ↗
+        </a>
+        <button onClick={() => setKeys(true)} className={cx(linkClass, "text-left")}>
+          Keyboard shortcuts
+        </button>
+      </div>
+      {keys && <ShortcutsDialog onClose={() => setKeys(false)} />}
+    </Panel>
+  );
+}
+
+function PrivacyPanel() {
+  const media = server().label === "the server" ? "Your media server" : `Your ${server().label} server`;
+  const places: { who: string; gets: string; when: string }[] = [
+    { who: media, gets: "The cards you send, and labels if Kometa and labels is on.", when: "When you send" },
+    { who: "plex.tv", gets: "Your Plex sign-in, to find your servers.", when: "When you connect Plex" },
+    { who: "TMDB", gets: "Show and episode numbers, to find stills and posters.", when: "When it lays out a card" },
+    {
+      who: "Your AI model",
+      gets: "A sheet of stills for AI placement, or a show's poster when you ask it to read the lettering.",
+      when: "Only if you set one up",
+    },
+    { who: "Google Fonts", gets: "The name of a font, to download it once.", when: "When you pick one" },
+    { who: "GitHub", gets: "Nothing about you. It only asks for the newest version number.", when: "Once a day, if on" },
+  ];
+  return (
+    <Panel label="What leaves this server">
+      <p className="-mt-1 pb-3 text-[13px] text-muted">FrameTxt has no account and sends nothing about you. These are the only places it talks to.</p>
+      {places.map((p, i) => (
+        <div
+          key={p.who}
+          className={cx("flex flex-col gap-0.5 border-t border-line md:flex-row md:items-baseline md:gap-4", i === places.length - 1 ? "pt-[11px]" : "py-[11px]")}
+        >
+          <span className="shrink-0 text-sm font-semibold text-text md:w-[150px]">{p.who}</span>
+          <span className="min-w-0 flex-1 text-sm text-soft">{p.gets}</span>
+          <span className="shrink-0 text-[13px] text-subtle md:w-[170px] md:text-right">{p.when}</span>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
 function Credits() {
   return (
-    <Panel label="Credits">
+    <Panel label="Credits and licence">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-5">
+        <p className="text-[15px] leading-[22px] text-text">
+          FrameTxt is free and open source under the <strong className="font-bold">MIT licence</strong>.
+        </p>
+        <div className="flex flex-wrap items-center gap-5 border-t border-line pt-4">
           <TmdbLogo />
           <span className="text-sm text-muted">{TMDB_NOTICE}</span>
         </div>
-        <div className="flex flex-col gap-1.5 border-t border-line pt-4 text-sm text-muted">
+        <div className="flex flex-col gap-1.5 text-sm text-muted">
           <span>The bundled title fonts are open-licence fonts from Google Fonts (SIL Open Font License).</span>
           <span>Face detection uses the YuNet model from OpenCV Zoo (MIT licence).</span>
           <span>FrameTxt is not affiliated with Plex Inc.</span>
+        </div>
+        <div className="border-t border-line pt-4">
+          <a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className={linkClass}>
+            Read the licence ↗
+          </a>
         </div>
       </div>
     </Panel>
@@ -553,8 +674,10 @@ export function AboutSettings() {
           <ReleasesPanel update={info.update} />
           <ConfigPanel info={info} />
           <TasksPanel tasks={info.tasks} />
+          <HelpPanel info={info} />
         </>
       )}
+      <PrivacyPanel />
       <Credits />
     </>
   );

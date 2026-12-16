@@ -116,6 +116,8 @@ export type Status = {
   sync: Job | null;
   queue: QueueSummary;
   review_count: number;
+  /** The newest Settings → Health check (the dot in the sidebar); null until the first one. */
+  health: { state: "ok" | "warning" | "problem"; issues: number; checked_at: string } | null;
   /** Approved cards not sent to Plex yet. */
   ready_to_send: number;
   capabilities: Capabilities;

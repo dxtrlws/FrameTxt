@@ -560,6 +560,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const prevId = index > 0 ? strip[index - 1].card_id : undefined;
   const nextId = index >= 0 && index < strip.length - 1 ? strip[index + 1].card_id : undefined;
 
+  // Keyboard shortcuts; the list people see is SHORTCUTS in Shortcuts.tsx, so change both.
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e: KeyboardEvent) => {
     if (isTyping(e) || e.altKey) return;
