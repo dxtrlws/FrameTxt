@@ -78,9 +78,9 @@ function otherPill(o: CardOnServer, ep: EpisodeRow): Pill {
 const PILL: Record<Tone, { box: string; dot: string | null; text: string }> = {
   sent: { box: "border border-raised bg-surface", dot: "bg-approved", text: "text-text" },
   busy: { box: "border border-raised bg-surface", dot: null, text: "text-muted" },
-  unsent: { box: "border-[1.5px] border-text", dot: "border-[1.5px] border-queued", text: "text-[#b4b4ba]" },
-  changed: { box: "border-[1.5px] border-stale bg-stale/[0.12]", dot: "bg-stale", text: "text-[#f2d2ae]" },
-  failed: { box: "border-[1.5px] border-failed bg-failed/[0.12]", dot: "bg-failed", text: "text-[#ffb3b5]" },
+  unsent: { box: "border-[1.5px] border-text", dot: "border-[1.5px] border-queued", text: "text-dim" },
+  changed: { box: "border-[1.5px] border-stale bg-stale/[0.12]", dot: "bg-stale", text: "text-stale-soft" },
+  failed: { box: "border-[1.5px] border-failed bg-failed/[0.12]", dot: "bg-failed", text: "text-failed-soft" },
   missing: { box: "border-[1.5px] border-dashed border-queued", dot: null, text: "text-queued" },
   kept: { box: "border border-raised bg-surface", dot: "bg-queued", text: "text-muted" },
 };
@@ -96,7 +96,7 @@ function PillView({ pill, open, onClick }: { pill: Pill; open: boolean; onClick?
         {pill.tone === "missing" && pill.fix ? <span className="line-through">{pill.name}</span> : pill.name}
         {pill.words && <span className={cx("font-normal", pill.tone === "unsent" && "text-queued")}> · {pill.words}</span>}
       </span>
-      {pill.tag && <span className="font-mono text-[10px] leading-[14px] font-semibold text-[#b4b4ba]">{pill.tag}</span>}
+      {pill.tag && <span className="font-mono text-[10px] leading-[14px] font-semibold text-dim">{pill.tag}</span>}
     </>
   );
   const cls = cx(
@@ -164,7 +164,7 @@ export function ServerPills({ ep, servers, onDone }: { ep: EpisodeRow; servers: 
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-[#34343a] bg-surface p-4 text-left shadow-[0_12px_32px_#00000080]">
+    <div className="flex flex-col gap-3 rounded-xl border border-edge bg-surface p-4 text-left shadow-[0_12px_32px_#00000080]">
       <span className="text-[15px] leading-5 font-bold text-text">{title}</span>
       {children}
     </div>
@@ -172,12 +172,12 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Words({ children }: { children: ReactNode }) {
-  return <p className="text-[13px] leading-[19px] text-[#b4b4ba]">{children}</p>;
+  return <p className="text-[13px] leading-[19px] text-dim">{children}</p>;
 }
 
 function Why({ error }: { error: string | null }) {
   if (!error) return null;
-  return <div className="rounded-md bg-failed/[0.08] px-2.5 py-2 font-mono text-xs leading-[17px] break-words text-[#ff8a8d]">{error}</div>;
+  return <div className="rounded-md bg-failed/[0.08] px-2.5 py-2 font-mono text-xs leading-[17px] break-words text-failed-soft">{error}</div>;
 }
 
 function Note({ children }: { children: ReactNode }) {
@@ -185,8 +185,8 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 const MAIN_BTN = "flex items-center gap-2 rounded-full bg-text px-4 py-2 text-[13px] leading-4 font-semibold text-ground hover:brightness-90 disabled:opacity-50";
-const SECOND_BTN = "rounded-full border border-[#4a4a52] px-3.5 py-[7px] text-[13px] leading-4 font-semibold text-text hover:bg-raised disabled:opacity-50";
-const LINK_BTN = "px-1.5 py-2 text-[13px] leading-4 font-semibold text-[#b4b4ba] hover:text-text";
+const SECOND_BTN = "rounded-full border border-edge-strong px-3.5 py-[7px] text-[13px] leading-4 font-semibold text-text hover:bg-raised disabled:opacity-50";
+const LINK_BTN = "px-1.5 py-2 text-[13px] leading-4 font-semibold text-dim hover:text-text";
 
 /** Runs one action from a panel: a spinner while it runs, its error under the buttons if it fails. */
 function useAction(onDone: Done) {
@@ -500,11 +500,11 @@ function Box({ tone, title, sub, children }: { tone: "behind" | "failed" | "miss
         "flex items-center gap-4 rounded-xl border py-3.5 pr-3.5 pl-[18px]",
         tone === "behind" && "border-raised bg-surface",
         tone === "failed" && "border-failed/25 bg-failed/[0.08]",
-        tone === "missing" && "border-dashed border-[#3a3a40]",
+        tone === "missing" && "border-dashed border-edge",
       )}
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className={cx("text-[15px] leading-[18px] font-semibold", tone === "failed" ? "text-[#ffb3b5]" : tone === "missing" ? "text-[#b4b4ba]" : "text-text")}>
+        <span className={cx("text-[15px] leading-[18px] font-semibold", tone === "failed" ? "text-failed-soft" : tone === "missing" ? "text-dim" : "text-text")}>
           {title}
         </span>
         {sub && <span className={cx("max-w-[320px] truncate text-[13px] leading-4", tone === "missing" ? "text-subtle" : "text-muted")}>{sub}</span>}

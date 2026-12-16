@@ -1,5 +1,6 @@
 // Typed wrapper around the FrameTxt API (/api/*).
 
+import type { Display } from "./time";
 import type { CardDoc } from "./card/doc";
 
 export class ApiError extends Error {
@@ -120,6 +121,7 @@ export type Status = {
   /** Approved cards not sent to Plex yet. */
   ready_to_send: number;
   capabilities: Capabilities;
+  display: Display;
 };
 
 export type LibraryInfo = {

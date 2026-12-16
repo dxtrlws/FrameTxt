@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, fmt } from "../api";
 import { Banner, Button, cx, PageHeader, Spinner, Toggle } from "../ui";
+import { formatDateTime } from "../time";
 
 type LogEntry = { ts: string; level: "debug" | "info" | "warning" | "error" | "critical"; logger: string; message: string };
 type LogPage = { entries: LogEntry[]; total: number; more: boolean };
@@ -117,7 +118,7 @@ export function Logs({ embedded = false }: { embedded?: boolean }) {
             const expanded = open.has(i);
             return (
               <div key={`${e.ts}-${i}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-line py-2 font-mono text-xs last:border-b md:flex-nowrap">
-                <span className="shrink-0 text-muted md:w-40">{e.ts.slice(0, 19)}</span>
+                <span className="shrink-0 whitespace-nowrap text-muted md:w-[150px]">{formatDateTime(e.ts, { seconds: true })}</span>
                 <span className="w-16 shrink-0 font-semibold uppercase" style={{ color: TONE[e.level] }}>
                   {e.level}
                 </span>

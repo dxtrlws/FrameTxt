@@ -45,7 +45,7 @@ function Problem({ item, more }: { item: Item; more: number }) {
       <HealthDot state={item.state} className="mt-[9px] h-2.5! w-2.5!" />
       <div className="flex min-w-0 flex-col gap-1.5">
         <h2 className="text-[19px] leading-[26px] font-bold tracking-[-0.01em]">{item.title ?? item.text}</h2>
-        {item.body && <p className="text-sm leading-[21px] text-[#c9c9ce]">{item.body}</p>}
+        {item.body && <p className="text-sm leading-[21px] text-soft">{item.body}</p>}
         {(item.fix || more > 0) && (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1 pt-1.5 text-[13px] font-semibold">
             {item.fix && (

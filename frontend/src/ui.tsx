@@ -50,7 +50,7 @@ export function Button({ variant = "secondary", busy, className, children, disab
       className={cx(
         "inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         variant === "primary" && "bg-accent font-bold text-on-accent hover:brightness-90",
-        variant === "secondary" && "bg-raised text-text hover:bg-[#35353a]",
+        variant === "secondary" && "bg-raised text-text hover:bg-hover",
         variant === "ghost" && "text-muted hover:text-text",
         className,
       )}

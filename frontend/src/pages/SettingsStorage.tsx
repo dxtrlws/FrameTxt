@@ -33,15 +33,15 @@ type Storage = {
 };
 
 const COLOURS: Record<string, string> = {
-  stills: "#9D9DA6",
-  renders: "#5AA9FF",
-  originals: "#F1C46B",
-  title_art: "#E0A86A",
-  database: "#4CC38A",
-  backups: "#C8C8CC",
-  fonts: "#85858C",
-  cache: "#4A4A50",
-  other: "#2A2A2E",
+  stills: "var(--color-muted)",
+  renders: "var(--color-review)",
+  originals: "var(--color-gold)",
+  title_art: "var(--color-stale)",
+  database: "var(--color-approved)",
+  backups: "var(--color-soft)",
+  fonts: "var(--color-subtle)",
+  cache: "var(--color-edge-strong)",
+  other: "var(--color-raised)",
 };
 
 const SOURCES: Record<string, string> = { tmdb: "from TMDB", get plex() { return `from ${server().label}`; }, frame: "frame grabs", upload: "uploaded" };

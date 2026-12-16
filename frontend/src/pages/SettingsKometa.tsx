@@ -253,7 +253,7 @@ export function KometaSection({ status }: { status: Status | null }) {
       {st.on && (
         <div className="flex items-start gap-3 rounded-lg border border-line px-4 py-3.5">
           <InfoIcon color="var(--color-muted)" />
-          <p className="flex-1 text-sm leading-[19px] text-[#c9c9ce]">
+          <p className="flex-1 text-sm leading-[19px] text-soft">
             {st.mode === "skip" && st.on
               ? "Overlay is removed in both modes: if Kometa still saw it on a skipped episode, it would put its old picture back over the card."
               : "FrameTxt never runs Kometa. When Kometa redraws a card with its overlays, FrameTxt knows, and the card doesn't go back to Review."}
@@ -285,22 +285,22 @@ function ModeRow({
       role="radio"
       aria-checked={selected}
       onClick={onPick}
-      className={cx("flex gap-3.5 rounded-[10px] px-3 pt-3 pb-3.5 text-left", selected ? "bg-[#25252a]" : "hover:bg-[#222226]")}
+      className={cx("flex gap-3.5 rounded-[10px] px-3 pt-3 pb-3.5 text-left", selected ? "bg-raised/70" : "hover:bg-raised/40")}
     >
       <span
         className={cx(
           "mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2",
-          selected ? "border-accent" : "border-[#5a5a60]",
+          selected ? "border-accent" : "border-edge-strong",
         )}
       >
         {selected && <span className="h-2.5 w-2.5 rounded-full bg-accent" />}
       </span>
       <span className="flex flex-1 flex-col gap-0.5">
-        <span className={cx("text-base leading-tight", selected ? "font-bold text-text" : "font-semibold text-[#c9c9ce]")}>{title}</span>
+        <span className={cx("text-base leading-tight", selected ? "font-bold text-text" : "font-semibold text-soft")}>{title}</span>
         <span className="text-sm leading-[18px] text-muted">{children}</span>
       </span>
       {tag && (
-        <span className="hidden shrink-0 self-start rounded-full border border-[#3a3a40] px-2 py-[3px] text-xs font-medium text-muted sm:block">
+        <span className="hidden shrink-0 self-start rounded-full border border-edge px-2 py-[3px] text-xs font-medium text-muted sm:block">
           {tag}
         </span>
       )}
@@ -324,7 +324,7 @@ function Snippet({ label }: { label: string }) {
     <div className="mx-3 mb-3 ml-[46px] flex flex-col gap-2 rounded-lg bg-ground p-3">
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-muted">Add under each overlay's filters in your Kometa overlay file</span>
-        <button type="button" onClick={copy} className="shrink-0 rounded-full bg-raised px-2.5 py-1 text-xs font-bold text-text hover:bg-[#35353a]">
+        <button type="button" onClick={copy} className="shrink-0 rounded-full bg-raised px-2.5 py-1 text-xs font-bold text-text hover:bg-hover">
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -359,7 +359,7 @@ function LabelList({ names, onChange, max, warm }: { names: string[]; onChange: 
             type="button"
             aria-label={`Remove ${n}`}
             onClick={() => onChange(names.filter((x) => x !== n))}
-            className={cx("text-sm leading-[18px] hover:text-text", warm ? "text-[#b88a5a]" : "text-subtle")}
+            className={cx("text-sm leading-[18px] hover:text-text", warm ? "text-stale/80" : "text-subtle")}
           >
             ×
           </button>
@@ -380,14 +380,14 @@ function LabelList({ names, onChange, max, warm }: { names: string[]; onChange: 
             }
           }}
           placeholder="Label"
-          className="w-36 rounded-full border border-line bg-ground px-3 py-1.5 font-mono text-sm text-text outline-none focus:border-[#4a4a50]"
+          className="w-36 rounded-full border border-line bg-ground px-3 py-1.5 font-mono text-sm text-text outline-none focus:border-edge-strong"
         />
       ) : (
         names.length < max && (
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="rounded-full border border-dashed border-[#4a4a50] px-3 py-1.5 text-sm leading-[18px] font-semibold text-muted hover:text-text"
+            className="rounded-full border border-dashed border-edge-strong px-3 py-1.5 text-sm leading-[18px] font-semibold text-muted hover:text-text"
           >
             + Add a label
           </button>
@@ -498,10 +498,10 @@ export function HowItWorks({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised hover:bg-[#35353a]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised hover:bg-hover"
           >
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-              <path d="M2 2l8 8M10 2l-8 8" fill="none" stroke="#c9c9ce" strokeWidth="1.6" strokeLinecap="round" />
+              <path d="M2 2l8 8M10 2l-8 8" fill="none" stroke="var(--color-soft)" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
           </button>
         </div>

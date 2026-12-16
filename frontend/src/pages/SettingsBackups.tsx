@@ -2,6 +2,7 @@
 // Start over. Design: Paper, page "12 System pages", frames "Backups and data" and "Restore a backup · confirm".
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, fmt } from "../api";
+import { formatDateTime, formatWhen } from "../time";
 import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
 import { formatBytes } from "./SettingsStorage";
@@ -30,16 +31,9 @@ const KIND: Record<Backup["kind"], string> = {
 
 const SHOWN = 3;
 
-/** "Today, 4:00 AM", "Yesterday, 10:52 PM", "Dec 12, 6:15 PM" (and the year when it isn't this one). */
+/** "Today, 4:00 AM", "Yesterday, 10:52 PM", "Dec 12, 6:15 PM" (as Settings → Appearance says). */
 export function when(iso: string): string {
-  const d = new Date(iso);
-  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day(new Date()) - day(d)) / 86_400_000);
-  if (diff === 0) return `Today, ${time}`;
-  if (diff === 1) return `Yesterday, ${time}`;
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) })}, ${time}`;
+  return formatWhen(iso);
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -71,7 +65,7 @@ function Row({ title, note, action, first }: { title: string; note: ReactNode; a
   );
 }
 
-const smallButton = "rounded-full bg-raised px-3 py-1.5 text-[13px] font-semibold text-text hover:bg-[#35353a] disabled:opacity-50";
+const smallButton = "rounded-full bg-raised px-3 py-1.5 text-[13px] font-semibold text-text hover:bg-hover disabled:opacity-50";
 
 /** A centred window. Escape and a click outside close it unless `busy`. */
 function Dialog({ title, onClose, busy, children, buttons }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode; buttons: ReactNode }) {
@@ -266,7 +260,7 @@ function BackupsPanel({ onRestarting }: { onRestarting: (text: string, then: str
       ) : (
         shown.map((b) => (
           <div key={b.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line py-2.5">
-            <span className="w-full text-[15px] font-semibold sm:w-[200px]" title={new Date(b.made_at).toLocaleString()}>
+            <span className="w-full text-[15px] font-semibold sm:w-[200px]" title={formatDateTime(b.made_at, { full: true })}>
               {when(b.made_at)}
             </span>
             <span className="min-w-0 flex-1 text-sm text-muted">{KIND[b.kind]}</span>
@@ -428,7 +422,7 @@ function SettingsFilePanel() {
           <span className="flex flex-col gap-2">
             <span>Your settings, default title style and every show's Title style, in one file. Keys and tokens are left out unless you tick the box.</span>
             <label className="flex items-center gap-2 text-text">
-              <input type="checkbox" checked={keys} onChange={(e) => setKeys(e.target.checked)} className="h-4 w-4 accent-[#f2f2f3]" />
+              <input type="checkbox" checked={keys} onChange={(e) => setKeys(e.target.checked)} className="h-4 w-4 accent-text" />
               Include keys and tokens
               {keys && <span className="text-stale">· keep the file somewhere safe</span>}
             </label>
@@ -616,7 +610,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               autoFocus
-              className="rounded-lg border border-line bg-ground px-3 py-2 text-sm outline-none focus:border-[#4a4a50]"
+              className="rounded-lg border border-line bg-ground px-3 py-2 text-sm outline-none focus:border-edge-strong"
             />
           </label>
           {error && <Banner tone="error" title={error} />}

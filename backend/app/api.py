@@ -12,7 +12,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, events, placement, servers, settings_store, sync, worker
+from . import (
+    __version__,
+    display,
+    events,
+    placement,
+    servers,
+    settings_store,
+    sync,
+    worker,
+)
 from . import health as health_checks  # `health` is also the /api/health route below
 from .config import get_settings
 from .db import get_db
@@ -122,6 +131,7 @@ def status(db: Session = Depends(get_db)) -> dict[str, Any]:
         )
         or 0,
         "capabilities": capabilities(db),
+        "display": display.read(db),
     }
 
 

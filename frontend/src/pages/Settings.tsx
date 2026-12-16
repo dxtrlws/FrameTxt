@@ -7,6 +7,7 @@ import { cx, PageHeader, useMedia } from "../ui";
 import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
+import { AppearanceSettings } from "./SettingsAppearance";
 import { BackupsSettings } from "./SettingsBackups";
 import { HealthDot, HealthSettings } from "./SettingsHealth";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
@@ -156,6 +157,13 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         },
       },
       {
+        slug: "appearance",
+        label: "Appearance",
+        title: "Appearance",
+        subtitle: "Dark or light, and how dates and times are shown.",
+        page: (p) => <AppearanceSettings {...p} />,
+      },
+      {
         slug: "security",
         label: "Sign-in and security",
         title: "Sign-in and security",
@@ -218,13 +226,13 @@ function navDot(s: Section, status: Status | null) {
 function Branch({ className }: { className: string }) {
   return (
     <svg width="12" height="26" viewBox="0 0 12 26" aria-hidden className={cx("absolute", className)}>
-      <path d="M1 0v17a4 4 0 0 0 4 4h6" fill="none" stroke="#4a4a50" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M1 0v17a4 4 0 0 0 4 4h6" fill="none" stroke="var(--color-edge-strong)" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
 
 function Tag({ children }: { children: ReactNode }) {
-  return <span className="shrink-0 rounded-full border border-[#3a3a40] px-[7px] py-px text-[11px] leading-[15px] font-semibold text-muted">{children}</span>;
+  return <span className="shrink-0 rounded-full border border-edge px-[7px] py-px text-[11px] leading-[15px] font-semibold text-muted">{children}</span>;
 }
 /** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement"; Kometa is on Media server. */
 const MOVED: Record<string, string> = { placement: "fonts", plex: "server", kometa: "server" };
