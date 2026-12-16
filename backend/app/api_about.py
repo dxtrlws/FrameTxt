@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from . import about, changelog, events, settings_store, updates
+from . import about, changelog, diagnostics, events, settings_store, updates
 from .db import get_db
 
 router = APIRouter(prefix="/api")
@@ -17,6 +19,17 @@ router = APIRouter(prefix="/api")
 @router.get("/about")
 def get_about(db: Session = Depends(get_db)) -> dict[str, Any]:
     return about.info(db)
+
+
+@router.get("/about/diagnostics")
+def get_diagnostics(db: Session = Depends(get_db)) -> Response:
+    """A zip to attach to a bug report, with keys and tokens taken out (diagnostics.py)."""
+    name = f"frametxt-diagnostics-{datetime.now():%Y%m%d-%H%M}.zip"
+    return Response(
+        diagnostics.build(db),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+    )
 
 
 @router.post("/about/check-updates")

@@ -202,12 +202,12 @@ def _database_item(db: Session) -> dict:
     if newest is None:
         return _item("database", "server", "Database", "warning", "Up to date, but never backed up",
                      title="The database has no backup yet", body="FrameTxt makes one a day; you can make one now.",
-                     fix=("Open Storage and stats", "storage"))
+                     fix=("Open Backups and data", "backups"))
     made = newest.made
     if utcnow() - made > BACKUP_LATE:
         return _item("database", "server", "Database", "warning", f"Up to date, but last backed up {_ago(made)}",
                      title="The daily backup isn't happening", body=f"The newest backup is from {_ago(made)}. Look at Settings → Logs for why.",
-                     fix=("Open Storage and stats", "storage"))
+                     fix=("Open Backups and data", "backups"))
     return _item("database", "server", "Database", "ok", f"Up to date, last backed up {_ago(made)}")
 
 

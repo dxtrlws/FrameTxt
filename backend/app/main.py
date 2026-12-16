@@ -17,6 +17,7 @@ from . import (
     auth,
     backups,
     changelog,
+    events,
     health,
     local_thumbs,
     updates,
@@ -26,6 +27,7 @@ from .api import router
 from .api_about import router as about_router
 from .api_auth import router as auth_router
 from .api_cards import router as cards_router
+from .api_data import router as data_router
 from .api_kometa import router as kometa_router
 from .api_layout import router as layout_router
 from .api_logs import router as logs_router
@@ -53,11 +55,14 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     applog.start_file()
     log.info("FrameTxt %s starting; config=%s assets=%s", __version__, settings.config_dir, settings.assets_dir)
+    done = backups.apply_pending()  # going back to a backup, or starting over (Settings → Backups and data)
     backups.before_migrations()  # a copy of the database before an update changes it
     run_migrations()
     init_engine()
     with session_scope() as db:
         changelog.note_fresh_install(db)
+        if done and done["action"] == "restore":
+            events.log(db, "settings", "database_restored", None, name=done["name"], saved=done["saved"])
     recover_interrupted_jobs()
     worker.recover()
     local_thumbs.recover_interrupted()
@@ -98,6 +103,7 @@ app.include_router(kometa_router)
 app.include_router(servers_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)
+app.include_router(data_router)
 app.include_router(logs_router)
 app.include_router(about_router)
 
