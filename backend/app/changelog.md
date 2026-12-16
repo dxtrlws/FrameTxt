@@ -8,6 +8,15 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.11.0 · Dec 16, 2026
+
+### New
+- **A light theme.** Settings → Appearance: Dark, Light or Match this device. It's kept in each browser, so your phone and laptop can differ. Cards look the same either way.
+- **Pick how dates and times are shown.** Also in Appearance: the time zone (the server's to start with), Dec 15, 2026 / 15 Dec 2026 / 2026-12-15, and a 12- or 24-hour clock. History, Logs and About all follow it.
+- **Settings → Health.** One row for each thing FrameTxt needs (media server, TMDB, AI model, media folder, database, disk space, background tasks), checked every half hour, with a way to fix each problem. A dot in Settings tells you when something needs a look.
+- **Settings → Backups and data.** Go back to a database backup from the page (FrameTxt restarts by itself), save your settings and title styles to a file and load them on another install, put every original picture back on your server, or start over.
+- **Help on Settings → About.** The keyboard shortcuts, what leaves your server and when, credits and the licence, and a diagnostics download to attach to a bug report, with keys and tokens taken out.
+
 ## 1.10.0 · Dec 15, 2026
 
 ### New
