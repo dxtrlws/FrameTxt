@@ -4,6 +4,7 @@
 // The Review page uses the same workspace with the review list as its strip.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { motionOk } from "../a11y";
 import {
   api,
   REPLACED_BY,
@@ -1246,7 +1247,7 @@ function Strip({ items, current, onPick }: { items: StripItem[]; current: number
     // Scroll the strip sideways only (scrollIntoView would also scroll the page).
     const box = ref.current;
     const el = box?.querySelector<HTMLElement>(`[data-card="${current}"]`);
-    if (box && el) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: "smooth" });
+    if (box && el) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: motionOk() ? "smooth" : "auto" });
   }, [current]);
   return (
     <div ref={ref} className="flex gap-2.5 overflow-x-auto pb-2">

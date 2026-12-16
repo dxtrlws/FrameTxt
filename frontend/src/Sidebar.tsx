@@ -67,7 +67,7 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
   const laying = q && !running && q.running + q.queued > 0;
 
   return (
-    <aside className="sticky top-0 hidden h-screen w-[232px] shrink-0 flex-col gap-5 px-4 pt-6 pb-6 xl:flex">
+    <aside className="sticky top-0 hidden h-view w-[232px] shrink-0 flex-col gap-5 px-4 pt-6 pb-6 xl:flex">
       <div className="flex flex-1 flex-col gap-7">
         <div className="px-2">
           <Logo size={20} />
@@ -216,7 +216,7 @@ function activity(status: Status | null): { text: string; detail: string; tone: 
 export function Rail({ path, status }: { path: string; status: Status | null }) {
   const act = activity(status);
   return (
-    <aside className="sticky top-0 hidden h-screen w-[76px] shrink-0 flex-col items-center gap-6 border-r border-line pt-6 pb-5 md:flex xl:hidden">
+    <aside className="sticky top-0 hidden h-view w-[76px] shrink-0 flex-col items-center gap-6 border-r border-line pt-6 pb-5 md:flex xl:hidden">
       <Link href="/" aria-label="FrameTxt" className="pb-2">
         <LogoMark size={26} />
       </Link>

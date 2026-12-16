@@ -263,7 +263,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const main = "flex items-center gap-2.5 px-3 py-1.5 text-[15px] font-bold md:px-5 text-text first:pl-0 enabled:hover:brightness-110 disabled:cursor-default";
 
   return (
-    <div className="flex min-h-screen flex-col gap-6 px-4 pt-5 pb-14 md:gap-9 md:px-8 md:pt-8 xl:px-10" style={pageStyle}>
+    <div className="flex min-h-view flex-col gap-6 px-4 pt-5 pb-14 md:gap-9 md:px-8 md:pt-8 xl:px-10" style={pageStyle}>
       <Link href="/" className="self-start text-sm font-medium text-soft hover:text-text">
         ← Library
       </Link>

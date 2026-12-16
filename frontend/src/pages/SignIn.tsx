@@ -70,7 +70,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
 
   return (
     <div
-      className="flex min-h-screen flex-col items-center justify-center gap-7 px-4 py-16"
+      className="flex min-h-view flex-col items-center justify-center gap-7 px-4 py-16"
       style={{ background: "radial-gradient(ellipse 60% 50% at 50% 0%, rgba(242,162,58,0.08), transparent 70%), var(--color-ground)" }}
     >
       <Logo size={30} />

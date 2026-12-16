@@ -432,7 +432,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
       <div
         role="dialog"
         aria-modal
-        className="flex max-h-[92vh] w-[1180px] max-w-full flex-col gap-5 overflow-auto rounded-t-2xl border border-line bg-surface p-4 pb-[calc(16px+env(safe-area-inset-bottom))] md:max-h-full md:rounded-2xl md:p-7"
+        className="flex max-h-view-92 w-[1180px] max-w-full flex-col gap-5 overflow-auto rounded-t-2xl border border-line bg-surface p-4 pb-[calc(16px+env(safe-area-inset-bottom))] md:max-h-full md:rounded-2xl md:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-6">

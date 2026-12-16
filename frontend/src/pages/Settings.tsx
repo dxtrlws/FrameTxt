@@ -287,9 +287,9 @@ export function Settings(props: Props) {
   if (!split && !section) return <SettingsIndex status={props.status} />;
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-view">
       {split && (
-        <nav className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col gap-7 overflow-y-auto border-x border-line px-4 pt-9 pb-6">
+        <nav className="sticky top-0 flex h-view w-[248px] shrink-0 flex-col gap-7 overflow-y-auto border-x border-line px-4 pt-9 pb-6">
           <h1 className="px-2.5 font-display text-[26px] leading-none font-extrabold tracking-[-0.03em]">Settings</h1>
           {GROUPS.map((g) => (
             <div key={g.name} className="flex flex-col gap-1">

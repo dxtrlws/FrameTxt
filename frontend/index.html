@@ -14,6 +14,13 @@
           document.querySelector('meta[name="theme-color"]').content = "#F4F4F5";
         }
       } catch (e) {}
+      // Settings → Appearance → Accessibility (a11y.ts keeps these in step after that).
+      try {
+        var r = document.documentElement, s = localStorage.getItem("frametxt.textsize"), m = localStorage.getItem("frametxt.motion");
+        if (s === "larger" || s === "largest") r.dataset.textSize = s;
+        if (m === "less" || m === "full") r.dataset.motion = m;
+        if (localStorage.getItem("frametxt.contrast") === "more") r.dataset.contrast = "more";
+      } catch (e) {}
     </script>
     <title>FrameTxt</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />

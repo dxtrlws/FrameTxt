@@ -3,6 +3,7 @@
 // never in the top part); the server checks the rules again on save.
 
 import type Konva from "konva";
+import { pageZoom, useA11y } from "../a11y";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Image as KImage, Layer, Rect, Stage, Text as KText } from "react-konva";
 import type { Box } from "../api";
@@ -50,6 +51,16 @@ export function CardStage({ doc, sources, faces = [], showFaces = false, onChang
     return c;
   }, [W, H]);
   const imageNode = useRef<Konva.Image>(null);
+
+  // A bigger Text size zooms the page, which would stretch the canvas and blur it: draw it with that many more pixels.
+  const layerRef = useRef<Konva.Layer>(null);
+  const { textSize } = useA11y();
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    layer.getCanvas().setPixelRatio((window.devicePixelRatio || 1) * pageZoom());
+    layer.batchDraw();
+  }, [textSize, scale]);
   const frame = useRef(0);
   useEffect(() => {
     if (!sources) return;
@@ -83,7 +94,7 @@ export function CardStage({ doc, sources, faces = [], showFaces = false, onChang
     <div ref={wrap} className="relative aspect-video w-full overflow-hidden rounded-lg bg-raised">
       {scale > 0 && (
         <Stage width={width} height={width * (H / W)} scaleX={scale} scaleY={scale}>
-          <Layer listening={editable}>
+          <Layer ref={layerRef} listening={editable}>
             <KImage ref={imageNode} image={sources ? canvas : undefined} width={W} height={H} listening={false} />
             {showFaces &&
               faces.map((f, i) => (

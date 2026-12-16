@@ -105,7 +105,7 @@ export function Setup({
 
   return (
     <div
-      className="flex min-h-screen flex-col gap-6 px-4 pt-6 pb-[calc(32px+env(safe-area-inset-bottom))] md:px-8 md:pt-10 lg:flex-row lg:items-center lg:justify-center lg:gap-[72px] lg:px-10 lg:py-16"
+      className="flex min-h-view flex-col gap-6 px-4 pt-6 pb-[calc(32px+env(safe-area-inset-bottom))] md:px-8 md:pt-10 lg:flex-row lg:items-center lg:justify-center lg:gap-[72px] lg:px-10 lg:py-16"
       style={{ background: "radial-gradient(ellipse 70% 60% at 30% 20%, rgba(242,162,58,0.08), transparent 70%), var(--color-ground)" }}
     >
       {/* Phone and tablet: the steps as a bar across the top */}
