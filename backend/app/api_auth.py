@@ -3,6 +3,7 @@ browsers, and "Skip sign-in at home"."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from . import auth, events, settings_store
 from .db import get_db
-from .models import AuthSession, User, utcnow
+from .models import AuthSession, Event, User, utcnow
 
 router = APIRouter(prefix="/api/auth", max_body_size=64 * 1024)  # signed out: a username and a password
 
@@ -85,19 +86,26 @@ def setup(body: Credentials, request: Request, response: Response, db: Session =
 @router.post("/login")
 def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
     spot = _where(request)
+    agent = request.headers.get("user-agent")
     wait = auth.wait_seconds(spot.ip, body.username, at_home=auth.trusted_home(db, spot))
     if wait:
+        if auth.note_blocked(spot.ip):
+            events.log(db, "user", "sign_in_blocked", None, username=body.username.strip()[:64], ip=spot.ip,
+                       browser=auth.describe_agent(agent))
+            db.commit()
         raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.", headers={"Retry-After": str(wait)})
     user = auth.check_login(db, body.username, body.password)
     if user is None:
         auth.record_failure(spot.ip, body.username)
-        events.log(db, "user", "sign_in_failed", None, username=body.username.strip()[:64], ip=spot.ip)
+        events.log(db, "user", "sign_in_failed", None, username=body.username.strip()[:64], ip=spot.ip,
+                   browser=auth.describe_agent(agent))
         db.commit()
         raise HTTPException(401, "Wrong username or password.")
     auth.clear_failures(spot.ip, body.username)
     auth.clean_expired(db)
-    token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=request.headers.get("user-agent"), ip=spot.ip)
-    events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(request.headers.get("user-agent")))
+    confirmed = not auth.needs_confirming(db, user.id, spot, agent)
+    token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=agent, ip=spot.ip, confirmed=confirmed)
+    events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(agent), new=not confirmed)
     db.commit()
     _set_cookie(request, response, token, body.remember)
     return {"username": user.username}
@@ -151,13 +159,21 @@ def account(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
             {
                 "id": s.id,
                 "browser": auth.describe_agent(s.user_agent),
+                "device": auth.device_kind(s.user_agent),
                 "ip": s.ip,
+                "home": auth.at_home(db, s.ip),
                 "created_at": auth.iso(s.created_at),
                 "last_seen_at": auth.iso(s.last_seen_at),
+                "expires_at": auth.iso(s.expires_at),
+                "persistent": s.persistent,
                 "current": s.id == who.session_id,
+                # "New" until confirmed; a browser can't vouch for itself, so it's never "New" to itself
+                "new": not s.confirmed and s.id != who.session_id,
             }
             for s in rows
         ],
+        "keep_days": auth.LONG.days,
+        "idle_hours": int(auth.SHORT.total_seconds() // 3600),
     }
 
 
@@ -171,6 +187,64 @@ def sign_out_session(session_id: int, request: Request, db: Session = Depends(ge
     events.log(db, "user", "signed_out_browser", who.user_id, browser=auth.describe_agent(row.user_agent), ip=row.ip)
     db.commit()
     return {"ok": True}
+
+
+@router.post("/sessions/{session_id}/confirm")
+def confirm_session(session_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, bool]:
+    """ "Yes, it was me" for a browser that signed in from outside the home network."""
+    who = _visitor(request)
+    row = db.get(AuthSession, session_id)
+    if row is None or row.user_id != who.user_id:
+        raise HTTPException(404, "That browser isn't signed in.")
+    if row.id == who.session_id:
+        raise HTTPException(403, "Say it was you from another browser, or from your home network.")
+    row.confirmed = True
+    events.log(db, "user", "confirmed_browser", who.user_id, browser=auth.describe_agent(row.user_agent), ip=row.ip)
+    db.commit()
+    return {"ok": True}
+
+
+SIGN_IN_ACTIONS = ("signed_in", "sign_in_failed", "sign_in_blocked", "account_created")
+RECENT_DAYS = 30
+
+
+@router.get("/sign-ins")
+def recent_sign_ins(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """The last 30 days of sign-ins, wrong passwords (a run of them from one address is one line) and
+    addresses made to wait, newest first."""
+    who = _visitor(request)
+    found = db.scalars(
+        select(Event)
+        .where(Event.entity_type == "user", Event.action.in_(SIGN_IN_ACTIONS), Event.ts >= utcnow() - timedelta(days=RECENT_DAYS))
+        .order_by(Event.ts.desc(), Event.id.desc())
+        .limit(500)
+    )
+    rows: list[dict[str, Any]] = []
+    for e in found:
+        d = e.details or {}
+        name = str(d.get("username") or "")
+        last = rows[-1] if rows else None
+        if (e.action == "sign_in_failed" and last and last["kind"] == "wrong_password" and last["ip"] == d.get("ip")
+                and last["_name"] == name.lower()):
+            last["tries"] += 1
+            continue
+        if len(rows) >= 50:
+            break
+        rows.append({
+            "at": auth.iso(e.ts),
+            "kind": {"signed_in": "signed_in", "sign_in_failed": "wrong_password", "sign_in_blocked": "made_to_wait",
+                     "account_created": "account_created"}[e.action],
+            "tries": 1,
+            "browser": d.get("browser"),
+            "ip": d.get("ip"),
+            "home": auth.at_home(db, d.get("ip")),
+            # The name tried, when it isn't the owner's (a guesser trying "admin")
+            "username": name if name and name.lower() != who.username.lower() else None,
+            "_name": name.lower(),
+        })
+    for r in rows:
+        r.pop("_name")
+    return {"days": RECENT_DAYS, "sign_ins": rows}
 
 
 @router.post("/sessions/sign-out-others")

@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -181,6 +181,9 @@ def test_upgrading_keeps_cards(tmp_path, start):
     if "card_version" in tables:
         insert("card_version", card_id=card, version_no=1)
     insert("job", card_id=card, type="layout", status="succeeded")
+    if "auth_session" in tables:
+        user = insert("app_user", username="owner", password_hash="x")
+        insert("auth_session", user_id=user, token_hash="t" * 64, expires_at="2027-01-01 00:00:00")
     con.commit()
 
     renamed = {"plex_server": "media_server"}  # 0008
@@ -222,3 +225,7 @@ def test_upgrading_keeps_cards(tmp_path, start):
     # 0012: what a send changed in Plex labels, on the card and on each link (empty until a send changes some)
     assert con.execute("select label_changes from card").fetchone() == (None,)
     assert "label_changes" in {r[1] for r in con.execute("pragma table_info(episode_link)")}
+    # 0013: browsers signed in before the update count as confirmed (no heads-up about them)
+    if "auth_session" in tables:
+        assert con.execute("select confirmed from auth_session").fetchone() == (1,)
+    assert "confirmed" in {r[1] for r in con.execute("pragma table_info(auth_session)")}
