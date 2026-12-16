@@ -234,3 +234,49 @@ def test_whats_new_api(client):
     assert client.get("/api/whats-new").json()["show"] is False
     log = client.get("/api/changelog").json()["entries"]
     assert all(updates.version_key(e["version"]) <= updates.version_key(__version__) for e in log)
+
+
+def test_redact_hides_secrets_and_tokens_in_addresses():
+    from app import diagnostics
+
+    text = (
+        "GET http://plex:32400/library?X-Plex-Token=plexsecret99&x=1 "
+        "Authorization: Bearer abcdefghijklmnop key sk-ant-0123456789abcdefXYZ tmdb=my-tmdb-key-123 short=abc"
+    )
+    out = diagnostics.redact(text, ["my-tmdb-key-123"])
+    for gone in ("plexsecret99", "abcdefghijklmnop", "sk-ant-0123456789abcdefXYZ", "my-tmdb-key-123"):
+        assert gone not in out
+    assert "X-Plex-Token=(hidden)&x=1" in out and "short=abc" in out
+
+
+def test_diagnostics_zip_leaves_out_every_secret(client, monkeypatch):
+    import io
+    import zipfile
+
+    from app import applog, crypto, diagnostics, settings_store
+    from app.db import session_scope
+    from app.models import AIModel, MediaServer
+
+    tmdb, plex, ai, hook = "tmdb-key-0123456789", "plex-token-abcdef", "ai-key-zyxwvu98765", "hook-code-55555"
+    with session_scope() as db:
+        settings_store.put(db, settings_store.TMDB_KEY, tmdb, secret=True)
+        settings_store.put(db, settings_store.WEBHOOK_CODE_KEY, hook, secret=True)
+        settings_store.put(db, settings_store.STILLS_PREFER_KEY, "plex")
+        db.add(MediaServer(server_uid="diag", name="Den", base_url="http://den:32400", token=crypto.encrypt(plex)))
+        db.add(AIModel(name="Mine", provider="anthropic", model="some-model", api_key=crypto.encrypt(ai)))
+    # Secrets that leaked into the log by mistake are taken out too.
+    monkeypatch.setattr(applog, "full_text", lambda: f"sent with {plex} and {tmdb}\nwebhook?code={hook}\nai {ai}\n")
+
+    r = client.get("/api/about/diagnostics")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert "frametxt-diagnostics-" in r.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert sorted(z.namelist()) == ["README.txt", "about.json", "frametxt.log", "servers.json", "settings.json"]
+        everything = "\n".join(z.read(n).decode() for n in z.namelist())
+        settings = z.read("settings.json").decode()
+        servers = z.read("servers.json").decode()
+    for secret in (tmdb, plex, ai, hook):
+        assert secret not in everything
+    assert f'"{settings_store.TMDB_KEY}": "{diagnostics.HIDDEN}"' in settings
+    assert f'"{settings_store.STILLS_PREFER_KEY}": "plex"' in settings
+    assert "http://den:32400" in servers and '"has_key": true' in servers
