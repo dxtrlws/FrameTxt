@@ -109,12 +109,53 @@ def test_update_from_before_whats_new_shows_this_version(sample, db):
     assert [e["version"] for e in got["entries"]] == ["2.0.0"]
 
 
+RELEASE_BODY = """A security update. Update the image as usual.
+
+### Fixed
+- **Skip sign-in at home let everyone in.** Everyone signs in now.
+- **A flood of requests could crash FrameTxt.** Requests have a size limit
+  now, and sign-in checks run two at a time.
+
+### Changed
+- **A safer `docker-compose.yml`.** [Download the new one](https://example.com/compose.yml) or copy the lines.
+  - Lines for a reverse proxy are in it too.
+  - If you run as root, remove the cap lines.
+
+No database changes.
+
+### Things to know
+- The database update runs by itself.
+
+### Update
+`docker compose pull && docker compose up -d`
+"""
+
+
+def test_release_notes_keep_new_fixed_changed_points():
+    assert updates.release_notes(RELEASE_BODY) == [
+        {
+            "title": "Fixed",
+            "items": [
+                "**Skip sign-in at home let everyone in.** Everyone signs in now.",
+                "**A flood of requests could crash FrameTxt.** Requests have a size limit now, and sign-in checks run two at a time.",
+            ],
+        },
+        # Sub-points and the paragraph after them stay on GitHub; a link keeps its text.
+        {"title": "Changed", "items": ["**A safer `docker-compose.yml`.** Download the new one or copy the lines."]},
+    ]
+    assert updates.release_notes(None) == [] and updates.release_notes("Just a paragraph.") == []
+    assert updates.release_notes("## FIXED\n* **Lower-case heading and star.**") == [
+        {"title": "Fixed", "items": ["**Lower-case heading and star.**"]}
+    ]
+
+
 def test_update_check(monkeypatch, db):
     from fakehttp import FakeHTTP
 
     monkeypatch.setenv("FRAMETXT_UPDATE_CHECK", "1")
     monkeypatch.setattr(updates, "__version__", "1.5.0")
-    reply = {"tag_name": "v1.6.0", "html_url": "https://github.com/x/releases/tag/v1.6.0", "published_at": "2026-12-02T10:00:00Z"}
+    reply = {"tag_name": "v1.6.0", "html_url": "https://github.com/x/releases/tag/v1.6.0", "published_at": "2026-12-02T10:00:00Z",
+             "body": "### New\n- **Releases on About.** The newest releases are on Settings → About."}
     routes = {("GET", "/repos/dxtrlws/FrameTxt/releases/latest"): lambda req: (200, reply)}
     with FakeHTTP(routes) as srv:
         monkeypatch.setattr(updates, "RELEASES_URL", srv.url + "/repos/dxtrlws/FrameTxt/releases/latest")
@@ -122,6 +163,8 @@ def test_update_check(monkeypatch, db):
         got = updates.check_now()
         assert got["latest"] == "1.6.0" and got["newer"] is True and got["error"] is None
         assert got["next_at"] is not None
+        assert got["notes"] == [{"title": "New", "items": ["**Releases on About.** The newest releases are on Settings → About."]}]
+        assert got["releases_url"] == updates.RELEASES_PAGE
         assert srv.requests[-1]["headers"]["User-Agent"].startswith("FrameTxt/")
     db.commit()
     assert updates.due(db) is False  # checked today
@@ -129,7 +172,7 @@ def test_update_check(monkeypatch, db):
     with FakeHTTP({}) as srv:  # 404: no releases
         monkeypatch.setattr(updates, "RELEASES_URL", srv.url + "/nothing")
         got = updates.check_now()
-        assert got["error"] and got["newer"] is False
+        assert got["error"] and got["newer"] is False and got["notes"] == []
 
     monkeypatch.setenv("FRAMETXT_UPDATE_CHECK", "0")  # turned off for the whole install
     db.commit()

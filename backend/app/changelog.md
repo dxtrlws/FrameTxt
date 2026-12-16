@@ -1,7 +1,8 @@
 # What's new in FrameTxt
 
 <!--
-Shown in the app: the "What's new" window after an update, and Settings → About → What's new.
+Shown in the app: the "What's new" window after an update, and Settings → About → Releases. The bold start of
+a line is its headline there, so start every line with one.
 Add an entry for every release (docs/RELEASE.md). Keep it short and plain: what people will notice.
 Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", then "- " lines.
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.

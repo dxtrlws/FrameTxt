@@ -13,7 +13,7 @@ the minor version and `latest`.
 3. **Version:** set `__version__` in `backend/app/__init__.py` and `version` in `frontend/package.json`
    (and the two `version` lines at the top of `frontend/package-lock.json`) to the new version (e.g. `1.0.0`).
    **Changelog:** `backend/app/changelog.md` needs an entry for it, `## 1.0.0 · <date>`, short and plain. It's
-   what the "What's new" window shows after people update, and Settings → About → What's new
+   what the "What's new" window shows after people update, and Settings → About → Releases
    (`test_shipped_changelog_has_this_version` fails without it). An entry for a version that isn't out yet stays
    hidden. Commit: `Release 1.0.0`.
 4. **Try the image:** `docker compose up -d --build` on a test machine; sign in, lay out a show, send
@@ -24,7 +24,9 @@ the minor version and `latest`.
    **Public** so Unraid and `docker compose pull` can fetch it without signing in.
 7. **Release notes:** GitHub → Releases → Draft a new release from the tag; list what changed and any
    steps people need (new settings, migrations run automatically). Start from the changelog entry. Settings →
-   About reads the latest release from GitHub to tell people a new version is out.
+   About reads the latest release from GitHub to tell people a new version is out, and shows the bold start of
+   each `- ` line under its `### New` / `### Fixed` / `### Changed` headings before they update (other headings,
+   sub-points and paragraphs stay on GitHub), so keep those headings.
 8. **Check the published image:** `docker pull ghcr.io/dxtrlws/frametxt:1.0.0`, start it with the
    compose file from `main`, and open the web UI.
 

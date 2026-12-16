@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, timeAgo, type AboutConfig, type AboutInfo, type AboutTask, type UpdateState } from "../api";
+import {
+  api,
+  ApiError,
+  timeAgo,
+  type AboutConfig,
+  type AboutInfo,
+  type AboutTask,
+  type ChangelogEntry,
+  type ChangelogSection,
+  type UpdateState,
+} from "../api";
 import { Link } from "../router";
 import { Banner, Button, cx, Spinner, Toggle } from "../ui";
-import { ChangelogDialog } from "../WhatsNew";
+import { ChangelogDialog, headline, Inline, sectionColor, YouHaveThis } from "../WhatsNew";
 import { formatBytes } from "./SettingsStorage";
 import { server } from "../server";
 
@@ -173,7 +183,6 @@ function Panel({ label, action, children, className }: { label: string; action?:
 
 function VersionPanel({ update, onUpdate }: { update: UpdateState; onUpdate: (u: UpdateState) => void }) {
   const [busy, setBusy] = useState(false);
-  const [showLog, setShowLog] = useState(false);
   const check = async () => {
     setBusy(true);
     try {
@@ -198,14 +207,6 @@ function VersionPanel({ update, onUpdate }: { update: UpdateState; onUpdate: (u:
     line = (
       <>
         <strong className="font-bold">FrameTxt {update.latest}</strong> is out. You have {update.current}.
-        {update.url && (
-          <>
-            {" "}
-            <a href={update.url} target="_blank" rel="noreferrer" className="font-semibold text-review hover:underline">
-              Release notes
-            </a>
-          </>
-        )}
       </>
     );
   } else if (update.latest) {
@@ -227,16 +228,11 @@ function VersionPanel({ update, onUpdate }: { update: UpdateState; onUpdate: (u:
     <Panel
       label="Version and updates"
       action={
-        <div className="flex gap-1">
-          {!update.locked_off && (
-            <Button onClick={check} busy={busy}>
-              Check now
-            </Button>
-          )}
-          <Button variant="ghost" onClick={() => setShowLog(true)}>
-            What's new
+        !update.locked_off && (
+          <Button onClick={check} busy={busy}>
+            Check now
           </Button>
-        </div>
+        )
       }
     >
       <div className="flex flex-col gap-3">
@@ -259,7 +255,171 @@ function VersionPanel({ update, onUpdate }: { update: UpdateState; onUpdate: (u:
           <Toggle checked={update.on} onChange={toggle} label="Check for updates once a day" />
         </div>
       </div>
-      {showLog && <ChangelogDialog onClose={() => setShowLog(false)} />}
+    </Panel>
+  );
+}
+
+// -- releases --------------------------------------------------------------------------------
+
+/** "Dec 15, 2026" → "Dec 15" this year; other years keep theirs. */
+function shortDate(date: string | null): string {
+  if (!date) return "";
+  const m = /^(.*?),\s*(\d{4})$/.exec(date.trim());
+  return m && Number(m[2]) === new Date().getFullYear() ? m[1] : date;
+}
+
+/** A GitHub time ("2026-12-16T10:00:00Z") as "Dec 16" (with the year when it isn't this year). */
+function isoDate(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  return d.getFullYear() === new Date().getFullYear() ? day : `${day}, ${d.getFullYear()}`;
+}
+
+type Release = {
+  version: string;
+  date: string;
+  sections: ChangelogSection[];
+  /** available: out on GitHub, not installed; installed: the version you have; older: before it. */
+  kind: "available" | "installed" | "older";
+  url?: string | null;
+};
+
+const VERSION_COLOR: Record<Release["kind"], string> = { available: "text-stale", installed: "text-text", older: "text-[#c9c9ce]" };
+const DOT_STYLE: Record<Release["kind"], string> = {
+  available: "border-2 border-stale",
+  installed: "bg-text",
+  older: "border-2 border-[#55555c]",
+};
+
+function ReleaseRow({ release: r, everything }: { release: Release; everything: boolean }) {
+  const lines = r.sections.flatMap((s) => s.items.map((item, i) => ({ key: `${s.title}-${i}`, title: s.title, item })));
+  return (
+    <div className="flex flex-col gap-2 md:flex-row md:gap-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 md:w-32 md:flex-col md:items-start md:gap-0.5">
+        <span className={cx("font-display text-2xl leading-7 font-extrabold tracking-[-0.02em]", VERSION_COLOR[r.kind])}>{r.version}</span>
+        <span className={cx("text-xs", r.kind === "available" ? "font-semibold text-stale" : "text-subtle")}>
+          {r.kind === "available" ? ["Available", r.date].filter(Boolean).join(" · ") : r.date}
+        </span>
+        {r.kind === "installed" && (
+          <span className="md:pt-1.5">
+            <YouHaveThis />
+          </span>
+        )}
+      </div>
+      <div aria-hidden className="hidden w-3 shrink-0 flex-col items-center pt-[9px] md:flex">
+        <span className={cx("h-[11px] w-[11px] shrink-0 rounded-full", DOT_STYLE[r.kind])} />
+        <span className={cx("w-px flex-1", r.kind === "available" ? "bg-stale/35" : "bg-raised")} />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-2 pb-7 md:pt-1">
+        {lines.map((l) => (
+          <div key={l.key} className="flex gap-3">
+            <span className={cx("w-[68px] shrink-0 pt-[3px] text-[11px] leading-[14px] font-bold tracking-[0.08em] uppercase", sectionColor(l.title))}>
+              {l.title}
+            </span>
+            <span
+              className={cx(
+                "min-w-0 flex-1 text-sm",
+                everything ? "leading-[22px] text-muted" : "leading-5",
+                !everything && (r.kind === "older" ? "text-[#c9c9ce]" : "font-medium text-text"),
+              )}
+            >
+              <Inline text={everything ? l.item : headline(l.item)} />
+            </span>
+          </div>
+        ))}
+        {r.kind === "available" && r.url && (
+          <a
+            href={r.url}
+            target="_blank"
+            rel="noreferrer"
+            className={cx("self-start text-[13px] font-bold text-stale hover:underline", lines.length > 0 && "ml-[80px]")}
+          >
+            Release notes on GitHub ↗
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const MODES = [
+  { label: "Headlines", everything: false },
+  { label: "Everything", everything: true },
+] as const;
+
+/** The newest releases as a timeline: one that's out but not installed (from GitHub), the one you have, and the
+ * one before (three in all); every release is in the What's new window. */
+function ReleasesPanel({ update }: { update: UpdateState }) {
+  const [entries, setEntries] = useState<ChangelogEntry[] | null>(null);
+  const [error, setError] = useState(false);
+  const [everything, setEverything] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => {
+    api
+      .get<{ entries: ChangelogEntry[] }>("/api/changelog")
+      .then((r) => setEntries(r.entries))
+      .catch(() => setError(true));
+  }, []);
+
+  const shown: Release[] = [];
+  if (update.newer && update.latest) {
+    shown.push({ version: update.latest, date: isoDate(update.published_at), sections: update.notes ?? [], kind: "available", url: update.url });
+  }
+  const all = entries ?? [];
+  for (const e of all.slice(0, 3 - shown.length)) {
+    shown.push({ version: e.version, date: shortDate(e.date), sections: e.sections, kind: e.version === update.current ? "installed" : "older" });
+  }
+  const rest = all.slice(shown.filter((r) => r.kind !== "available").length);
+  const oldest = rest[rest.length - 1];
+
+  return (
+    <Panel
+      label="Releases"
+      action={
+        <div role="group" aria-label="How much of each release to show" className="flex gap-1 rounded-full bg-ground p-[3px]">
+          {MODES.map((m) => (
+            <button
+              key={m.label}
+              type="button"
+              aria-pressed={everything === m.everything}
+              onClick={() => setEverything(m.everything)}
+              className={cx(
+                "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                everything === m.everything ? "bg-raised text-text" : "text-muted hover:text-text",
+              )}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <div className="flex flex-col pt-1">
+        {shown.map((r) => (
+          <ReleaseRow key={r.version} release={r} everything={everything} />
+        ))}
+        {error && <p className="pb-5 text-sm text-muted">Couldn't load the list of changes.</p>}
+        {!entries && !error && <Spinner className="mb-5 text-muted" />}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-3.5">
+          {all.length > 0 && (
+            <button type="button" onClick={() => setShowAll(true)} className="text-left text-[13px] font-bold text-text hover:underline md:w-[156px]">
+              See all {all.length} releases
+            </button>
+          )}
+          {oldest && (
+            <span className="hidden min-w-0 flex-1 text-[13px] text-subtle md:block">
+              {rest.length === 1 ? rest[0].version : `${rest[0].version} back to ${oldest.version}`}
+              {oldest.date ? ` · ${shortDate(oldest.date)}` : ""}
+            </span>
+          )}
+          <a href={update.releases_url} target="_blank" rel="noreferrer" className="ml-auto text-[13px] font-semibold text-muted hover:text-text">
+            Releases on GitHub ↗
+          </a>
+        </div>
+      </div>
+      {showAll && <ChangelogDialog update={update} onClose={() => setShowAll(false)} />}
     </Panel>
   );
 }
@@ -403,6 +563,7 @@ export function AboutSettings() {
               setInfo({ ...info, update });
               void load();
             }} />
+          <ReleasesPanel update={info.update} />
           <ConfigPanel info={info} />
           <TasksPanel tasks={info.tasks} />
         </>
