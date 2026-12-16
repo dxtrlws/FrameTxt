@@ -702,6 +702,7 @@ export type AboutConfig = {
   sign_in: { skip_at_home: boolean };
   workers: number;
   sync_hours: number;
+  sync: { mode: "hours" | "daily" | "off"; hours: number; at: string; from_env: boolean };
   timezone: { name: string; offset: string };
   platform: { docker: boolean; system: string; python: string; sqlite: string; user: string | null; arch: string };
   version: string;

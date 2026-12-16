@@ -42,7 +42,6 @@ UPDATE_KEEP = 5
 DAILY_KEEP = 7
 MANUAL_KEEP = 5
 KEEP = {"update": UPDATE_KEEP, "daily": DAILY_KEEP, "manual": MANUAL_KEEP, "restore": 3, "reset": 3}
-DAILY_EVERY = timedelta(hours=24)
 _NAME = re.compile(r"^frametxt-(update|daily|manual|restore|reset)-(\d{8}-\d{6})(?:-([0-9A-Za-z_]+))?\.db$")
 _lock = threading.Lock()
 
@@ -176,15 +175,28 @@ def before_migrations() -> Backup | None:
         return None
 
 
+def newest_daily() -> Backup | None:
+    return next((b for b in listing() if b.kind == "daily"), None)
+
+
+def next_daily_at() -> datetime:
+    """When the daily backup is made next: at the time set in Settings → Schedules (naive UTC)."""
+    from . import schedules
+    from .db import session_scope
+
+    newest = newest_daily()
+    with session_scope() as db:
+        return schedules.next_backup(db, newest.made if newest else None, _now())
+
+
 def daily_due() -> bool:
-    newest = next((b for b in listing() if b.kind == "daily"), None)
-    return newest is None or _now() - newest.made >= DAILY_EVERY
+    return next_daily_at() <= _now()
 
 
 class BackupScheduler:
-    """Checks every hour whether today's backup is due."""
+    """Checks every minute whether today's backup is due (it's made at the time set in Settings → Schedules)."""
 
-    def __init__(self, check_every: float = 3600) -> None:
+    def __init__(self, check_every: float = 60) -> None:
         self.check_every = check_every
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -198,7 +210,7 @@ class BackupScheduler:
         self._stop.set()
 
     def _loop(self) -> None:
-        wait = 60.0  # first check a minute after start-up, then every hour
+        wait = 60.0  # first check a minute after start-up, then every minute
         while not self._stop.wait(wait):
             wait = self.check_every
             try:

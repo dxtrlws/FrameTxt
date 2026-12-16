@@ -93,7 +93,7 @@ export function formatDateTime(
   return `${day(p, d.date, withYear)}${d.date === "iso" ? " " : ", "}${clock(p, d.clock, full || seconds)}`;
 }
 
-/** "Today, 4:00 PM", "Yesterday, 9:14 PM", else as formatDateTime. */
+/** "Today, 4:00 PM", "Yesterday, 9:14 PM", "Tomorrow, 3:00 AM", else as formatDateTime. */
 export function formatWhen(value: string | Date | null | undefined, { d = current, now = new Date() }: Opts = {}): string {
   const date = toDate(value);
   if (!date) return "";
@@ -103,7 +103,15 @@ export function formatWhen(value: string | Date | null | undefined, { d = curren
   const diff = Math.round((key(parts(now, tz)) - key(p)) / 86_400_000);
   if (diff === 0) return `Today, ${clock(p, d.clock)}`;
   if (diff === 1) return `Yesterday, ${clock(p, d.clock)}`;
+  if (diff === -1) return `Tomorrow, ${clock(p, d.clock)}`;
   return formatDateTime(date, { d, now });
+}
+
+/** A time of day kept as "HH:MM" ("16:00"), shown as "4:00 PM" or "16:00". */
+export function formatClock(hhmm: string, { d = current }: { d?: Display } = {}): string {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (!m) return hhmm;
+  return clock({ y: 0, m: 1, d: 1, h: Number(m[1]), min: Number(m[2]), s: 0 }, d.clock);
 }
 
 /** "UTC−05:00" for a zone right now. */

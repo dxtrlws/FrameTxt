@@ -336,7 +336,7 @@ def recover_interrupted_jobs() -> None:
 
 
 def schedule_hours() -> float:
-    """How often the scheduled sync runs (FRAMETXT_SYNC_HOURS; 0 turns it off)."""
+    """FRAMETXT_SYNC_HOURS: how often the scheduled sync runs until it's set in Settings → Schedules (0: off)."""
     try:
         return max(0.0, float(os.environ.get("FRAMETXT_SYNC_HOURS", "6")))
     except ValueError:
@@ -348,15 +348,15 @@ def iso_now() -> str:
 
 
 class SyncScheduler:
-    """Runs a sync every `hours` hours while a server is connected (0 turns it off)."""
+    """Runs the scheduled sync while a server is connected: every few hours or once a day at a set time, as
+    picked in Settings → Schedules (schedules.py). Looks once a minute, so a change there counts at once."""
 
-    def __init__(self, hours: float) -> None:
-        self.hours = hours
+    def __init__(self) -> None:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        if self.hours <= 0 or self._thread is not None:
+        if self._thread is not None:
             return
         self._thread = threading.Thread(target=self._loop, name="sync-scheduler", daemon=True)
         self._thread.start()
@@ -365,25 +365,25 @@ class SyncScheduler:
         self._stop.set()
 
     def _loop(self) -> None:
-        interval = self.hours * 3600
+        from . import schedules
+
         while not self._stop.wait(60):
             try:
                 with session_scope() as db:
                     server = servers.current_server(db)
                     if server is None:
                         continue
-                    last = server.last_sync_at
                     enabled = db.scalars(
                         select(Library.id).where(Library.server_id == server.id, Library.enabled.is_(True))
                     ).first()
                     recent = latest_job(db)
                     last_attempt = (recent.finished_at or recent.created_at) if recent is not None else None
-                if enabled is None:
+                    due = schedules.sync_due(db, server.last_sync_at, utcnow())
+                if enabled is None or not due:
                     continue
                 # After a failure (e.g. Plex is down) wait 15 minutes before trying again.
                 if last_attempt is not None and (utcnow() - last_attempt).total_seconds() < 900:
                     continue
-                if last is None or (utcnow() - last).total_seconds() >= interval:
-                    start_sync("scheduled")
+                start_sync("scheduled")
             except Exception:  # noqa: BLE001
                 log.exception("Scheduled sync check failed")
