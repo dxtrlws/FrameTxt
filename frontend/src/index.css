@@ -71,6 +71,73 @@
   --color-picked: #ffffff;
 }
 
+/* Settings → Appearance → Accessibility → Stronger contrast: brighter secondary text, firmer edges. */
+:root[data-contrast="more"] {
+  --color-muted: #c6c6cc;
+  --color-subtle: #b2b2b9;
+  --color-soft: #e4e4e7;
+  --color-dim: #d6d6da;
+  --color-line: #4a4a52;
+  --color-edge: #5c5c64;
+  --color-edge-strong: #76767e;
+}
+:root[data-theme="light"][data-contrast="more"] {
+  --color-muted: #45454c;
+  --color-subtle: #55555c;
+  --color-soft: #27272a;
+  --color-dim: #34343a;
+  --color-line: #b9b9c0;
+  --color-edge: #a1a1aa;
+  --color-edge-strong: #71717a;
+}
+
+/* Text size: the whole page is zoomed, so words, buttons and pictures grow together. --zoom lets heights tied to
+   the window (h-view, max-h-view-*) stay the window's size. Keep in step with ZOOM in a11y.ts. */
+:root {
+  --zoom: 1;
+}
+:root[data-text-size="larger"] {
+  --zoom: 1.125;
+  zoom: 1.125;
+}
+:root[data-text-size="largest"] {
+  --zoom: 1.25;
+  zoom: 1.25;
+}
+
+/* Motion: "Less motion", or "Match this device" when the device asks for less. Loading spinners keep turning. */
+:root[data-motion="less"] {
+  scroll-behavior: auto !important;
+}
+:root[data-motion="less"] *:not(.animate-spin, .animate-pulse),
+:root[data-motion="less"] *::before,
+:root[data-motion="less"] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) *:not(.animate-spin, .animate-pulse),
+  :root:not([data-motion="full"]) *::before,
+  :root:not([data-motion="full"]) *::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+@utility h-view {
+  height: calc(100dvh / var(--zoom));
+}
+@utility min-h-view {
+  min-height: calc(100dvh / var(--zoom));
+}
+@utility max-h-view-92 {
+  max-height: calc(92dvh / var(--zoom));
+}
+
 @layer base {
   html,
   body,
@@ -108,6 +175,10 @@
   :focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+  }
+  :root[data-contrast="more"] :focus-visible {
+    outline-width: 3px;
+    outline-offset: 3px;
   }
 }
 

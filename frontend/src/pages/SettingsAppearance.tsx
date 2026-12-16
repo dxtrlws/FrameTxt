@@ -1,9 +1,10 @@
-// Settings → Appearance: the theme (this browser only) and how dates and times are shown (everywhere).
+// Settings → Appearance: the theme and accessibility (this browser only) and how dates and times are shown (everywhere).
 import { useMemo, useState, type ReactNode } from "react";
 import { api, ApiError, type Status } from "../api";
+import { setA11y, useA11y, type Motion, type TextSize } from "../a11y";
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from "../theme";
 import { allZones, formatDateTime, formatDate, formatTime, zoneName, zoneOffset, type Clock, type DateStyle, type Display } from "../time";
-import { Banner, cx } from "../ui";
+import { Banner, cx, Toggle } from "../ui";
 import { Card } from "./Settings";
 
 type Props = { status: Status | null; onChanged: () => Promise<void> };
@@ -16,6 +17,7 @@ export function AppearanceSettings({ status, onChanged }: Props) {
         <ThemePicker />
       </Card>
       {status && <DatesAndTimes display={status.display} onChanged={onChanged} />}
+      <Accessibility />
     </>
   );
 }
@@ -132,6 +134,39 @@ function DatesAndTimes({ display, onChanged }: { display: Display; onChanged: ()
   );
 }
 
+// -- accessibility ----------------------------------------------------------------------
+
+const SIZES: { value: TextSize; label: string; className: string }[] = [
+  { value: "default", label: "Default", className: "text-xs" },
+  { value: "larger", label: "Larger", className: "text-sm" },
+  { value: "largest", label: "Largest", className: "text-base" },
+];
+const MOTIONS: { value: Motion; label: string }[] = [
+  { value: "system", label: "Match this device" },
+  { value: "less", label: "Less motion" },
+  { value: "full", label: "Full" },
+];
+
+function Accessibility() {
+  const { textSize, motion, contrast } = useA11y();
+  return (
+    <Card label="Accessibility">
+      <p className="-mt-2 text-xs text-muted">For this browser, like the theme. Cards look the same either way.</p>
+      <Row first title="Text size" note="Makes every page bigger: words, buttons and pictures.">
+        <Segmented sans options={SIZES} value={textSize} onPick={(v) => setA11y({ textSize: v })} label="Text size" />
+      </Row>
+      <Row title="Motion" note="Stops fades and smooth scrolling. Loading still shows.">
+        <Segmented sans wrap options={MOTIONS} value={motion} onPick={(v) => setA11y({ motion: v })} label="Motion" />
+      </Row>
+      <Row title="Stronger contrast" note="Brighter grey text, clearer edges, and a thicker outline on what has focus.">
+        <span className="self-start sm:self-auto">
+          <Toggle checked={contrast} onChange={(v) => setA11y({ contrast: v })} label="Stronger contrast" />
+        </span>
+      </Row>
+    </Card>
+  );
+}
+
 export function Row({ title, note, first, children }: { title: string; note?: string; first?: boolean; children: ReactNode }) {
   return (
     <div className={cx("flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6", !first && "border-t border-line pt-3.5")}>
@@ -153,7 +188,7 @@ export function Segmented<T extends string>({
   wrap,
   sans,
 }: {
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; className?: string }[];
   value: T;
   onPick: (v: T) => void;
   disabled?: boolean;
@@ -167,7 +202,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={cx("flex shrink-0 self-start bg-ground p-[3px] sm:self-auto", wrap ? "flex-wrap rounded-[18px] sm:flex-nowrap sm:rounded-full" : "rounded-full")}
+      className={cx("flex shrink-0 items-center self-start bg-ground p-[3px] sm:self-auto", wrap ? "flex-wrap rounded-[18px] sm:flex-nowrap sm:rounded-full" : "rounded-full")}
     >
       {options.map((o) => {
         const on = o.value === value;
@@ -180,8 +215,9 @@ export function Segmented<T extends string>({
             disabled={disabled}
             onClick={() => !on && onPick(o.value)}
             className={cx(
-              "rounded-full px-3 py-1.5 text-xs whitespace-nowrap transition-colors",
+              "rounded-full px-3 py-1.5 whitespace-nowrap transition-colors",
               !sans && "font-mono",
+              o.className ?? "text-xs",
               on ? "bg-picked font-semibold text-text shadow-[0_1px_2px_rgb(0_0_0/0.12)]" : "text-muted hover:text-text",
             )}
           >

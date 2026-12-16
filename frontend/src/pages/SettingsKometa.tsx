@@ -482,7 +482,7 @@ export function HowItWorks({ onClose }: { onClose: () => void }) {
         aria-modal="true"
         aria-labelledby="kometa-how-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full flex-col gap-6 overflow-y-auto rounded-t-[20px] bg-surface px-5 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_24px_64px_#00000080] md:max-w-[880px] md:gap-7 md:rounded-[20px] md:px-8 md:pt-8 md:pb-7"
+        className="flex max-h-view-92 w-full flex-col gap-6 overflow-y-auto rounded-t-[20px] bg-surface px-5 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_24px_64px_#00000080] md:max-w-[880px] md:gap-7 md:rounded-[20px] md:px-8 md:pt-8 md:pb-7"
       >
         <div className="flex items-start gap-4">
           <div className="flex flex-1 flex-col gap-2">
