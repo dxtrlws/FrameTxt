@@ -167,7 +167,7 @@ function Accessibility() {
   );
 }
 
-function Row({ title, note, first, children }: { title: string; note?: string; first?: boolean; children: ReactNode }) {
+export function Row({ title, note, first, children }: { title: string; note?: string; first?: boolean; children: ReactNode }) {
   return (
     <div className={cx("flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6", !first && "border-t border-line pt-3.5")}>
       <div className="flex flex-col gap-0.5">
@@ -179,33 +179,30 @@ function Row({ title, note, first, children }: { title: string; note?: string; f
   );
 }
 
-function Segmented<T extends string>({
+export function Segmented<T extends string>({
   options,
   value,
   onPick,
   disabled,
   label,
-  sans,
   wrap,
+  sans,
 }: {
   options: { value: T; label: string; className?: string }[];
   value: T;
   onPick: (v: T) => void;
   disabled?: boolean;
   label: string;
-  /** Plain text instead of mono (for words rather than sample dates). */
-  sans?: boolean;
-  /** Let the choices wrap onto a second line on a narrow screen. */
+  /** Let the choices go onto a second line on a narrow screen. */
   wrap?: boolean;
+  /** Words rather than dates and times: the normal font instead of the fixed-width one. */
+  sans?: boolean;
 }) {
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className={cx(
-        "flex shrink-0 items-center self-start bg-ground p-[3px] sm:self-auto",
-        wrap ? "flex-wrap rounded-[18px] sm:rounded-full" : "rounded-full",
-      )}
+      className={cx("flex shrink-0 items-center self-start bg-ground p-[3px] sm:self-auto", wrap ? "flex-wrap rounded-[18px] sm:flex-nowrap sm:rounded-full" : "rounded-full")}
     >
       {options.map((o) => {
         const on = o.value === value;
@@ -219,7 +216,7 @@ function Segmented<T extends string>({
             onClick={() => !on && onPick(o.value)}
             className={cx(
               "rounded-full px-3 py-1.5 whitespace-nowrap transition-colors",
-              sans ? "font-sans font-semibold" : "font-mono",
+              !sans && "font-mono",
               o.className ?? "text-xs",
               on ? "bg-picked font-semibold text-text shadow-[0_1px_2px_rgb(0_0_0/0.12)]" : "text-muted hover:text-text",
             )}

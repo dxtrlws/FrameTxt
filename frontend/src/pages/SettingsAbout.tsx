@@ -16,7 +16,7 @@ import { ChangelogDialog, headline, Inline, sectionColor, YouHaveThis } from "..
 import { ShortcutsDialog } from "../Shortcuts";
 import { formatBytes } from "./SettingsStorage";
 import { server } from "../server";
-import { formatDate, formatWhen } from "../time";
+import { formatClock, formatDate, formatWhen } from "../time";
 
 /** TMDB asks every app that uses its API to show its logo and this notice. */
 export const TMDB_NOTICE = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
@@ -51,6 +51,7 @@ function until(iso: string | null): string {
 function every(t: AboutTask): string {
   if (t.every === "after_sync") return "after each sync";
   if (t.every === "webhook") return `when ${server().label} adds`;
+  if (t.every.startsWith("daily:")) return `daily at ${formatClock(t.every.slice(6))}`;
   const hours = Number(t.every.split(":")[1]);
   if (!hours) return "off";
   return hours === 1 ? "hour" : `${hours} hours`;
@@ -118,7 +119,11 @@ function rows(c: AboutConfig): Row[] {
     { label: "Downloaded fonts", value: c.fonts.path, detail: plural(c.fonts.families, "family", "families") },
     { label: "Web address", value: `port ${c.port}`, detail: c.sign_in.skip_at_home ? "sign-in on · home network skips it" : "sign-in on everywhere" },
     { label: "Jobs at once", value: String(c.workers), detail: "FRAMETXT_WORKERS" },
-    { label: `${server().label} sync`, value: c.sync_hours > 0 ? `every ${c.sync_hours} h` : "off", detail: "FRAMETXT_SYNC_HOURS" },
+    {
+      label: `${server().label} sync`,
+      value: c.sync.mode === "off" ? "off" : c.sync.mode === "daily" ? `daily at ${formatClock(c.sync.at)}` : `every ${c.sync.hours} h`,
+      detail: c.sync.from_env ? "FRAMETXT_SYNC_HOURS" : "Settings → Schedules",
+    },
     { label: "Time zone", value: c.timezone.name || "not set", detail: c.timezone.offset },
     {
       label: "Running on",
@@ -134,7 +139,7 @@ function reportText(info: AboutInfo): string {
   lines.push("", "Scheduled tasks:");
   for (const t of info.tasks) {
     const last = t.last_at ? `${when(t.last_at)}${t.detail ? ` · ${t.detail}` : ""}` : "never";
-    lines.push(`- ${t.name}: every ${every(t)} · last ${last} · next ${next(t)}${t.state === "failed" ? " · FAILED" : ""}`);
+    lines.push(`- ${t.name}: ${t.every.startsWith("daily:") ? "" : "every "}${every(t)} · last ${last} · next ${next(t)}${t.state === "failed" ? " · FAILED" : ""}`);
   }
   const u = info.update;
   lines.push("", `Update check: ${u.on ? "on" : "off"}${u.latest ? ` · latest ${u.latest}` : ""}${u.error ? ` · ${u.error}` : ""}`);
