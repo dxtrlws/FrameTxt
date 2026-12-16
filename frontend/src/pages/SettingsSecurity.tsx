@@ -1,12 +1,40 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo } from "../api";
+import { formatDate, formatWhen } from "../time";
 import { Banner, Button, cx, Spinner, Toggle } from "../ui";
 import { PasswordInput } from "./SignIn";
 
 type Account = {
   username: string;
   password_changed_at: string | null;
-  sessions: { id: number; browser: string; ip: string | null; created_at: string; last_seen_at: string; current: boolean }[];
+  sessions: Browser[];
+  keep_days: number;
+  idle_hours: number;
+};
+
+type Browser = {
+  id: number;
+  browser: string;
+  device: "phone" | "tablet" | "computer";
+  ip: string | null;
+  home: boolean;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  persistent: boolean;
+  current: boolean;
+  /** Signed in from outside the home network and not yet confirmed with "Yes, it was me". */
+  new: boolean;
+};
+
+type SignIn = {
+  at: string;
+  kind: "signed_in" | "wrong_password" | "made_to_wait" | "account_created";
+  tries: number;
+  browser: string | null;
+  ip: string | null;
+  home: boolean;
+  username: string | null;
 };
 
 type Home = {
@@ -22,16 +50,20 @@ type Message = { tone: "error" | "info"; text: string } | null;
 
 const caps = "font-sans text-[11px] font-semibold tracking-[0.12em] uppercase text-muted";
 
-export function SecuritySettings() {
+export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void> | void }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [home, setHome] = useState<Home | null>(null);
+  const [signIns, setSignIns] = useState<SignIn[] | null>(null);
   const [message, setMessage] = useState<Message>(null);
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
   const load = () => {
     api.get<Account>("/api/auth/account").then(setAccount).catch(() => undefined);
     api.get<Home>("/api/auth/home").then(setHome).catch(() => undefined);
+    api.get<{ sign_ins: SignIn[] }>("/api/auth/sign-ins").then((r) => setSignIns(r.sign_ins)).catch(() => setSignIns([]));
+    void onChanged?.(); // the dot on Sign-in and security
   };
-  useEffect(load, []);
+  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!account || !home) {
     return (
@@ -44,15 +76,39 @@ export function SecuritySettings() {
   return (
     <>
       {message && <Banner tone={message.tone} title={message.text} />}
-      <AccountSection account={account} onChanged={load} setMessage={setMessage} />
+      {account.sessions
+        .filter((s) => s.new)
+        .map((s) => (
+          <HeadsUp
+            key={s.id}
+            browser={s}
+            signIns={signIns ?? []}
+            onDone={load}
+            onNotMe={() => setPasswordOpen(true)}
+            setMessage={setMessage}
+          />
+        ))}
+      <AccountSection account={account} onChanged={load} setMessage={setMessage} open={passwordOpen} setOpen={setPasswordOpen} />
       <HomeSection home={home} setHome={setHome} setMessage={setMessage} />
       <SessionsSection account={account} onChanged={load} setMessage={setMessage} />
+      <RecentSignIns signIns={signIns} />
     </>
   );
 }
 
-function AccountSection({ account, onChanged, setMessage }: { account: Account; onChanged: () => void; setMessage: (m: Message) => void }) {
-  const [open, setOpen] = useState(false);
+function AccountSection({
+  account,
+  onChanged,
+  setMessage,
+  open,
+  setOpen,
+}: {
+  account: Account;
+  onChanged: () => void;
+  setMessage: (m: Message) => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -226,10 +282,11 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
     setBusy(null);
   };
 
+  const n = account.sessions.length;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <span className={caps}>Signed in</span>
+        <span className={caps}>Signed in{n > 1 ? ` · ${n} browsers` : ""}</span>
         {others > 0 && (
           <button
             className="flex items-center gap-2 text-sm font-semibold text-accent hover:brightness-110 disabled:opacity-50"
@@ -241,23 +298,30 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
           </button>
         )}
       </div>
-      <div className="flex flex-col rounded-2xl bg-surface">
-        {account.sessions.length === 0 && <p className="px-5 py-4 text-sm text-muted">No browsers are signed in (you're in through your home network).</p>}
+      <div className="flex flex-col overflow-hidden rounded-2xl bg-surface">
+        {n === 0 && <p className="px-5 py-4 text-sm text-muted">No browsers are signed in (you're in through your home network).</p>}
         {account.sessions.map((s) => (
-          <div key={s.id} className="flex items-center gap-4 border-t border-line px-5 py-3.5 first:border-t-0">
-            <div className="flex flex-1 flex-col gap-0.5">
-              <span className="text-sm font-semibold">
-                {s.browser}
-                {s.current && <span className="font-normal text-approved"> · this browser</span>}
+          <div key={s.id} className={cx("flex items-center gap-3 border-t border-line px-4 py-4 first:border-t-0 md:gap-4 md:px-5", s.new && "bg-stale/[0.07]")}>
+            <DeviceIcon kind={s.device} />
+            <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold">
+                <span>
+                  {s.browser}
+                  {s.current && <span className="font-medium text-approved"> · this browser</span>}
+                </span>
+                {s.new && <span className="rounded-full bg-stale/[0.18] px-2 py-0.5 text-[11px] font-bold text-stale">New</span>}
               </span>
-              <span className="font-mono text-[11px] text-muted">
-                {s.ip ?? "unknown"} · {s.current ? `signed in ${timeAgo(s.created_at)}` : `last used ${timeAgo(s.last_seen_at)}`}
+              <Place home={s.home} ip={s.ip} />
+              <span className="text-xs text-muted">
+                {s.current ? `Signed in ${formatWhenLower(s.created_at)}` : s.new ? `First signed in ${formatWhenLower(s.created_at)}` : `Last used ${formatWhenLower(s.last_seen_at)}`}
+                {" · "}
+                {s.persistent ? `stays signed in until ${formatDate(s.expires_at, true)}` : `signs out after ${account.idle_hours} hours without use`}
               </span>
             </div>
-            <span className="flex w-16 shrink-0 justify-end">
+            <span className="flex shrink-0 justify-end sm:w-[72px]">
               {!s.current && (
                 <button
-                  className="text-sm text-muted hover:text-text disabled:opacity-50"
+                  className="text-sm font-medium text-muted hover:text-text disabled:opacity-50"
                   disabled={!!busy}
                   onClick={() => act(`s${s.id}`, () => api.del(`/api/auth/sessions/${s.id}`), `${s.browser} was signed out.`)}
                 >
@@ -267,6 +331,175 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
             </span>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** "today, 2:14 AM" in the middle of a sentence; a plain date stays as it is. */
+function formatWhenLower(value: string): string {
+  const s = formatWhen(value);
+  return /^(Today|Yesterday|Tomorrow)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+}
+
+function Place({ home, ip }: { home: boolean; ip: string | null }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-soft">
+      <span className="flex items-center gap-2 whitespace-nowrap">
+        <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", home ? "bg-approved" : "bg-queued")} />
+        {home ? "Home network" : "Outside your network"}
+      </span>
+      {ip && <span className="font-mono text-xs text-muted">{ip}</span>}
+    </span>
+  );
+}
+
+function DeviceIcon({ kind }: { kind: Browser["device"] }) {
+  return (
+    <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        {kind === "computer" ? (
+          <>
+            <rect x="4" y="5" width="16" height="11" rx="1.5" />
+            <path d="M2 19h20" />
+          </>
+        ) : kind === "tablet" ? (
+          <>
+            <rect x="5" y="3" width="14" height="18" rx="2" />
+            <path d="M11 18h2" />
+          </>
+        ) : (
+          <>
+            <rect x="7" y="3" width="10" height="18" rx="2" />
+            <path d="M11 18h2" />
+          </>
+        )}
+      </svg>
+    </span>
+  );
+}
+
+/** A browser that signed in from outside the home network: was it you? */
+function HeadsUp({
+  browser: b,
+  signIns,
+  onDone,
+  onNotMe,
+  setMessage,
+}: {
+  browser: Browser;
+  signIns: SignIn[];
+  onDone: () => void;
+  onNotMe: () => void;
+  setMessage: (m: Message) => void;
+}) {
+  const [busy, setBusy] = useState<"yes" | "no" | null>(null);
+  // Wrong passwords from the same address just before it got in (the list is newest first).
+  const at = signIns.findIndex((r) => r.kind === "signed_in" && r.ip === b.ip && Math.abs(Date.parse(r.at) - Date.parse(b.created_at)) < 5_000);
+  const before = at >= 0 ? signIns[at + 1] : undefined;
+  const tries = before && before.kind === "wrong_password" && before.ip === b.ip ? before.tries : 0;
+
+  const yes = async () => {
+    setBusy("yes");
+    try {
+      await api.post(`/api/auth/sessions/${b.id}/confirm`);
+      setMessage(null);
+      onDone();
+    } catch (err) {
+      setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Couldn't save that." });
+    }
+    setBusy(null);
+  };
+  const no = async () => {
+    setBusy("no");
+    try {
+      await api.del(`/api/auth/sessions/${b.id}`);
+      setMessage({ tone: "info", text: `${b.browser} was signed out. Change your password so it can't sign in again.` });
+      onNotMe();
+      onDone();
+    } catch (err) {
+      setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Couldn't sign that browser out." });
+    }
+    setBusy(null);
+  };
+
+  return (
+    <section className="flex flex-col gap-3.5 rounded-2xl border border-stale/35 bg-stale/10 p-4 md:p-5">
+      <div className="flex flex-col gap-1">
+        <span className="text-[15px] font-semibold">A new browser signed in from outside your home network</span>
+        <span className="text-[13px] leading-5 text-soft">
+          {b.browser}, {formatWhenLower(b.created_at)}
+          {b.ip && (
+            <>
+              {" "}from <span className="font-mono text-xs">{b.ip}</span>
+            </>
+          )}
+          {tries > 0 && `, after ${tries} ${tries === 1 ? "try" : "tries"} with the wrong password`}. Was this you?
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2.5">
+        <Button onClick={() => void yes()} busy={busy === "yes"} disabled={!!busy}>
+          Yes, it was me
+        </Button>
+        <button
+          type="button"
+          onClick={() => void no()}
+          disabled={!!busy}
+          className="inline-flex items-center justify-center gap-2 rounded-full bg-failed/15 px-4 py-2.5 text-sm font-semibold text-failed transition-colors hover:bg-failed/25 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy === "no" && <Spinner />}
+          No: sign it out and change my password
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const SIGN_IN_WORDS: Record<SignIn["kind"], string> = {
+  signed_in: "Signed in",
+  wrong_password: "Wrong password",
+  made_to_wait: "Too many wrong tries, made to wait",
+  account_created: "Made the account",
+};
+
+function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
+  if (signIns === null) return null;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <span className={caps}>Recent sign-ins</span>
+        <span className="text-xs text-muted">The last 30 days, including tries with the wrong password. Kept on this server only.</span>
+      </div>
+      <div className="flex flex-col rounded-2xl bg-surface py-1.5">
+        {signIns.length === 0 && <p className="px-5 py-2.5 text-sm text-muted">No sign-ins in the last 30 days.</p>}
+        {signIns.map((r, i) => {
+          const bad = r.kind === "wrong_password" || r.kind === "made_to_wait";
+          return (
+            <div key={i} className="flex flex-col gap-1 px-4 py-2.5 md:flex-row md:items-center md:gap-4 md:px-5">
+              <span className="shrink-0 text-[13px] text-muted md:w-[132px]">{formatWhen(r.at)}</span>
+              <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] font-medium">
+                <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", bad ? "bg-failed" : "bg-approved")} />
+                <span>
+                  {SIGN_IN_WORDS[r.kind]}
+                  {r.kind === "wrong_password" && r.tries > 1 && `, ${r.tries} tries`}
+                  <span className="font-normal text-muted">
+                    {r.browser && ` · ${r.browser}`}
+                    {r.username && ` · as “${r.username}”`}
+                  </span>
+                </span>
+              </span>
+              <span className="shrink-0 pl-[17px] text-[13px] text-muted md:w-[240px] md:pl-0 md:text-right">
+                {r.home ? "Home" : "Outside"}
+                {r.ip && (
+                  <>
+                    {" · "}
+                    <span className="font-mono text-xs">{r.ip}</span>
+                  </>
+                )}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -324,3 +324,90 @@ def test_reset_password_from_the_command_line(client, capsys, monkeypatch):
     assert client.get("/api/status").status_code == 401  # every browser signed out
     ok = client.post("/api/auth/login", json={"username": "dexter", "password": "a-reset-password-7"}, headers=H)
     assert ok.status_code == 200
+
+
+# -- signed-in devices: new browsers, recent sign-ins ------------------------------------------
+
+PHONE = {"user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile Firefox/133.0"}
+MAC = {"user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0 Safari/537.36"}
+
+
+def _browser(client, ip, agent):
+    return TestClient(client.app, client=(ip, 50000), headers={**H, **agent})
+
+
+def _login(c, password=PASSWORD, username="dexter"):
+    return c.post("/api/auth/login", json={"username": username, "password": password})
+
+
+def test_a_new_browser_from_outside_waits_for_yes_it_was_me(client):
+    _setup(client)
+    home = _browser(client, "192.168.1.20", MAC)
+    assert _login(home).status_code == 200
+    away = _browser(client, "198.51.100.23", PHONE)
+    assert _login(away).status_code == 200
+
+    rows = {s["browser"]: s for s in home.get("/api/auth/account").json()["sessions"]}
+    mac, phone = rows["Chrome on Mac"], rows["Firefox on Android"]
+    assert mac["home"] and mac["device"] == "computer" and not mac["new"] and mac["current"]
+    assert not phone["home"] and phone["device"] == "phone" and phone["new"]
+    assert phone["persistent"] and phone["expires_at"]
+    assert home.get("/api/status").json()["new_browsers"] == 1
+
+    # The new browser can't vouch for itself, and isn't nagged about itself.
+    me = next(s for s in away.get("/api/auth/account").json()["sessions"] if s["current"])
+    assert me["new"] is False and away.get("/api/status").json()["new_browsers"] == 0
+    assert away.post(f"/api/auth/sessions/{me['id']}/confirm").status_code == 403
+
+    assert home.post(f"/api/auth/sessions/{phone['id']}/confirm").status_code == 200
+    assert home.get("/api/status").json()["new_browsers"] == 0
+
+    # The same browser from the same address signing in again isn't new; from another address it is.
+    assert _login(_browser(client, "198.51.100.23", PHONE)).status_code == 200
+    assert _login(_browser(client, "203.0.113.50", PHONE)).status_code == 200
+    news = [s for s in home.get("/api/auth/account").json()["sessions"] if s["new"]]
+    assert [s["ip"] for s in news] == ["203.0.113.50"]
+
+    # "No": signing it out takes it off the list.
+    assert home.delete(f"/api/auth/sessions/{news[0]['id']}").status_code == 200
+    assert home.get("/api/status").json()["new_browsers"] == 0
+
+
+def test_recent_sign_ins(client):
+    from app import auth
+
+    _setup(client)
+    home = _browser(client, "192.168.1.20", MAC)
+    _login(home)
+    guesser = _browser(client, "45.155.205.17", MAC)
+    for _ in range(auth.FREE_TRIES):
+        assert _login(guesser, password="wrong-wrong-wrong", username="admin").status_code == 401
+    for _ in range(3):  # made to wait: noted once, however many times it tries
+        assert _login(guesser, password="wrong-wrong-wrong", username="admin").status_code == 429
+    away = _browser(client, "198.51.100.23", PHONE)
+    assert _login(away, password="not-it-either").status_code == 401
+    assert _login(away).status_code == 200
+
+    got = home.get("/api/auth/sign-ins").json()
+    assert got["days"] == 30
+    rows = [(r["kind"], r["tries"], r["ip"], r["home"], r["username"]) for r in got["sign_ins"]]
+    assert rows == [
+        ("signed_in", 1, "198.51.100.23", False, None),
+        ("wrong_password", 1, "198.51.100.23", False, None),
+        ("made_to_wait", 1, "45.155.205.17", False, "admin"),
+        ("wrong_password", auth.FREE_TRIES, "45.155.205.17", False, "admin"),
+        ("signed_in", 1, "192.168.1.20", True, None),
+        ("account_created", 1, "testclient", False, None),
+    ]
+    assert got["sign_ins"][0]["browser"] == "Firefox on Android"
+
+
+def test_device_kinds():
+    from app import auth
+
+    assert auth.device_kind(PHONE["user-agent"]) == "phone"
+    assert auth.device_kind("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari/604.1") == "phone"
+    assert auth.device_kind("Mozilla/5.0 (iPad; CPU OS 18_0) Safari/604.1") == "tablet"
+    assert auth.device_kind("Mozilla/5.0 (Linux; Android 14; SM-X710) Chrome/131.0 Safari/537.36") == "tablet"
+    assert auth.device_kind(MAC["user-agent"]) == "computer"
+    assert auth.device_kind(None) == "computer"

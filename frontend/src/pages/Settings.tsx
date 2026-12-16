@@ -168,7 +168,11 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         label: "Sign-in and security",
         title: "Sign-in and security",
         subtitle: "Who can open FrameTxt, and from where.",
-        page: () => <SecuritySettings />,
+        page: ({ onChanged }) => <SecuritySettings onChanged={onChanged} />,
+        dot: (status) =>
+          status?.new_browsers
+            ? { state: "warning", label: `${status.new_browsers} new ${status.new_browsers === 1 ? "browser" : "browsers"} signed in from outside your home network` }
+            : null,
       },
       {
         slug: "storage",

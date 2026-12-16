@@ -155,7 +155,9 @@ and start it again. Keep `secret.key`: the backup needs it. These copies are on 
 - **Forgot the password?** `docker exec -it frametxt frametxt reset-password` sets a new one and signs out
   every browser.
 - **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
-  and (off by default) **Skip sign-in at home** for browsers on your home network.
+  and (off by default) **Skip sign-in at home** for browsers on your home network. A browser that signs in from
+  outside your home network for the first time puts a dot on that page until you say it was you (or sign it out),
+  and **Recent sign-ins** lists the last 30 days, wrong passwords included.
 - **Behind a reverse proxy** (Nginx Proxy Manager, SWAG, Traefik, Caddy): set `FRAMETXT_TRUSTED_PROXIES` to the
   proxy's address so FrameTxt sees each browser's real address. Until then, no one coming through the proxy
   skips sign-in. Serve FrameTxt over HTTPS when it's reachable from outside your home. `docker-compose.yml` has
