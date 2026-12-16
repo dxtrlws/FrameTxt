@@ -7,6 +7,7 @@ import { cx, PageHeader, useMedia } from "../ui";
 import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
+import { BackupsSettings } from "./SettingsBackups";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
@@ -154,6 +155,13 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         page: () => <StorageSettings />,
       },
       {
+        slug: "backups",
+        label: "Backups and data",
+        title: "Backups and data",
+        subtitle: "",
+        page: () => <BackupsSettings />,
+      },
+      {
         slug: "logs",
         label: "Logs",
         title: "Logs",
@@ -172,7 +180,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 ];
 
 /** These pages bring their own heading. */
-const OWN_HEADER = new Set(["storage", "about", "logs"]);
+const OWN_HEADER = new Set(["storage", "backups", "about", "logs"]);
 
 const ALL = GROUPS.flatMap((g) => g.sections);
 
