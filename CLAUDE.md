@@ -25,7 +25,10 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     still draw an `art` layer saved on an older card (`/api/art/{id}` serves the PNG); any new layout or editor draft
     uses the typed title. Old `image.*` settings and `label_style["art"]` stay in the database unused.
   - `sync.py`: Plex → DB, then `queue_new_episodes` lays out new episodes of shows that have cards (`sync.auto_layout`).
-    New episodes get `first_seen_at` (none on a library's first sync); Library's New this week lists the last 7 days.
+    New episodes get `first_seen_at`: the server's added date (Plex `addedAt`, Jellyfin/Emby `DateCreated`), filled in
+    for older episodes too; Library's New this week lists the last 7 days.
+  - `new_episodes.py`: episodes of laid-out shows with no card (a sync didn't lay them out) and new shows; Review's
+    New episodes bar (`/api/new-episodes`), Library's "N new" and the sidebar count (`status.new_episodes`).
     `api_webhook.py`: the Plex webhook (`/api/plex/webhook?code=…`, Plex Pass) starts a sync; Settings → New episodes.
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
     `check_applied` after each sync (cards changed in Plex go back to review as stale; one replaced again after being

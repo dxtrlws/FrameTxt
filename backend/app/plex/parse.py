@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 from ..servers.base import EpisodeInfo, ShowInfo
@@ -106,7 +106,19 @@ def parse_episode(item: dict[str, Any]) -> EpisodeInfo | None:
         labels=_tags(item, "Label"),
         file_path=_first_file(item),
         duration_ms=_int(item.get("duration")),
+        added_at=_stamp(item.get("addedAt")),
     )
+
+
+def _stamp(value: Any) -> datetime | None:
+    """Plex's addedAt (seconds since 1970) as a naive UTC datetime, like the database keeps."""
+    seconds = _int(value)
+    if not seconds or seconds <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, UTC).replace(tzinfo=None)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _first_file(item: dict[str, Any]) -> str | None:

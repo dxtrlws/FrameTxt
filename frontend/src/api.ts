@@ -116,6 +116,8 @@ export type Status = {
   sync: Job | null;
   queue: QueueSummary;
   review_count: number;
+  /** Episodes of laid-out shows with no card yet (a sync didn't lay them out), and new shows never laid out. */
+  new_episodes: { episodes: number; shows: number; new_shows: number };
   /** The newest Settings → Health check (the dot in the sidebar); null until the first one. */
   health: { state: "ok" | "warning" | "problem"; issues: number; checked_at: string } | null;
   /** Browsers that signed in from outside the home network, waiting for "Yes, it was me". */
@@ -242,7 +244,9 @@ export type ShowRow = {
   /** Skipped: left out of layouts (the whole show, or these seasons). */
   skipped: boolean;
   skipped_seasons: number[];
-  /** When a sync first found its newest episode (null: none since the first sync). */
+  /** Episodes with no card yet, though the show has cards (Review's New episodes bar). */
+  to_lay_out: number;
+  /** When its newest episode arrived (the server's added date; null: not known). */
   newest_at: string | null;
   waiting_titles: number;
   kometa_overlays: number;
@@ -257,6 +261,14 @@ export type ShowsResponse = {
   totals: { shows: number; episodes: number; waiting_titles: number };
   /** New this week: episodes a sync first found in the last `days` days, newest first (up to 30). */
   new_episodes: { days: number; total: number; shows: number; episodes: NewEpisode[] };
+};
+
+/** GET /api/new-episodes: Review's New episodes bar. */
+export type NewEpisodesSummary = {
+  episodes: number;
+  shows: { id: number; title: string; episodes: number }[];
+  new_shows: { id: number; title: string; episodes: number }[];
+  ai_requests: number;
 };
 
 export type NewEpisode = EpisodeRow & { show_id: number; show_title: string; first_seen_at: string };

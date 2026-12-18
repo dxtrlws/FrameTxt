@@ -158,6 +158,74 @@ def test_new_this_week(client, fake_plex):
     assert client.get("/api/shows").json()["new_episodes"]["total"] == 0
 
 
+def test_new_this_week_uses_plexs_added_date(client, fake_plex):
+    """Plex's addedAt dates episodes, on a library's first sync too and for episodes FrameTxt had before;
+    a date in the future (a wrong clock) counts as now."""
+    import time
+
+    now = int(time.time())
+    for e in fake_plex.episodes:
+        e["addedAt"] = now - 30 * 86400  # a month ago: not new
+    fake_plex.episodes[1]["addedAt"] = now - 2 * 86400  # Driftwood, two days ago
+    shows = _setup(client, fake_plex)
+    new = client.get("/api/shows").json()["new_episodes"]
+    assert [e["title"] for e in new["episodes"]] == ["Driftwood"]
+
+    # An episode FrameTxt had with no date (from before 2.0.1) gets Plex's date on the next sync.
+    from app.db import session_scope
+    from app.models import Episode
+
+    with session_scope() as db:
+        db.query(Episode).update({"first_seen_at": None})
+    fake_plex.episodes[0]["addedAt"] = now - 86400  # Low Tide, yesterday
+    _add_episode(fake_plex, "104", "100", 1, 4, "Riptide")
+    fake_plex.episodes[-1]["addedAt"] = now + 86400 * 365  # tomorrow's tomorrow: a wrong clock
+    client.post("/api/sync")
+    _drain()
+    new = client.get("/api/shows").json()["new_episodes"]
+    assert [e["title"] for e in new["episodes"]] == ["Riptide", "Low Tide", "Driftwood"]
+    harbor = next(s for s in client.get("/api/shows").json()["shows"] if s["id"] == shows["Harbor Lights"]["id"])
+    assert harbor["newest_at"] == new["episodes"][0]["first_seen_at"]
+
+
+def test_episodes_waiting_to_be_laid_out(client, fake_plex):
+    """Review's New episodes bar, Library's "N new" and the sidebar count: episodes of laid-out shows with no
+    card, which a sync didn't lay out (here: "Lay out new episodes" was off)."""
+    from app import settings_store
+    from app.db import session_scope
+
+    shows = _setup(client, fake_plex)
+    harbor = shows["Harbor Lights"]["id"]
+    assert client.get("/api/new-episodes").json() == {"episodes": 0, "shows": [], "new_shows": [], "ai_requests": 0}
+
+    with session_scope() as db:
+        settings_store.put(db, settings_store.AUTO_LAYOUT_KEY, "0")
+    _add_episode(fake_plex, "104", "100", 1, 4, "Riptide")
+    _add_episode(fake_plex, "231", "200", 3, 1, "Thaw")  # The Quiet Year was never laid out: a new show
+    client.post("/api/sync")
+    _drain()
+
+    new = client.get("/api/new-episodes").json()
+    assert new["episodes"] == 1 and new["shows"] == [{"id": harbor, "title": "Harbor Lights", "episodes": 1}]
+    assert new["new_shows"] == [{"id": shows["The Quiet Year"]["id"], "title": "The Quiet Year", "episodes": 1}]
+    assert new["ai_requests"] == 0
+    assert client.get("/api/status").json()["new_episodes"] == {"episodes": 1, "shows": 1, "new_shows": 1}
+    listed = {s["id"]: s for s in client.get("/api/shows").json()["shows"]}
+    assert listed[harbor]["to_lay_out"] == 1 and listed[shows["The Quiet Year"]["id"]]["to_lay_out"] == 0
+
+    # A skipped season isn't counted; E03 (still "Episode 3") waits for its title and isn't either.
+    client.put(f"/api/shows/{harbor}/skip", json={"skipped": True, "season": 1})
+    assert client.get("/api/new-episodes").json()["episodes"] == 0
+    client.put(f"/api/shows/{harbor}/skip", json={"skipped": False, "season": 1})
+
+    assert client.post("/api/new-episodes/layout").json()["queued"] == 1
+    assert client.get("/api/new-episodes").json()["episodes"] == 0  # queued: on its way
+    _drain()
+    assert client.get("/api/status").json()["new_episodes"]["episodes"] == 0
+    riptide = _episodes(client, harbor)[(1, 4)]
+    assert riptide["status"] == "needs_review"
+
+
 def _multipart(payload: dict) -> tuple[bytes, str]:
     """What Plex sends: multipart/form-data with a JSON `payload` part (and a thumbnail)."""
     b = "plexBoundary123"

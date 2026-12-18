@@ -8,6 +8,7 @@
 // URLs: /review (the show list), /review?show=ID&card=ID (reviewing one show), …&view=season (its season).
 // An old /review?card=ID link opens that card's show.
 
+import { NewEpisodesBar } from "./NewEpisodesBar";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, cardImage, epLabel, fmt, type EpisodeRow, type ReviewItem, type ShowDetailResponse } from "../api";
 import { Link, navigate, useSearch } from "../router";
@@ -197,6 +198,7 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
         }
       />
       {finished && groups.length > 0 && <Banner tone="info" title={finished} />}
+      <NewEpisodesBar onQueued={onChanged} />
       {groups.length ? (
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-0.5">

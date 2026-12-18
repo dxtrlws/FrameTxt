@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Protocol
 
 # kind -> the name shown in the app
@@ -88,6 +88,7 @@ class EpisodeInfo:
     labels: list[str] = field(default_factory=list)
     file_path: str | None = None
     duration_ms: int | None = None
+    added_at: datetime | None = None  # when the server added it (UTC, naive), for Library: New this week
 
     @property
     def has_kometa_overlay(self) -> bool:

@@ -16,6 +16,7 @@ const GROUPS: NavGroup[] = [
       { href: "/", label: "All shows" },
       { href: "/?filter=not_laid_out", label: "Not laid out" },
       { href: "/?filter=laid_out", label: "Laid out" },
+      { href: "/?filter=new", label: "New episodes" },
     ],
   },
   {
@@ -87,6 +88,7 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
                 </span>
                 <span className="flex-1">{g.label}</span>
                 {g.href === "/review" && <ReviewBadge status={status} />}
+                {g.href === "/" && <NewBadge status={status} />}
               </Link>
               {g.items.map((it) => {
                 const on = subActive(path, search, it.href);
@@ -160,6 +162,28 @@ export function Sidebar({ path, status }: { path: string; status: Status | null 
   );
 }
 
+/** Library: episodes of laid-out shows waiting for a card, and new shows (Review's New episodes bar). */
+function NewBadge({ status, small }: { status: Status | null; small?: boolean }) {
+  const ne = status?.new_episodes;
+  const n = (ne?.episodes ?? 0) + (ne?.new_shows ?? 0);
+  if (!ne || !n) return null;
+  const parts = [
+    ne.episodes ? `${ne.episodes} new ${ne.episodes === 1 ? "episode" : "episodes"} to lay out` : "",
+    ne.new_shows ? `${ne.new_shows} new ${ne.new_shows === 1 ? "show" : "shows"}` : "",
+  ].filter(Boolean);
+  return (
+    <span
+      title={parts.join(", ")}
+      className={cx(
+        "rounded-full font-bold text-text ring-1 ring-text/70 ring-inset",
+        small ? "min-w-[18px] bg-ground px-1.5 text-center text-[10px] leading-[16px]" : "px-2 py-0.5 text-[12px] leading-4",
+      )}
+    >
+      {n > 999 ? "999+" : n}
+    </span>
+  );
+}
+
 function ReviewBadge({ status, small }: { status: Status | null; small?: boolean }) {
   const review = status?.review_count ?? 0;
   const ready = status?.ready_to_send ?? 0;
@@ -222,7 +246,7 @@ export function Rail({ path, status }: { path: string; status: Status | null }) 
       </Link>
       <nav className="flex flex-1 flex-col items-center gap-2">
         {TABS.slice(0, 3).map((t) => (
-          <RailItem key={t.href} tab={t} on={t.on(path)} badge={t.href === "/review" ? <ReviewBadge status={status} small /> : null} />
+          <RailItem key={t.href} tab={t} on={t.on(path)} badge={t.href === "/review" ? <ReviewBadge status={status} small /> : t.href === "/" ? <NewBadge status={status} small /> : null} />
         ))}
       </nav>
       {act && (
@@ -276,6 +300,11 @@ export function TabBar({ path, status }: { path: string; status: Status | null }
               {t.href === "/review" && (
                 <span className="absolute top-1.5 left-1/2 ml-2">
                   <ReviewBadge status={status} small />
+                </span>
+              )}
+              {t.href === "/" && (
+                <span className="absolute top-1.5 left-1/2 ml-2">
+                  <NewBadge status={status} small />
                 </span>
               )}
             </Link>

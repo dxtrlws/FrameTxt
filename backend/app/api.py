@@ -17,6 +17,7 @@ from . import (
     auth,
     display,
     events,
+    new_episodes,
     placement,
     servers,
     settings_store,
@@ -133,6 +134,7 @@ def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
         "sync": job_out(sync.latest_job(db)),
         "queue": worker.summary(db),
         "review_count": review_count(db),
+        "new_episodes": _new_count(db),
         "health": health_checks.dot(),
         "new_browsers": _new_browsers(request, db),
         "ready_to_send": db.scalar(
@@ -142,6 +144,12 @@ def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
         "capabilities": capabilities(db),
         "display": display.read(db),
     }
+
+
+def _new_count(db: Session) -> dict[str, int]:
+    """The sidebar's Library count: episodes of laid-out shows with no card yet, and new shows."""
+    out = new_episodes.summary(db)
+    return {"episodes": out["episodes"], "shows": len(out["shows"]), "new_shows": len(out["new_shows"])}
 
 
 def review_count(db: Session) -> int:
@@ -428,6 +436,7 @@ def list_shows(
     waiting_set = waiting_among((e.id, e.show_id, e.season, e.title) for eps in episodes_by_show.values() for e, _ in eps)
 
     lib_titles = {lib.id: lib.title for lib in libs}
+    to_lay_out = new_episodes.counts_by_show(db, [lib.id for lib in libs])
     # New this week: episodes a sync first found in the last 7 days, newest first.
     since = utcnow() - timedelta(days=NEW_DAYS)
     titles = {s.id: s.title for s in shows}
@@ -436,7 +445,7 @@ def list_shows(
         key=lambda ec: (ec[0].first_seen_at, -ec[0].show_id, -ec[0].season, -(ec[0].number or 0)),
         reverse=True,
     )
-    new_episodes = {
+    fresh_out = {
         "days": NEW_DAYS,
         "total": len(fresh),
         "shows": len({e.show_id for e, _ in fresh}),
@@ -472,6 +481,7 @@ def list_shows(
                 "specials": sum(1 for e, _ in eps if e.season == 0),
                 "skipped": s.skipped,
                 "skipped_seasons": sorted(s.skipped_seasons or []),
+                "to_lay_out": to_lay_out.get(s.id, 0),
                 "newest_at": iso(max((e.first_seen_at for e, _ in eps if e.first_seen_at), default=None)),
                 "waiting_titles": waiting,
                 "kometa_overlays": sum(1 for e, _ in eps if e.kometa_overlay),
@@ -484,7 +494,7 @@ def list_shows(
         "shows": out,
         "libraries": [{"id": lib.id, "title": lib.title} for lib in libs],
         "totals": {"shows": len(out), "episodes": total_eps, "waiting_titles": total_waiting},
-        "new_episodes": new_episodes,
+        "new_episodes": fresh_out,
     }
 
 
