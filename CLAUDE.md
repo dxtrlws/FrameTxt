@@ -30,6 +30,9 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `new_episodes.py`: episodes of laid-out shows with no card (a sync didn't lay them out) and new shows; Review's
     New episodes bar (`/api/new-episodes`), Library's "N new" and the sidebar count (`status.new_episodes`).
     `api_webhook.py`: the Plex webhook (`/api/plex/webhook?code=…`, Plex Pass) starts a sync; Settings → New episodes.
+    Settings → New episodes, "When a new episode arrives": off / review / send (`sync.auto_layout` + `library.auto_apply`).
+    Sending without review (`worker._auto_apply`) is only for layouts a sync queued for new episodes (`auto`), never ones
+    started by hand.
   - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
     `check_applied` after each sync (cards changed in Plex go back to review as stale; one replaced again after being
     sent again is `taken_over`: out of Review, not checked or sent in bulk, only sent again one by one). `what_replaced`
