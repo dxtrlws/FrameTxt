@@ -26,6 +26,7 @@ import {
   type StyleOverrides,
 } from "../api";
 import { CardStage, type StageSources } from "../card/CardStage";
+import { RealSize } from "../card/RealSize";
 import type { CardDoc, ScrimLayer, TextLayer } from "../card/doc";
 import { clone, sameDoc, scrimOf, textLayer, ZONE_NAMES, ZONES } from "../card/edit";
 import { loadDocFonts } from "../card/render";
@@ -138,6 +139,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const [more, setMore] = useState(false);
   const [showFaces, setShowFaces] = useState(false);
   const [inset, setInset] = useState(true);
+  const [realSize, setRealSize] = useState(false);
   const [titleText, setTitleText] = useState("");
   const [labelText, setLabelText] = useState("");
   // What the card started with, so a draft only overrides what was actually changed.
@@ -590,6 +592,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     else if (k === "t") freshTmdb();
     else if (k === "e") setMore((m) => !m);
     else if (k === "f") setShowFaces((f) => !f);
+    else if (k === "r") setRealSize((r) => !r);
     else if (k === "g" && onSeason) {
       if (confirmLeave()) onSeason();
     }
@@ -778,27 +781,49 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="label-caps">{dirty ? "New card · not saved" : "New card"}</span>
-            {review && original && (
-              <button className="text-xs text-muted hover:text-text" onClick={() => setInset((i) => !i)}>
-                {inset ? `Hide ${server().label} now` : `Show ${server().label} now`}
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {review && original && !realSize && (
+                <button className="text-xs text-muted hover:text-text" onClick={() => setInset((i) => !i)}>
+                  {inset ? `Hide ${server().label} now` : `Show ${server().label} now`}
+                </button>
+              )}
+              {doc && (
+                <div className="flex items-center gap-1.5">
+                  <div className="flex rounded-full border border-line bg-surface p-[3px]" role="radiogroup" aria-label="Card size">
+                    {([false, true] as const).map((real) => (
+                      <button
+                        key={String(real)}
+                        role="radio"
+                        aria-checked={realSize === real}
+                        onClick={() => setRealSize(real)}
+                        className={cx("rounded-full px-3 py-1 text-xs", realSize === real ? "bg-text font-semibold text-ground" : "text-muted hover:text-text")}
+                      >
+                        {real ? "Real size" : "Large"}
+                      </button>
+                    ))}
+                  </div>
+                  <Key>R</Key>
+                </div>
+              )}
+            </div>
           </div>
           <div className="relative">
-            {doc ? (
+            {doc && realSize ? (
+              <RealSize doc={doc} sources={sources} />
+            ) : doc ? (
               <CardStage doc={doc} sources={sources} faces={check?.faces ?? v?.analysis?.faces ?? []} showFaces={showFaces} onChange={onStageChange} editable={!working} />
             ) : (
               <div className="flex aspect-video w-full items-center justify-center rounded-lg bg-raised text-sm text-muted">
                 {working ? <span className="flex items-center gap-3"><Spinner /> Laying out…</span> : "No layout yet"}
               </div>
             )}
-            {review && inset && original && (
+            {review && inset && original && !realSize && (
               <div className="pointer-events-none absolute top-3 right-3 w-[24%] overflow-hidden rounded-md border border-line shadow-lg">
                 <img src={original} alt="" className="aspect-video w-full object-cover" />
                 <span className="absolute bottom-1 left-1 rounded bg-ground/80 px-1.5 py-0.5 text-[10px]">{server().label} now</span>
               </div>
             )}
-            {working && doc && (
+            {working && doc && !realSize && (
               <span className="absolute top-3 left-3 flex items-center gap-2 rounded-full bg-ground/80 px-3 py-1.5 text-xs">
                 <Spinner /> Laying out again…
               </span>
@@ -946,7 +971,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           </span>
           <span className="hidden flex-wrap items-center gap-2 text-[11px] text-muted lg:flex">
             <Key>A</Key> approve and next <Key>←</Key>
-            <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings{onSeason && <> <Key>G</Key> whole season</>}
+            <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings <Key>R</Key> real size{onSeason && <> <Key>G</Key> whole season</>}
           </span>
         </div>
         <Strip items={strip} current={cardId} onPick={(id) => go(id)} />
