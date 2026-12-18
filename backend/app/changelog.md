@@ -8,6 +8,16 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.0.1 · Dec 18, 2026
+
+### New
+- **New episodes in Review.** A bar at the top of Review lists episodes of your laid-out shows that don't have a card yet, with Lay out to do them all at once. New shows from the last week are listed there too.
+- **See new episodes from anywhere.** Library has a count in the sidebar, posters say "2 new", and a "with new episodes" filter shows just those shows.
+
+### Fixed
+- **New this week was empty after updating.** It now goes by when your media server added each episode, so it fills up on your next sync.
+- **Going back to Library lost your place.** Back and the "← Library" link now return to where you were scrolled, with your search kept.
+
 ## 2.0.0 · Dec 18, 2026
 
 ### New
