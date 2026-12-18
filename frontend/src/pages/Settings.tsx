@@ -9,6 +9,7 @@ import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
 import { AppearanceSettings } from "./SettingsAppearance";
 import { SchedulesSettings } from "./SettingsSchedules";
+import { NotificationsSettings } from "./SettingsNotifications";
 import { BackupsSettings } from "./SettingsBackups";
 import { HealthDot, HealthSettings } from "./SettingsHealth";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
@@ -156,6 +157,13 @@ const GROUPS: { name: string; sections: Section[] }[] = [
           if (!h) return null;
           return { state: h.state, label: h.state === "ok" ? "Everything is working" : `${h.issues} ${h.issues === 1 ? "thing needs" : "things need"} a look` };
         },
+      },
+      {
+        slug: "notifications",
+        label: "Notifications",
+        title: "Notifications",
+        subtitle: "Messages to your phone or chat when cards are ready or something stops working.",
+        page: () => <NotificationsSettings />,
       },
       {
         slug: "appearance",

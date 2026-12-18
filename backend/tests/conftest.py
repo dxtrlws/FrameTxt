@@ -43,6 +43,17 @@ def fake_plex():
 
 
 @pytest.fixture(autouse=True)
+def notifications_stay_here(monkeypatch):
+    """Messages never leave a test: they're collected in `sent` and go out on the calling thread."""
+    from app import notify
+
+    sent: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(notify, "BACKGROUND", False)
+    monkeypatch.setattr(notify, "deliver", lambda url, title, body, tone="info": sent.append((url, title, body)) and None)
+    yield sent
+
+
+@pytest.fixture(autouse=True)
 def no_docker_desktop_lookup(monkeypatch):
     """`auth.docker_desktop_networks` asks DNS and the kernel; tests never do. A test that needs Docker Desktop
     sets `_resolve` / `_kernel_release` itself and clears the cache."""

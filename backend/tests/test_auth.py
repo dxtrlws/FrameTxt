@@ -411,3 +411,20 @@ def test_device_kinds():
     assert auth.device_kind("Mozilla/5.0 (Linux; Android 14; SM-X710) Chrome/131.0 Safari/537.36") == "tablet"
     assert auth.device_kind(MAC["user-agent"]) == "computer"
     assert auth.device_kind(None) == "computer"
+
+
+def test_a_new_browser_from_outside_sends_a_message(client, notifications_stay_here):
+    _setup(client)
+    home = _browser(client, "192.168.1.20", MAC)
+    assert _login(home).status_code == 200
+    home.post("/api/settings/notifications/services", json={"kind": "ntfy", "fields": {"topic": "frametxt-test"}})
+    assert _login(_browser(client, "198.51.100.23", PHONE)).status_code == 200
+    (sent,) = notifications_stay_here
+    assert sent[1] == "Was this you?"
+    assert sent[2].startswith("Firefox on Android signed in from 198.51.100.23, outside your home network.")
+    # From home: nothing. Once it's confirmed, the same browser from the same address: nothing either.
+    assert _login(_browser(client, "192.168.1.21", PHONE)).status_code == 200
+    phone = next(s for s in home.get("/api/auth/account").json()["sessions"] if s["new"])
+    assert home.post(f"/api/auth/sessions/{phone['id']}/confirm").status_code == 200
+    assert _login(_browser(client, "198.51.100.23", PHONE)).status_code == 200
+    assert len(notifications_stay_here) == 1

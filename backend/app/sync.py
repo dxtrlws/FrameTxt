@@ -23,7 +23,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import events, plex_apply, servers, settings_store, worker
+from . import events, notify, plex_apply, servers, settings_store, worker
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
 from .servers.base import EpisodeInfo, ServerError, ShowInfo
@@ -144,7 +144,7 @@ def queue_new_episodes(db: Session, episode_ids: list[int]) -> dict:
     ]
     if not eps:
         return {"queued": 0, "shows": []}
-    result = worker.enqueue_layout(db, eps)
+    result = worker.enqueue_layout(db, eps, auto=True)
     waiting = waiting_ids(db, eps)
     shows = sorted({ep.show.title for ep in eps if ep.id not in waiting}) if result["queued"] else []
     return {"queued": result["queued"], "shows": shows}
@@ -291,6 +291,8 @@ def run_sync(job_id: int) -> None:
                 f" · {summary['auto_layout']} new episodes queued" if summary["auto_layout"] else ""
             )
 
+        notify.fixed("sync", "The sync works again", "The sync finished. Nothing else to do.", page="/", link_label="Open Library")
+
         # Cards on Plex: did another app or a person replace any of them since?
         try:
             result = plex_apply.check_applied(client)
@@ -323,6 +325,7 @@ def _fail(job_id: int, message: str, kind: str) -> None:
             job.message = kind
             job.finished_at = utcnow()
         events.log(db, "job", "sync_failed", job_id, error=message, kind=kind)
+    notify.problem("sync", "The sync didn't finish", f"{message.rstrip('.')}. FrameTxt tries again at the next sync.")
 
 
 def recover_interrupted_jobs() -> None:

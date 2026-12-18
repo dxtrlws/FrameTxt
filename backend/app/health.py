@@ -23,7 +23,16 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from . import about, backups, crypto, local_thumbs, servers, settings_store, worker
+from . import (
+    about,
+    backups,
+    crypto,
+    local_thumbs,
+    notify,
+    servers,
+    settings_store,
+    worker,
+)
 from .config import get_settings
 from .db import session_scope
 from .models import MediaServer, utcnow
@@ -269,6 +278,10 @@ def check() -> dict[str, Any]:
     global _last
     with _lock:
         _last = result
+    try:
+        notify.health_changed(items)
+    except Exception:  # noqa: BLE001 - a message never fails the check
+        log.exception("Couldn't send the Health messages")
     if result["state"] in ("warning", "problem"):
         log.info("Health: %s", "; ".join(f"{i['name']}: {i['text']}" for i in items if i["state"] in ("warning", "problem")))
     return result

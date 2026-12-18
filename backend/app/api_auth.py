@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, events, settings_store
+from . import auth, events, notify, settings_store
 from .db import get_db
 from .models import AuthSession, Event, User, utcnow
 
@@ -107,6 +107,10 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
     token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=agent, ip=spot.ip, confirmed=confirmed)
     events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(agent), new=not confirmed)
     db.commit()
+    if not confirmed:
+        notify.send("new_browser", "Was this you?",
+                    f"{auth.describe_agent(agent)} signed in from {spot.ip}, outside your home network.",
+                    page="/settings/security", link_label="Open Sign-in and security", tone="warning")
     _set_cookie(request, response, token, body.remember)
     return {"username": user.username}
 

@@ -14,7 +14,7 @@ import threading
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import events, settings_store
+from . import events, notify, settings_store
 from .ai.providers import AIError
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
@@ -40,8 +40,10 @@ _claim_lock = threading.Lock()
 # -- queue helpers -----------------------------------------------------------------
 
 
-def _options(refresh_stills: bool | list[str], still_id: int | None, ai: bool = False) -> str | None:
+def _options(refresh_stills: bool | list[str], still_id: int | None, ai: bool = False, auto: bool = False) -> str | None:
     opts: dict = {}
+    if auto:
+        opts["auto"] = True  # queued by a sync: part of a "new cards to review" message
     if ai:
         opts["ai"] = True  # "Ask AI" in the editor: AI placement whatever the show's setting
     if refresh_stills:
@@ -89,6 +91,7 @@ def enqueue_layout(
     still_id: int | None = None,
     ai: bool = False,
     any_title: bool = False,
+    auto: bool = False,
 ) -> dict:
     """Queue layout for these episodes. Skips episodes waiting for a real title (unless any_title:
     one laid out by hand), cards already queued/running, and (unless force) cards that already have a layout."""
@@ -111,7 +114,7 @@ def enqueue_layout(
             db.add(card)
             db.flush()
         card.status = "queued"
-        db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id, ai)))
+        db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id, ai, auto)))
         queued += 1
     db.flush()
     if queued:
@@ -383,6 +386,8 @@ def process_one() -> bool:
                 progress=progress,
             )
             _auto_apply(card_id)
+            if options.get("auto"):
+                notify.note_ready(card_id)
         _finish(job_id, card_id, **fin)
     except (PipelineError, ApplyError) as exc:
         _finish(job_id, card_id, error=str(exc), kind=exc.kind, **fin)
@@ -395,7 +400,17 @@ def process_one() -> bool:
     except Exception as exc:  # noqa: BLE001
         log.exception("%s job %s crashed", job_type.capitalize(), job_id)
         _finish(job_id, card_id, error=f"Unexpected error: {exc.__class__.__name__}: {exc}", kind="error", **fin)
+    if options.get("auto"):
+        try:
+            notify.flush_ready(_layouts_busy)
+        except Exception:  # noqa: BLE001 - a message never fails a job
+            log.exception("Couldn't send the new cards message")
     return True
+
+
+def _layouts_busy(db: Session) -> bool:
+    """Layouts still queued or running: the "new cards to review" message waits for them."""
+    return bool(db.scalar(select(func.count()).select_from(Job).where(Job.type == "layout", Job.status.in_(("queued", "running")))))
 
 
 def _auto_apply(card_id: int) -> None:

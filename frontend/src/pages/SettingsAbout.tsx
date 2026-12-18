@@ -586,6 +586,11 @@ function PrivacyPanel() {
       gets: "A sheet of stills for AI placement, or a show's poster when you ask it to read the lettering.",
       when: "Only if you set one up",
     },
+    {
+      who: "Your notification services",
+      gets: "Short messages that name a show and episode, with a link back to FrameTxt.",
+      when: "Only if you add one",
+    },
     { who: "Google Fonts", gets: "The name of a font, to download it once.", when: "When you pick one" },
     { who: "GitHub", gets: "Nothing about you. It only asks for the newest version number.", when: "Once a day, if on" },
   ];
@@ -620,6 +625,7 @@ function Credits() {
         <div className="flex flex-col gap-1.5 text-sm text-muted">
           <span>The bundled title fonts are open-licence fonts from Google Fonts (SIL Open Font License).</span>
           <span>Face detection uses the YuNet model from OpenCV Zoo (MIT licence).</span>
+          <span>Notifications are sent with Apprise (BSD licence).</span>
           <span>FrameTxt is not affiliated with Plex Inc.</span>
         </div>
         <div className="border-t border-line pt-4">

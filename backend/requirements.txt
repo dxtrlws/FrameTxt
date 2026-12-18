@@ -9,3 +9,4 @@ pydantic>=2.7,<3.0
 pillow>=10.4
 numpy>=1.26
 opencv-python-headless>=4.10
+apprise>=1.9,<2.0

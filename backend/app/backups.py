@@ -213,11 +213,17 @@ class BackupScheduler:
         wait = 60.0  # first check a minute after start-up, then every minute
         while not self._stop.wait(wait):
             wait = self.check_every
+            from . import notify  # here: db.py imports this module
+
             try:
                 if get_settings().db_path.is_file() and daily_due():
                     make("daily")
-            except Exception:  # noqa: BLE001
+                    notify.fixed("backup", "The daily backup works again", "Today's database backup was made.",
+                                 page="/settings/backups", link_label="Open Backups and data")
+            except Exception as exc:  # noqa: BLE001
                 log.exception("Daily database backup failed")
+                notify.problem("backup", "The daily backup failed", f"{exc.__class__.__name__}: {exc}"[:300],
+                               page="/settings/logs", link_label="Open Logs")
 
 
 # -- going back to a backup, and starting over --------------------------------------------
