@@ -239,6 +239,9 @@ export type ShowRow = {
   episode_count: number;
   season_count: number;
   specials: number;
+  /** Skipped: left out of layouts (the whole show, or these seasons). */
+  skipped: boolean;
+  skipped_seasons: number[];
   waiting_titles: number;
   kometa_overlays: number;
   status_counts: Record<string, number>;
@@ -262,8 +265,9 @@ export type ShowDetailResponse = {
     tmdb_id: number | null;
     tvdb_id: number | null;
     library_title: string;
+    skipped: boolean;
   };
-  seasons: { season: number; episodes: EpisodeRow[] }[];
+  seasons: { season: number; episodes: EpisodeRow[]; skipped: boolean }[];
   placement: ShowPlacement;
   servers: ShowServer[]; // the other servers that get every card (empty with the main server alone)
 };
@@ -287,7 +291,7 @@ export type PlacementSettings = {
   shows: { default: number; rules: number; ai: number };
   shows_using_ai: number;
 };
-export type LayoutCount = { episodes: number; ai_requests: number; model: string | null };
+export type LayoutCount = { episodes: number; ai_requests: number; model: string | null; skipped: number };
 
 /** Why the AI model can't be used for placement, in plain words. */
 export function placementWhyNot(p: { model: string | null; why_not: string | null }): string | null {

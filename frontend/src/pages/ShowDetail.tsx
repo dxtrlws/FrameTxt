@@ -108,6 +108,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [styling, setStyling] = useState(false);
   const [approving, setApproving] = useState(false);
   const [sending, setSending] = useState(false);
+  const [skipping, setSkipping] = useState(false);
 
   const posterSrc = plexImage(data?.show.poster ?? null, 300, 450);
   const color = usePosterColor(posterSrc);
@@ -153,9 +154,13 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
 
   const { show, seasons } = data;
   const current = seasons.find((s) => s.season === season) ?? seasons[0];
+  const seasonName = (n: number) => (n === 0 ? "Specials" : `Season ${n}`);
+  const skippedSeasons = seasons.filter((s) => s.skipped);
+  // Skipped: left out of Lay out all, Redo all and new episodes (laying out one by hand still works).
+  const skips = (n: number) => show.skipped || seasons.some((s) => s.season === n && s.skipped);
   const waiting = all.filter((e) => e.waiting_title).length;
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
-  const todo = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
+  const todo = all.filter((e) => !e.waiting_title && !skips(e.season) && ["none", "failed"].includes(e.status)).length;
   const ready = all.filter((e) => !e.waiting_title && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
 
   const approved = all.filter((e) => e.status === "approved");
@@ -205,6 +210,18 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     setApproving(false);
   };
 
+  const setSkip = async (skipped: boolean, seasonNo: number | null = null) => {
+    setSkipping(true);
+    try {
+      const r = await api.put<{ cancelled: number }>(`/api/shows/${show.id}/skip`, { skipped, season: seasonNo });
+      if (r.cancelled) setNotice(`${r.cancelled} ${r.cancelled === 1 ? "layout" : "layouts"} waiting in the queue cancelled.`);
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't change that.");
+    }
+    setSkipping(false);
+  };
+
   const byAi = all.filter((e) => e.layout_source === "vision_model").length;
   const caps = status?.capabilities;
 
@@ -222,14 +239,16 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           return;
         }
       }
-      const r = await api.post<{ queued: number; skipped_waiting_title: number }>(`/api/shows/${show.id}/layout`, {
+      const r = await api.post<{ queued: number; skipped_waiting_title: number; skipped_show: number }>(`/api/shows/${show.id}/layout`, {
         force,
         refresh_tmdb: refreshTmdb,
       });
       setNotice(
         r.queued
           ? `${r.queued} episodes queued.${r.skipped_waiting_title ? ` ${r.skipped_waiting_title} skipped until they have a real title.` : ""}`
-          : "Nothing to lay out.",
+          : r.skipped_show
+            ? "Nothing to lay out. Skipped seasons are left out."
+            : "Nothing to lay out.",
       );
       await load();
     } catch (e) {
@@ -275,12 +294,23 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           </span>
         </div>
         <div className="flex min-w-0 flex-1 basis-full flex-col gap-4 pt-1 md:min-w-[420px] md:basis-auto">
-          <h1 className="font-display text-[40px] leading-[44px] font-extrabold tracking-[-0.04em] md:text-[64px] md:leading-[66px]">{show.title}</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="font-display text-[40px] leading-[44px] font-extrabold tracking-[-0.04em] md:text-[64px] md:leading-[66px]">{show.title}</h1>
+            {show.skipped && <span className="rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold text-soft">Skipped</span>}
+          </div>
           <p className="text-lg text-soft">
             {[show.year, `${seasons.length} ${seasons.length === 1 ? "season" : "seasons"}`, show.genres.slice(0, 3).join(", ")].filter(Boolean).join(" · ")}
             {" · "}
             {show.tmdb_id ? <span className="text-poster">TMDB {show.tmdb_id}</span> : <span className="text-stale">No TMDB match yet</span>}
           </p>
+          {show.skipped && (
+            <SkippedBar
+              title="This show is skipped"
+              text={`FrameTxt won't lay out its episodes, new or old. Cards already made stay as they are, in ${server().label} too.`}
+              onUndo={() => setSkip(false)}
+              busy={skipping}
+            />
+          )}
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-[17px] font-bold">
             {onPlex > 0 && <Count dot="bg-approved">{onPlex} sent to {server().label}</Count>}
             {approved.length > 0 && <Count dot="bg-approved/50">{approved.length} approved</Count>}
@@ -310,6 +340,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                 ? `your AI model${placement.model ? ` (${placement.model})` : ""} picks, one request per card`
                 : "the built-in rules place it"}
             {placement.mode === "default" && !placement.fixed && ", using the default from Settings"}.
+            {!show.skipped && skippedSeasons.length > 0 && <> Lay out all and new episodes leave out {skippedSeasons.map((s) => seasonName(s.season)).join(", ")} (skipped).</>}
             {!placement.ai && byAi > 0 && <> {byAi} cards were placed by AI (Redo to use the rules).</>}
           </p>
           <div className="flex flex-wrap items-center self-start pt-1 [&>*+*]:border-l [&>*+*]:border-line">
@@ -325,7 +356,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             ) : (
               <button onClick={() => layout(false)} disabled={busy || !todo} className={cx(main, todo > 0 && busy && "opacity-60")}>
                 <span className="text-poster">{busy ? <Spinner /> : ToolIcon.grid}</span>
-                {todo ? `Lay out ${todo} episodes` : "All laid out"}
+                {todo ? `Lay out ${todo} episodes` : show.skipped || notLaidOut > 0 ? "Nothing to lay out" : "All laid out"}
               </button>
             )}
             {ready > 0 && todo > 0 && (
@@ -353,6 +384,16 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             {done > 0 && (
               <button className={tool} onClick={() => layout(true)} disabled={busy || !!working}>
                 {ToolIcon.redo} Redo all
+              </button>
+            )}
+            {!show.skipped && (
+              <button
+                className={tool}
+                onClick={() => setSkip(true)}
+                disabled={skipping}
+                title="Leave this show out of layouts: no new cards, and Lay out all and Redo all do nothing. Cards already made stay."
+              >
+                {ToolIcon.skip} Skip show
               </button>
             )}
           </div>
@@ -392,15 +433,35 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                 on ? "border-poster text-text" : "border-transparent text-subtle hover:text-text",
               )}
             >
-              {s.season === 0 ? "Specials" : `Season ${s.season}`}
+              {seasonName(s.season)}
               {on && <span className="text-[15px] font-medium text-subtle tabular-nums">{s.episodes.length}</span>}
+              {s.skipped && <span className="text-[13px] font-semibold text-subtle">Skipped</span>}
             </button>
           );
         })}
+        {current && !show.skipped && !current.skipped && (
+          <button
+            onClick={() => setSkip(true, current.season)}
+            disabled={skipping}
+            title={`Leave ${seasonName(current.season)} out of Lay out all, Redo all and new episodes`}
+            className="ml-auto flex shrink-0 items-center gap-1.5 self-center rounded-full px-2.5 py-1 text-[13px] font-semibold text-muted hover:text-text disabled:opacity-50 [&_svg]:h-3.5 [&_svg]:w-3.5"
+          >
+            {ToolIcon.skip} Skip {seasonName(current.season)}
+          </button>
+        )}
       </div>
 
+      {current && current.skipped && !show.skipped && (
+        <SkippedBar
+          title={`${seasonName(current.season)} is skipped`}
+          text="New episodes aren't laid out, and Lay out all and Redo all leave it alone. You can still lay out one episode by hand."
+          onUndo={() => setSkip(false, current.season)}
+          busy={skipping}
+        />
+      )}
+
       {current && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-[18px] gap-y-6">
+        <div className={cx("grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-[18px] gap-y-6", skips(current.season) && "opacity-60")}>
           {current.episodes.map((ep) => (
             <EpisodeTile
               key={ep.id}
@@ -483,7 +544,29 @@ const ToolIcon = {
       <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
     </svg>
   ),
+  skip: (
+    <svg {...svg}>
+      <circle cx="10" cy="10" r="7" />
+      <path d="M5 15 15 5" />
+    </svg>
+  ),
 };
+
+/** Says a show or season is skipped, with the button that stops skipping it. */
+function SkippedBar({ title, text, onUndo, busy }: { title: string; text: string; onUndo: () => void; busy: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 rounded-xl bg-surface px-4 py-3">
+      <span className="text-muted">{ToolIcon.skip}</span>
+      <div className="flex min-w-[220px] flex-1 flex-col gap-0.5">
+        <span className="text-sm font-semibold text-text">{title}</span>
+        <span className="text-[13px] leading-[18px] text-muted">{text}</span>
+      </div>
+      <Button variant="ghost" onClick={onUndo} busy={busy} className="px-3.5 py-1.5 text-[13px]">
+        Don't skip
+      </Button>
+    </div>
+  );
+}
 
 /** Light the window-wide glow (see body::before in index.css) while this page is open. */
 function usePageGlow(glow: string | null) {

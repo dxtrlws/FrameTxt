@@ -107,7 +107,7 @@ def test_rules_stay_the_default(client, fake_plex):
         assert info["mode"] == "rules" and info["usable"] and info["model"] == "llava"
         detail = client.get(f"/api/shows/{show['id']}").json()
         assert detail["placement"]["ai"] is False and detail["placement"]["mode"] == "default"
-        assert client.get(f"/api/shows/{show['id']}/layout/count").json() == {"episodes": 2, "ai_requests": 0, "model": "llava"}
+        assert client.get(f"/api/shows/{show['id']}/layout/count").json() == {"episodes": 2, "ai_requests": 0, "model": "llava", "skipped": 0}
         client.post(f"/api/shows/{show['id']}/layout", json={})
         _drain()
         assert not _placement_requests(llm)

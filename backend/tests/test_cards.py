@@ -224,6 +224,37 @@ def test_approve_ticked_cards(client, fake_plex):
     assert by_card[eps[1]["card_id"]] == client.get(f"/api/cards/{eps[1]['card_id']}").json()["card"]["status"]
 
 
+def test_skipping_a_season_leaves_it_out_of_layouts(client, fake_plex):
+    show, eps = _laid_out(client, fake_plex)
+    sid = show["id"]
+    assert client.put("/api/shows/999999/skip", json={"skipped": True}).status_code == 404
+    before = client.get(f"/api/shows/{sid}/layout/count?force=true").json()
+    assert before["episodes"] == len(eps) and before["skipped"] == 0
+
+    assert client.put(f"/api/shows/{sid}/skip", json={"skipped": True, "season": 1}).status_code == 200
+    detail = client.get(f"/api/shows/{sid}").json()
+    assert detail["show"]["skipped"] is False and detail["seasons"][0]["skipped"] is True
+    listed = next(s for s in client.get("/api/shows").json()["shows"] if s["id"] == sid)
+    assert listed["skipped_seasons"] == [1] and listed["skipped"] is False
+    count = client.get(f"/api/shows/{sid}/layout/count?force=true").json()
+    assert count["episodes"] == 0 and count["skipped"] == 3  # Redo all says nothing would be laid out
+    redo = client.post(f"/api/shows/{sid}/layout", json={"force": True}).json()
+    assert redo["queued"] == 0 and redo["skipped_show"] == 3
+    # Cards already made stay; one episode laid out by hand still works.
+    assert client.get(f"/api/cards/{eps[0]['card_id']}").json()["card"]["status"] == "needs_review"
+    one = client.post(f"/api/episodes/{eps[0]['id']}/layout", json={}).json()
+    assert one["queued"] == 1
+    # Skipping the whole show cancels its layouts still waiting in the queue.
+    assert client.put(f"/api/shows/{sid}/skip", json={"skipped": True}).json()["cancelled"] == 1
+    assert client.get(f"/api/cards/{eps[0]['card_id']}").json()["card"]["status"] == "needs_review"
+    client.put(f"/api/shows/{sid}/skip", json={"skipped": False})
+    actions = [e["action"] for e in client.get("/api/events").json()["events"]]
+    assert "show_skipped" in actions
+
+    client.put(f"/api/shows/{sid}/skip", json={"skipped": False, "season": 1})
+    assert client.get(f"/api/shows/{sid}").json()["seasons"][0]["skipped"] is False
+
+
 def test_font_library(client):
     fams = client.get("/api/fonts/library").json()["families"]
     names = {f["name"] for f in fams}

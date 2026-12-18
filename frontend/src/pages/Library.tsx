@@ -5,7 +5,7 @@ import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
 import { server } from "../server";
 
-type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "failed";
+type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "failed" | "skipped";
 
 /** What a show's cards add up to, for the filters. Stale cards (changed in Plex) are laid out and need a look. */
 function tally(s: ShowRow) {
@@ -21,13 +21,14 @@ function tally(s: ShowRow) {
 const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = [
   { id: "all", label: "All shows", test: () => true },
   { id: "laid_out", label: "Laid out", test: (s) => tally(s).laidOut > 0 },
-  { id: "not_laid_out", label: "Not laid out", test: (s) => tally(s).laidOut === 0 },
+  { id: "not_laid_out", label: "Not laid out", test: (s) => tally(s).laidOut === 0 && !s.skipped },
   { id: "to_review", label: "To review", test: (s) => tally(s).toReview > 0 },
   { id: "ready", label: "Ready to send", test: (s) => tally(s).ready > 0 },
   { id: "failed", label: "Failed", test: (s) => tally(s).failed > 0 },
+  { id: "skipped", label: "Skipped", test: (s) => s.skipped },
 ];
 /** Shown only when something matches (or the filter is on). */
-const OPTIONAL: Filter[] = ["ready", "failed"];
+const OPTIONAL: Filter[] = ["ready", "failed", "skipped"];
 
 const NONE: Record<Filter, string> = {
   all: "",
@@ -36,6 +37,7 @@ const NONE: Record<Filter, string> = {
   to_review: "Nothing in these shows is waiting for review.",
   ready: "Nothing in these shows is approved and waiting to be sent.",
   failed: "Nothing in these shows failed.",
+  skipped: "No show is skipped.",
 };
 
 function chipClass(on: boolean) {
@@ -319,7 +321,7 @@ function PosterCard({ show }: { show: ShowRow }) {
   const busy = (show.status_counts.queued ?? 0) + (show.status_counts.generating ?? 0);
   return (
     <Link href={`/shows/${show.id}`} className="group flex min-w-0 flex-col gap-2">
-      <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text">
+      <div className={cx("relative aspect-[2/3] overflow-hidden rounded-xl bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text", show.skipped && "opacity-55 group-hover:opacity-100")}>
         {src && !failed ? (
           <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />
         ) : (
@@ -343,6 +345,7 @@ function PosterCard({ show }: { show: ShowRow }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-[15px] leading-5 font-bold text-text">{show.title}</span>
           <span className="truncate text-[13px] leading-[18px] text-muted">
+            {show.skipped && "Skipped · "}
             {fmt(done)}/{fmt(total)} episodes
             {t.failed > 0 && <span className="text-failed"> · {fmt(t.failed)} failed</span>}
           </span>

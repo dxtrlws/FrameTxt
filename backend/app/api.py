@@ -444,6 +444,8 @@ def list_shows(
                 "episode_count": len(eps),
                 "season_count": len(seasons),
                 "specials": sum(1 for e, _ in eps if e.season == 0),
+                "skipped": s.skipped,
+                "skipped_seasons": sorted(s.skipped_seasons or []),
                 "waiting_titles": waiting,
                 "kometa_overlays": sum(1 for e, _ in eps if e.kometa_overlay),
                 "status_counts": dict(status_counts),
@@ -494,8 +496,9 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             "tmdb_id": show.tmdb_id,
             "tvdb_id": show.tvdb_id,
             "library_title": show.library.title,
+            "skipped": show.skipped,
         },
-        "seasons": [{"season": n, "episodes": eps} for n, eps in ordered],
+        "seasons": [{"season": n, "episodes": eps, "skipped": n in (show.skipped_seasons or [])} for n, eps in ordered],
         "placement": placement.show_info(db, show),
         "servers": others,  # the other servers (empty with the main server alone)
     }
@@ -534,7 +537,7 @@ EVENT_KINDS: dict[str, tuple[str, ...]] = {
     ),
     "review": (
         "card_approved", "card_unapproved", "card_edited", "card_version_restored", "show_approved",
-        "card_laid_out", "card_failed", "still_deleted", "stills_fetched",
+        "card_laid_out", "card_failed", "still_deleted", "stills_fetched", "show_skipped", "show_unskipped",
     ),
     "sync": ("sync_started", "sync_finished", "sync_failed"),
 }

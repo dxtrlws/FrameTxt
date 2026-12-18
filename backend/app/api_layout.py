@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, placement, plex_apply, storage, worker
+from . import assets, events, placement, plex_apply, storage, worker
 from .api import iso
 from .db import get_db
 from .fonts import get_registry
@@ -71,7 +71,42 @@ def layout_show_count(
     eps = [e for e in show.episodes if season is None or e.season == season]
     n = worker.layout_count(db, eps, force=force)
     info = placement.show_info(db, show)
-    return {"episodes": n, "ai_requests": n if info["ai"] else 0, "model": info["model"]}
+    return {"episodes": n, "ai_requests": n if info["ai"] else 0, "model": info["model"], "skipped": worker.skipped_count(eps)}
+
+
+class SkipBody(BaseModel):
+    skipped: bool
+    season: int | None = None  # None: the whole show
+
+
+@router.put("/shows/{show_id}/skip")
+def skip_show(show_id: int, body: SkipBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Skip (or stop skipping) a show or one season: its episodes are left out of new-episode layouts,
+    Lay out all, Redo all and style re-layouts. Cards already made, in Plex too, are left as they are."""
+    show = db.get(Show, show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    if body.season is None:
+        show.skipped = body.skipped
+    else:
+        if not any(e.season == body.season for e in show.episodes):
+            raise HTTPException(404, "This show has no such season")
+        seasons = set(show.skipped_seasons or [])
+        seasons = seasons | {body.season} if body.skipped else seasons - {body.season}
+        show.skipped_seasons = sorted(seasons) or None
+    cancelled = 0
+    if body.skipped:
+        # Layouts of it still waiting in the queue are cancelled too (one already running finishes).
+        waiting = db.scalars(
+            select(Job.id)
+            .join(Card, Card.id == Job.card_id)
+            .join(Episode, Episode.id == Card.episode_id)
+            .where(Job.type == "layout", Job.status == "queued", Episode.show_id == show.id)
+            .where(True if body.season is None else Episode.season == body.season)
+        ).all()
+        cancelled = worker.cancel_queued(db, list(waiting)) if waiting else 0
+    events.log(db, "show", "show_skipped" if body.skipped else "show_unskipped", show.id, season=body.season, cancelled=cancelled)
+    return {"skipped": show.skipped, "skipped_seasons": show.skipped_seasons or [], "cancelled": cancelled}
 
 
 # -- cards -------------------------------------------------------------------------
