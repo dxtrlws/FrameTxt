@@ -696,6 +696,9 @@ type WebhookSettings = {
   base_url: string | null;
   last: { at: string; kind?: string; event: string; about: string; action: "sync" | "ignored" | "off" | "other_server" } | null;
   auto_layout: boolean;
+  /** When a new episode arrives: no card, a card for review, or (libraries ticked) straight to the server. */
+  mode: "off" | "review" | "send";
+  libraries: { id: number; title: string; send: boolean }[];
 };
 
 const LAST_ACTION: Record<string, string> = {
@@ -707,6 +710,89 @@ const LAST_ACTION: Record<string, string> = {
 
 function isLocal(url: string): boolean {
   return /^https?:\/\/(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(url);
+}
+
+const ARRIVAL: { id: WebhookSettings["mode"]; title: string; text: (label: string) => string }[] = [
+  { id: "off", title: "Do nothing", text: () => "New episodes get no card until you lay them out (Review lists them under New episodes)." },
+  { id: "review", title: "Lay out and wait for review", text: () => "Each new episode gets a card in its show's style, and waits in Review." },
+  {
+    id: "send",
+    title: "Lay out and send to the server",
+    text: (label) => `Each new episode gets a card and goes straight to ${label}, without review. Originals are still backed up.`,
+  },
+];
+
+/** "When a new episode arrives" (of a show you've already laid out): one choice for the sync's layouts and
+ *  for the libraries that send without review. Layouts you start yourself always go to Review. */
+function ArrivalChoice({
+  st,
+  label,
+  placement,
+  error,
+  onSave,
+}: {
+  st: WebhookSettings;
+  label: string;
+  placement: PlacementSettings | null;
+  error: string | null;
+  onSave: (body: { mode?: WebhookSettings["mode"]; send_libraries?: number[] }) => void;
+}) {
+  const sending = st.libraries.filter((l) => l.send).map((l) => l.id);
+  const pick = (mode: WebhookSettings["mode"]) => {
+    if (mode === st.mode) return;
+    if (mode === "send" && !window.confirm(`Send each new episode's card straight to ${label}, without review? Originals are still backed up.`)) return;
+    onSave({ mode });
+  };
+  const tick = (id: number, on: boolean) => onSave({ send_libraries: on ? [...sending, id] : sending.filter((x) => x !== id) });
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm">When a new episode arrives</span>
+        <span className="text-xs text-muted">
+          Of a show you've already laid out. Episodes without a real title yet wait for it. Layouts you start yourself (Lay out
+          again, Redo all, Ask AI) always go to Review.
+        </span>
+      </div>
+      <div className="flex flex-col gap-2" role="radiogroup" aria-label="When a new episode arrives">
+        {ARRIVAL.map((a) => (
+          <label
+            key={a.id}
+            className={cx(
+              "flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3",
+              st.mode === a.id ? "border-text bg-raised" : "border-line hover:border-muted",
+            )}
+          >
+            <input type="radio" name="arrival" checked={st.mode === a.id} onChange={() => pick(a.id)} className="mt-1 accent-current" />
+            <span className="flex flex-col gap-0.5">
+              <span className="text-sm font-semibold">{a.id === "send" ? `Lay out and send to ${label}` : a.title}</span>
+              <span className="text-xs text-muted">{a.text(label)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {st.mode === "send" && st.libraries.length > 1 && (
+        <div className="flex flex-col gap-2 pl-1">
+          <span className="text-xs text-muted">Send without review for these libraries; the others wait in Review:</span>
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            {st.libraries.map((l) => (
+              <label key={l.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" checked={l.send} onChange={(e) => tick(l.id, e.target.checked)} className="accent-current" />
+                {l.title}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+      {error && <span className="text-xs text-failed">{error}</span>}
+      {st.mode !== "off" && placement && placement.shows_using_ai > 0 && (
+        <span className="text-xs text-stale">
+          {placement.shows_using_ai} {placement.shows_using_ai === 1 ? "show uses" : "shows use"} AI placement: each new episode of{" "}
+          {placement.shows_using_ai === 1 ? "it" : "them"} sends one request to your AI model
+          {placement.model ? ` (${placement.model})` : ""}.
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function NewEpisodesForm() {
@@ -726,10 +812,16 @@ export function NewEpisodesForm() {
     api.get<PlacementSettings>("/api/settings/placement").then(setPlacement, () => undefined);
   }, []);
 
-  const save = async (body: Partial<{ on: boolean; base_url: string; auto_layout: boolean }>) => {
-    const s = await api.put<WebhookSettings>("/api/settings/plex-webhook", body);
-    setSt(s);
-    if (body.base_url !== undefined) setBase(s.base_url ?? window.location.origin);
+  const [arrivalError, setArrivalError] = useState<string | null>(null);
+  const save = async (body: Partial<{ on: boolean; base_url: string; mode: WebhookSettings["mode"]; send_libraries: number[] }>) => {
+    try {
+      const s = await api.put<WebhookSettings>("/api/settings/plex-webhook", body);
+      setSt(s);
+      setArrivalError(null);
+      if (body.base_url !== undefined) setBase(s.base_url ?? window.location.origin);
+    } catch (e) {
+      setArrivalError(e instanceof ApiError ? e.message : "Couldn't save that.");
+    }
   };
 
   if (!st) return <Spinner className="text-muted" />;
@@ -752,23 +844,7 @@ export function NewEpisodesForm() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-sm">Lay out new episodes automatically</span>
-          <span className="text-xs text-muted">
-            When {label} has a new episode of a show you've already laid out, it gets a card in that show's style and goes to
-            Review (or straight to {label} if the library has auto-send on). Episodes without a real title yet wait for it.
-          </span>
-          {placement && placement.shows_using_ai > 0 && (
-            <span className="text-xs text-stale">
-              {placement.shows_using_ai} {placement.shows_using_ai === 1 ? "show uses" : "shows use"} AI placement: each new
-              episode of {placement.shows_using_ai === 1 ? "it" : "them"} sends one request to your AI model
-              {placement.model ? ` (${placement.model})` : ""}.
-            </span>
-          )}
-        </div>
-        <Toggle label="Lay out new episodes automatically" checked={st.auto_layout} onChange={(on) => save({ auto_layout: on })} />
-      </div>
+      <ArrivalChoice st={st} label={label} placement={placement} error={arrivalError} onSave={save} />
 
       <div className="flex flex-col gap-3 border-t border-line pt-4">
         <div className="flex items-center justify-between gap-4">
@@ -888,7 +964,11 @@ export function NewEpisodesForm() {
                 <span className="text-muted">Last heard from {label}</span>
                 {st.last ? (
                   <span className="text-text">
-                    {timeAgo(st.last.at)}: {st.last.event} · {st.last.about || "—"} ({LAST_ACTION[st.last.action] ?? st.last.action})
+                    {timeAgo(st.last.at)}: {st.last.event} · {st.last.about || "—"} (
+                    {st.last.action === "sync" && st.mode === "off"
+                      ? "sync started; new episodes aren't laid out, because of the choice above"
+                      : (LAST_ACTION[st.last.action] ?? st.last.action)}
+                    )
                   </span>
                 ) : (
                   <span className="text-text">Nothing received yet</span>

@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, hasPlex, timeAgo, type LibraryInfo, type Status } from "../api";
-import { navigate } from "../router";
+import { Link, navigate } from "../router";
 import { Banner, Button, Spinner, Toggle } from "../ui";
 import { KometaSection } from "./SettingsKometa";
 import { OtherServers } from "./SettingsServers";
 
 type Summary = { on_plex: number; locked: number; changed: number; taken_over?: number };
-type Field = "enabled" | "spoiler_safe" | "auto_apply";
+type Field = "enabled" | "spoiler_safe";
 
 const COLUMNS: { field: Field; label: string; hint: string }[] = [
   { field: "enabled", label: "Included", hint: "Include" },
   { field: "spoiler_safe", label: "Spoiler-safe", hint: "Spoiler-safe stills for" },
-  { field: "auto_apply", label: "Auto-send", hint: "Send new cards without review for" },
 ];
 
 /** Settings → Media server: the connected server, the others that get cards, its TV libraries, and Kometa (Plex only). */
@@ -59,7 +58,6 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
   // Each change is saved at once; the sync starts a moment later so a few quick changes share one.
   const change = async (lib: LibraryInfo, field: Field, on: boolean) => {
     if (!libs) return;
-    if (field === "auto_apply" && on && !window.confirm(`Send every new card in ${lib.title} straight to ${label}, without review? Originals are still backed up.`)) return;
     const before = libs;
     const next = libs.map((l) => (l.id === lib.id ? { ...l, [field]: on } : l));
     setLibs(next);
@@ -199,8 +197,12 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
         )}
         <p className="px-1 text-xs text-muted">
           Changes are saved as you make them and start a sync. FrameTxt also syncs on its own (every 6 hours unless you change it in
-          Settings → Schedules). Spoiler-safe stills use only TMDB stills and frames from the first third of each episode. Auto-send
-          puts each new card on {label} as soon as it's laid out, without review.
+          Settings → Schedules). Spoiler-safe stills use only TMDB stills and frames from the first third of each episode. To send new
+          episodes' cards to {label} without review, see{" "}
+          <Link href="/settings/new-episodes" className="font-semibold text-text hover:underline">
+            New episodes
+          </Link>
+          .
         </p>
       </div>
 

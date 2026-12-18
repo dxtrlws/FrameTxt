@@ -22,16 +22,17 @@ import json
 import logging
 import secrets
 import threading
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import events, servers, settings_store, sync
 from .api import iso
 from .db import get_db, session_scope
-from .models import utcnow
+from .models import Library, utcnow
 from .servers import emby as emby_server
 from .servers import jellyfin as jellyfin_server
 from .servers import plex as plex_server
@@ -82,7 +83,21 @@ def _state(db: Session) -> dict[str, Any]:
         "base_url": settings_store.get(db, settings_store.WEBHOOK_BASE_KEY),
         "last": _last(db),
         "auto_layout": sync.auto_layout_on(db),
+        **_arrival(db, server),
     }
+
+
+def _arrival(db: Session, server) -> dict[str, Any]:
+    """"When a new episode arrives": off (no card), review (a card waits in Review) or send (libraries ticked
+    send theirs straight to the server; the rest go to Review)."""
+    libs = (
+        list(db.scalars(select(Library).where(Library.server_id == server.id, Library.enabled.is_(True)).order_by(Library.title)))
+        if server
+        else []
+    )
+    on = sync.auto_layout_on(db)
+    mode = "off" if not on else "send" if any(lib.auto_apply for lib in libs) else "review"
+    return {"mode": mode, "libraries": [{"id": lib.id, "title": lib.title, "send": lib.auto_apply} for lib in libs]}
 
 
 @router.get("/settings/plex-webhook")
@@ -94,6 +109,8 @@ class WebhookBody(BaseModel):
     on: bool | None = None
     base_url: str | None = Field(default=None, max_length=300)  # "" clears it
     auto_layout: bool | None = None
+    mode: Literal["off", "review", "send"] | None = None
+    send_libraries: list[int] | None = None  # with mode "send": the libraries that send without review
 
 
 @router.put("/settings/plex-webhook")
@@ -107,7 +124,28 @@ def put_webhook(body: WebhookBody, db: Session = Depends(get_db)) -> dict[str, A
         settings_store.put(db, settings_store.WEBHOOK_BASE_KEY, url or None)
     if body.auto_layout is not None:
         settings_store.put(db, settings_store.AUTO_LAYOUT_KEY, "1" if body.auto_layout else "0")
+    if body.mode is not None or body.send_libraries is not None:
+        _set_arrival(db, body.mode, body.send_libraries)
     return _state(db)
+
+
+def _set_arrival(db: Session, mode: str | None, send: list[int] | None) -> None:
+    server = servers.current_server(db)
+    libs = list(db.scalars(select(Library).where(Library.server_id == server.id, Library.enabled.is_(True)))) if server else []
+    if mode is not None:
+        # "Do nothing" keeps which libraries send, for when it's turned back on.
+        settings_store.put(db, settings_store.AUTO_LAYOUT_KEY, "0" if mode == "off" else "1")
+    if mode == "review":
+        for lib in libs:
+            lib.auto_apply = False
+    elif mode == "send" or send is not None:
+        if send is None:
+            send = [lib.id for lib in libs if lib.auto_apply] or [lib.id for lib in libs]  # none picked yet: all of them
+        if not send:
+            raise HTTPException(422, "Pick at least one library, or choose Lay out and wait for review.")
+        for lib in libs:
+            lib.auto_apply = lib.id in send
+    events.log(db, "settings", "new_episode_mode", None, mode=_arrival(db, server)["mode"], send=[lib.title for lib in libs if lib.auto_apply])
 
 
 @router.post("/settings/plex-webhook/new-code")

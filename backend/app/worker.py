@@ -402,8 +402,8 @@ def process_one() -> bool:
                 ai=bool(options.get("ai")),
                 progress=progress,
             )
-            _auto_apply(card_id)
-            if options.get("auto"):
+            if options.get("auto"):  # a new episode's layout; anything started by hand goes to Review
+                _auto_apply(card_id)
                 notify.note_ready(card_id)
         _finish(job_id, card_id, **fin)
     except (PipelineError, ApplyError) as exc:
@@ -431,7 +431,8 @@ def _layouts_busy(db: Session) -> bool:
 
 
 def _auto_apply(card_id: int) -> None:
-    """Libraries with auto-apply on skip review: the new card is approved and sent to Plex."""
+    """A new episode's card in a library set to "Lay out and send" (Settings → New episodes) skips review: it's
+    approved and sent. Only layouts a sync queued for new episodes come here (layouts started by hand don't)."""
     with session_scope() as db:
         card = db.get(Card, card_id)
         if card is None or card.status != "needs_review":

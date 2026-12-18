@@ -207,12 +207,53 @@ def test_plex_sign_in_error_is_not_retried(client, fake_plex, monkeypatch):
     assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "approved"
 
 
-def test_auto_apply_library_skips_review(client, fake_plex):
+def test_send_new_episodes_without_review(client, fake_plex):
+    """"Lay out and send to Plex": a new episode's card skips Review and goes to Plex; layouts started by hand
+    (Lay out all here) still wait for review."""
     show, eps = _setup(client, fake_plex, auto_apply=True)
-    _drain()  # the apply jobs queued after each layout
+    _drain()
     statuses = {e["status"] for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]}
-    assert statuses == {"applied"}
+    assert statuses == {"needs_review"}
+    assert "card_auto_approved" not in _actions(client)
+
+    fake_plex.episodes.append(
+        {"ratingKey": "104", "grandparentRatingKey": "100", "parentIndex": 1, "index": 4, "title": "Riptide",
+         "thumb": "/library/metadata/104/thumb/1"}
+    )
+    fake_plex.agent_thumbs["104"] = "/library/metadata/104/thumb/1"
+    client.post("/api/sync")
+    _drain()
+    _drain()  # the apply job queued after the layout
+    riptide = next(e for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["number"] == 4)
+    assert riptide["status"] == "applied"
     assert "card_auto_approved" in _actions(client)
+
+
+def test_when_a_new_episode_arrives(client, fake_plex):
+    """Settings → New episodes: one choice for the sync's layouts and the libraries that send without review."""
+    _setup(client, fake_plex, auto_apply=True)
+    from app import settings_store
+    from app.db import session_scope
+
+    with session_scope() as db:
+        settings_store.put(db, settings_store.AUTO_LAYOUT_KEY, "0")  # 2.0.1 on Dexter's server: off, auto-send on
+    st = client.get("/api/settings/plex-webhook").json()
+    lib = st["libraries"][0]["id"]
+    assert st["mode"] == "off" and st["libraries"][0]["send"] is True
+
+    st = client.put("/api/settings/plex-webhook", json={"mode": "send"}).json()
+    assert st["mode"] == "send" and st["auto_layout"] and st["libraries"][0]["send"]  # kept what was ticked
+    st = client.put("/api/settings/plex-webhook", json={"mode": "review"}).json()
+    assert st["mode"] == "review" and st["libraries"][0]["send"] is False
+    st = client.put("/api/settings/plex-webhook", json={"mode": "send"}).json()
+    assert st["libraries"][0]["send"] is True  # none ticked: all of them
+    r = client.put("/api/settings/plex-webhook", json={"mode": "send", "send_libraries": []})
+    assert r.status_code == 422
+    st = client.put("/api/settings/plex-webhook", json={"mode": "off"}).json()
+    assert st["mode"] == "off" and not st["auto_layout"] and st["libraries"][0]["send"]
+    assert client.get("/api/libraries").json()["libraries"][0]["auto_apply"] is True
+    assert "new_episode_mode" in _actions(client)
+    assert lib
 
 
 def test_history_filters_and_csv(client, fake_plex):
