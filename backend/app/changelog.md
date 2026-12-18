@@ -8,6 +8,17 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.0.0 · Dec 18, 2026
+
+### New
+- **Review a whole season at once.** Press G in Review (or use the switch) to see every card of the season as tiles. Tick the ones that look right and approve them together; Shift-click ticks a run.
+- **Real size preview.** Press R in the card editor to see the card as small as a phone list, a web episode list or a TV row, with a note when the text gets too small to read.
+- **Skip a show or a season.** Skipped shows and seasons get no new cards, not even from a sync, and drop out of "Lay out" counts. Layouts already waiting are cancelled. Un-skip any time.
+- **Pick a frame from the video.** "Pick a frame…" in the editor's Stills row lets you scrub through the episode and keep the exact moment you want. Spoiler-safe shows dim everything after the first third.
+- **New this week in Library.** Episodes that arrived in the last 7 days, newest first, with their cards and status. Hide it if you don't want it.
+- **Sort your shows.** A to Z, most to review, newest episodes first, or least laid out first. Remembered on each browser.
+- **Compare versions.** Press C in the editor to see two versions of a card side by side or as a swipe, with a list of what changed, and put an older one back.
+
 ## 1.13.0 · Dec 18, 2026
 
 ### New
