@@ -19,7 +19,7 @@ import base64
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import parse_qsl
 
@@ -105,7 +105,21 @@ def parse_episode(item: dict[str, Any]) -> EpisodeInfo | None:
         labels=[t for t in item.get("Tags") or [] if isinstance(t, str)],
         file_path=item.get("Path"),
         duration_ms=ticks // 10_000 if ticks else None,
+        added_at=_when(item.get("DateCreated")),
     )
+
+
+def _when(value: Any) -> datetime | None:
+    """Jellyfin / Emby's DateCreated ("2026-12-14T21:02:11.0000000Z") as a naive UTC datetime."""
+    if not value:
+        return None
+    text = str(value).replace("Z", "+00:00")
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text)  # .NET writes 7 decimal places
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return when.astimezone(UTC).replace(tzinfo=None) if when.tzinfo else when
 
 
 WEBHOOK_ADDED = "ItemAdded"
@@ -316,7 +330,7 @@ class JellyfinClient:
     def episodes(self, library_key: str) -> Iterator[EpisodeInfo]:
         params = {
             "ParentId": library_key, "IncludeItemTypes": "Episode", "Recursive": "true",
-            "Fields": "ProviderIds,Path,PremiereDate,Tags", "EnableImageTypes": "Primary",
+            "Fields": "ProviderIds,Path,PremiereDate,Tags,DateCreated", "EnableImageTypes": "Primary",
         }
         for item in self._items(params):
             ep = parse_episode(item)

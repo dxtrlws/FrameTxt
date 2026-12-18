@@ -479,3 +479,14 @@ def test_matching_episodes_by_number_then_file_name():
     p = switch.plan(FakeDb(), SimpleNamespace(id=1), catalog)
     assert {k: v.remote_id for k, v in p.episodes.items()} == {1: "n1", 2: "n2"}
     assert (p.kept_cards, p.lost_cards, p.lost_shows) == (2, 1, [])
+
+
+def test_episode_added_date():
+    """DateCreated (7 decimal places, UTC) becomes a naive UTC datetime for Library: New this week."""
+    from datetime import datetime
+
+    from app.servers.jellyfin import parse_episode
+
+    ep = parse_episode({"Id": "e1", "SeriesId": "s1", "Name": "Pilot", "DateCreated": "2026-12-14T21:02:11.1234567Z"})
+    assert ep is not None and ep.added_at == datetime(2026, 12, 14, 21, 2, 11, 123456)
+    assert parse_episode({"Id": "e1", "SeriesId": "s1", "DateCreated": "soon"}).added_at is None

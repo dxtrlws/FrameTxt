@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, events, placement, plex_apply, storage, worker
+from . import assets, events, new_episodes, placement, plex_apply, storage, worker
 from .api import iso
 from .db import get_db
 from .fonts import get_registry
@@ -72,6 +72,22 @@ def layout_show_count(
     n = worker.layout_count(db, eps, force=force)
     info = placement.show_info(db, show)
     return {"episodes": n, "ai_requests": n if info["ai"] else 0, "model": info["model"], "skipped": worker.skipped_count(eps)}
+
+
+@router.get("/new-episodes")
+def new_episodes_list(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Review's "New episodes" bar: episodes of laid-out shows with no card yet, by show; new shows never laid
+    out; and how many AI placement requests laying them all out would send."""
+    out = new_episodes.summary(db)
+    shows = {s.id: s for s in db.scalars(select(Show).where(Show.id.in_([s["id"] for s in out["shows"]])))} if out["shows"] else {}
+    ai = sum(s["episodes"] for s in out["shows"] if s["id"] in shows and placement.show_info(db, shows[s["id"]])["ai"])
+    return {**out, "ai_requests": ai}
+
+
+@router.post("/new-episodes/layout")
+def new_episodes_layout(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Lay out every episode the "New episodes" bar counts."""
+    return worker.enqueue_layout(db, new_episodes.to_lay_out(db))
 
 
 class SkipBody(BaseModel):

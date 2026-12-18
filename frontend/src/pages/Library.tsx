@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type NewEpisode, type ShowRow, type ShowsResponse, type Status } from "../api";
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
 import { server } from "../server";
 
-type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "failed" | "skipped";
+type Filter = "all" | "laid_out" | "not_laid_out" | "new" | "to_review" | "ready" | "failed" | "skipped";
 
 type Sort = "az" | "review" | "newest" | "least";
 const SORTS: { id: Sort; label: string }[] = [
@@ -48,18 +48,20 @@ const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = 
   { id: "all", label: "All shows", test: () => true },
   { id: "laid_out", label: "Laid out", test: (s) => tally(s).laidOut > 0 },
   { id: "not_laid_out", label: "Not laid out", test: (s) => tally(s).laidOut === 0 && !s.skipped },
+  { id: "new", label: "With new episodes", test: (s) => s.to_lay_out > 0 },
   { id: "to_review", label: "To review", test: (s) => tally(s).toReview > 0 },
   { id: "ready", label: "Ready to send", test: (s) => tally(s).ready > 0 },
   { id: "failed", label: "Failed", test: (s) => tally(s).failed > 0 },
   { id: "skipped", label: "Skipped", test: (s) => s.skipped },
 ];
 /** Shown only when something matches (or the filter is on). */
-const OPTIONAL: Filter[] = ["ready", "failed", "skipped"];
+const OPTIONAL: Filter[] = ["new", "ready", "failed", "skipped"];
 
 const NONE: Record<Filter, string> = {
   all: "",
   laid_out: "None of these shows has cards yet.",
   not_laid_out: "Every one of these shows has cards.",
+  new: "No new episodes are waiting to be laid out.",
   to_review: "Nothing in these shows is waiting for review.",
   ready: "Nothing in these shows is approved and waiting to be sent.",
   failed: "Nothing in these shows failed.",
@@ -73,11 +75,33 @@ function chipClass(on: boolean) {
   );
 }
 
+// Kept while the app is open, so coming back from a show draws the Library at once (and the browser's Back
+// can put you where you were) while the list loads again quietly; with where you were scrolled, by filter.
+const kept: { data: ShowsResponse | null; query: string; libraryId: number | null; scroll: Record<string, number> } = {
+  data: null,
+  query: "",
+  libraryId: null,
+  scroll: {},
+};
+
 export function Library({ status, onSync }: { status: Status | null; onSync: () => Promise<void> }) {
-  const [data, setData] = useState<ShowsResponse | null>(null);
+  const [data, setDataState] = useState<ShowsResponse | null>(kept.data);
+  const setData = (d: ShowsResponse) => {
+    kept.data = d;
+    setDataState(d);
+  };
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [libraryId, setLibraryId] = useState<number | null>(null);
+  const [query, setQueryState] = useState(kept.query);
+  const setQuery = (v: string) => {
+    kept.query = v;
+    setQueryState(v);
+  };
+  const [libraryId, setLibraryIdState] = useState<number | null>(kept.libraryId);
+  const setLibraryId = (id: number | null) => {
+    kept.libraryId = id;
+    setLibraryIdState(id);
+  };
+  useKeepScroll(!!data);
   const asked = useSearch().get("filter") as Filter | null;
   const filter: Filter = FILTERS.some((f) => f.id === asked) ? (asked as Filter) : "all";
   const setFilter = (f: Filter) => navigate(f === "all" ? "/" : `/?filter=${f}`, true);
@@ -260,6 +284,26 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
       )}
     </div>
   );
+}
+
+/** Remember how far down Library is scrolled (for each filter), and go back there when it opens again with
+ *  its list drawn: after the "← Library" link (which would start at the top) and after the browser's Back. */
+function useKeepScroll(ready: boolean) {
+  useEffect(() => {
+    const onScroll = () => {
+      // Leaving: the URL changes before the router scrolls the new page to the top, so that isn't kept.
+      if (window.location.pathname === "/") kept.scroll[window.location.search] = window.scrollY;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!ready || restored.current) return;
+    restored.current = true;
+    const y = kept.scroll[window.location.search];
+    if (y) window.scrollTo(0, y);
+  }, [ready]);
 }
 
 function SortMenu({ sort, onSort }: { sort: Sort; onSort: (s: Sort) => void }) {
@@ -487,9 +531,14 @@ function PosterCard({ show }: { show: ShowRow }) {
         ) : (
           <span className="absolute inset-x-3 bottom-7 font-display text-lg leading-5 font-extrabold text-text">{show.title}</span>
         )}
-        {t.toReview > 0 && (
-          <span className="absolute top-2 left-2 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-text backdrop-blur-sm">
-            {fmt(t.toReview)} to review
+        {(t.toReview > 0 || show.to_lay_out > 0) && (
+          <span className="absolute top-2 left-2 flex flex-col items-start gap-1">
+            {t.toReview > 0 && (
+              <span className="rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-text backdrop-blur-sm">{fmt(t.toReview)} to review</span>
+            )}
+            {show.to_lay_out > 0 && (
+              <span className="rounded-full bg-text px-2 py-0.5 text-[11px] font-bold text-ground">{fmt(show.to_lay_out)} new</span>
+            )}
           </span>
         )}
         {busy > 0 && (
