@@ -13,6 +13,7 @@ export const SHORTCUTS: { what: string; keys: string[] }[] = [
   { what: "New still from TMDB", keys: ["T"] },
   { what: "Show faces", keys: ["F"] },
   { what: "Real size preview", keys: ["R"] },
+  { what: "Compare versions", keys: ["C"] },
   { what: "More options", keys: ["E"] },
   { what: "Whole season (Review)", keys: ["G"] },
   { what: "Save", keys: [`${MOD} S`] },

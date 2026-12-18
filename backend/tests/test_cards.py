@@ -422,3 +422,15 @@ def test_plex_thumb_choices(fake_plex):
     choices = PlexClient(fake_plex.url, TOKEN, "test").thumb_choices(rk)
     assert [c["uploaded"] for c in choices] == [False, False, True]
     assert choices[2]["selected"] and choices[0]["provider"] == "tv.plex.agents.series"
+
+
+def test_one_version_in_full(client, fake_plex):
+    """Compare versions: GET /api/cards/{id}/versions/{vid} gives that version's layers, flags and still."""
+    _, eps = _laid_out(client, fake_plex)
+    card_id, other = eps[0]["card_id"], eps[1]["card_id"]
+    vid = client.get(f"/api/cards/{card_id}").json()["versions"][0]["id"]
+    r = client.get(f"/api/cards/{card_id}/versions/{vid}").json()
+    assert r["id"] == vid and r["layers"]["layers"] and isinstance(r["flags"], list)
+    assert r["still"]["source"] in ("tmdb", "plex", "frame", "upload")
+    assert client.get(f"/api/cards/{card_id}/versions/999999").status_code == 404
+    assert client.get(f"/api/cards/{other}/versions/{vid}").status_code == 404
