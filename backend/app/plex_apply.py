@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 from sqlalchemy import select
 
-from . import assets, events, kometa, local_thumbs, servers, storage
+from . import assets, events, kometa, local_thumbs, notify, servers, storage
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
 from .servers import links
@@ -323,6 +323,7 @@ def check_applied(client=None) -> dict:
     A card is only sent back when FrameTxt could compare both pictures and they differ: if
     its own picture or Plex's can't be read, the card stays on Plex and the log says why."""
     changed = checked = moved = skipped = taken = redrawn = 0
+    replaced_eps: list[tuple[str, int | None, int | None]] = []  # for the "replaced on your server" message
     with session_scope() as db:
         rows = [
             (c.id, e.id, e.remote_id, e.server_thumb, c.applied_thumb_url, c.applied_version_id, c.label_changes)
@@ -387,6 +388,7 @@ def check_applied(client=None) -> dict:
                 events.log(db, "card", "kometa_redrawn", card_id, episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1))
                 continue
             changed += 1
+            replaced_eps.append((card.episode.show.title, card.episode.season, card.episode.number))
             earlier = links.earlier_changes(db, card_id, None)  # on the main server only
             who = {"source": "kometa", "provider": ""} if by_kometa == "replaced" else (replaced or {"source": "unknown", "provider": ""})
             details = dict(episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1), times=earlier + 1, **who)
@@ -412,4 +414,11 @@ def check_applied(client=None) -> dict:
         "%d redrawn by Kometa, %d couldn't be checked",
         checked, changed, taken, moved, redrawn, skipped,
     )
+    if replaced_eps:
+        n = len(replaced_eps)
+        notify.send(
+            "replaced", f"{n} sent card{'s were' if n != 1 else ' was'} replaced",
+            f"{notify.describe_episodes(replaced_eps)} {'now show' if n != 1 else 'now shows'} a different picture on your server.",
+            page="/review", link_label="Open Review",
+        )
     return {"checked": checked, "changed": changed, "taken_over": taken, "kometa_redrawn": redrawn}

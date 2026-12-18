@@ -136,6 +136,15 @@ stop the container, copy the backup over `/config/frametxt.db`, delete `frametxt
 and start it again. Keep `secret.key`: the backup needs it. These copies are on the same disk, so still back up
 `/config` and `/assets` somewhere else.
 
+### Notifications
+
+Settings → Notifications sends a message to Discord, Telegram, Pushover, ntfy, Gotify, email, Slack, Home Assistant,
+a webhook, or any service [Apprise](https://github.com/caronc/apprise/wiki) knows. Pick which events send one: new cards
+are ready to review (one message per sync), something stopped working (a failed sync or backup, or a Health problem,
+and again when it's fixed), a new browser signed in from outside your home, a sent card was replaced, or a new
+version is out. Messages name the show and episode and link back to FrameTxt. The services' tokens are kept
+encrypted with `secret.key`.
+
 ### Tips
 
 - The container must reach your media server. If **Sign in with Plex** can't connect, choose
@@ -245,7 +254,8 @@ docs/                 release checklist, README screenshots
 ## Credits
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Fonts are under the SIL
-Open Font License (see each font folder). Face detection uses OpenCV's YuNet model. FrameTxt is not
+Open Font License (see each font folder). Face detection uses OpenCV's YuNet model. Notifications are sent
+with Apprise (BSD licence). FrameTxt is not
 affiliated with Plex Inc., Jellyfin, Emby or Tofa.
 
 ## License

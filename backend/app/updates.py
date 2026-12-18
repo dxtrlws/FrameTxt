@@ -18,7 +18,7 @@ from typing import Any
 import requests
 from sqlalchemy.orm import Session
 
-from . import __version__, settings_store
+from . import __version__, notify, settings_store
 from .db import session_scope
 from .models import utcnow
 
@@ -92,6 +92,7 @@ NOTE_SECTIONS = ("New", "Fixed", "Changed")
 _HEADING = re.compile(r"^#{2,4}\s+(.+?)\s*#*\s*$")
 _BULLET = re.compile(r"^[-*]\s+(.*)$")
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_HEADLINE = re.compile(r"^\*\*(.+?)\*\*")  # a note's bold start
 
 
 def release_notes(body: str | None) -> list[dict[str, Any]]:
@@ -170,7 +171,18 @@ def check_now() -> dict[str, Any]:
         log.info("Update check: latest is %s, this is %s%s", found["latest"], __version__, " (newer one out)" if newer else "")
     with session_scope() as db:
         settings_store.put(db, LAST_KEY, json.dumps(found))
-        return state(db)
+        tell = None
+        if not found.get("error") and newer:
+            sent = settings_store.get(db, notify.UPDATE_KEY)
+            if not sent or version_key(found["latest"]) > version_key(sent):
+                settings_store.put(db, notify.UPDATE_KEY, found["latest"])
+                tell = found
+        result = state(db)
+    if tell:
+        heads = [m.group(1).rstrip(".") for s in tell.get("notes") or [] for i in s["items"] if (m := _HEADLINE.match(i))][:4]
+        body = f"You have {__version__}." + (" New: " + "; ".join(heads) + "." if heads else "")
+        notify.send("update", f"FrameTxt {tell['latest']} is out", body, page="/settings/about", link_label="Open About")
+    return result
 
 
 def due(db: Session) -> bool:
