@@ -8,6 +8,14 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.0.2 · Dec 18, 2026
+
+### Changed
+- **One place for new episodes.** Settings → New episodes now asks what happens when a new episode arrives: do nothing, lay it out and wait for review, or lay it out and send it straight to your server (pick which libraries). Auto-send has moved there from Settings → Media server, and your settings carry over.
+
+### Fixed
+- **"Lay out again" could send a card without review.** In a library with auto-send on, any layout went straight to your server, even one you started in the card editor. Now only new episodes skip review; anything you lay out yourself waits in Review.
+
 ## 2.0.1 · Dec 18, 2026
 
 ### New
