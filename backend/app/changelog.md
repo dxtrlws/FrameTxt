@@ -8,6 +8,11 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.0.3 · Dec 18, 2026
+
+### Fixed
+- **New this week ran off the edge of the screen.** It now fits the page in two rows, with Show all to see the rest. On a phone you still swipe through it.
+
 ## 2.0.2 · Dec 18, 2026
 
 ### Changed
