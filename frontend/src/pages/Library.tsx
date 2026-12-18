@@ -359,6 +359,25 @@ function NewThisWeek({
   hidden: boolean;
   onHide: (hidden: boolean) => void;
 }) {
+  // From md up: a grid that fills the width (no card cut off), two rows until "Show all". On a phone: a row
+  // you swipe, the next card peeking in.
+  const grid = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(0);
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    const measure = () => {
+      const style = getComputedStyle(el);
+      setCols(style.display === "grid" ? style.gridTemplateColumns.split(" ").filter(Boolean).length : 0);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hidden]);
+  const limit = cols ? cols * 2 : episodes.length;
+  const more = episodes.length - limit;
   return (
     <section className="flex flex-col gap-3" aria-label="New this week">
       <div className="flex items-baseline justify-between gap-3">
@@ -373,24 +392,34 @@ function NewThisWeek({
         </button>
       </div>
       {!hidden && (
-        <div className="-mx-1 flex gap-3.5 overflow-x-auto px-1 pb-1">
-          {episodes.map((e) => (
-            <NewTile key={e.id} ep={e} />
-          ))}
-        </div>
+        <>
+          <div
+            ref={grid}
+            className="-mx-4 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:mx-0 md:grid md:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] md:gap-x-[18px] md:gap-y-5 md:overflow-visible md:px-0 md:pb-0"
+          >
+            {episodes.map((e, i) => (
+              <NewTile key={e.id} ep={e} hidden={!all && cols > 0 && i >= limit} />
+            ))}
+          </div>
+          {cols > 0 && more > 0 && (
+            <button className="self-start text-[13px] font-semibold text-muted hover:text-text" onClick={() => setAll((a) => !a)} aria-expanded={all}>
+              {all ? "Show fewer" : total > episodes.length ? `Show the newest ${fmt(episodes.length)}` : `Show all ${fmt(episodes.length)}`}
+            </button>
+          )}
+        </>
       )}
     </section>
   );
 }
 
-function NewTile({ ep }: { ep: NewEpisode }) {
+function NewTile({ ep, hidden }: { ep: NewEpisode; hidden?: boolean }) {
   const badge = ep.waiting_title ? { text: "No title yet", tone: "text-muted" } : NEW_BADGE[ep.status];
   const href = ep.card_id && ep.version_id ? `/cards/${ep.card_id}` : `/shows/${ep.show_id}?season=${ep.season}`;
   return (
-    <Link href={href} className="group flex w-[200px] shrink-0 flex-col gap-1.5 md:w-[220px]">
+    <Link href={href} className={cx("group flex w-[62vw] max-w-[240px] shrink-0 snap-start flex-col gap-1.5 md:w-auto md:max-w-none", hidden && "md:hidden")}>
       <div className="relative aspect-video overflow-hidden rounded-lg bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text">
         {ep.card_id && ep.version_id ? (
-          <img src={cardImage(ep.card_id, ep.version_id, 220)} alt="" loading="lazy" className="h-full w-full object-cover" />
+          <img src={cardImage(ep.card_id, ep.version_id, 320)} alt="" loading="lazy" className="h-full w-full object-cover" />
         ) : (
           <>
             <Thumb path={ep.thumb} title={ep.title} fluid />
