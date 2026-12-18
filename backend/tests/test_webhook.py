@@ -127,6 +127,37 @@ def test_skipped_shows_and_seasons_get_no_new_cards(client, fake_plex):
     assert "1 new episodes queued" in client.post("/api/sync").json()["job"]["message"]
 
 
+def test_new_this_week(client, fake_plex):
+    """Library: episodes a sync first finds are new for 7 days; a library's first sync makes none new."""
+    from datetime import timedelta
+
+    from app.db import session_scope
+    from app.models import Episode, utcnow
+
+    shows = _setup(client, fake_plex)
+    listed = client.get("/api/shows").json()
+    assert listed["new_episodes"] == {"days": 7, "total": 0, "shows": 0, "episodes": []}
+    assert all(s["newest_at"] is None for s in listed["shows"])
+
+    _add_episode(fake_plex, "104", "100", 1, 4, "Riptide")
+    _add_episode(fake_plex, "231", "200", 3, 1, "Thaw")
+    client.post("/api/sync")
+    _drain()
+    new = client.get("/api/shows").json()["new_episodes"]
+    assert new["total"] == 2 and new["shows"] == 2
+    riptide = next(e for e in new["episodes"] if e["title"] == "Riptide")
+    assert riptide["show_title"] == "Harbor Lights" and riptide["status"] == "needs_review" and riptide["card_id"]
+    harbor = next(s for s in client.get("/api/shows").json()["shows"] if s["id"] == shows["Harbor Lights"]["id"])
+    assert harbor["newest_at"] == riptide["first_seen_at"]
+
+    # Seen again by later syncs: still new, with the same date. A week later: not new any more.
+    client.post("/api/sync")
+    assert client.get("/api/shows").json()["new_episodes"]["episodes"][0]["first_seen_at"] == new["episodes"][0]["first_seen_at"]
+    with session_scope() as db:
+        db.query(Episode).filter(Episode.first_seen_at.is_not(None)).update({"first_seen_at": utcnow() - timedelta(days=8)})
+    assert client.get("/api/shows").json()["new_episodes"]["total"] == 0
+
+
 def _multipart(payload: dict) -> tuple[bytes, str]:
     """What Plex sends: multipart/form-data with a JSON `payload` part (and a thumbnail)."""
     b = "plexBoundary123"

@@ -155,6 +155,8 @@ class Episode(Base):
     local_original_asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
     local_thumb_error: Mapped[str | None] = mapped_column(String(500))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    # When a sync first found it (None: from the library's first sync, or from before 1.14): New this week.
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
     show: Mapped[Show] = relationship(back_populates="episodes")
     card: Mapped[Card | None] = relationship(back_populates="episode", uselist=False)
