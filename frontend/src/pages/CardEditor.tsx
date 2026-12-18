@@ -26,6 +26,7 @@ import {
   type StyleOverrides,
 } from "../api";
 import { CardStage, type StageSources } from "../card/CardStage";
+import { FramePicker } from "../card/FramePicker";
 import { RealSize } from "../card/RealSize";
 import type { CardDoc, ScrimLayer, TextLayer } from "../card/doc";
 import { clone, sameDoc, scrimOf, textLayer, ZONE_NAMES, ZONES } from "../card/edit";
@@ -140,6 +141,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const [showFaces, setShowFaces] = useState(false);
   const [inset, setInset] = useState(true);
   const [realSize, setRealSize] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [titleText, setTitleText] = useState("");
   const [labelText, setLabelText] = useState("");
   // What the card started with, so a draft only overrides what was actually changed.
@@ -539,6 +541,14 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     setNotice("Your still is on the card now. Save to keep it.");
   };
 
+  /** A frame picked from the video: it joins the strip and goes on the card. */
+  const framePicked = async (stillId: number, stills: CardDetail["stills"]) => {
+    setPicking(false);
+    setDetail((d) => (d ? { ...d, stills } : d));
+    await draft({ still_id: stillId, zone: "auto" });
+    setNotice("The frame you picked is on the card now. Save to keep it.");
+  };
+
   const deleteStill = async (id: number) => {
     if (!window.confirm("Delete this still? FrameTxt won't offer or download it again for this episode.")) return;
     const r = await run("delete", () => api.del<{ stills: CardDetail["stills"] }>(`/api/stills/${id}`));
@@ -642,6 +652,14 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   return (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-8 xl:px-10">
+      {picking && ep && (
+        <FramePicker
+          episodeId={ep.id}
+          subtitle={`${ep.show_title} · ${epLabel(ep.season, ep.number)} · ${ep.title}`}
+          onClose={() => setPicking(false)}
+          onPicked={(id, stills) => framePicked(id, stills as CardDetail["stills"])}
+        />
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -929,6 +947,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           onFresh={freshTmdb}
           onPlex={plexStills}
           onFrames={videoFrames}
+          onPickFrame={() => setPicking(true)}
           onUpload={uploadStill}
           onRelayout={() => relayout()}
           onAskAi={askAi}
@@ -1153,6 +1172,7 @@ function StillStrip({
   onFresh,
   onPlex,
   onFrames,
+  onPickFrame,
   onUpload,
   onRelayout,
   onAskAi,
@@ -1167,6 +1187,7 @@ function StillStrip({
   onFresh: () => void;
   onPlex: () => void;
   onFrames: () => void;
+  onPickFrame: () => void;
   onUpload: (file: File) => void;
   onRelayout: () => void;
   onAskAi: () => void;
@@ -1199,6 +1220,14 @@ function StillStrip({
             title="Grab frames from the episode's video file (needs your media folder mounted at /media). Click again for other moments."
           >
             {busy === "frames" ? "Grabbing frames…" : "Video frames"}
+          </Button>
+          <Button
+            onClick={onPickFrame}
+            disabled={disabled}
+            className="px-3 py-1.5 text-xs"
+            title="Scrub through the episode's video file and pick the exact frame (needs your media folder mounted at /media)"
+          >
+            Pick a frame…
           </Button>
           <Button
             onClick={() => fileRef.current?.click()}

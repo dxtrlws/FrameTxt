@@ -99,11 +99,13 @@ def probe_duration(path: Path, timeout: float = 30) -> float:
         raise MediaError(f"ffprobe couldn't read {path.name}") from exc
 
 
-def grab_frame(path: Path, seconds: float, timeout: float = 60) -> bytes:
-    """One frame as JPEG, scaled to 1920 wide (keeps aspect), tone-mapped colour left to ffmpeg."""
+def grab_frame(path: Path, seconds: float, timeout: float = 60, width: int = 1920, quality: int = 2) -> bytes:
+    """One frame as JPEG, scaled to `width` (1920 for a still; smaller for a preview while picking a frame),
+    keeping the aspect; tone-mapped colour left to ffmpeg."""
     cmd = [
         "ffmpeg", "-nostdin", "-loglevel", "error", "-ss", f"{max(0.0, seconds):.2f}", "-i", str(path),
-        "-frames:v", "1", "-vf", "scale='min(1920,iw)':-2", "-q:v", "2", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
+        "-frames:v", "1", "-vf", f"scale='min({int(width)},iw)':-2", "-q:v", str(int(quality)), "-f", "image2", "-c:v", "mjpeg",
+        "pipe:1",
     ]
     try:
         out = subprocess.run(cmd, capture_output=True, timeout=timeout, check=True)
