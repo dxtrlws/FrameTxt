@@ -8,6 +8,12 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 1.13.0 · Dec 18, 2026
+
+### New
+- **Notifications.** Settings → Notifications sends a message to Discord, Telegram, Pushover, ntfy, Gotify, email, Slack, Home Assistant, a webhook, or any service Apprise knows. Send a test before you save it.
+- **Pick what sends a message.** New cards ready to review (one message per sync), something stopped working (and again when it's fixed), a new browser signing in from outside your home, a sent card replaced on your server, or a new version. Each message links back to the right page.
+
 ## 1.12.0 · Dec 16, 2026
 
 ### New
