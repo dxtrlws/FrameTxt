@@ -3,17 +3,20 @@
 // card out again, S tries the next still, E opens more settings, → skips. Approving never sends
 // anything to Plex.
 //
-// URLs: /review (the show list), /review?show=ID&card=ID (reviewing one show). An old
-// /review?card=ID link opens that card's show.
+// G (or the switch) shows the card's whole season instead, where cards can be ticked and approved together.
+//
+// URLs: /review (the show list), /review?show=ID&card=ID (reviewing one show), …&view=season (its season).
+// An old /review?card=ID link opens that card's show.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, cardImage, epLabel, fmt, type ReviewItem } from "../api";
+import { api, ApiError, cardImage, epLabel, fmt, type EpisodeRow, type ReviewItem, type ShowDetailResponse } from "../api";
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { CardWorkspace, type StripItem } from "./CardEditor";
 import { Poster } from "./Library";
 import { ReadyToSend, seasonsText } from "./ReadyToSend";
 import { server } from "../server";
+import { BUSY, canTick, Tile, TickAll, TickedBar, useTicks, ViewSwitch } from "./SeasonGrid";
 
 function order(a: ReviewItem, b: ReviewItem): number {
   return (
@@ -30,7 +33,7 @@ function positive(v: string | null): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-const reviewUrl = (show: number, card: number) => `/review?show=${show}&card=${card}`;
+const reviewUrl = (show: number, card: number, season = false) => `/review?show=${show}&card=${card}${season ? "&view=season" : ""}`;
 
 type ShowGroup = { show: ReviewItem["show"]; cards: ReviewItem[]; seasons: number[]; stale: number };
 
@@ -51,6 +54,7 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
   const search = useSearch();
   const showId = positive(search.get("show"));
   const cardParam = positive(search.get("card"));
+  const seasonView = search.get("view") === "season";
 
   const [items, setItems] = useState<ReviewItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +99,7 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
 
   // In a show without a (valid) card picked: start at its first card waiting, or go back to the list.
   useEffect(() => {
-    if (!items || showId == null || current != null) return;
+    if (!items || showId == null || current != null || seasonView) return;
     const first = items.filter((i) => i.show.id === showId).sort(order)[0];
     navigate(first ? reviewUrl(showId, first.card_id) : "/review", true);
   }, [items, showId, current]);
@@ -112,6 +116,19 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
           </span>
         )}
       </div>
+    );
+  }
+
+  if (showId != null && cardParam != null && seasonView) {
+    return (
+      <ReviewSeason
+        showId={showId}
+        cardId={cardParam}
+        onChanged={async () => {
+          await load();
+          onChanged?.();
+        }}
+      />
     );
   }
 
@@ -149,6 +166,7 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
         onChanged={onChanged}
         backHref="/review"
         backLabel="All shows"
+        onSeason={() => navigate(reviewUrl(showId, current, true), true)}
       />
     );
   }
@@ -248,6 +266,162 @@ function ShowRow({ group }: { group: ShowGroup }) {
       <Button variant="primary" onClick={() => navigate(reviewUrl(show.id, cards[0].card_id))} className="w-full shrink-0 md:w-auto">
         Review {fmt(cards.length)}
       </Button>
+    </div>
+  );
+}
+
+/** Review's "Whole season": the season of the card you were on, every episode, with ticks. */
+function ReviewSeason({ showId, cardId, onChanged }: { showId: number; cardId: number; onChanged: () => Promise<void> }) {
+  const [data, setData] = useState<ShowDetailResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(
+    () =>
+      api
+        .get<ShowDetailResponse>(`/api/shows/${showId}`)
+        .then(setData)
+        .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load this show.")),
+    [showId],
+  );
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const season =
+    data?.seasons.find((s) => s.episodes.some((e) => e.card_id === cardId)) ?? data?.seasons.find((s) => s.episodes.some(canTick));
+  const eps = season?.episodes ?? [];
+  const { ticked, tick, tickAll, clear } = useTicks(eps);
+  const working = eps.some((e) => BUSY.includes(e.status));
+  useEffect(() => {
+    if (!working) return;
+    const t = window.setTimeout(load, 2500);
+    return () => window.clearTimeout(t);
+  }, [data, working, load]);
+
+  const back = useCallback(() => navigate(reviewUrl(showId, cardId), true), [showId, cardId]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || t?.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        back();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [back]);
+
+  const changed = async (message: string) => {
+    setNotice(message);
+    await Promise.all([load(), onChanged()]);
+  };
+
+  // A card still waiting opens one by one in Review; any other opens in the card editor.
+  const open = (ep: EpisodeRow) =>
+    navigate(canTick(ep) ? reviewUrl(showId, ep.card_id as number) : `/cards/${ep.card_id}`, canTick(ep));
+
+  if (error) return <div className="px-4 py-5 md:px-8 md:py-8 xl:px-10"><Banner tone="error" title={error} /></div>;
+  if (!data) {
+    return (
+      <div className="flex items-center gap-3 px-4 py-16 text-sm text-muted md:px-8 xl:px-10">
+        <Spinner /> Loading…
+      </div>
+    );
+  }
+  const name = !season ? "" : season.season === 0 ? "Specials" : `Season ${season.season}`;
+  const waiting = eps.filter(canTick).length;
+  const approved = eps.filter((e) => e.status === "approved" || e.status === "applied").length;
+
+  const approveSeason = async () => {
+    if (!season) return;
+    setBusy(true);
+    try {
+      const r = await api.post<{ approved: number }>(`/api/shows/${showId}/approve`, { season: season.season });
+      await changed(`${r.approved} ${r.approved === 1 ? "card" : "cards"} in ${name} approved.`);
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't approve the cards.");
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-6 px-4 py-5 md:px-8 md:py-8 xl:px-10">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Link href="/review" className="text-xs text-muted hover:text-text">
+            ← All shows
+          </Link>
+          <h1 className="font-display truncate text-[30px] leading-9 font-extrabold tracking-[-0.03em] md:text-[36px] md:leading-10">
+            {data.show.title}
+          </h1>
+          <span className="text-sm text-muted">
+            {name} · {waiting ? `${fmt(waiting)} to review` : "nothing left to review"}
+          </span>
+        </div>
+        <ViewSwitch season onPick={back} />
+      </div>
+
+      {notice && <Banner tone="info" title={notice} />}
+
+      {season ? (
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="label-caps">{name}</span>
+            <span className="text-xs text-muted">
+              {approved} of {eps.filter((e) => e.card_id).length} approved
+            </span>
+            <span className="flex-1" />
+            <TickAll eps={eps} ticked={ticked} onClick={() => tickAll(eps)} />
+            <Button variant="ghost" onClick={approveSeason} busy={busy} disabled={!waiting || working} className="px-2.5 py-1 text-xs">
+              Approve {name.toLowerCase()}
+            </Button>
+            <Link href={`/shows/${showId}/series`} className="px-2.5 py-1 text-xs font-semibold text-muted hover:text-text">
+              Every season
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+            {eps.map((ep) => (
+              <SeasonTile key={ep.id} ep={ep} here={ep.card_id === cardId} ticked={ticked} tick={tick} open={open} />
+            ))}
+          </div>
+        </section>
+      ) : (
+        <p className="text-sm text-muted">This show has no cards yet.</p>
+      )}
+
+      <TickedBar showId={showId} ticked={ticked} onClear={clear} onDone={changed} />
+    </div>
+  );
+}
+
+function SeasonTile({
+  ep,
+  here,
+  ticked,
+  tick,
+  open,
+}: {
+  ep: EpisodeRow;
+  here: boolean;
+  ticked: Set<number>;
+  tick: (id: number, range: boolean) => void;
+  open: (ep: EpisodeRow) => void;
+}) {
+  // The grid sizes the tile; the picture is drawn at a width that's sharp at any of its columns.
+  return (
+    <div className="min-w-0 [&>div]:!w-full">
+      <Tile
+        ep={ep}
+        width={480}
+        view="new"
+        onOpen={open}
+        here={here}
+        ticked={!!ep.card_id && ticked.has(ep.card_id)}
+        onTick={canTick(ep) ? (range) => tick(ep.card_id as number, range) : undefined}
+      />
     </div>
   );
 }

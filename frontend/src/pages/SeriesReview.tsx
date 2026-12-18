@@ -2,85 +2,11 @@
 // Look at the whole show at once, compare with what Plex has, and approve or send a season at a time.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, cardImage, checkFlags, epLabel, flagText, plexImage, type EpisodeRow, type ShowDetailResponse } from "../api";
+import { api, ApiError, type EpisodeRow, type ShowDetailResponse } from "../api";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { server, sendNote } from "../server";
-
-const BUSY = ["queued", "generating", "applying", "restoring"];
-const DOT: Record<string, string> = {
-  needs_review: "bg-review",
-  stale: "bg-stale",
-  taken_over: "bg-stale",
-  approved: "bg-approved",
-  applied: "bg-approved",
-  failed: "bg-failed",
-};
-const STATUS_TEXT: Record<string, string> = {
-  needs_review: "Ready to review",
-  get stale() { return `Changed in ${server().label}`; },
-  taken_over: "Replaced by another app",
-  approved: "Approved",
-  get applied() { return `On ${server().label}`; },
-  failed: "Failed",
-  queued: "Queued",
-  generating: "Laying out",
-  get applying() { return `Sending to ${server().label}`; },
-  restoring: "Restoring",
-};
-
-/** Something to look at: a flag worth checking on a card not yet approved, a card changed in Plex, or a failure.
- *  Approving a card counts as having checked it. */
-function needsCheck(ep: EpisodeRow): boolean {
-  if (ep.status === "stale" || ep.status === "failed") return true;
-  return ep.status === "needs_review" && checkFlags(ep.flags).length > 0;
-}
-
-function Tile({ ep, width, view }: { ep: EpisodeRow; width: number; view: "new" | "plex" }) {
-  const busy = BUSY.includes(ep.status);
-  const src =
-    view === "new" && ep.card_id && ep.version_id
-      ? cardImage(ep.card_id, ep.version_id, width)
-      : ep.has_original
-        ? `/api/episodes/${ep.id}/original?w=${Math.min(1920, width * 2)}`
-        : plexImage(ep.thumb, width, Math.round((width * 9) / 16));
-  const flags = checkFlags(ep.flags);
-  const done = ep.status === "approved" || ep.status === "applied";
-  return (
-    <button
-      onClick={() => ep.card_id && navigate(`/cards/${ep.card_id}`)}
-      disabled={!ep.card_id}
-      title={[`${epLabel(ep.season, ep.number)} ${ep.title}`, STATUS_TEXT[ep.status], ...flags.map(flagText)].filter(Boolean).join("\n")}
-      className="group flex shrink-0 flex-col gap-1 text-left disabled:cursor-default"
-      style={{ width }}
-    >
-      <div className="relative overflow-hidden rounded">
-        {src ? (
-          <img src={src} alt="" loading="lazy" className="aspect-video w-full bg-raised object-cover group-hover:outline-2 group-hover:outline-accent" />
-        ) : (
-          <div className="flex aspect-video w-full items-center justify-center bg-raised text-[10px] text-muted">No picture</div>
-        )}
-        {busy && (
-          <span className="absolute inset-0 flex items-center justify-center bg-ground/55">
-            <Spinner />
-          </span>
-        )}
-        <span className={cx("absolute top-1.5 left-1.5 h-2 w-2 rounded-full ring-1 ring-ground/60", DOT[ep.status] ?? "bg-queued")} />
-        {flags.length > 0 && !done && (
-          <span className="absolute top-1 right-1 rounded bg-stale px-1 font-mono text-[9px] font-semibold text-ground">!</span>
-        )}
-      </div>
-      <span className="w-full truncate font-mono text-[10px] text-muted">
-        {epLabel(ep.season, ep.number)} · {ep.title}
-      </span>
-      {!done && (flags.length > 0 || ep.status === "stale" || ep.status === "failed") && (
-        <span className={cx("w-full truncate text-[11px]", ep.status === "failed" ? "text-failed" : "text-stale")}>
-          {ep.status === "stale" ? `Changed in ${server().label}` : ep.status === "failed" ? "Layout failed" : flags.map(flagText).join(" · ")}
-        </span>
-      )}
-    </button>
-  );
-}
+import { BUSY, canTick, needsCheck, Tile, TickAll, TickedBar, useTicks } from "./SeasonGrid";
 
 export function SeriesReview({ id }: { id: number }) {
   const [data, setData] = useState<ShowDetailResponse | null>(null);
@@ -104,6 +30,7 @@ export function SeriesReview({ id }: { id: number }) {
   }, [load]);
 
   const all = data?.seasons.flatMap((s) => s.episodes) ?? [];
+  const { ticked, tick, tickAll, clear } = useTicks(all.filter((e) => !flaggedOnly || needsCheck(e)));
   const working = all.some((e) => BUSY.includes(e.status));
   useEffect(() => {
     if (!working) return;
@@ -222,6 +149,7 @@ export function SeriesReview({ id }: { id: number }) {
                 {count(episodes, "approved", "applied")} of {episodes.filter((e) => e.card_id).length} approved
               </span>
               <span className="flex-1" />
+              <TickAll eps={shown} ticked={ticked} onClick={() => tickAll(shown)} />
               <Button
                 variant="ghost"
                 onClick={() =>
@@ -247,12 +175,29 @@ export function SeriesReview({ id }: { id: number }) {
             </div>
             <div className="flex flex-wrap gap-3">
               {shown.map((ep) => (
-                <Tile key={ep.id} ep={ep} width={width} view={view} />
+                <Tile
+                  key={ep.id}
+                  ep={ep}
+                  width={width}
+                  view={view}
+                  onOpen={(e) => navigate(`/cards/${e.card_id}`)}
+                  ticked={!!ep.card_id && ticked.has(ep.card_id)}
+                  onTick={canTick(ep) ? (range) => tick(ep.card_id as number, range) : undefined}
+                />
               ))}
             </div>
           </section>
         );
       })}
+      <TickedBar
+        showId={show.id}
+        ticked={ticked}
+        onClear={clear}
+        onDone={(m) => {
+          setNotice(m);
+          load();
+        }}
+      />
     </div>
   );
 }

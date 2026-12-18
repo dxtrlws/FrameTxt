@@ -71,6 +71,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `card/`: the browser card renderer (`render.ts`, `scrim.ts`, `fonts.ts`), a copy of `imaging/render.py`; keep the two
     in step and run `npm run test:pixels` after touching either. `CardStage.tsx` is the react-konva canvas.
   - `pages/CardEditor.tsx` (editor, `/cards/:id`) and `pages/Review.tsx` (`/review`) share one workspace.
+  - `pages/SeasonGrid.tsx`: a season's cards as tiles with ticks (`useTicks`, `TickedBar` approves the ticked ones),
+    shared by Series review and Review's Whole season view (`&view=season`, G switches).
 
 ## Commands
 
