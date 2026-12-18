@@ -242,6 +242,8 @@ export type ShowRow = {
   /** Skipped: left out of layouts (the whole show, or these seasons). */
   skipped: boolean;
   skipped_seasons: number[];
+  /** When a sync first found its newest episode (null: none since the first sync). */
+  newest_at: string | null;
   waiting_titles: number;
   kometa_overlays: number;
   status_counts: Record<string, number>;
@@ -253,7 +255,11 @@ export type ShowsResponse = {
   shows: ShowRow[];
   libraries: { id: number; title: string }[];
   totals: { shows: number; episodes: number; waiting_titles: number };
+  /** New this week: episodes a sync first found in the last `days` days, newest first (up to 30). */
+  new_episodes: { days: number; total: number; shows: number; episodes: NewEpisode[] };
 };
+
+export type NewEpisode = EpisodeRow & { show_id: number; show_title: string; first_seen_at: string };
 
 export type ShowDetailResponse = {
   show: {

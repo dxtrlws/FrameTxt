@@ -83,6 +83,8 @@ def upsert_library(
     db.flush()
     counts.shows += len(shows)
 
+    # A library's first sync finds every episode: none of them is "new" (Library: New this week).
+    known = db.scalar(select(Episode.id).join(Show, Show.id == Episode.show_id).where(Show.library_id == library_id).limit(1))
     ep_keys = [e.remote_id for e in episodes]
     eps: dict[str, Episode] = {}
     for chunk in _chunks(ep_keys):
@@ -97,7 +99,7 @@ def upsert_library(
             continue  # episode of a show Plex didn't list (shouldn't happen); skip it
         row = eps.get(info.remote_id)
         if row is None:
-            row = Episode(remote_id=info.remote_id, show_id=show.id)
+            row = Episode(remote_id=info.remote_id, show_id=show.id, first_seen_at=stamp if known is not None else None)
             db.add(row)
             eps[info.remote_id] = row
             counts.new_episodes += 1

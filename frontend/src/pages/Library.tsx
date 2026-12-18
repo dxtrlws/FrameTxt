@@ -1,11 +1,37 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, ApiError, fmt, plexImage, timeAgo, type ShowRow, type ShowsResponse, type Status } from "../api";
+import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type NewEpisode, type ShowRow, type ShowsResponse, type Status } from "../api";
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
 import { server } from "../server";
 
 type Filter = "all" | "laid_out" | "not_laid_out" | "to_review" | "ready" | "failed" | "skipped";
+
+type Sort = "az" | "review" | "newest" | "least";
+const SORTS: { id: Sort; label: string }[] = [
+  { id: "az", label: "A to Z" },
+  { id: "review", label: "Most to review" },
+  { id: "newest", label: "Newest episodes first" },
+  { id: "least", label: "Least laid out first" },
+];
+const SORT_KEY = "frametxt.librarySort";
+const NEW_HIDDEN_KEY = "frametxt.newHidden";
+
+/** The shows in the order picked; the server's A to Z order breaks ties. */
+function sorted(shows: ShowRow[], sort: Sort): ShowRow[] {
+  const done = (s: ShowRow) => {
+    const total = Math.max(1, s.episode_count - s.waiting_titles);
+    return Math.min(1, tally(s).laidOut / total);
+  };
+  const key: Record<Sort, ((s: ShowRow) => number) | null> = {
+    az: null,
+    review: (s) => -tally(s).toReview,
+    newest: (s) => -(s.newest_at ? Date.parse(s.newest_at) : 0),
+    least: (s) => (s.skipped ? 2 : done(s)), // skipped shows last: they're left out on purpose
+  };
+  const by = key[sort];
+  return by ? [...shows].map((s, i) => [s, i] as const).sort((a, b) => by(a[0]) - by(b[0]) || a[1] - b[1]).map(([s]) => s) : shows;
+}
 
 /** What a show's cards add up to, for the filters. Stale cards (changed in Plex) are laid out and need a look. */
 function tally(s: ShowRow) {
@@ -57,6 +83,19 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   const setFilter = (f: Filter) => navigate(f === "all" ? "/" : `/?filter=${f}`, true);
   const [sent, setSent] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [sort, setSortState] = useState<Sort>(() => {
+    const saved = localStorage.getItem(SORT_KEY) as Sort | null;
+    return SORTS.some((s) => s.id === saved) ? (saved as Sort) : "az";
+  });
+  const setSort = (s: Sort) => {
+    localStorage.setItem(SORT_KEY, s);
+    setSortState(s);
+  };
+  const [newHidden, setNewHiddenState] = useState(() => localStorage.getItem(NEW_HIDDEN_KEY) === "1");
+  const setNewHidden = (h: boolean) => {
+    localStorage.setItem(NEW_HIDDEN_KEY, h ? "1" : "0");
+    setNewHiddenState(h);
+  };
 
   const job = status?.sync ?? null;
   const running = job?.status === "running" || job?.status === "queued";
@@ -81,7 +120,13 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
     return data.shows.filter((s) => (libraryId == null || s.library_id === libraryId) && (!q || s.title.toLowerCase().includes(q)));
   }, [data, query, libraryId]);
   const active = FILTERS.find((f) => f.id === filter) ?? FILTERS[0];
-  const shows = useMemo(() => inView.filter(active.test), [inView, active]);
+  const shows = useMemo(() => sorted(inView.filter(active.test), sort), [inView, active, sort]);
+  // New this week, in the library picked (search and filters don't apply: it's what just arrived).
+  const fresh = useMemo(() => {
+    if (!data) return [];
+    const inLib = new Set(data.shows.filter((s) => libraryId == null || s.library_id === libraryId).map((s) => s.id));
+    return data.new_episodes.episodes.filter((e) => inLib.has(e.show_id));
+  }, [data, libraryId]);
   const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, inView.filter(f.test).length])) as Record<Filter, number>, [inView]);
 
   const syncNow = async () => {
@@ -151,6 +196,15 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
         <EmptyLibrary running={running} />
       ) : (
         <div className="flex flex-col gap-5">
+          {filter === "all" && !query.trim() && data && fresh.length > 0 && (
+            <NewThisWeek
+              episodes={fresh}
+              total={libraryId == null ? data.new_episodes.total : fresh.length}
+              showCount={new Set(fresh.map((e) => e.show_id)).size}
+              hidden={newHidden}
+              onHide={setNewHidden}
+            />
+          )}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="flex items-baseline gap-3 font-display text-[28px] leading-8 font-extrabold tracking-[-0.03em]">
               {heading}
@@ -170,6 +224,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
                   {f.label.toLowerCase()}
                 </button>
               ))}
+              <SortMenu sort={sort} onSort={setSort} />
             </div>
           </div>
           {status && <Capabilities status={status} />}
@@ -204,6 +259,111 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
         </div>
       )}
     </div>
+  );
+}
+
+function SortMenu({ sort, onSort }: { sort: Sort; onSort: (s: Sort) => void }) {
+  return (
+    <label className="flex items-center gap-1.5 rounded-full border border-line py-1 pr-2 pl-3.5 text-[13px] focus-within:ring-1 focus-within:ring-text">
+      <span className="text-subtle">Sort</span>
+      <select
+        value={sort}
+        onChange={(e) => onSort(e.target.value as Sort)}
+        className="cursor-pointer bg-transparent py-0.5 text-text outline-none"
+        aria-label="Sort shows"
+      >
+        {SORTS.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const NEW_BADGE: Record<string, { text: string; tone: string } | undefined> = {
+  none: { text: "Not laid out", tone: "text-soft" },
+  needs_review: { text: "To review", tone: "text-text" },
+  stale: { text: "To review", tone: "text-text" },
+  approved: { text: "Approved", tone: "text-approved" },
+  applied: { text: "Sent", tone: "text-approved" },
+  queued: { text: "In the queue", tone: "text-stale" },
+  generating: { text: "Laying out", tone: "text-stale" },
+  failed: { text: "Failed", tone: "text-failed" },
+};
+
+/** "Today", "Yesterday", or the weekday a sync found it. */
+function dayFound(at: string): string {
+  const d = new Date(at);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "short" });
+}
+
+function NewThisWeek({
+  episodes,
+  total,
+  showCount,
+  hidden,
+  onHide,
+}: {
+  episodes: NewEpisode[];
+  total: number;
+  showCount: number;
+  hidden: boolean;
+  onHide: (hidden: boolean) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-3" aria-label="New this week">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="flex flex-wrap items-baseline gap-x-2.5 font-display text-[22px] leading-7 font-extrabold tracking-[-0.02em]">
+          New this week
+          <span className="font-sans text-sm font-normal tracking-normal text-subtle">
+            {fmt(total)} {total === 1 ? "episode" : "episodes"} · {fmt(showCount)} {showCount === 1 ? "show" : "shows"}
+          </span>
+        </h2>
+        <button className="text-[13px] font-semibold text-muted hover:text-text" onClick={() => onHide(!hidden)} aria-expanded={!hidden}>
+          {hidden ? "Show" : "Hide"}
+        </button>
+      </div>
+      {!hidden && (
+        <div className="-mx-1 flex gap-3.5 overflow-x-auto px-1 pb-1">
+          {episodes.map((e) => (
+            <NewTile key={e.id} ep={e} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function NewTile({ ep }: { ep: NewEpisode }) {
+  const badge = ep.waiting_title ? { text: "No title yet", tone: "text-muted" } : NEW_BADGE[ep.status];
+  const href = ep.card_id && ep.version_id ? `/cards/${ep.card_id}` : `/shows/${ep.show_id}?season=${ep.season}`;
+  return (
+    <Link href={href} className="group flex w-[200px] shrink-0 flex-col gap-1.5 md:w-[220px]">
+      <div className="relative aspect-video overflow-hidden rounded-lg bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text">
+        {ep.card_id && ep.version_id ? (
+          <img src={cardImage(ep.card_id, ep.version_id, 220)} alt="" loading="lazy" className="h-full w-full object-cover" />
+        ) : (
+          <>
+            <Thumb path={ep.thumb} title={ep.title} fluid />
+            <span className="absolute inset-0 bg-ground/40" aria-hidden />
+          </>
+        )}
+        {badge && (
+          <span className={cx("absolute top-1.5 left-1.5 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold backdrop-blur-sm", badge.tone)}>
+            {badge.text}
+          </span>
+        )}
+      </div>
+      <span className="truncate text-[13px] leading-[18px] font-semibold text-text">{ep.show_title}</span>
+      <span className="truncate font-mono text-[11px] leading-[14px] text-muted">
+        {epLabel(ep.season, ep.number)} · {ep.title} · {dayFound(ep.first_seen_at)}
+      </span>
+    </Link>
   );
 }
 

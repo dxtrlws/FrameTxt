@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -26,7 +26,7 @@ from . import (
 from . import health as health_checks  # `health` is also the /api/health route below
 from .config import get_settings
 from .db import get_db
-from .models import Card, CardVersion, Episode, Event, Job, Library, Show
+from .models import Card, CardVersion, Episode, Event, Job, Library, Show, utcnow
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
 from .servers import links
@@ -383,6 +383,10 @@ def _with_sources(rows) -> list[tuple[Episode, Card | None]]:
     return out
 
 
+NEW_DAYS = 7  # Library: New this week
+NEW_LIMIT = 30  # episodes listed there (the total says how many in all)
+
+
 @router.get("/shows")
 def list_shows(
     library_id: int | None = None,
@@ -392,7 +396,12 @@ def list_shows(
 ) -> dict[str, Any]:
     server = servers.current_server(db)
     if server is None:
-        return {"shows": [], "libraries": [], "totals": {"shows": 0, "episodes": 0, "waiting_titles": 0}}
+        return {
+            "shows": [],
+            "libraries": [],
+            "totals": {"shows": 0, "episodes": 0, "waiting_titles": 0},
+            "new_episodes": {"days": NEW_DAYS, "total": 0, "shows": 0, "episodes": []},
+        }
     libs = list(
         db.scalars(select(Library).where(Library.server_id == server.id, Library.enabled.is_(True)).order_by(Library.title))
     )
@@ -419,6 +428,23 @@ def list_shows(
     waiting_set = waiting_among((e.id, e.show_id, e.season, e.title) for eps in episodes_by_show.values() for e, _ in eps)
 
     lib_titles = {lib.id: lib.title for lib in libs}
+    # New this week: episodes a sync first found in the last 7 days, newest first.
+    since = utcnow() - timedelta(days=NEW_DAYS)
+    titles = {s.id: s.title for s in shows}
+    fresh = sorted(
+        ((e, c) for eps in episodes_by_show.values() for e, c in eps if e.first_seen_at and e.first_seen_at >= since),
+        key=lambda ec: (ec[0].first_seen_at, -ec[0].show_id, -ec[0].season, -(ec[0].number or 0)),
+        reverse=True,
+    )
+    new_episodes = {
+        "days": NEW_DAYS,
+        "total": len(fresh),
+        "shows": len({e.show_id for e, _ in fresh}),
+        "episodes": [
+            {**_ep_out(e, c, waiting_set), "show_id": e.show_id, "show_title": titles[e.show_id], "first_seen_at": iso(e.first_seen_at)}
+            for e, c in fresh[:NEW_LIMIT]
+        ],
+    }
     out = []
     total_eps = total_waiting = 0
     for s in shows:
@@ -446,6 +472,7 @@ def list_shows(
                 "specials": sum(1 for e, _ in eps if e.season == 0),
                 "skipped": s.skipped,
                 "skipped_seasons": sorted(s.skipped_seasons or []),
+                "newest_at": iso(max((e.first_seen_at for e, _ in eps if e.first_seen_at), default=None)),
                 "waiting_titles": waiting,
                 "kometa_overlays": sum(1 for e, _ in eps if e.kometa_overlay),
                 "status_counts": dict(status_counts),
@@ -457,6 +484,7 @@ def list_shows(
         "shows": out,
         "libraries": [{"id": lib.id, "title": lib.title} for lib in libs],
         "totals": {"shows": len(out), "episodes": total_eps, "waiting_titles": total_waiting},
+        "new_episodes": new_episodes,
     }
 
 
