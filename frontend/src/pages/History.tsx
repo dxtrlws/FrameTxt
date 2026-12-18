@@ -94,6 +94,10 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: "Approved automatically", note: `auto-apply is on for ${d.library}` };
     case "show_approved":
       return { title: `Approved ${d.cards} cards`, note: d.ticked ? "ticked ones" : d.season != null ? `season ${d.season}` : "whole show" };
+    case "show_skipped":
+      return { title: d.season != null ? `${d.season === 0 ? "Specials" : `Season ${d.season}`} skipped` : "Show skipped", note: d.cancelled ? `left out of layouts · ${d.cancelled} waiting cancelled` : "left out of layouts" };
+    case "show_unskipped":
+      return { title: d.season != null ? `${d.season === 0 ? "Specials" : `Season ${d.season}`} not skipped any more` : "Show not skipped any more" };
     case "original_backed_up":
       return { title: "Original thumbnail backed up" };
     case "card_applied":

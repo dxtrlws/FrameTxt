@@ -62,11 +62,13 @@ def _parse_options(message: str | None) -> dict:
     return {"refresh": True} if message == "refresh" else {}
 
 
-def _layout_skip(ep: Episode, force: bool, waiting: set[int]) -> str | None:
-    """Why enqueue_layout would skip this episode ("title", "busy", "done"), or None.
-    An episode waiting for its real title is skipped until it has a layout (one laid out by hand
-    anyway is treated like the rest)."""
+def _layout_skip(ep: Episode, force: bool, waiting: set[int], by_hand: bool = False) -> str | None:
+    """Why enqueue_layout would skip this episode ("skipped", "title", "busy", "done"), or None.
+    A skipped show or season is left out unless the episode is laid out by hand. An episode waiting
+    for its real title is skipped until it has a layout (one laid out by hand anyway is treated like the rest)."""
     card = ep.card
+    if not by_hand and ep.show.skips(ep.season):
+        return "skipped"
     if ep.id in waiting and (card is None or card.current_version_id is None):
         return "title"
     if card is not None and card.status in BUSY_STATUSES:
@@ -82,6 +84,11 @@ def layout_count(db: Session, episodes: list[Episode], *, force: bool = False) -
     return sum(1 for ep in episodes if _layout_skip(ep, force, waiting) is None)
 
 
+def skipped_count(episodes: list[Episode]) -> int:
+    """How many of these episodes are in a skipped show or season (left out of layouts)."""
+    return sum(1 for ep in episodes if ep.show.skips(ep.season))
+
+
 def enqueue_layout(
     db: Session,
     episodes: list[Episode],
@@ -93,12 +100,16 @@ def enqueue_layout(
     any_title: bool = False,
     auto: bool = False,
 ) -> dict:
-    """Queue layout for these episodes. Skips episodes waiting for a real title (unless any_title:
-    one laid out by hand), cards already queued/running, and (unless force) cards that already have a layout."""
-    queued = skipped_title = skipped_done = skipped_busy = 0
+    """Queue layout for these episodes. Skips episodes of a skipped show or season and episodes waiting
+    for a real title (unless any_title: one laid out by hand), cards already queued/running, and (unless
+    force) cards that already have a layout."""
+    queued = skipped_title = skipped_done = skipped_busy = skipped_show = 0
     waiting = set() if any_title else waiting_ids(db, episodes)
     for ep in episodes:
-        skip = _layout_skip(ep, force, waiting)
+        skip = _layout_skip(ep, force, waiting, by_hand=any_title)
+        if skip == "skipped":
+            skipped_show += 1
+            continue
         if skip == "title":
             skipped_title += 1
             continue
@@ -119,7 +130,13 @@ def enqueue_layout(
     db.flush()
     if queued:
         wake()
-    return {"queued": queued, "skipped_waiting_title": skipped_title, "skipped_done": skipped_done, "skipped_busy": skipped_busy}
+    return {
+        "queued": queued,
+        "skipped_waiting_title": skipped_title,
+        "skipped_done": skipped_done,
+        "skipped_busy": skipped_busy,
+        "skipped_show": skipped_show,
+    }
 
 
 def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, taken_over: bool = False) -> dict:

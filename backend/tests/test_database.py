@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -229,3 +229,5 @@ def test_upgrading_keeps_cards(tmp_path, start):
     if "auth_session" in tables:
         assert con.execute("select confirmed from auth_session").fetchone() == (1,)
     assert "confirmed" in {r[1] for r in con.execute("pragma table_info(auth_session)")}
+    # 0014: shows (and seasons) can be skipped; every show starts not skipped
+    assert con.execute("select skipped, skipped_seasons from show").fetchone() == (0, None)

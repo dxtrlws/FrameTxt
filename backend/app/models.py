@@ -24,6 +24,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -109,6 +110,9 @@ class Show(Base):
     genres: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     poster_path: Mapped[str | None] = mapped_column(String(500))
     spoiler_safe_override: Mapped[bool | None] = mapped_column(Boolean)
+    # Skipped: FrameTxt leaves the show (or these seasons) out of layouts; one episode laid out by hand still works.
+    skipped: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    skipped_seasons: Mapped[list[int] | None] = mapped_column(JSON)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     library: Mapped[Library] = relationship(back_populates="shows")
@@ -119,6 +123,10 @@ class Show(Base):
         order_by=lambda: [Episode.season, Episode.number],
     )
     theme: Mapped[Theme | None] = relationship(back_populates="show", cascade="all, delete-orphan", uselist=False)
+
+    def skips(self, season: int) -> bool:
+        """True when FrameTxt leaves this season out of layouts (the whole show, or the season, is skipped)."""
+        return self.skipped or season in (self.skipped_seasons or [])
 
 
 class Episode(Base):

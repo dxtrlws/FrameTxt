@@ -130,7 +130,7 @@ def auto_layout_on(db: Session) -> bool:
 
 def queue_new_episodes(db: Session, episode_ids: list[int]) -> dict:
     """Lay out these episodes when their show already has cards (the show's style is set),
-    so a new episode looks like the rest. Shows never laid out are left alone."""
+    so a new episode looks like the rest. Shows never laid out, and skipped shows or seasons, are left alone."""
     if not episode_ids:
         return {"queued": 0, "shows": []}
     laid_out = set(
@@ -140,7 +140,7 @@ def queue_new_episodes(db: Session, episode_ids: list[int]) -> dict:
         ep
         for start in range(0, len(episode_ids), _CHUNK)
         for ep in db.scalars(select(Episode).where(Episode.id.in_(episode_ids[start : start + _CHUNK])))
-        if ep.show_id in laid_out and (ep.card is None or ep.card.current_version_id is None)
+        if ep.show_id in laid_out and (ep.card is None or ep.card.current_version_id is None) and not ep.show.skips(ep.season)
     ]
     if not eps:
         return {"queued": 0, "shows": []}

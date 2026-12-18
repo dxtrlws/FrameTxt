@@ -107,6 +107,26 @@ def test_automatic_layout_can_be_turned_off(client, fake_plex):
     assert _episodes(client, shows["Harbor Lights"]["id"])[(1, 4)]["card_id"] is None
 
 
+def test_skipped_shows_and_seasons_get_no_new_cards(client, fake_plex):
+    harbor = _setup(client, fake_plex)["Harbor Lights"]["id"]
+    assert client.put(f"/api/shows/{harbor}/skip", json={"skipped": True, "season": 2}).status_code == 404  # no season 2
+    assert client.put(f"/api/shows/{harbor}/skip", json={"skipped": True, "season": 1}).json()["skipped_seasons"] == [1]
+    _add_episode(fake_plex, "104", "100", 1, 4, "Riptide")
+    assert "queued" not in client.post("/api/sync").json()["job"]["message"]
+    assert _episodes(client, harbor)[(1, 4)]["card_id"] is None
+
+    # Season back, whole show skipped: still nothing; show back: the new episode is laid out.
+    client.put(f"/api/shows/{harbor}/skip", json={"skipped": False, "season": 1})
+    assert client.put(f"/api/shows/{harbor}/skip", json={"skipped": True}).json() == {"skipped": True, "skipped_seasons": [], "cancelled": 0}
+    client.post("/api/sync")
+    assert _episodes(client, harbor)[(1, 4)]["card_id"] is None
+    # Not skipped any more: one that arrived meanwhile isn't new to the next sync, so Lay out picks it up.
+    client.put(f"/api/shows/{harbor}/skip", json={"skipped": False})
+    assert client.get(f"/api/shows/{harbor}/layout/count").json() == {"episodes": 1, "ai_requests": 0, "model": None, "skipped": 0}
+    _add_episode(fake_plex, "105", "100", 1, 5, "Rip Current")
+    assert "1 new episodes queued" in client.post("/api/sync").json()["job"]["message"]
+
+
 def _multipart(payload: dict) -> tuple[bytes, str]:
     """What Plex sends: multipart/form-data with a JSON `payload` part (and a thumbnail)."""
     b = "plexBoundary123"
