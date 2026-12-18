@@ -26,6 +26,7 @@ import {
   type StyleOverrides,
 } from "../api";
 import { CardStage, type StageSources } from "../card/CardStage";
+import { CompareVersions } from "../card/CompareVersions";
 import { FramePicker } from "../card/FramePicker";
 import { RealSize } from "../card/RealSize";
 import type { CardDoc, ScrimLayer, TextLayer } from "../card/doc";
@@ -141,6 +142,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const [showFaces, setShowFaces] = useState(false);
   const [inset, setInset] = useState(true);
   const [realSize, setRealSize] = useState(false);
+  // Compare versions: open, with the version to put on the left (undefined: the one before)
+  const [comparing, setComparing] = useState<{ left?: number } | null>(null);
   const [picking, setPicking] = useState(false);
   const [titleText, setTitleText] = useState("");
   const [labelText, setLabelText] = useState("");
@@ -565,6 +568,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     if (!confirmLeave()) return;
     const d = await run("version", () => api.post<CardDetail>(`/api/cards/${cardId}/current`, { version_id: versionId }));
     if (d) {
+      setComparing(null);
       await load();
       onChanged?.();
     }
@@ -603,6 +607,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     else if (k === "e") setMore((m) => !m);
     else if (k === "f") setShowFaces((f) => !f);
     else if (k === "r") setRealSize((r) => !r);
+    else if (k === "c" && (detail?.versions.length ?? 0) > 1) setComparing({});
     else if (k === "g" && onSeason) {
       if (confirmLeave()) onSeason();
     }
@@ -658,6 +663,19 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           subtitle={`${ep.show_title} · ${epLabel(ep.season, ep.number)} · ${ep.title}`}
           onClose={() => setPicking(false)}
           onPicked={(id, stills) => framePicked(id, stills as CardDetail["stills"])}
+        />
+      )}
+      {comparing && ep && (
+        <CompareVersions
+          cardId={detail.card.id}
+          versions={detail.versions}
+          currentId={detail.card.current_version_id}
+          appliedId={detail.card.applied_version_id}
+          startId={comparing.left}
+          subtitle={`${ep.show_title} · ${epLabel(ep.season, ep.number)} · ${ep.title}`}
+          busy={busy === "version"}
+          onUse={useVersion}
+          onClose={() => setComparing(null)}
         />
       )}
       {/* Header */}
@@ -975,6 +993,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           setLabelText={setLabelText}
           onApplyText={() => draft({})}
           onVersion={useVersion}
+          onCompare={(left) => setComparing({ left })}
           overrides={overrides}
           onStyle={changeStyle}
           onPromote={promote}
@@ -1357,6 +1376,7 @@ function MoreSettings({
   setLabelText,
   onApplyText,
   onVersion,
+  onCompare,
   overrides,
   onStyle,
   onPromote,
@@ -1372,6 +1392,7 @@ function MoreSettings({
   setLabelText: (s: string) => void;
   onApplyText: () => void;
   onVersion: (id: number) => void;
+  onCompare: (left?: number) => void;
   overrides: StyleOverrides;
   onStyle: (next: StyleOverrides) => void;
   onPromote: (key: keyof StyleOverrides) => void;
@@ -1476,7 +1497,14 @@ function MoreSettings({
       <div className="flex flex-col gap-3">
         <span className="label-caps">Export</span>
         <ExportButtons cardId={detail.card.id} />
-        <span className="label-caps mt-2">Versions</span>
+        <div className="mt-2 flex items-baseline justify-between">
+          <span className="label-caps">Versions</span>
+          {detail.versions.length > 1 && (
+            <button onClick={() => onCompare()} className="flex items-center gap-1.5 text-xs font-semibold text-text hover:underline">
+              Compare <Key>C</Key>
+            </button>
+          )}
+        </div>
         <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
           {detail.versions.map((ver) => {
             const on = ver.id === detail.card.current_version_id;
@@ -1487,14 +1515,22 @@ function MoreSettings({
                   <span className="text-xs">
                     Version {ver.version_no} · {sourceLabel(ver.layout_source)}
                   </span>
-                  <span className="text-[10px] text-muted">{formatDateTime(ver.created_at)}</span>
+                  <span className="text-[10px] text-muted">
+                    {formatDateTime(ver.created_at)}
+                    {ver.id === detail.card.applied_version_id && <span className="text-approved"> · Sent</span>}
+                  </span>
                 </div>
                 {on ? (
                   <span className="text-[11px] text-accent">In use</span>
                 ) : (
-                  <Button variant="ghost" onClick={() => onVersion(ver.id)} disabled={!!busy || working} className="px-2 py-1 text-xs">
-                    Use
-                  </Button>
+                  <span className="flex">
+                    <Button variant="ghost" onClick={() => onCompare(ver.id)} className="px-2 py-1 text-xs">
+                      Compare
+                    </Button>
+                    <Button variant="ghost" onClick={() => onVersion(ver.id)} disabled={!!busy || working} className="px-2 py-1 text-xs">
+                      Use
+                    </Button>
+                  </span>
                 )}
               </div>
             );

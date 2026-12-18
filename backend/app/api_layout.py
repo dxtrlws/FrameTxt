@@ -127,6 +127,16 @@ def _version_out(v: CardVersion) -> dict[str, Any]:
     }
 
 
+@router.get("/cards/{card_id}/versions/{version_id}")
+def card_version(card_id: int, version_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """One version in full, for Compare versions in the editor (its still too, even one hidden since)."""
+    v = db.get(CardVersion, version_id)
+    if v is None or v.card_id != card_id:
+        raise HTTPException(404, "Version not found")
+    still = db.get(Still, v.still_id) if v.still_id else None
+    return {**_version_out(v), "still": {"source": still.source, "width": still.width} if still else None}
+
+
 @router.get("/cards/{card_id}")
 def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     card = db.get(Card, card_id)
