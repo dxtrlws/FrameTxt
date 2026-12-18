@@ -7,6 +7,7 @@ import copy
 import dataclasses
 import io
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 from . import (
     assets,
     events,
+    media,
     pipeline,
     servers,
     settings_store,
@@ -146,8 +148,8 @@ def font_file(family: str = Query(max_length=200), key: str = Query(max_length=2
     path = get_registry().face_path(family, key)
     if path is None or not path.exists():
         raise HTTPException(404, "Font not found")
-    media = "font/otf" if path.suffix.lower() == ".otf" else "font/ttf"
-    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=86400"})
+    kind = "font/otf" if path.suffix.lower() == ".otf" else "font/ttf"
+    return FileResponse(path, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
 
 
 def _still_asset(db: Session, still_id: int) -> Asset:
@@ -644,24 +646,97 @@ def frame_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, An
     db.commit()  # short write transactions: ffmpeg can take a while
     before = {s["id"] for s in _stills_out(db, ep.id)}
     got = stills.grab_frames(db, ep, src)
-    root = src.media_root
-    current = servers.current_server(db)
-    who = servers.label(current.kind) if current else "The media server"
-    reason = {
-        None: None,
-        "no_path": f"{who} didn't say where this episode's video file is. Sync and try again.",
-        "not_mounted": f"Nothing is mounted at {root}. Add your media folder as a volume in docker-compose.yml.",
-        "not_found": f"FrameTxt can't find the video file. {who} has it at {ep.file_path}, and it isn't under {root}. "
-        "Check the media volume in docker-compose.yml, or the server's folder in Settings → Stills.",
-        "ffmpeg_missing": "ffmpeg isn't in the container, so frames can't be grabbed.",
-        "ffmpeg": f"ffmpeg couldn't read the video file ({got.detail}).",
-    }[got.problem]
+    reason = _frame_reason(db, ep, src, got.problem, got.detail)
     if not reason and not got.added:
         reason = "The frames from those moments are too dark or too flat to use, or you deleted them before."
     added = [s.id for s in got.added if s.id not in before]
     events.log(db, "episode", "stills_fetched", ep.id, source="frame", added=len(added), problem=got.problem)
     db.commit()
     return {"added": added, "frames": [s.id for s in got.stills], "reason": reason if not added else None, "stills": _stills_out(db, ep.id)}
+
+
+def _frame_reason(db: Session, ep: Episode, src: stills.StillSources, problem: str | None, detail: str | None = None) -> str | None:
+    """Why frames can't come from this episode's video file, in plain words (None: they can)."""
+    root = src.media_root
+    current = servers.current_server(db)
+    who = servers.label(current.kind) if current else "The media server"
+    return {
+        None: None,
+        "no_path": f"{who} didn't say where this episode's video file is. Sync and try again.",
+        "not_mounted": f"Nothing is mounted at {root}. Add your media folder as a volume in docker-compose.yml.",
+        "not_found": f"FrameTxt can't find the video file. {who} has it at {ep.file_path}, and it isn't under {root}. "
+        "Check the media volume in docker-compose.yml, or the server's folder in Settings → Stills.",
+        "ffmpeg_missing": "ffmpeg isn't in the container, so frames can't be grabbed.",
+        "ffmpeg": f"ffmpeg couldn't read the video file ({detail}).",
+    }[problem]
+
+
+def _video(episode_id: int) -> tuple[Path, float, bool]:
+    """Pick a frame: the episode's video file, its length in seconds and whether the show is spoiler-safe.
+    Read in a short session of its own, so no database session is held while ffmpeg runs."""
+    with session_scope() as db:
+        ep = db.get(Episode, episode_id)
+        if ep is None:
+            raise HTTPException(404, "Episode not found")
+        src = pipeline.still_sources(db, ep.show, None, None)
+        path, problem = stills.locate_video(ep, src)
+        if path is None:
+            raise HTTPException(409, _frame_reason(db, ep, src, problem))
+        duration, spoiler = (ep.duration_ms or 0) / 1000, src.spoiler_safe
+    if not duration:
+        try:
+            duration = media.probe_duration(path)
+        except media.MediaError as exc:
+            raise HTTPException(409, f"ffmpeg couldn't read the video file ({exc}).") from exc
+    return path, duration, spoiler
+
+
+@router.get("/episodes/{episode_id}/video")
+def video_info(episode_id: int) -> dict[str, Any]:
+    """Pick a frame: how long the episode is and whether only its first third is spoiler-safe.
+    409 with the reason in plain words when frames can't come from its video file."""
+    _, duration, spoiler = _video(episode_id)
+    return {"duration": round(duration, 2), "spoiler_safe": spoiler}
+
+
+@router.get("/episodes/{episode_id}/video/frame")
+def video_frame(
+    episode_id: int,
+    t: float = Query(ge=0),
+    w: int = Query(default=960, ge=120, le=1280),
+) -> Response:
+    """A preview of one moment of the episode (JPEG, `w` wide) while picking a frame. Nothing is saved."""
+    path, duration, _ = _video(episode_id)
+    try:
+        data = media.grab_frame(path, min(t, max(0.0, duration - 0.5)), timeout=30, width=w, quality=5)
+    except media.MediaError as exc:
+        raise HTTPException(409, f"ffmpeg couldn't read the video file ({exc}).") from exc
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+class PickFrameBody(BaseModel):
+    t: float = Field(ge=0)
+
+
+@router.post("/episodes/{episode_id}/stills/frame")
+def pick_frame(episode_id: int, body: PickFrameBody) -> dict[str, Any]:
+    """Keep the frame at `t` seconds as a still of the episode (full size), like an upload: picked by hand,
+    so it's kept even when it was deleted before. Nothing on the card changes until it's picked there."""
+    path, duration, _ = _video(episode_id)
+    try:
+        data = media.grab_frame(path, min(body.t, max(0.0, duration - 0.5)))
+    except media.MediaError as exc:
+        raise HTTPException(409, f"ffmpeg couldn't read the video file ({exc}).") from exc
+    with session_scope() as db:
+        ep = db.get(Episode, episode_id)
+        if ep is None:
+            raise HTTPException(404, "Episode not found")
+        try:
+            still = stills.store_upload(db, ep, data, source="frame")
+        except stills.StillRejected as exc:
+            raise HTTPException(422, _REJECTED.get(exc.reason, f"That frame can't be used ({exc.reason}).").replace("image", "frame")) from exc
+        events.log(db, "episode", "frame_picked", ep.id, still_id=still.id, seconds=round(body.t, 1))
+        return {"still_id": still.id, "stills": _stills_out(db, ep.id)}
 
 
 MAX_UPLOAD = 25 * 1024 * 1024

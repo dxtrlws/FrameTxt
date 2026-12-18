@@ -1,6 +1,7 @@
 """Path mapping and frame grabs, the TMDB client, and the AI provider adapters."""
 
 import base64
+import io
 import shutil
 import subprocess
 
@@ -86,6 +87,10 @@ def test_grab_frame(tmp_path):
     assert 3.5 < media.probe_duration(video) < 4.5
     jpg = media.grab_frame(video, 2.0)
     assert jpg[:2] == b"\xff\xd8"
+    from PIL import Image
+
+    small = media.grab_frame(video, 2.0, width=320, quality=5)  # a preview while picking a frame
+    assert Image.open(io.BytesIO(small)).size == (320, 180)
 
 
 # -- TMDB --------------------------------------------------------------------------

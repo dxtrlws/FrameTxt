@@ -96,8 +96,9 @@ class StillRejected(ValueError):
         self.reason = reason
 
 
-def store_upload(db: Session, episode: Episode, data: bytes) -> Still:
-    """A still you uploaded in the editor. A deleted one is brought back (you chose it again)."""
+def store_upload(db: Session, episode: Episode, data: bytes, source: str = "upload") -> Still:
+    """A still you uploaded in the editor, or a frame you picked from the video (`source` "frame").
+    A deleted one is brought back (you chose it again)."""
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
@@ -109,10 +110,10 @@ def store_upload(db: Session, episode: Episode, data: bytes) -> Still:
     asset = assets.save_image(db, "still", data)
     still = db.scalars(select(Still).where(Still.episode_id == episode.id, Still.asset_id == asset.id)).first()
     if still is None:
-        still = Still(episode_id=episode.id, source="upload", asset_id=asset.id, width=q.width, height=q.height, chosen=False)
+        still = Still(episode_id=episode.id, source=source, asset_id=asset.id, width=q.width, height=q.height, chosen=False)
         db.add(still)
     still.hidden = False
-    still.quality_score = round(min(1.0, q.score + source_bonus("upload", "")), 3)
+    still.quality_score = round(min(1.0, q.score + source_bonus("upload", "")), 3)  # picked by hand, like an upload
     db.flush()
     return still
 
@@ -177,6 +178,20 @@ class FrameGrab:
     detail: str | None = None
 
 
+def locate_video(episode: Episode, src: StillSources) -> tuple[Path | None, str | None]:
+    """The episode's video file under /media, or why there's none (no_path / not_mounted / not_found / ffmpeg_missing)."""
+    if not episode.file_path:
+        return None, "no_path"
+    if not (src.media_root.is_dir() and any(src.media_root.iterdir())):
+        return None, "not_mounted"
+    path = media.locate(episode.file_path, src.plex_prefix, src.media_root)
+    if path is None:
+        return None, "not_found"
+    if not media.tools_available():
+        return None, "ffmpeg_missing"
+    return path, None
+
+
 def grab_frames(db: Session, episode: Episode, src: StillSources) -> FrameGrab:
     """Grab frames from the episode's video file now (asked for by hand, so even with frame
     grabs switched off in Settings). Each time it's asked again it samples other moments."""
@@ -184,15 +199,9 @@ def grab_frames(db: Session, episode: Episode, src: StillSources) -> FrameGrab:
         return list(db.scalars(select(Still).where(Still.episode_id == episode.id, Still.source == "frame", Still.hidden.is_(False))))
 
     have = frames()
-    if not episode.file_path:
-        return FrameGrab(have, [], "no_path")
-    if not (src.media_root.is_dir() and any(src.media_root.iterdir())):
-        return FrameGrab(have, [], "not_mounted")
-    path = media.locate(episode.file_path, src.plex_prefix, src.media_root)
+    path, problem = locate_video(episode, src)
     if path is None:
-        return FrameGrab(have, [], "not_found")
-    if not media.tools_available():
-        return FrameGrab(have, [], "ffmpeg_missing")
+        return FrameGrab(have, [], problem)
     rounds = len(db.scalars(select(Still.id).where(Still.episode_id == episode.id, Still.source == "frame")).all()) // 4
     offset = (0.0, 0.05, 0.025, 0.075)[rounds % 4]
     added: list[Still] = []

@@ -324,6 +324,77 @@ def _stills_of(card_id):
         return sorted(s.source for s in db.query(Still).filter(Still.episode_id == ep_id, Still.hidden.is_(False)))
 
 
+def test_pick_a_frame(client, fake_plex, tmp_path, monkeypatch):
+    """Pick a frame: the episode's length, previews at any moment (nothing saved), and keeping one as a still."""
+    import io
+
+    from PIL import Image
+
+    from app import media
+    from app.db import session_scope
+    from app.models import Episode, Still
+
+    shows = _setup(client, fake_plex)
+    harbor = next(s for s in shows if s["title"] == "Harbor Lights")
+    ep = client.get(f"/api/shows/{harbor['id']}").json()["seasons"][0]["episodes"][0]
+    base = f"/api/episodes/{ep['id']}"
+    assert client.get("/api/episodes/999999/video").status_code == 404
+    res = client.get(f"{base}/video")
+    assert res.status_code == 409 and "didn't say where" in res.json()["detail"]
+
+    with session_scope() as db:
+        db.get(Episode, ep["id"]).file_path = "/srv/tv/Harbor Lights/S01E01.mkv"
+    _mount(monkeypatch, tmp_path / "media", "Harbor Lights/S01E01.mkv")
+    calls = []
+
+    def frame(path, seconds, timeout=60, width=1920, quality=2):
+        calls.append((round(seconds, 1), width))
+        img = Image.new("RGB", (width, width * 9 // 16), (60 + len(calls) * 9, 120, 90))
+        for x in range(0, width, 32):
+            img.paste((250, 250, 250), (x, width // 4, x + 10, width // 3))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG")
+        return buf.getvalue()
+
+    monkeypatch.setattr(media, "tools_available", lambda: True)
+    monkeypatch.setattr(media, "probe_duration", lambda path, timeout=30: 1800.0)
+    monkeypatch.setattr(media, "grab_frame", frame)
+    assert client.get(f"{base}/video").json() == {"duration": 1800.0, "spoiler_safe": False}
+
+    with session_scope() as db:
+        before = db.query(Still).filter_by(episode_id=ep["id"]).count()
+    pic = client.get(f"{base}/video/frame", params={"t": 666.5, "w": 320})
+    assert pic.status_code == 200 and pic.headers["content-type"] == "image/jpeg" and pic.content[:2] == b"\xff\xd8"
+    assert calls[-1] == (666.5, 320)
+    client.get(f"{base}/video/frame", params={"t": 99999})
+    assert calls[-1][0] == 1799.5  # past the end: the last moment
+    assert client.get(f"{base}/video/frame", params={"t": 1, "w": 5000}).status_code == 422
+    with session_scope() as db:
+        assert db.query(Still).filter_by(episode_id=ep["id"]).count() == before  # previews save nothing
+
+    kept = client.post(f"{base}/stills/frame", json={"t": 666.5}).json()
+    assert calls[-1] == (666.5, 1920)
+    still = next(s for s in kept["stills"] if s["id"] == kept["still_id"])
+    assert still["source"] == "frame" and still["width"] == 1920
+    events = [e for e in client.get("/api/events").json()["events"] if e["action"] == "frame_picked"]
+    assert events and events[0]["details"]["seconds"] == 666.5
+
+    # A frame too flat to use says so.
+    monkeypatch.setattr(media, "grab_frame", lambda *a, **k: _flat_jpeg())
+    flat = client.post(f"{base}/stills/frame", json={"t": 10})
+    assert flat.status_code == 422 and "frame" in flat.json()["detail"]
+
+
+def _flat_jpeg():
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (1920, 1080), (128, 128, 128)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
 def test_video_frames_first_setting(client, fake_plex, tmp_path, monkeypatch):
     from app.config import get_settings
 
