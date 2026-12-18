@@ -34,6 +34,7 @@ import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { server, sendNote } from "../server";
 import { formatDateTime } from "../time";
+import { ViewSwitch } from "./SeasonGrid";
 
 export type StripItem = {
   card_id: number;
@@ -119,9 +120,11 @@ type Props = {
   onChanged?: () => void;
   backHref: string;
   backLabel: string;
+  /** Review: switch to the card's whole season (the switch and G). */
+  onSeason?: () => void;
 };
 
-export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo, onApproved, onChanged, backHref, backLabel }: Props) {
+export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo, onApproved, onChanged, backHref, backLabel, onSeason }: Props) {
   const [detail, setDetail] = useState<CardDetail | null>(null);
   const [saved, setSaved] = useState<CardDoc | null>(null);
   const [doc, setDoc] = useState<CardDoc | null>(null);
@@ -587,6 +590,9 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     else if (k === "t") freshTmdb();
     else if (k === "e") setMore((m) => !m);
     else if (k === "f") setShowFaces((f) => !f);
+    else if (k === "g" && onSeason) {
+      if (confirmLeave()) onSeason();
+    }
     else if (e.key === "ArrowRight") go(nextId);
     else if (e.key === "ArrowLeft") go(prevId);
     else return;
@@ -645,6 +651,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <h1 className="font-display truncate text-[32px] leading-9 font-extrabold tracking-[-0.03em]">{ep?.title}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {onSeason && <ViewSwitch season={false} onPick={() => confirmLeave() && onSeason()} />}
           {v && (
             <span
               title={v.layout_source === "vision_model" ? `Placed by ${v.model_used ?? "your AI model"}` : v.layout_source === "user" ? "Edited by hand" : "Placed by built-in rules"}
@@ -939,7 +946,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           </span>
           <span className="hidden flex-wrap items-center gap-2 text-[11px] text-muted lg:flex">
             <Key>A</Key> approve and next <Key>←</Key>
-            <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings
+            <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings{onSeason && <> <Key>G</Key> whole season</>}
           </span>
         </div>
         <Strip items={strip} current={cardId} onPick={(id) => go(id)} />

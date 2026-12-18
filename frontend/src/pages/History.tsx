@@ -87,13 +87,13 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "card_version_restored":
       return { title: `Went back to version ${d.version}` };
     case "card_approved":
-      return { title: d.bulk ? "Approved (whole show or season)" : "Approved" };
+      return { title: d.bulk ? "Approved (several at once)" : "Approved" };
     case "card_unapproved":
       return { title: "Approval taken back" };
     case "card_auto_approved":
       return { title: "Approved automatically", note: `auto-apply is on for ${d.library}` };
     case "show_approved":
-      return { title: `Approved ${d.cards} cards`, note: d.season != null ? `season ${d.season}` : "whole show" };
+      return { title: `Approved ${d.cards} cards`, note: d.ticked ? "ticked ones" : d.season != null ? `season ${d.season}` : "whole show" };
     case "original_backed_up":
       return { title: "Original thumbnail backed up" };
     case "card_applied":

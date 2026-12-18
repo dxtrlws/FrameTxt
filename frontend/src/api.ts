@@ -523,7 +523,7 @@ export const FLAG_TEXT: Record<string, string> = {
   plex_still_fallback: "Not on TMDB: Plex thumbnail used",
   frame_still_fallback: "Not on TMDB: frame from the video used",
   position_new_still: "New still pulled to fit the text position",
-  position_moved: "Text position had a face, rules picked the spot",
+  position_moved: "A face was in the show's text spot, so the text moved",
   position_needs_still: "A face is in that spot: a new still will be pulled",
   position_other_still: "Another still of this episode has room there",
 };

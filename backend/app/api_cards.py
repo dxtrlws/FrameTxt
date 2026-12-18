@@ -716,11 +716,13 @@ def delete_still(still_id: int, db: Session = Depends(get_db)) -> dict[str, Any]
 
 class ApproveShowBody(BaseModel):
     season: int | None = None
+    card_ids: list[int] | None = Field(default=None, max_length=5000)  # only these (the ones ticked in a grid)
 
 
 @router.post("/shows/{show_id}/approve")
 def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Approve every card of the show (or one season) that's waiting for review. Nothing goes to Plex."""
+    """Approve every card of the show (or one season, or the cards ticked) that's waiting for review.
+    Nothing goes to Plex."""
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
@@ -731,12 +733,14 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
     )
     if body.season is not None:
         stmt = stmt.where(Episode.season == body.season)
+    if body.card_ids is not None:
+        stmt = stmt.where(Card.id.in_(body.card_ids))
     approved = 0
     for card, ep in db.execute(stmt):
         card.status = "approved"
         approved += 1
         events.log(db, "card", "card_approved", card.id, episode_id=ep.id, bulk=True)
-    events.log(db, "show", "show_approved", show.id, season=body.season, cards=approved)
+    events.log(db, "show", "show_approved", show.id, season=body.season, cards=approved, ticked=body.card_ids is not None)
     db.commit()
     return {"approved": approved}
 

@@ -209,6 +209,21 @@ def test_approve_whole_show(client, fake_plex):
     assert client.post(f"/api/shows/{show['id']}/approve", json={}).json()["approved"] == 0
 
 
+def test_approve_ticked_cards(client, fake_plex):
+    show, eps = _laid_out(client, fake_plex)
+    ticked = [eps[0]["card_id"]]
+    assert client.post("/api/shows/999999/approve", json={"card_ids": ticked}).status_code == 404
+    res = client.post(f"/api/shows/{show['id']}/approve", json={"card_ids": ticked + [987654]}).json()
+    assert res["approved"] == 1  # a card that isn't this show's is skipped
+    by_card = {e["card_id"]: e["status"] for e in client.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"] if e["card_id"]}
+    assert by_card[eps[0]["card_id"]] == "approved"
+    assert by_card[eps[1]["card_id"]] == "needs_review"  # not ticked, so still waiting
+    # Ticking one already approved approves nothing; an empty list approves nothing either.
+    assert client.post(f"/api/shows/{show['id']}/approve", json={"card_ids": ticked}).json()["approved"] == 0
+    assert client.post(f"/api/shows/{show['id']}/approve", json={"card_ids": []}).json()["approved"] == 0
+    assert by_card[eps[1]["card_id"]] == client.get(f"/api/cards/{eps[1]['card_id']}").json()["card"]["status"]
+
+
 def test_font_library(client):
     fams = client.get("/api/fonts/library").json()["families"]
     names = {f["name"] for f in fams}
