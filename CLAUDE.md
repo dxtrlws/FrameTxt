@@ -80,6 +80,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `pages/CardEditor.tsx` (editor, `/cards/:id`) and `pages/Review.tsx` (`/review`) share one workspace.
   - `pages/SeasonGrid.tsx`: a season's cards as tiles with ticks (`useTicks`, `TickedBar` approves the ticked ones),
     shared by Series review and Review's Whole season view (`&view=season`, G switches).
+  - `pages/ShowPicker.tsx`: Library's Pick shows (`usePicks`, `ShowPickBar`): lay out, approve, send, restore or skip
+    several ticked shows at once through `api_bulk.py` (`/api/shows/bulk`, counts from `/api/shows/bulk/count`).
 
 ## Commands
 

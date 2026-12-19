@@ -3,6 +3,7 @@ import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type NewEpi
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
+import { ShowPickBar, usePicks } from "./ShowPicker";
 import { server } from "../server";
 
 type Filter = "all" | "laid_out" | "not_laid_out" | "new" | "to_review" | "ready" | "failed" | "skipped";
@@ -126,7 +127,8 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
 
   // Reload the list on first view and whenever a sync finishes.
   const q = status?.queue;
-  const syncKey = `${job?.id ?? 0}:${job?.status ?? ""}:${q ? q.running + q.queued : 0}:${q?.failed ?? 0}`;
+  const [reloads, setReloads] = useState(0); // after acting on ticked shows
+  const syncKey = `${reloads}:${job?.id ?? 0}:${job?.status ?? ""}:${q ? q.running + q.queued : 0}:${q?.failed ?? 0}`;
   useEffect(() => {
     api
       .get<ShowsResponse>("/api/shows")
@@ -151,6 +153,24 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
     const inLib = new Set(data.shows.filter((s) => libraryId == null || s.library_id === libraryId).map((s) => s.id));
     return data.new_episodes.episodes.filter((e) => inLib.has(e.show_id));
   }, [data, libraryId]);
+  const order = useMemo(() => shows.map((s) => s.id), [shows]);
+  const [picking, setPicking] = useState(false);
+  const { picked, pick, pickAll, clear } = usePicks(order);
+  const stopPicking = () => {
+    setPicking(false);
+    clear();
+  };
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector("[role=alertdialog]")) {
+        setPicking(false);
+        clear();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picking, clear]);
   const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, inView.filter(f.test).length])) as Record<Filter, number>, [inView]);
 
   const syncNow = async () => {
@@ -202,7 +222,12 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
               className="w-full bg-transparent text-sm text-text outline-none placeholder:text-subtle"
             />
           </label>
-          <Button variant="primary" onClick={syncNow} busy={syncBusy || running} disabled={running}>
+          {data && data.shows.length > 0 && (
+            <Button variant={picking ? "primary" : "secondary"} onClick={() => (picking ? stopPicking() : setPicking(true))} aria-pressed={picking}>
+              {picking ? "Done" : <><span className="md:hidden">Pick</span><span className="hidden md:inline">Pick shows</span></>}
+            </Button>
+          )}
+          <Button variant={picking ? "secondary" : "primary"} onClick={syncNow} busy={syncBusy || running} disabled={running}>
             {!running && !syncBusy && Icons.sync}
             {running ? "Syncing…" : <><span className="md:hidden">Sync</span><span className="hidden md:inline">Sync with {server().label}</span></>}
           </Button>
@@ -251,7 +276,18 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
               <SortMenu sort={sort} onSort={setSort} />
             </div>
           </div>
-          {status && <Capabilities status={status} />}
+          {picking ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+              <span className="text-muted">Tick shows to act on them together.<span className="hidden md:inline"> Shift-click ticks a run.</span></span>
+              {shows.length > 0 && (
+                <button className="font-semibold text-text hover:underline" onClick={pickAll}>
+                  {shows.every((s) => picked.has(s.id)) ? "Untick all" : `Tick all ${fmt(shows.length)} shown`}
+                </button>
+              )}
+            </div>
+          ) : (
+            status && <Capabilities status={status} />
+          )}
           {filter === "ready" && !!status?.ready_to_send && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-5 py-3.5">
               <span className="text-sm text-muted">
@@ -263,9 +299,14 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
           {sent && <Banner tone="info" title={sent} />}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-3 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(168px,1fr))] md:gap-x-[18px] md:gap-y-6">
             {shows.map((s) => (
-              <PosterCard key={s.id} show={s} />
+              <PosterCard key={s.id} show={s} picking={picking} picked={picked.has(s.id)} onPick={(range) => pick(s.id, range)} />
             ))}
           </div>
+          {picking && <ShowPickBar picked={picked} onClear={clear} onDone={(text) => {
+                setSent(text);
+                setReloads((n) => n + 1);
+                void onSync();
+              }} />}
           {shows.length === 0 && (
             <p className="py-10 text-sm text-muted">
               {inView.length === 0 ? (
@@ -544,7 +585,7 @@ function EmptyLibrary({ running }: { running: boolean }) {
 }
 
 /** One show on the poster wall: the poster, how far its cards have got, and a check once every episode has one. */
-function PosterCard({ show }: { show: ShowRow }) {
+function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?: boolean; picked?: boolean; onPick?: (range: boolean) => void }) {
   const [failed, setFailed] = useState(false);
   const src = plexImage(show.poster, 240, 360);
   const t = tally(show);
@@ -553,15 +594,48 @@ function PosterCard({ show }: { show: ShowRow }) {
   const complete = total > 0 && done >= total;
   const busy = (show.status_counts.queued ?? 0) + (show.status_counts.generating ?? 0);
   return (
-    <Link href={`/shows/${show.id}`} className="group flex min-w-0 flex-col gap-2">
-      <div className={cx("relative aspect-[2/3] overflow-hidden rounded-xl bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text", show.skipped && "opacity-55 group-hover:opacity-100")}>
+    <Link
+      href={`/shows/${show.id}`}
+      className="group flex min-w-0 flex-col gap-2"
+      role={picking ? "checkbox" : undefined}
+      aria-checked={picking ? !!picked : undefined}
+      onClick={(e) => {
+        if (!picking) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onPick?.(e.shiftKey);
+      }}
+    >
+      <div
+        className={cx(
+          "relative aspect-[2/3] overflow-hidden rounded-xl bg-raised transition",
+          picked ? "ring-2 ring-text" : "ring-text/0 group-hover:ring-2 group-hover:ring-text",
+          show.skipped && !picked && "opacity-55 group-hover:opacity-100",
+          picking && !picked && "opacity-80",
+        )}
+      >
         {src && !failed ? (
           <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />
         ) : (
           <span className="absolute inset-x-3 bottom-7 font-display text-lg leading-5 font-extrabold text-text">{show.title}</span>
         )}
+        {picking && (
+          <span
+            aria-hidden
+            className={cx(
+              "absolute top-2 left-2 z-10 flex h-6 w-6 items-center justify-center rounded-md",
+              picked ? "bg-text text-ground" : "border-[1.5px] border-text bg-ground/55",
+            )}
+          >
+            {picked && (
+              <svg width="15" height="15" viewBox="0 0 14 14">
+                <path d="M3 7.5l2.5 2.5L11 4.5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+          </span>
+        )}
         {(t.toReview > 0 || show.to_lay_out > 0) && (
-          <span className="absolute top-2 left-2 flex flex-col items-start gap-1">
+          <span className={cx("absolute left-2 flex flex-col items-start gap-1", picking ? "top-10" : "top-2")}>
             {t.toReview > 0 && (
               <span className="rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-text backdrop-blur-sm">{fmt(t.toReview)} to review</span>
             )}

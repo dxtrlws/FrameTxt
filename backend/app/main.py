@@ -26,6 +26,7 @@ from . import (
 from .api import router
 from .api_about import router as about_router
 from .api_auth import router as auth_router
+from .api_bulk import router as bulk_router
 from .api_cards import router as cards_router
 from .api_data import router as data_router
 from .api_kometa import router as kometa_router
@@ -94,6 +95,7 @@ app = FastAPI(
     max_body_size=MAX_BODY,
 )
 app.include_router(auth_router)
+app.include_router(bulk_router)
 app.include_router(router)
 app.include_router(settings_router)
 app.include_router(layout_router)

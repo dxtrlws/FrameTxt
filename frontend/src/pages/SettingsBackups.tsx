@@ -68,7 +68,7 @@ function Row({ title, note, action, first }: { title: string; note: ReactNode; a
 const smallButton = "rounded-full bg-raised px-3 py-1.5 text-[13px] font-semibold text-text hover:bg-hover disabled:opacity-50";
 
 /** A centred window. Escape and a click outside close it unless `busy`. */
-function Dialog({ title, onClose, busy, children, buttons }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode; buttons: ReactNode }) {
+export function Dialog({ title, onClose, busy, children, buttons }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode; buttons: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
     window.addEventListener("keydown", onKey);

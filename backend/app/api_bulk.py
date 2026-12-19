@@ -1,0 +1,126 @@
+"""Library: act on several shows at once (the shows ticked in Library)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import events, placement, worker
+from .db import get_db
+from .models import Card, Episode, Job, Show
+
+router = APIRouter(prefix="/api")
+
+Action = Literal["layout", "redo", "approve", "send", "restore", "skip", "unskip"]
+
+
+class ShowIds(BaseModel):
+    show_ids: list[int] = Field(min_length=1, max_length=5000)
+
+
+class BulkBody(ShowIds):
+    action: Action
+
+
+def _shows(db: Session, ids: list[int]) -> list[Show]:
+    shows = list(db.scalars(select(Show).where(Show.id.in_(ids))))
+    if not shows:
+        raise HTTPException(404, "None of these shows were found")
+    shows.sort(key=lambda s: (s.sort_title or s.title).casefold())
+    return shows
+
+
+def _cards(db: Session, shows: list[Show]) -> list[Card]:
+    ids = [s.id for s in shows]
+    stmt = select(Card).join(Episode, Episode.id == Card.episode_id).where(Episode.show_id.in_(ids))
+    return list(db.scalars(stmt.order_by(Episode.show_id, Episode.season, Episode.number)))
+
+
+def _to_approve(card: Card) -> bool:
+    return card.status in ("needs_review", "stale") and card.current_version_id is not None
+
+
+def _to_send(card: Card) -> bool:
+    # Like worker.enqueue_apply without the "another server still needs it" case (the show page covers that).
+    return card.current_version_id is not None and (
+        card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
+    )
+
+
+def _to_restore(card: Card) -> bool:
+    return card.applied_version_id is not None and card.status not in worker.BUSY_STATUSES
+
+
+@router.post("/shows/bulk/count")
+def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """What each action would do to the ticked shows, so the bar and the confirm window can say so first
+    (AI placement requests included)."""
+    shows = _shows(db, body.show_ids)
+    cards = _cards(db, shows)
+    per_show = []
+    totals = {"layout": 0, "redo": 0, "ai_layout": 0, "ai_redo": 0, "episodes": 0, "skipped": 0}
+    for show in shows:
+        eps = list(show.episodes)
+        n, redo = worker.layout_count(db, eps), worker.layout_count(db, eps, force=True)
+        ai = placement.show_info(db, show)["ai"]
+        per_show.append({"id": show.id, "title": show.title, "episodes": len(eps), "layout": n, "redo": redo, "ai": ai, "skipped": show.skipped})
+        totals["layout"] += n
+        totals["redo"] += redo
+        totals["ai_layout"] += n if ai else 0
+        totals["ai_redo"] += redo if ai else 0
+        totals["episodes"] += len(eps)
+        totals["skipped"] += 1 if show.skipped else 0
+    return {
+        "shows": per_show,
+        **totals,
+        "cards": len(cards),
+        "approve": sum(_to_approve(c) for c in cards),
+        "send": sum(_to_send(c) for c in cards),
+        "restore": sum(_to_restore(c) for c in cards),
+    }
+
+
+@router.post("/shows/bulk")
+def bulk_action(body: BulkBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Run one action on every ticked show, as each show's own button would: lay out (episodes with no card),
+    lay out again (every episode), approve, send to the media server, put the originals back, skip or stop
+    skipping. Skipped shows and seasons are left out of layouts, as everywhere."""
+    shows = _shows(db, body.show_ids)
+    action = body.action
+    out: dict[str, Any] = {"action": action, "shows": len(shows)}
+    if action in ("layout", "redo"):
+        eps = [e for s in shows for e in s.episodes]
+        out |= worker.enqueue_layout(db, eps, force=action == "redo")
+    elif action == "approve":
+        approved = 0
+        for card in _cards(db, shows):
+            if _to_approve(card):
+                card.status = "approved"
+                approved += 1
+                events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, bulk=True)
+        out["approved"] = approved
+    elif action in ("send", "restore"):
+        cards = _cards(db, shows)
+        out |= worker.enqueue_apply(db, cards, restore=action == "restore")
+    else:
+        skip = action == "skip"
+        cancelled = 0
+        for show in shows:
+            show.skipped = skip
+        if skip:
+            waiting = db.scalars(
+                select(Job.id)
+                .join(Card, Card.id == Job.card_id)
+                .join(Episode, Episode.id == Card.episode_id)
+                .where(Job.type == "layout", Job.status == "queued", Episode.show_id.in_([s.id for s in shows]))
+            ).all()
+            cancelled = worker.cancel_queued(db, list(waiting)) if waiting else 0
+        out["cancelled"] = cancelled
+        for show in shows:
+            events.log(db, "show", "show_skipped" if skip else "show_unskipped", show.id, season=None, bulk=True)
+    db.commit()
+    return out
