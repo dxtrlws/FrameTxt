@@ -8,6 +8,13 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.1.0 · Dec 19, 2026
+
+### New
+- **Act on several shows at once.** In Library, Pick shows, tick the ones you want (Shift-click ticks a run), then lay
+  them out, approve, send to your server, lay out again, skip them, or put the server's pictures back, all in one go.
+  Each step says how many cards first.
+
 ## 2.0.3 · Dec 18, 2026
 
 ### Fixed
