@@ -17,8 +17,14 @@ and can always be put back.
   them. Their episodes are matched on each sync, and each server keeps its own backup and change check. Every copy of a
   show there gets the card (a TV and a 4K library, say), and **See what's missing** lists any show that wasn't found, with
   why and a way to match it by hand.
-- **New episodes:** a new episode of a show you've already laid out gets its card automatically, in that
-  show's style, and goes to Review (or straight to Plex with auto-apply).
+- **New episodes:** **Settings → New episodes** picks what happens when your server adds an episode to a show you've
+  already laid out: nothing, lay it out in that show's style and wait in Review, or lay it out and send it straight to
+  your server (for the libraries you tick). Anything you lay out yourself always waits in Review. Episodes still without
+  a card are listed at the top of Review, with **Lay out** to do them all.
+- **Library:** your shows as posters, sorted A to Z, most to review, newest episodes or least laid out. **New this
+  week** shows the episodes your server added in the last 7 days. **Skip** a show or a season and it gets no new cards,
+  not even from a sync. **Pick shows** to tick several and lay them out, approve, send, restore or skip them together;
+  each step says how many cards (and AI requests) first.
 - **Stills:** each card starts from a real still: TMDB's episode stills (free TMDB key), Plex's
   current thumbnail, or a frame from the video file. **Settings → Stills → Try first** picks which comes first.
   Nothing on a card is AI-generated: the still is real and the title is typed in a font.
@@ -32,7 +38,10 @@ and can always be put back.
   goes, sizes, the shadow, the S/E line), with a sample card. You can still change one episode by hand in the
   editor, or use that change for the whole show. Your AI model can copy the lettering off the poster.
 - **Review:** an editor per episode (drag the text, change the still, wording, shadow; undo; versions),
-  a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all".
+  a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all". In the editor, **Pick a
+  frame** scrubs through the video for the exact moment you want, **R** shows the card at real size (a phone list, a
+  TV row), and **C** compares two versions side by side. In Review, **G** shows a whole season as tiles: tick the ones
+  that look right and approve them together.
 - **Send:** backs up the original, uploads the card and locks the thumbnail where the server can (Plex's
   "Refresh all metadata" leaves it alone). "Restore original" undoes it, on every server. Every sync checks whether
   something else changed a card on any server; if a server refuses a card, the card says why.
@@ -40,14 +49,24 @@ and can always be put back.
   their cards, versions and title styles.
 - **History** of everything FrameTxt did (CSV export), and **export** of any card as a layered PSD
   or a ZIP of layers.
+- **Keeping it running:** **Settings → Health** checks everything FrameTxt needs every half hour (media server, TMDB,
+  AI model, media folder, database, disk space) and says how to fix a problem. **Logs**, **Storage and stats**, and
+  **About** (version, what's new, a diagnostics file for bug reports) are in Settings too. FrameTxt tells you when a new
+  version is out; it never updates itself.
+- **Your way:** dark or light theme, bigger text, less motion and stronger contrast (Settings → Appearance), with your
+  own date and time format. It works on phones and tablets too.
 
 ## Screenshots
 
-**Library:** your shows as posters, each with how many episodes have cards and how many are waiting for review.
+**Library:** New this week at the top, then your shows as posters, each with how many episodes have cards.
 
-![Library page with a grid of show posters, each with an episode count and progress bar](docs/screenshots/library.png)
+![Library page with New this week's episode cards above a grid of show posters](docs/screenshots/library.png)
 
-**A show:** every episode's card, which are approved or on your server, and whether the rules or the AI model placed the text. The page
+**Pick shows:** tick several shows and lay them out, approve, send or skip them together.
+
+![Library with five shows ticked and a bar at the bottom offering Lay out 72, Approve, Send to Plex and More](docs/screenshots/pick-shows.png)
+
+**A show:** every episode's card, which servers have it, and whether the rules or the AI model placed the text. The page
 takes its colour from the show's poster.
 
 ![Show page for one series, tinted in the poster's colour, with its poster, buttons and episode cards](docs/screenshots/show.png)
@@ -60,17 +79,30 @@ takes its colour from the show's poster.
 
 ![Card editor with the original and new card side by side, spot buttons and a row of stills](docs/screenshots/editor.png)
 
+**Real size:** the card as small as it shows in a phone list, a web episode list and a TV row, with a note when text gets
+too small to read.
+
+![The card editor's Real size view with the card at three sizes and a readability note under each](docs/screenshots/real-size.png)
+
 **Series review:** a whole show at once, season by season, then send it to your server.
 
-![Series review with two seasons of cards in a grid](docs/screenshots/series-review.png)
+![Series review with a season of cards in a grid](docs/screenshots/series-review.png)
+
+**Settings → New episodes:** what happens when your server adds an episode, and the Plex webhook.
+
+![New episodes settings with the three choices, the libraries to send without review, and the webhook address](docs/screenshots/settings-new-episodes.png)
 
 **Settings → Default title style:** what a new show starts with, on a sample card.
 
 ![Settings page for the default title style with a sample card](docs/screenshots/settings-title-style.png)
 
-**Settings → Media server:** the TV libraries FrameTxt looks at and, with Plex, Kometa and labels.
+**Settings → Media server:** your main server, the others cards also go to, and the TV libraries FrameTxt looks at.
 
-![Media server settings with the TV libraries and the Kometa and labels section turned on](docs/screenshots/settings-media-server.png)
+![Media server settings with the Plex server, a second server under Also send to, and three TV libraries](docs/screenshots/settings-media-server.png)
+
+**Settings → Health:** everything FrameTxt needs, checked every half hour.
+
+![Health page with a green dot next to each connection and each check on this server](docs/screenshots/settings-health.png)
 
 ## Run it with Docker
 
@@ -131,9 +163,11 @@ deleted. "Save N cards now" does the cards already on Plex. Then refresh the epi
 
 FrameTxt copies its database to `/config/backups` before every update that changes it, and once a day (at 3:00 AM
 unless changed in Settings → Schedules). It keeps the last 5 from updates, 7 daily ones and 5 made with **Back up now**
-(Settings → Backups and data). To put one back:
-stop the container, copy the backup over `/config/frametxt.db`, delete `frametxt.db-wal` and `frametxt.db-shm`,
-and start it again. Keep `secret.key`: the backup needs it. These copies are on the same disk, so still back up
+(Settings → Backups and data). To go back to one, click **Restore** next to it on that page: FrameTxt saves the
+database as it is first, then restarts by itself. If FrameTxt won't start, do it by hand: stop the container, copy
+the backup over `/config/frametxt.db`, delete `frametxt.db-wal` and `frametxt.db-shm`, and start it again. Keep
+`secret.key`: the backup needs it. The same page saves your settings and title styles to a file you can load on
+another install. These copies are on the same disk, so still back up
 `/config` and `/assets` somewhere else.
 
 ### Notifications
@@ -153,7 +187,8 @@ encrypted with `secret.key`.
 - **Emby with pictures next to the videos:** if an episode's picture is a `-thumb.jpg` file beside the video, Emby
   replaces that file, so it needs write access to the media folder. Otherwise the card isn't sent there and the
   card says why.
-- Libraries with **Auto-apply** on (Settings, off by default) send new cards to Plex without review.
+- **Settings → New episodes → Lay out and send to the server** (off by default) sends new episodes' cards to your server without
+  review, for the libraries you tick.
 - Kometa makes show and season posters; FrameTxt only changes episode thumbnails. If you use Kometa overlays,
   turn on **Settings → Media server → Kometa and labels** (Plex only): sending a card then changes the episode's
   labels so Kometa draws on top of the card, or skips it. With it off, episodes with Kometa's "Overlay" label get a
@@ -192,12 +227,13 @@ Database changes apply themselves when the container starts.
 | `FRAMETXT_PORT` | `8789` | Port inside the container |
 | `FRAMETXT_PLEX_TIMEOUT` | `15` | Seconds to wait for the media server |
 | `FRAMETXT_LOG_LEVEL` | `INFO` | `DEBUG` for more detail in `docker logs frametxt` |
+| `FRAMETXT_UPDATE_CHECK` | `1` | `0` stops the daily check for a new version (it can also be turned off in Settings → About) |
 | `PUID` / `PGID` | | The user and group FrameTxt runs as (1000 / 1000 in `docker-compose.yml`, 99 / 100 on Unraid); unset runs as root |
 | `TZ` | | Your time zone, for the times in `docker logs frametxt` (the History page uses your browser's own time zone) |
 
-Every one of these is already in `docker-compose.yml` (the ones at their default are commented out: remove the `#`
-to change one) and in the Unraid template under **Show more settings**, except `FRAMETXT_PORT` on Unraid, where you
-change the port mapping instead.
+Most of these are already in `docker-compose.yml` (the ones at their default are commented out: remove the `#`
+to change one) and in the Unraid template under **Show more settings**. Add `FRAMETXT_UPDATE_CHECK` yourself if you
+want it. On Unraid, change the port mapping instead of `FRAMETXT_PORT`.
 
 ## Tests
 
