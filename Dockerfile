@@ -1,5 +1,6 @@
 # --- 1. Build the web UI -------------------------------------------------------
-FROM node:22-alpine AS web
+# Built on the machine doing the build: the files are the same everywhere, and npm can hang under ARM emulation.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
