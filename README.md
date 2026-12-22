@@ -45,6 +45,9 @@ and can always be put back.
 - **Send:** backs up the original, uploads the card and locks the thumbnail where the server can (Plex's
   "Refresh all metadata" leaves it alone). "Restore original" undoes it, on every server. Every sync checks whether
   something else changed a card on any server; if a server refuses a card, the card says why.
+- **Artists' cards first:** use [AURA](https://github.com/mediux-team/aura) for MediUX title cards? Connect it under
+  **Settings → AURA**: FrameTxt leaves episodes with an artist's card alone, fills in the ones they haven't made (after a
+  wait you pick), and steps aside when their card arrives. It only reads from AURA.
 - **Switch servers without losing work:** connect a different server and FrameTxt finds your shows there and keeps
   their cards, versions and title styles.
 - **History** of everything FrameTxt did (CSV export), and **export** of any card as a layered PSD

@@ -3,7 +3,7 @@
 An episode needs laying out when its show already has cards (so its style is set) and the episode has none:
 one a sync didn't lay out by itself (it arrived before the show was laid out, while "Lay out new episodes"
 was off, or when its layout couldn't start). Left out: skipped shows and seasons, episodes still waiting for
-their real title, ones in the queue, and failed ones (Library's Failed filter has those).
+their real title, ones with an artist's card or still waiting for one (aura.py), ones in the queue, and failed ones (Library's Failed filter has those).
 New shows: never laid out, not skipped, with an episode that arrived in the last week.
 """
 
@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import servers
+from . import aura, servers
 from .models import Card, Episode, Library, Show, utcnow
 from .titles import waiting_ids
 from .worker import BUSY_STATUSES
@@ -60,8 +60,8 @@ def to_lay_out(db: Session, library_ids: list[int] | None = None) -> list[Episod
         )
     )
     rows = [ep for ep in rows if not ep.show.skips(ep.season)]
-    waiting = waiting_ids(db, rows)
-    return [ep for ep in rows if ep.id not in waiting]
+    waiting, cover = waiting_ids(db, rows), aura.Cover.of(db, rows)
+    return [ep for ep in rows if ep.id not in waiting and cover.why_not(ep) is None]
 
 
 def counts_by_show(db: Session, library_ids: list[int] | None = None) -> Counter[int]:
@@ -88,7 +88,7 @@ def new_shows(db: Session, library_ids: list[int]) -> list[dict]:
     since = utcnow() - timedelta(days=NEW_SHOW_DAYS)
     laid_out = _laid_out_show_ids(db, library_ids)
     rows = db.execute(
-        select(Show, Episode.first_seen_at)
+        select(Show, Episode)
         .join(Episode, Episode.show_id == Show.id)
         .where(
             Show.library_id.in_(library_ids),
@@ -98,7 +98,11 @@ def new_shows(db: Session, library_ids: list[int]) -> list[dict]:
         )
     )
     newest: dict[int, tuple[Show, object, int]] = {}
-    for show, at in rows:
+    cover = aura.Cover(db)
+    for show, ep in rows.all():
+        if cover.covered(ep, show) or cover.waiting_until(ep, None, show) is not None:
+            continue
+        at = ep.first_seen_at
         _, best, n = newest.get(show.id, (show, at, 0))
         newest[show.id] = (show, max(best, at), n + 1)
     ordered = sorted(newest.values(), key=lambda t: t[1], reverse=True)

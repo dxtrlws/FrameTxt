@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     about,
+    aura,
     backups,
     crypto,
     local_thumbs,
@@ -107,6 +108,17 @@ def ping_tmdb(key: str) -> dict:
         return {"ok": False, "refused": False, "error": str(exc) or exc.__class__.__name__}
 
 
+def ping_aura(client: aura.Aura) -> dict:
+    """{ok, version, kind, error}"""
+    client.timeout = TIMEOUT
+    try:
+        return {"ok": True, "version": client.test(), "kind": None, "error": None}
+    except aura.AuraError as exc:
+        return {"ok": False, "version": None, "kind": exc.kind, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "version": None, "kind": "error", "error": str(exc) or exc.__class__.__name__}
+
+
 # -- the checks -----------------------------------------------------------------------------------
 
 
@@ -154,6 +166,19 @@ def _tmdb_item(has_key: bool, answer: dict | None, server_label: str) -> dict:
                      fix=("Open TMDB", "tmdb"))
     return _item("tmdb", "connections", "TMDB", "warning", f"Didn't answer: {answer['error']}",
                  title="TMDB didn't answer", body=f"Stills come from elsewhere until it does. {answer['error']}.")
+
+
+def _aura_items(answer: dict | None) -> list[dict]:
+    """Only there while AURA is on: most people don't use it."""
+    if answer is None:
+        return []
+    if answer["ok"]:
+        version = f"aura {answer['version']}" if answer["version"] else "AURA"
+        return [_item("aura", "connections", "AURA", "ok", f"{version} answered")]
+    refused = answer["kind"] == "unauthorized"
+    return [_item("aura", "connections", "AURA", "warning", answer["error"],
+                  title="AURA didn't accept the API key" if refused else "FrameTxt can't read artist cards from AURA",
+                  body=f"{answer['error'].rstrip('.')}. Until it's fixed, FrameTxt goes by what it last read there.", fix=("Open AURA", "aura"))]
 
 
 def _ai_item(db: Session) -> dict:
@@ -258,17 +283,21 @@ def check() -> dict[str, Any]:
         found = _servers(db)
         key = settings_store.get(db, settings_store.TMDB_KEY) if _readable(db) else None
         label = server_label(db)
+        artists = aura.client(db) if aura.config(db).on and _readable(db, settings_store.AURA_KEY) else None
     # Network checks at the same time, with no transaction open.
-    with ThreadPoolExecutor(max_workers=max(2, len(found) + 1)) as pool:
+    with ThreadPoolExecutor(max_workers=max(2, len(found) + 2)) as pool:
         server_answers = [pool.submit(ping_server, s) for s in found]
         tmdb_answer = pool.submit(ping_tmdb, key) if key else None
+        aura_answer = pool.submit(ping_aura, artists) if artists else None
         answers = [f.result() for f in server_answers]
         tmdb = tmdb_answer.result() if tmdb_answer else None
+        aura_result = aura_answer.result() if aura_answer else None
     with session_scope() as db:
         items = [
             *_server_items(found, answers),
             _tmdb_item(bool(key), tmdb, label),
             _ai_item(db),
+            *_aura_items(aura_result),
             _media_item(db),
             _database_item(db),
             _disk_item(),
@@ -287,9 +316,9 @@ def check() -> dict[str, Any]:
     return result
 
 
-def _readable(db: Session) -> bool:
+def _readable(db: Session, key: str = settings_store.TMDB_KEY) -> bool:
     try:
-        settings_store.get(db, settings_store.TMDB_KEY)
+        settings_store.get(db, key)
         return True
     except crypto.SecretUnreadable:
         return False

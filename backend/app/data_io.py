@@ -31,12 +31,13 @@ STATE_KEYS = {
     settings_store.QUEUE_PAUSED_KEY,
     settings_store.WEBHOOK_LAST_KEY,
     settings_store.SYNC_CHECK_KEY,
+    settings_store.AURA_LAST_KEY,
     "updates.last",
     "whats_new.seen",
 }
 
 # Kept encrypted; only ever imported from the file's "secrets".
-SECRET_KEYS = {settings_store.TMDB_KEY, settings_store.ACCOUNT_TOKEN_KEY, settings_store.WEBHOOK_CODE_KEY}
+SECRET_KEYS = {settings_store.TMDB_KEY, settings_store.ACCOUNT_TOKEN_KEY, settings_store.WEBHOOK_CODE_KEY, settings_store.AURA_KEY}
 
 # Plain names for the import preview. Anything else shows its key.
 LABELS = {
@@ -61,6 +62,12 @@ LABELS = {
     "kometa.add": "Kometa: label to add",
     "kometa.remove": "Kometa: label to take off",
     "kometa.undo_on_restore": "Kometa: put labels back on Restore",
+    "aura.on": "Artist cards from AURA",
+    "aura.url": "AURA address",
+    "aura.key": "AURA API key",
+    "aura.mode": "AURA: when an artist has made a card",
+    "aura.wait_days": "AURA: days to give the artist first",
+    "aura.suggest_style": "AURA: suggest the artist's style",
 }
 
 SHOW_FIELDS = ("title_font", "title_color", "scrim_style")

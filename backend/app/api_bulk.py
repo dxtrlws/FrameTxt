@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import events, placement, worker
+from . import aura, events, placement, worker
 from .db import get_db
 from .models import Card, Episode, Job, Show
 
@@ -40,15 +40,15 @@ def _cards(db: Session, shows: list[Show]) -> list[Card]:
     return list(db.scalars(stmt.order_by(Episode.show_id, Episode.season, Episode.number)))
 
 
-def _to_approve(card: Card) -> bool:
-    return card.status in ("needs_review", "stale") and card.current_version_id is not None
+def _to_approve(card: Card, cover: aura.Cover) -> bool:
+    return card.status in ("needs_review", "stale") and card.current_version_id is not None and not cover.covered(card.episode)
 
 
-def _to_send(card: Card) -> bool:
+def _to_send(card: Card, cover: aura.Cover) -> bool:
     # Like worker.enqueue_apply without the "another server still needs it" case (the show page covers that).
     return card.current_version_id is not None and (
         card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
-    )
+    ) and not cover.covered(card.episode)
 
 
 def _to_restore(card: Card) -> bool:
@@ -61,6 +61,7 @@ def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
     (AI placement requests included)."""
     shows = _shows(db, body.show_ids)
     cards = _cards(db, shows)
+    cover = aura.Cover(db, [s.id for s in shows])
     per_show = []
     totals = {"layout": 0, "redo": 0, "ai_layout": 0, "ai_redo": 0, "episodes": 0, "skipped": 0}
     for show in shows:
@@ -78,8 +79,8 @@ def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
         "shows": per_show,
         **totals,
         "cards": len(cards),
-        "approve": sum(_to_approve(c) for c in cards),
-        "send": sum(_to_send(c) for c in cards),
+        "approve": sum(_to_approve(c, cover) for c in cards),
+        "send": sum(_to_send(c, cover) for c in cards),
         "restore": sum(_to_restore(c) for c in cards),
     }
 
@@ -97,8 +98,9 @@ def bulk_action(body: BulkBody, db: Session = Depends(get_db)) -> dict[str, Any]
         out |= worker.enqueue_layout(db, eps, force=action == "redo")
     elif action == "approve":
         approved = 0
+        cover = aura.Cover(db, [s.id for s in shows])
         for card in _cards(db, shows):
-            if _to_approve(card):
+            if _to_approve(card, cover):
                 card.status = "approved"
                 approved += 1
                 events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, bulk=True)

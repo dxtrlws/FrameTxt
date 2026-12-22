@@ -1,19 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type NewEpisode, type ShowRow, type ShowsResponse, type Status } from "../api";
+import { CoverageBar, CoverageLegend, coverageText, waitingText } from "../artist";
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
 import { ShowPickBar, usePicks } from "./ShowPicker";
 import { server } from "../server";
 
-type Filter = "all" | "laid_out" | "not_laid_out" | "new" | "to_review" | "ready" | "failed" | "skipped";
+type Filter = "all" | "laid_out" | "not_laid_out" | "new" | "to_review" | "ready" | "failed" | "missing" | "skipped";
 
-type Sort = "az" | "review" | "newest" | "least";
+type Sort = "az" | "review" | "newest" | "least" | "missing";
 const SORTS: { id: Sort; label: string }[] = [
   { id: "az", label: "A to Z" },
   { id: "review", label: "Most to review" },
   { id: "newest", label: "Newest episodes first" },
   { id: "least", label: "Least laid out first" },
+  { id: "missing", label: "Most missing" }, // only with AURA on
 ];
 const SORT_KEY = "frametxt.librarySort";
 const NEW_HIDDEN_KEY = "frametxt.newHidden";
@@ -29,6 +31,7 @@ function sorted(shows: ShowRow[], sort: Sort): ShowRow[] {
     review: (s) => -tally(s).toReview,
     newest: (s) => -(s.newest_at ? Date.parse(s.newest_at) : 0),
     least: (s) => (s.skipped ? 2 : done(s)), // skipped shows last: they're left out on purpose
+    missing: (s) => -(s.coverage?.missing ?? 0),
   };
   const by = key[sort];
   return by ? [...shows].map((s, i) => [s, i] as const).sort((a, b) => by(a[0]) - by(b[0]) || a[1] - b[1]).map(([s]) => s) : shows;
@@ -53,10 +56,11 @@ const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = 
   { id: "to_review", label: "To review", test: (s) => tally(s).toReview > 0 },
   { id: "ready", label: "Ready to send", test: (s) => tally(s).ready > 0 },
   { id: "failed", label: "Failed", test: (s) => tally(s).failed > 0 },
+  { id: "missing", label: "With missing cards", test: (s) => (s.coverage?.missing ?? 0) > 0 },
   { id: "skipped", label: "Skipped", test: (s) => s.skipped },
 ];
 /** Shown only when something matches (or the filter is on). */
-const OPTIONAL: Filter[] = ["new", "ready", "failed", "skipped"];
+const OPTIONAL: Filter[] = ["new", "ready", "failed", "missing", "skipped"];
 
 const NONE: Record<Filter, string> = {
   all: "",
@@ -66,6 +70,7 @@ const NONE: Record<Filter, string> = {
   to_review: "Nothing in these shows is waiting for review.",
   ready: "Nothing in these shows is approved and waiting to be sent.",
   failed: "Nothing in these shows failed.",
+  missing: "Every episode in these shows has a card.",
   skipped: "No show is skipped.",
 };
 
@@ -146,7 +151,9 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
     return data.shows.filter((s) => (libraryId == null || s.library_id === libraryId) && (!q || s.title.toLowerCase().includes(q)));
   }, [data, query, libraryId]);
   const active = FILTERS.find((f) => f.id === filter) ?? FILTERS[0];
-  const shows = useMemo(() => sorted(inView.filter(active.test), sort), [inView, active, sort]);
+  // "Most missing" is only offered with AURA on; saved from then, it reads as A to Z once it's off.
+  const sortBy = sort === "missing" && data && !data.aura ? "az" : sort;
+  const shows = useMemo(() => sorted(inView.filter(active.test), sortBy), [inView, active, sortBy]);
   // New this week, in the library picked (search and filters don't apply: it's what just arrived).
   const fresh = useMemo(() => {
     if (!data) return [];
@@ -273,7 +280,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
                   {f.label.toLowerCase()}
                 </button>
               ))}
-              <SortMenu sort={sort} onSort={setSort} />
+              <SortMenu sort={sortBy} onSort={setSort} missing={!!data?.aura} />
             </div>
           </div>
           {picking ? (
@@ -307,6 +314,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
                 setReloads((n) => n + 1);
                 void onSync();
               }} />}
+          {data?.aura && shows.length > 0 && <CoverageLegend />}
           {shows.length === 0 && (
             <p className="py-10 text-sm text-muted">
               {inView.length === 0 ? (
@@ -347,7 +355,7 @@ function useKeepScroll(ready: boolean) {
   }, [ready]);
 }
 
-function SortMenu({ sort, onSort }: { sort: Sort; onSort: (s: Sort) => void }) {
+function SortMenu({ sort, onSort, missing }: { sort: Sort; onSort: (s: Sort) => void; missing: boolean }) {
   return (
     <label className="flex items-center gap-1.5 rounded-full border border-line py-1 pr-2 pl-3.5 text-[13px] focus-within:ring-1 focus-within:ring-text">
       <span className="text-subtle">Sort</span>
@@ -357,7 +365,7 @@ function SortMenu({ sort, onSort }: { sort: Sort; onSort: (s: Sort) => void }) {
         className="cursor-pointer bg-transparent py-0.5 text-text outline-none"
         aria-label="Sort shows"
       >
-        {SORTS.map((s) => (
+        {SORTS.filter((s) => s.id !== "missing" || missing).map((s) => (
           <option key={s.id} value={s.id}>
             {s.label}
           </option>
@@ -376,6 +384,7 @@ const NEW_BADGE: Record<string, { text: string; tone: string } | undefined> = {
   queued: { text: "In the queue", tone: "text-stale" },
   generating: { text: "Laying out", tone: "text-stale" },
   failed: { text: "Failed", tone: "text-failed" },
+  artist: { text: "Artist card", tone: "text-artist" },
 };
 
 /** "Today", "Yesterday", or the weekday a sync found it. */
@@ -454,12 +463,18 @@ function NewThisWeek({
 }
 
 function NewTile({ ep, hidden }: { ep: NewEpisode; hidden?: boolean }) {
-  const badge = ep.waiting_title ? { text: "No title yet", tone: "text-muted" } : NEW_BADGE[ep.status];
+  const theirs = !!ep.artist_covers && ep.status !== "stale"; // the artist's card is on the server
+  const waits = !theirs && !ep.waiting_title ? ep.artist_days_left : null;
+  const badge = theirs ? NEW_BADGE.artist : ep.waiting_title ? { text: "No title yet", tone: "text-muted" } : waits ? undefined : NEW_BADGE[ep.status];
   const href = ep.card_id && ep.version_id ? `/cards/${ep.card_id}` : `/shows/${ep.show_id}?season=${ep.season}`;
   return (
     <Link href={href} className={cx("group flex w-[62vw] max-w-[240px] shrink-0 snap-start flex-col gap-1.5 md:w-auto md:max-w-none", hidden && "md:hidden")}>
       <div className="relative aspect-video overflow-hidden rounded-lg bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text">
-        {ep.card_id && ep.version_id ? (
+        {theirs ? (
+          <Thumb path={ep.thumb} title={ep.title} w={320} h={180} fluid />
+        ) : waits ? (
+          <span className="flex h-full items-center justify-center px-3 text-center text-xs text-subtle">{waitingText(waits)}</span>
+        ) : ep.card_id && ep.version_id ? (
           <img src={cardImage(ep.card_id, ep.version_id, 320)} alt="" loading="lazy" className="h-full w-full object-cover" />
         ) : (
           <>
@@ -486,11 +501,13 @@ function SyncPill({ status }: { status: Status | null }) {
   const running = job?.status === "running" || job?.status === "queued";
   const failed = job?.status === "failed";
   const at = status?.server?.last_sync_at;
+  // Each sync checks AURA too; when that didn't work, only the sync is said.
+  const both = !!status?.aura?.ok && !!at && !!status.aura.checked_at && Date.parse(status.aura.checked_at) >= Date.parse(at) - 60_000;
   if (!running && !failed && !at) return null;
   return (
     <span className="flex items-center gap-2 truncate rounded-full bg-surface px-3.5 py-1.5 text-[13px] text-soft">
       <span className={cx("h-2 w-2 shrink-0 rounded-full", failed ? "bg-failed" : running ? "bg-text" : "bg-approved")} />
-      {running ? `Syncing with ${server().label}…` : failed ? "Last sync failed" : `${server().label} synced ${timeAgo(at!)}`}
+      {running ? `Syncing with ${server().label}…` : failed ? "Last sync failed" : `${server().label} synced ${both ? "and AURA checked " : ""}${timeAgo(at!)}`}
     </span>
   );
 }
@@ -593,6 +610,7 @@ function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?
   const done = Math.min(t.laidOut, total);
   const complete = total > 0 && done >= total;
   const busy = (show.status_counts.queued ?? 0) + (show.status_counts.generating ?? 0);
+  const cover = show.coverage; // with AURA on: whose cards the episodes have
   return (
     <Link
       href={`/shows/${show.id}`}
@@ -634,10 +652,13 @@ function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?
             )}
           </span>
         )}
-        {(t.toReview > 0 || show.to_lay_out > 0) && (
+        {(t.toReview > 0 || show.to_lay_out > 0 || !!cover?.missing) && (
           <span className={cx("absolute left-2 flex flex-col items-start gap-1", picking ? "top-10" : "top-2")}>
             {t.toReview > 0 && (
               <span className="rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-text backdrop-blur-sm">{fmt(t.toReview)} to review</span>
+            )}
+            {!!cover?.missing && (
+              <span className="rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-stale backdrop-blur-sm">{fmt(cover.missing)} missing</span>
             )}
             {show.to_lay_out > 0 && (
               <span className="rounded-full bg-text px-2 py-0.5 text-[11px] font-bold text-ground">{fmt(show.to_lay_out)} new</span>
@@ -649,20 +670,23 @@ function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?
             <Spinner className="h-2.5 w-2.5" /> {fmt(busy)}
           </span>
         )}
-        <div className="absolute inset-x-0 bottom-0 h-[5px] bg-black/45">
-          {done > 0 && <div className={cx("h-full", complete ? "bg-approved" : "bg-text")} style={{ width: `${(done / Math.max(1, total)) * 100}%` }} />}
-        </div>
+        {!cover && (
+          <div className="absolute inset-x-0 bottom-0 h-[5px] bg-black/45">
+            {done > 0 && <div className={cx("h-full", complete ? "bg-approved" : "bg-text")} style={{ width: `${(done / Math.max(1, total)) * 100}%` }} />}
+          </div>
+        )}
       </div>
+      {cover && <CoverageBar of={cover} />}
       <div className="flex items-start gap-1.5">
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-[15px] leading-5 font-bold text-text">{show.title}</span>
           <span className="truncate text-[13px] leading-[18px] text-muted">
             {show.skipped && "Skipped · "}
-            {fmt(done)}/{fmt(total)} episodes
+            {cover ? coverageText(cover) : `${fmt(done)}/${fmt(total)} episodes`}
             {t.failed > 0 && <span className="text-failed"> · {fmt(t.failed)} failed</span>}
           </span>
         </div>
-        {complete && (
+        {complete && !cover && (
           <svg width="20" height="20" viewBox="0 0 24 24" className="mt-0.5 shrink-0" aria-label="Every episode has a card">
             <path d="m4 13 5 5L20 6" fill="none" stroke="currentColor" strokeWidth="2.4" />
           </svg>

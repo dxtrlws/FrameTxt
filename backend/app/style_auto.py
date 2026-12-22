@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from . import gfonts
 from . import style as style_mod
 from .ai.providers import AIError, ModelConfig
-from .ai.style_ai import design_style
+from .ai.style_ai import design_style, match_style
 from .fonts import get_registry, own_families
 from .models import Show
 from .models import Theme as ThemeRow
@@ -101,3 +101,33 @@ def design(db: Session, show: Show, row: ThemeRow, client: ServerClient | None, 
     fonts = get_registry()
     return style_mod.normalize(raw, effective_style(row, fonts), fonts), notes
 
+
+def match(
+    db: Session, show: Show, row: ThemeRow, refs: list[str], client: ServerClient, cfg: ModelConfig
+) -> tuple[dict, list[str]]:
+    """One AI request: the title style closest to an artist's cards (their pictures on the media server, `refs`).
+    Not saved. The label's wording comes along here, unlike `design`: matching it is the point, and nothing changes
+    until "Use this style"."""
+    base = effective_style(row, get_registry())
+    title, own = show.title, own_font_samples(show.title)
+    db.commit()  # no open transaction while the server and the model answer
+    cards = []
+    for ref in refs:
+        try:
+            img = Image.open(io.BytesIO(client.image(ref, 960, 540).content))
+            img.load()
+            cards.append(img)
+        except (ServerError, OSError) as exc:
+            log.info("%s: couldn't read an artist's card (%s)", title, exc)
+    if not cards:
+        raise AIError("The artist's cards couldn't be read from the media server", kind="no_cards")
+    positions = [p for p in style_mod.TEXT_POSITIONS if p != "auto"]
+    labels = {k: style_mod.format_label(v, 3, 6) for k, v in style_mod.LABEL_PRESETS.items()}
+    raw = match_style(cfg, title, cards, positions, labels, own)
+    raw["label_format"] = style_mod.LABEL_PRESETS.get(str(raw.pop("label", "")), base["label_format"])
+    raw["scrim_style"] = raw.pop("shading", None)
+    raw["scrim_strength"] = None
+    raw["source"] = "ai"
+    notes = install_fonts(raw)
+    fonts = get_registry()
+    return style_mod.normalize(raw, base, fonts), notes

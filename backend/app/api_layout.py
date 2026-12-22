@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, events, new_episodes, placement, plex_apply, storage, worker
+from . import assets, aura, events, new_episodes, placement, plex_apply, storage, worker
 from .api import iso
 from .db import get_db
 from .fonts import get_registry
@@ -170,6 +170,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             "plex_change": plex_apply.last_change(db, card.id) if card.status in ("stale", "taken_over") else None,
             "servers": links.card_states(db, ep.id),  # the other servers that get every card
         },
+        "artist": _artist_out(db, card),
         "episode": {
             "id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number,
             "thumb": ep.server_thumb, "show_id": ep.show_id, "show_title": ep.show.title,
@@ -184,6 +185,19 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         ],
         "last_error": last_job.error if last_job and last_job.status == "failed" else None,
         "style": _style_out(card),
+    }
+
+
+def _artist_out(db: Session, card: Card) -> dict[str, Any] | None:
+    """The artist's card from AURA the server shows for this episode, and what happened between the two (the card's
+    page). None without one."""
+    ep = card.episode
+    row = aura.Cover(db, [ep.show_id]).artist(ep)
+    if row is None:
+        return None
+    return {
+        "creator": row.creator, "set_title": row.set_title, "at": iso(row.downloaded_at),
+        "covers": not ep.own_card, "history": aura.history(db, card),
     }
 
 

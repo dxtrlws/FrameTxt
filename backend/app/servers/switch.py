@@ -20,7 +20,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .. import events
-from ..models import Card, Episode, Job, Library, MediaServer, Show, Theme
+from ..models import ArtistCard, Card, Episode, Job, Library, MediaServer, Show, Theme
 from .base import EpisodeInfo, LibraryInfo, ServerClient, ShowInfo
 
 SENT = ("applied", "stale", "taken_over", "applying", "restoring")
@@ -201,6 +201,8 @@ def move(db: Session, old: MediaServer, new: MediaServer, catalog: Catalog) -> d
         if card.status in SENT:
             card.status = "approved"
             resent += 1
+        elif card.status == "artist":
+            card.status = "needs_review"  # AURA is matched to the new server at the next sync
         card.applied_version_id = None
         card.applied_at = None
         card.applied_thumb_url = None
@@ -209,6 +211,7 @@ def move(db: Session, old: MediaServer, new: MediaServer, catalog: Catalog) -> d
             .where(Job.card_id == card.id, Job.type.in_(("apply", "restore")), Job.status == "queued")
             .execution_options(synchronize_session=False)
         )
+    db.execute(delete(ArtistCard).where(ArtistCard.episode_id.in_(kept_ids)).execution_options(synchronize_session=False))
     for ep in db.scalars(select(Episode).where(Episode.id.in_(kept_ids))):
         info = p.episodes[ep.id]
         ep.original_thumb_asset_id = None

@@ -14,7 +14,7 @@ import threading
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import events, notify, settings_store
+from . import aura, events, notify, settings_store
 from .ai.providers import AIError
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
@@ -62,13 +62,18 @@ def _parse_options(message: str | None) -> dict:
     return {"refresh": True} if message == "refresh" else {}
 
 
-def _layout_skip(ep: Episode, force: bool, waiting: set[int], by_hand: bool = False) -> str | None:
-    """Why enqueue_layout would skip this episode ("skipped", "title", "busy", "done"), or None.
-    A skipped show or season is left out unless the episode is laid out by hand. An episode waiting
-    for its real title is skipped until it has a layout (one laid out by hand anyway is treated like the rest)."""
+def _layout_skip(ep: Episode, force: bool, waiting: set[int], cover: aura.Cover, by_hand: bool = False) -> str | None:
+    """Why enqueue_layout would skip this episode ("skipped", "artist", "artist_time", "title", "busy", "done"),
+    or None. A skipped show or season, an episode with an artist's card and one still waiting for the artist (aura.py)
+    are left out unless the episode is laid out by hand. An episode waiting for its real title is skipped until
+    it has a layout (one laid out by hand anyway is treated like the rest)."""
     card = ep.card
     if not by_hand and ep.show.skips(ep.season):
         return "skipped"
+    if not by_hand:
+        why = cover.why_not(ep)
+        if why is not None:
+            return "artist" if why == "artist" else "artist_time"
     if ep.id in waiting and (card is None or card.current_version_id is None):
         return "title"
     if card is not None and card.status in BUSY_STATUSES:
@@ -80,8 +85,8 @@ def _layout_skip(ep: Episode, force: bool, waiting: set[int], by_hand: bool = Fa
 
 def layout_count(db: Session, episodes: list[Episode], *, force: bool = False) -> int:
     """How many of these episodes enqueue_layout would queue (for "this will send N AI requests")."""
-    waiting = waiting_ids(db, episodes)
-    return sum(1 for ep in episodes if _layout_skip(ep, force, waiting) is None)
+    waiting, cover = waiting_ids(db, episodes), aura.Cover.of(db, episodes)
+    return sum(1 for ep in episodes if _layout_skip(ep, force, waiting, cover) is None)
 
 
 def skipped_count(episodes: list[Episode]) -> int:
@@ -100,15 +105,19 @@ def enqueue_layout(
     any_title: bool = False,
     auto: bool = False,
 ) -> dict:
-    """Queue layout for these episodes. Skips episodes of a skipped show or season and episodes waiting
-    for a real title (unless any_title: one laid out by hand), cards already queued/running, and (unless
+    """Queue layout for these episodes. Skips episodes of a skipped show or season, with an artist's card (or
+    waiting for one), and waiting for a real title (unless any_title: one laid out by hand), cards already queued/running, and (unless
     force) cards that already have a layout."""
-    queued = skipped_title = skipped_done = skipped_busy = skipped_show = 0
+    queued = skipped_title = skipped_done = skipped_busy = skipped_show = skipped_artist = 0
     waiting = set() if any_title else waiting_ids(db, episodes)
+    cover = aura.Cover.of(db, episodes)
     for ep in episodes:
-        skip = _layout_skip(ep, force, waiting, by_hand=any_title)
+        skip = _layout_skip(ep, force, waiting, cover, by_hand=any_title)
         if skip == "skipped":
             skipped_show += 1
+            continue
+        if skip in ("artist", "artist_time"):
+            skipped_artist += 1
             continue
         if skip == "title":
             skipped_title += 1
@@ -119,6 +128,8 @@ def enqueue_layout(
         if skip == "done":
             skipped_done += 1
             continue
+        if any_title:
+            aura.by_hand(db, ep)
         card = ep.card
         if card is None:
             card = Card(episode_id=ep.id, status="none")
@@ -136,22 +147,30 @@ def enqueue_layout(
         "skipped_done": skipped_done,
         "skipped_busy": skipped_busy,
         "skipped_show": skipped_show,
+        "skipped_artist": skipped_artist,
     }
 
 
 def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, taken_over: bool = False) -> dict:
     """Queue sending cards to Plex (approved ones, or stale ones already on Plex), or putting
     the originals back (only cards FrameTxt applied). Cards another app keeps replacing
-    ("taken_over") are only sent when asked for one by one (`taken_over=True`). A card already on the
+    ("taken_over") are only sent when asked for one by one (`taken_over=True`), and so are episodes with an
+    artist's card. A card already on the
     main server is sent again when another server still needs it (added later, failed, or replaced there)."""
     from .servers import links
 
     queued = skipped = 0
     resend = ("stale", "taken_over") if taken_over else ("stale",)
     kind = "restore" if restore else "apply"
+    cover = None if restore or taken_over or not aura.config(db).on else aura.Cover.of(db, [c.episode for c in cards])
     for card in cards:
         if restore:
-            ok = card.applied_version_id is not None and card.status not in BUSY_STATUSES
+            # A card that stepped aside for an artist's can still be on other servers or next to the video.
+            ok = card.status not in BUSY_STATUSES and (
+                card.applied_version_id is not None or (card.status == "artist" and _elsewhere(db, card))
+            )
+        elif cover is not None and cover.covered(card.episode):
+            ok = False
         else:
             ok = card.current_version_id is not None and (
                 card.status == "approved"
@@ -172,6 +191,13 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
     if queued:
         wake()
     return {"queued": queued, "skipped": skipped}
+
+
+def _elsewhere(db: Session, card: Card) -> bool:
+    """FrameTxt's card is on another server or next to the video (whatever the main server shows)."""
+    from .servers import links
+
+    return card.episode.local_thumb_path is not None or links.sent_anywhere(db, card.episode_id)
 
 
 def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_hand: bool = False) -> dict:
@@ -207,7 +233,7 @@ def _undo_status(card: Card, kind: str) -> None:
         on_plex = card.applied_version_id is not None and card.applied_version_id == card.current_version_id
         card.status = "applied" if on_plex else "approved"
     elif kind == "restore":
-        card.status = "applied"
+        card.status = "applied" if card.applied_version_id is not None else "artist"
 
 
 def is_paused(db: Session) -> bool:
@@ -402,6 +428,7 @@ def process_one() -> bool:
                 ai=bool(options.get("ai")),
                 progress=progress,
             )
+            _artist_meanwhile(card_id)
             if options.get("auto"):  # a new episode's layout; anything started by hand goes to Review
                 _auto_apply(card_id)
                 notify.note_ready(card_id)
@@ -430,17 +457,37 @@ def _layouts_busy(db: Session) -> bool:
     return bool(db.scalar(select(func.count()).select_from(Job).where(Job.type == "layout", Job.status.in_(("queued", "running")))))
 
 
-def _auto_apply(card_id: int) -> None:
-    """A new episode's card in a library set to "Lay out and send" (Settings → New episodes) skips review: it's
-    approved and sent. Only layouts a sync queued for new episodes come here (layouts started by hand don't)."""
+def _artist_meanwhile(card_id: int) -> None:
+    """An artist's card arrived while this one waited to be laid out: it steps aside at once."""
     with session_scope() as db:
         card = db.get(Card, card_id)
-        if card is None or card.status != "needs_review":
+        if card is not None:
+            aura.settle(db, [card.episode.show_id])
+
+
+def _auto_card(db: Session, card_id: int) -> tuple[Card, Library] | None:
+    card = db.get(Card, card_id)
+    if card is None or card.status != "needs_review":
+        return None
+    show = db.get(Show, card.episode.show_id)
+    library = db.get(Library, show.library_id) if show else None
+    return (card, library) if library is not None and library.auto_apply else None
+
+
+def _auto_apply(card_id: int) -> None:
+    """A new episode's card in a library set to "Lay out and send" (Settings → New episodes) skips review: it's
+    approved and sent. Only layouts a sync queued for new episodes come here (layouts started by hand don't).
+    For a show with a set in AURA, AURA is asked once more first, so an artist's card isn't replaced."""
+    with session_scope() as db:
+        if _auto_card(db, card_id) is None:
             return
-        show = db.get(Show, card.episode.show_id)
-        library = db.get(Library, show.library_id) if show else None
-        if library is None or not library.auto_apply:
+    if aura.arrived(card_id):
+        return
+    with session_scope() as db:
+        found = _auto_card(db, card_id)
+        if found is None:
             return
+        card, library = found
         card.status = "approved"
         events.log(db, "card", "card_auto_approved", card.id, episode_id=card.episode_id, library=library.title)
         enqueue_apply(db, [card])

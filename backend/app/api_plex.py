@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import assets, kometa, worker
+from . import assets, aura, kometa, worker
 from .db import get_db
 from .models import Asset, Card, Episode, Show
 
@@ -28,6 +28,8 @@ def _card(db: Session, card_id: int) -> Card:
 def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Send one approved card to Plex (backs up the original first, then locks the thumbnail)."""
     card = _card(db, card_id)
+    if card.status != "artist":
+        aura.by_hand(db, card.episode)
     res = worker.enqueue_apply(db, [card], taken_over=True)
     if not res["queued"]:
         raise HTTPException(409, "Approve the card first" if card.status in ("needs_review", "stale") else "This card can't be sent right now")

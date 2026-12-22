@@ -25,6 +25,13 @@ WEBHOOK_ON_KEY = "webhook.on"  # "1" or "0" (default): accept Plex webhooks
 WEBHOOK_CODE_KEY = "webhook.code"  # secret; the code in the webhook address
 WEBHOOK_BASE_KEY = "webhook.base_url"  # the FrameTxt address the Plex server can reach (shown in Settings)
 WEBHOOK_LAST_KEY = "webhook.last"  # JSON: when the last webhook arrived and what it was about
+AURA_ON_KEY = "aura.on"  # "1" or "0" (default): artists' cards from AURA come first (aura.py)
+AURA_URL_KEY = "aura.url"
+AURA_KEY = "aura.key"  # secret
+AURA_MODE_KEY = "aura.mode"  # "wins" (default) or "ask": when an artist has made a card
+AURA_WAIT_KEY = "aura.wait_days"  # 0 / 3 / 7 (default) / 14: give the artist time first
+AURA_STYLE_KEY = "aura.suggest_style"  # "1" or "0" (default): offer a title style close to the artist's cards
+AURA_LAST_KEY = "aura.last"  # JSON: the last check of AURA
 SYNC_CHECK_KEY = "sync.last_check"  # JSON: the last check of the cards on Plex (Settings → About)
 
 

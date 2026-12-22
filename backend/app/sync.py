@@ -23,7 +23,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import events, notify, plex_apply, servers, settings_store, worker
+from . import aura, events, notify, plex_apply, servers, settings_store, worker
 from .db import session_scope
 from .models import Card, Episode, Job, Library, Show, utcnow
 from .servers.base import EpisodeInfo, ServerError, ShowInfo
@@ -142,7 +142,9 @@ def auto_layout_on(db: Session) -> bool:
 
 def queue_new_episodes(db: Session, episode_ids: list[int]) -> dict:
     """Lay out these episodes when their show already has cards (the show's style is set),
-    so a new episode looks like the rest. Shows never laid out, and skipped shows or seasons, are left alone."""
+    so a new episode looks like the rest. Shows never laid out, and skipped shows or seasons, are left alone. So are
+    episodes with an artist's card (aura.py); ones that give the artist time first are held until that's over."""
+    episode_ids = list(dict.fromkeys([*episode_ids, *aura.waited(db)]))
     if not episode_ids:
         return {"queued": 0, "shows": []}
     laid_out = set(
@@ -152,8 +154,12 @@ def queue_new_episodes(db: Session, episode_ids: list[int]) -> dict:
         ep
         for start in range(0, len(episode_ids), _CHUNK)
         for ep in db.scalars(select(Episode).where(Episode.id.in_(episode_ids[start : start + _CHUNK])))
-        if ep.show_id in laid_out and (ep.card is None or ep.card.current_version_id is None) and not ep.show.skips(ep.season)
+        if (ep.card is None or ep.card.current_version_id is None) and not ep.show.skips(ep.season)
     ]
+    eps, held = aura.hold(db, eps)
+    if held:
+        log.info("%d new episodes held to give the artist time first", held)
+    eps = [ep for ep in eps if ep.show_id in laid_out]
     if not eps:
         return {"queued": 0, "shows": []}
     result = worker.enqueue_layout(db, eps, auto=True)
@@ -275,6 +281,14 @@ def run_sync(job_id: int) -> None:
             server = servers.current_server(db)
             if server is not None:
                 server.last_sync_at = stamp
+
+        # Artists' cards in AURA, before new episodes are laid out (talks to AURA: no open transaction)
+        try:
+            aura.refresh(client, say=lambda m: _update_job(job_id, message=m))
+        except Exception:  # noqa: BLE001 - AURA never fails a sync
+            log.exception("Checking AURA failed")
+
+        with session_scope() as db:
             summary = {
                 "shows": counts.shows,
                 "episodes": counts.episodes,

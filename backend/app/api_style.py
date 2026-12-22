@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     assets,
+    aura,
     events,
     servers,
     settings_store,
@@ -192,8 +193,16 @@ def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)
         notes += style_auto.install_fonts(raw)
 
     fonts = get_registry()
-    saved_position = effective_style(row, fonts).get("text_position", "auto")
     style = style_mod.normalize(raw, effective_style(row, fonts), fonts)
+    previews = _draw_previews(db, row, style, sample_imgs)
+    if not previews:
+        notes.append("No stills yet for this show's episodes. Lay out an episode first, or add a TMDB key.")
+    return {"style": style, "previews": previews, "notes": notes, "title_scale": title_scale(row)}
+
+
+def _draw_previews(db: Session, row, style: dict[str, Any], sample_imgs) -> list[dict[str, Any]]:
+    fonts = get_registry()
+    saved_position = effective_style(row, fonts).get("text_position", "auto")
     theme = style_mod.to_theme(style)
     position = style.get("text_position", "auto")
     out_dir = _preview_dir()
@@ -214,9 +223,59 @@ def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)
             "episode_id": ep.id, "season": ep.season, "number": ep.number, "title": ep.title, "url": f"/api/previews/{name}",
             "flags": res.flags, "zone": res.doc.get("zone"),
         })
+    return previews
+
+
+# -- match the artist's cards (AURA) -----------------------------------------------
+
+
+def _artist_info(db: Session, show: Show) -> dict[str, Any]:
+    cards = aura.artist_pictures(db, show)
+    if not cards:
+        raise HTTPException(409, "The media server shows no artist's cards for this show yet")
+    cover = aura.Cover(db, [show.id])
+    return {
+        "creator": aura.creator_of(cover, show, list(show.episodes)),
+        "cards": [{"episode_id": e.id, "season": e.season, "number": e.number, "title": e.title, "thumb": ref} for e, ref in cards],
+    }
+
+
+@router.get("/shows/{show_id}/style/match")
+def match_info(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """"Match the artist's cards", before anything is asked: the cards the AI model would look at, and which
+    model (one request, only when the button is pressed)."""
+    show = _show_or_404(db, show_id)
+    cfg, name, problem = default_model_config(db)
+    return {**_artist_info(db, show), "model": name if cfg is not None else None, "problem": problem, "ai_requests": 1}
+
+
+@router.post("/shows/{show_id}/style/match")
+def match_artist(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """One AI request: the closest title style to the artist's cards, shown on episodes they haven't made. Nothing is
+    saved; "Use this style" saves it with PUT /style."""
+    show = _show_or_404(db, show_id)
+    info = _artist_info(db, show)
+    server = servers.current_server(db)
+    cfg, name, problem = default_model_config(db)
+    if cfg is None:
+        raise HTTPException(409, f"{name} can't read images, so it can't look at the cards" if problem else "Add an AI model in Settings first")
+    client = servers.client_for(db, server)
+    row = ensure_theme(db, show, client)
+    db.commit()
+    try:
+        style, notes = style_auto.match(db, show, row, [c["thumb"] for c in info["cards"]], client, cfg)
+    except AIError as exc:
+        raise HTTPException(502, f"The AI model couldn't match the cards: {exc}") from exc
+    events.log(db, "show", "style_matched", show.id, model=name, creator=info["creator"], font=style["title_font"])
+    db.commit()
+    cover = aura.Cover(db, [show.id])
+    samples = [e for e in _samples(db, show, len(show.episodes)) if cover.artist(e, show) is None][:3] or _samples(db, show)
+    sample_imgs = [(ep, *_still_for(db, ep, show)) for ep in samples]
+    db.commit()
+    previews = _draw_previews(db, row, style, sample_imgs)
     if not previews:
-        notes.append("No stills yet for this show's episodes. Lay out an episode first, or add a TMDB key.")
-    return {"style": style, "previews": previews, "notes": notes, "title_scale": title_scale(row)}
+        notes.append("No stills yet for the episodes without an artist card, so there's nothing to preview.")
+    return {**info, "style": style, "previews": previews, "notes": notes, "model": name, "problem": None, "ai_requests": 1}
 
 
 @router.get("/previews/{name}")

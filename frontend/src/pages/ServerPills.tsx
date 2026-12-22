@@ -23,6 +23,8 @@ function mainPill(ep: EpisodeRow): Pill | null {
       return { key: "main", name, tone: "sent", words: null, fix: false };
     case "busy":
       return { key: "main", name, tone: "busy", words: ep.status === "restoring" ? "restoring" : "sending", fix: false };
+    case "artist":
+      return { key: "main", name, tone: "kept", words: "artist's card", fix: false };
     case "stale":
       return { key: "main", name, tone: "changed", words: "changed there", fix: true };
     case "taken_over":

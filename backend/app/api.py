@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     __version__,
+    aura,
     auth,
     display,
     events,
@@ -143,7 +144,16 @@ def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
         or 0,
         "capabilities": capabilities(db),
         "display": display.read(db),
+        "aura": _aura_status(db),
     }
+
+
+def _aura_status(db: Session) -> dict[str, Any] | None:
+    """The dot on Settings → AURA and Library's "AURA checked": None while it's off."""
+    if not aura.config(db).on:
+        return None
+    was = aura.last(db)
+    return {"checked_at": was.get("ok_at"), "ok": bool(was) and not was.get("error"), "checking": aura.checking()}
 
 
 def _new_count(db: Session) -> dict[str, int]:
@@ -356,7 +366,7 @@ def sync_status(db: Session = Depends(get_db)) -> dict[str, Any]:
 # -- shows -------------------------------------------------------------------
 
 
-def _ep_out(ep: Episode, card: Card | None, waiting: set[int]) -> dict[str, Any]:
+def _ep_out(ep: Episode, card: Card | None, waiting: set[int], cover: aura.Cover, show: Show) -> dict[str, Any]:
     return {
         "id": ep.id,
         "season": ep.season,
@@ -373,6 +383,7 @@ def _ep_out(ep: Episode, card: Card | None, waiting: set[int]) -> dict[str, Any]
         "layout_source": getattr(card, "_layout_source", None) if card else None,
         "flags": getattr(card, "_flags", None) or [] if card else [],
         "has_original": ep.original_thumb_asset_id is not None,
+        **cover.out(ep, card, show),
     }
 
 
@@ -435,11 +446,12 @@ def list_shows(
             episodes_by_show[ep.show_id].append((ep, card))
     waiting_set = waiting_among((e.id, e.show_id, e.season, e.title) for eps in episodes_by_show.values() for e, _ in eps)
 
+    cover = aura.Cover(db)
     lib_titles = {lib.id: lib.title for lib in libs}
     to_lay_out = new_episodes.counts_by_show(db, [lib.id for lib in libs])
     # New this week: episodes a sync first found in the last 7 days, newest first.
     since = utcnow() - timedelta(days=NEW_DAYS)
-    titles = {s.id: s.title for s in shows}
+    by_id = {s.id: s for s in shows}
     fresh = sorted(
         ((e, c) for eps in episodes_by_show.values() for e, c in eps if e.first_seen_at and e.first_seen_at >= since),
         key=lambda ec: (ec[0].first_seen_at, -ec[0].show_id, -ec[0].season, -(ec[0].number or 0)),
@@ -450,7 +462,10 @@ def list_shows(
         "total": len(fresh),
         "shows": len({e.show_id for e, _ in fresh}),
         "episodes": [
-            {**_ep_out(e, c, waiting_set), "show_id": e.show_id, "show_title": titles[e.show_id], "first_seen_at": iso(e.first_seen_at)}
+            {
+                **_ep_out(e, c, waiting_set, cover, by_id[e.show_id]),
+                "show_id": e.show_id, "show_title": by_id[e.show_id].title, "first_seen_at": iso(e.first_seen_at),
+            }
             for e, c in fresh[:NEW_LIMIT]
         ],
     }
@@ -487,7 +502,8 @@ def list_shows(
                 "kometa_overlays": sum(1 for e, _ in eps if e.kometa_overlay),
                 "status_counts": dict(status_counts),
                 "strip_season": strip_season,
-                "strip": [_ep_out(e, st, waiting_set) for e, st in strip_eps],
+                "strip": [_ep_out(e, st, waiting_set, cover, s) for e, st in strip_eps],
+                "coverage": aura.tally(cover, s, eps, lambda e, c: _held(e, c, waiting_set)) if cover.cfg.on else None,
             }
         )
     return {
@@ -495,6 +511,7 @@ def list_shows(
         "libraries": [{"id": lib.id, "title": lib.title} for lib in libs],
         "totals": {"shows": len(out), "episodes": total_eps, "waiting_titles": total_waiting},
         "new_episodes": fresh_out,
+        "aura": cover.cfg.on,
     }
 
 
@@ -515,9 +532,10 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     # Where each card is, when cards go to other servers too (one pill per server on the show page)
     others, on_others = links.show_states(db, show, [e for e, _ in pairs])
     on_main = links.main_states(db, [c for _, c in pairs if c is not None]) if others else {}
+    cover = aura.Cover(db, [show.id])
     seasons: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for ep, st in pairs:
-        row = _ep_out(ep, st, waiting)
+        row = _ep_out(ep, st, waiting, cover, show)
         if others:
             row["applied_version_id"] = st.applied_version_id if st else None
             row["main"] = on_main.get(st.id) if st else None
@@ -539,6 +557,21 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         "seasons": [{"season": n, "episodes": eps, "skipped": n in (show.skipped_seasons or [])} for n, eps in ordered],
         "placement": placement.show_info(db, show),
         "servers": others,  # the other servers (empty with the main server alone)
+        "aura": _show_aura(show, cover, pairs),
+    }
+
+
+def _show_aura(show: Show, cover: aura.Cover, pairs: list[tuple[Episode, Card | None]]) -> dict[str, Any] | None:
+    """The show page's part from AURA. None when AURA is off or has nothing for the show."""
+    if not cover.cfg.on or not (show.aura_off or show.aura_sets or any(e.id in cover.rows for e, _ in pairs)):
+        return None
+    eps = [e for e, _ in pairs]
+    cards = sum(1 for e in eps if cover.artist(e, show) is not None)
+    return {
+        "off": show.aura_off,
+        "creator": aura.creator_of(cover, show, eps),
+        "sets": len(show.aura_sets or []),
+        "suggest_style": cover.cfg.suggest_style and cards > 0,
     }
 
 
@@ -572,9 +605,10 @@ EVENT_KINDS: dict[str, tuple[str, ...]] = {
     "plex": (
         "card_applied", "card_restored", "plex_changed", "plex_taken_over", "card_apply_failed", "card_restore_failed",
         "original_backed_up", "card_auto_approved", "plex_check", "server_kept_theirs", "server_keep_undone",
+        "artist_took_over", "artist_kept", "artist_gone",
     ),
     "review": (
-        "card_approved", "card_unapproved", "card_edited", "card_version_restored", "show_approved",
+        "artist_ask", "own_card_picked", "artist_waited", "card_approved", "card_unapproved", "card_edited", "card_version_restored", "show_approved",
         "card_laid_out", "card_failed", "still_deleted", "stills_fetched", "show_skipped", "show_unskipped",
     ),
     "sync": ("sync_started", "sync_finished", "sync_failed"),

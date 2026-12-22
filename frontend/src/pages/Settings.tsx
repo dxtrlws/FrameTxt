@@ -7,6 +7,7 @@ import { cx, PageHeader, useMedia } from "../ui";
 import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
 import { AboutSettings } from "./SettingsAbout";
+import { AuraSettingsPage } from "./SettingsAura";
 import { AppearanceSettings } from "./SettingsAppearance";
 import { SchedulesSettings } from "./SettingsSchedules";
 import { NotificationsSettings } from "./SettingsNotifications";
@@ -89,6 +90,19 @@ const GROUPS: { name: string; sections: Section[] }[] = [
             </Card>
           </>
         ),
+      },
+      {
+        slug: "aura",
+        label: "AURA",
+        title: "AURA",
+        subtitle: "",
+        page: ({ onChanged }) => <AuraSettingsPage onChanged={onChanged} />,
+        dot: (status) =>
+          status?.aura
+            ? status.aura.ok || status.aura.checking || !status.aura.checked_at
+              ? { state: "ok", label: "Connected" }
+              : { state: "warning", label: "FrameTxt can't read AURA" }
+            : null,
       },
     ],
   },
@@ -223,7 +237,7 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 ];
 
 /** These pages bring their own heading. */
-const OWN_HEADER = new Set(["health", "storage", "backups", "about", "logs"]);
+const OWN_HEADER = new Set(["aura", "health", "storage", "backups", "about", "logs"]);
 
 const ALL = GROUPS.flatMap((g) => g.sections);
 

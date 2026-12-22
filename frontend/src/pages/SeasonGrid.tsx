@@ -14,6 +14,7 @@ const DOT: Record<string, string> = {
   approved: "bg-approved",
   applied: "bg-approved",
   failed: "bg-failed",
+  artist: "bg-artist",
 };
 export const STATUS_TEXT: Record<string, string> = {
   needs_review: "Ready to review",
@@ -26,6 +27,7 @@ export const STATUS_TEXT: Record<string, string> = {
   generating: "Laying out",
   get applying() { return `Sending to ${server().label}`; },
   restoring: "Restoring",
+  artist: "Artist card",
 };
 
 /** Something to look at: a flag worth checking on a card not yet approved, a card changed in Plex, or a failure.
@@ -37,7 +39,7 @@ export function needsCheck(ep: EpisodeRow): boolean {
 
 /** A card that can be approved now, so it gets a tick box. */
 export function canTick(ep: EpisodeRow): boolean {
-  return !!ep.card_id && !!ep.version_id && !ep.waiting_title && (ep.status === "needs_review" || ep.status === "stale");
+  return !!ep.card_id && !!ep.version_id && !ep.artist_covers && !ep.waiting_title && (ep.status === "needs_review" || ep.status === "stale");
 }
 
 export function Tile({
@@ -60,14 +62,17 @@ export function Tile({
   here?: boolean;
 }) {
   const busy = BUSY.includes(ep.status);
+  const theirs = !!ep.artist_covers && ep.status !== "stale"; // the artist's card is the one on the server
   const src =
-    view === "new" && ep.card_id && ep.version_id
+    view === "new" && theirs
+      ? plexImage(ep.thumb, width, Math.round((width * 9) / 16))
+      : view === "new" && ep.card_id && ep.version_id
       ? cardImage(ep.card_id, ep.version_id, width)
       : ep.has_original
         ? `/api/episodes/${ep.id}/original?w=${Math.min(1920, width * 2)}`
         : plexImage(ep.thumb, width, Math.round((width * 9) / 16));
   const flags = checkFlags(ep.flags);
-  const done = ep.status === "approved" || ep.status === "applied";
+  const done = ep.status === "approved" || ep.status === "applied" || theirs;
   const name = `${epLabel(ep.season, ep.number)} ${ep.title}`;
   return (
     <div className="group flex shrink-0 flex-col gap-1" style={{ width }}>
@@ -89,7 +94,7 @@ export function Tile({
             <Spinner />
           </span>
         )}
-        <span className={cx("pointer-events-none absolute top-1.5 left-1.5 h-2 w-2 rounded-full ring-1 ring-ground/60", DOT[ep.status] ?? "bg-queued")} />
+        <span className={cx("pointer-events-none absolute top-1.5 left-1.5 h-2 w-2 rounded-full ring-1 ring-ground/60", theirs ? DOT.artist : (DOT[ep.status] ?? "bg-queued"))} />
         {onTick ? (
           <button
             role="checkbox"
@@ -115,6 +120,7 @@ export function Tile({
       <span className="w-full truncate font-mono text-[10px] text-muted">
         {epLabel(ep.season, ep.number)} · {ep.title}
       </span>
+      {theirs && <span className="w-full truncate text-[11px] font-semibold text-artist">Artist card</span>}
       {here && <span className="w-full text-[11px] font-semibold text-text">You were here</span>}
       {!done && (flags.length > 0 || ep.status === "stale" || ep.status === "failed") && (
         <span className={cx("w-full truncate text-[11px]", ep.status === "failed" ? "text-failed" : "text-stale")}>

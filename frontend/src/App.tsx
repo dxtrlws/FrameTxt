@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, SIGNED_OUT_EVENT, type AuthStatus, type Status } from "./api";
 import { EditorPage } from "./pages/CardEditor";
 import { History } from "./pages/History";
+import { MatchArtist } from "./pages/MatchArtist";
 import { Library } from "./pages/Library";
 import { Queue } from "./pages/Queue";
 import { ReviewPage } from "./pages/Review";
@@ -110,7 +111,9 @@ export function App() {
   const cardMatch = path.match(/^\/cards\/(\d+)/);
   let page;
   const seriesMatch = path.match(/^\/shows\/(\d+)\/series/);
-  if (seriesMatch) page = <SeriesReview id={Number(seriesMatch[1])} />;
+  const matchMatch = path.match(/^\/shows\/(\d+)\/match/);
+  if (matchMatch) page = <MatchArtist id={Number(matchMatch[1])} />;
+  else if (seriesMatch) page = <SeriesReview id={Number(seriesMatch[1])} />;
   else if (showMatch) page = <ShowDetail id={Number(showMatch[1])} status={status} />;
   else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
   else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;

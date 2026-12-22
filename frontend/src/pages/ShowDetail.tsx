@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { aiCostText, api, ApiError, cardImage, epLabel, plexImage, type EpisodeRow, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
+import { artistName, waitingText } from "../artist";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner, useMedia } from "../ui";
 import { TitleStyleDialog } from "./TitleStyle";
@@ -22,6 +23,9 @@ const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" 
   taken_over: { text: "Replaced by another app", tone: "stale" },
   failed: { text: "Failed", tone: "stale" },
 };
+
+/** The artist's card is the one on the server (one waiting for your pick in Review still shows FrameTxt's). */
+const theirs = (ep: EpisodeRow) => !!ep.artist_covers && ep.status !== "stale";
 
 /** Statuses about the main server: the server pills say these, so the picture doesn't repeat them. */
 const ON_SERVER = new Set(["applied", "stale", "taken_over"]);
@@ -56,21 +60,50 @@ const DOT: Record<string, string> = {
   approved: "bg-approved",
 };
 
+/** With AURA in play for the show: an episode nobody has made a card for, with the button that lays it out. */
+function MissingTile({ ep, onLayOut }: { ep: EpisodeRow; onLayOut: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const wait = ep.artist_days_left;
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5">
+      <button
+        onClick={() => {
+          setBusy(true);
+          onLayOut();
+        }}
+        disabled={busy}
+        className={cx(
+          "flex aspect-video w-full items-center justify-center gap-2 rounded-xl border border-dashed border-edge-strong text-sm font-semibold hover:bg-surface",
+          wait ? "text-muted hover:text-text" : "text-text",
+        )}
+      >
+        {busy && <Spinner />} {wait ? "Lay out now" : "Lay out"}
+      </button>
+      <div className="flex min-w-0 flex-col">
+        <span className="truncate text-[15px] leading-5 font-bold text-text">{ep.title}</span>
+        <span className="text-[13px] leading-[18px] text-muted">{epLabel(ep.season, ep.number)}</span>
+        <span className={cx("text-xs leading-[18px] font-semibold", wait ? "text-muted" : "text-stale")}>{wait ? waitingText(wait) : "Missing"}</span>
+      </div>
+    </div>
+  );
+}
+
 function EpisodeTile({ ep, onOpen, pills }: { ep: EpisodeRow; onOpen: () => void; pills?: ReactNode }) {
+  const artist = theirs(ep);
   const status = STATUS[ep.status];
   const busy = ep.status in BUSY_TEXT;
   return (
     <div className="flex min-w-0 flex-col">
     <button
       onClick={onOpen}
-      disabled={!ep.card_id && !ep.waiting_title}
-      title={ep.waiting_title ? "Lay it out with this title anyway" : undefined}
+      disabled={!ep.card_id && (!ep.waiting_title || artist)}
+      title={ep.waiting_title && !artist ? "Lay it out with this title anyway" : undefined}
       className="group flex min-w-0 flex-col gap-2.5 text-left disabled:cursor-default">
       <div className="relative overflow-hidden rounded-xl ring-poster/0 transition group-enabled:group-hover:ring-2 group-enabled:group-hover:ring-poster">
-        {ep.card_id && ep.version_id ? (
+        {!artist && ep.card_id && ep.version_id ? (
           <img src={cardImage(ep.card_id, ep.version_id, 400)} alt="" loading="lazy" className="aspect-video w-full bg-raised object-cover" />
         ) : (
-          <Thumb path={ep.thumb} title={ep.title} dim={ep.waiting_title} w={400} h={225} fluid />
+          <Thumb path={ep.thumb} title={ep.title} dim={ep.waiting_title && !artist} w={400} h={225} fluid />
         )}
         {busy && (
           <span className="absolute inset-0 flex items-center justify-center gap-2 bg-ground/55 text-xs text-text">
@@ -78,19 +111,20 @@ function EpisodeTile({ ep, onOpen, pills }: { ep: EpisodeRow; onOpen: () => void
           </span>
         )}
         {/* The season and episode are under the picture; with other servers, the pills say where the card is */}
-        {status && !busy && !(pills && ON_SERVER.has(ep.status)) && (
+        {status && !busy && !artist && !(pills && ON_SERVER.has(ep.status)) && (
           <span className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-semibold text-text backdrop-blur-sm">
             <span className={cx("h-1.5 w-1.5 rounded-full", DOT[status.tone])} />
             {status.text}
           </span>
         )}
-        {ep.layout_source && !busy && <SourceChip source={ep.layout_source} />}
+        {ep.layout_source && !busy && !artist && <SourceChip source={ep.layout_source} />}
       </div>
       <div className="flex min-w-0 flex-col">
         <span className={cx("truncate text-[15px] leading-5 font-bold", ep.waiting_title ? "text-muted italic" : "text-text")}>
           {ep.waiting_title ? `${ep.title || "Untitled"} · waiting for the real title` : ep.title}
         </span>
         <span className="text-[13px] leading-[18px] text-muted">{epLabel(ep.season, ep.number)}</span>
+        {artist && <span className="text-xs leading-[18px] font-semibold text-artist">Artist card</span>}
         {ep.kometa_overlay && <span className="text-[11px] text-stale">Has a Kometa overlay label</span>}
       </div>
     </button>
@@ -153,6 +187,8 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     );
 
   const { show, seasons } = data;
+  // Artists' cards from AURA (null: AURA is off or has nothing for this show)
+  const aura = data.aura && !data.aura.off ? data.aura : null;
   const current = seasons.find((s) => s.season === season) ?? seasons[0];
   const seasonName = (n: number) => (n === 0 ? "Specials" : `Season ${n}`);
   const skippedSeasons = seasons.filter((s) => s.skipped);
@@ -160,8 +196,12 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const skips = (n: number) => show.skipped || seasons.some((s) => s.season === n && s.skipped);
   const waiting = all.filter((e) => e.waiting_title).length;
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
-  const todo = all.filter((e) => !e.waiting_title && !skips(e.season) && ["none", "failed"].includes(e.status)).length;
-  const ready = all.filter((e) => !e.waiting_title && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
+  // Nobody has made a card: left out by the bulk buttons while the artist has time (`artist_days_left`).
+  const noCard = (e: EpisodeRow) => !e.waiting_title && !theirs(e) && !skips(e.season) && ["none", "failed"].includes(e.status);
+  const todo = all.filter((e) => noCard(e) && !e.artist_days_left).length;
+  const covered = all.filter(theirs).length;
+  const missing = all.filter(noCard).length;
+  const ready = all.filter((e) => !e.waiting_title && !e.artist_covers && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
 
   const approved = all.filter((e) => e.status === "approved");
   const onPlex = all.filter((e) => ["applied", "stale", "taken_over"].includes(e.status)).length;
@@ -257,6 +297,50 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     setBusy(false);
   };
 
+  /** Fill this season's gaps (the ones not waiting for the artist). */
+  const layOutMissing = async (seasonNo: number) => {
+    setBusy(true);
+    try {
+      if (placement.ai) {
+        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?season=${seasonNo}`);
+        const cost = aiCostText(n.ai_requests, n.model);
+        if (cost && !window.confirm(`This lays out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"}. ${cost} Continue?`)) {
+          setBusy(false);
+          return;
+        }
+      }
+      const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/layout`, { season: seasonNo });
+      setNotice(r.queued ? `${r.queued} ${r.queued === 1 ? "episode" : "episodes"} queued.` : "Nothing to lay out.");
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't queue the layout.");
+    }
+    setBusy(false);
+  };
+
+  const layOutOne = async (ep: EpisodeRow) => {
+    const cost = placement.ai ? aiCostText(1, placement.model) : null;
+    if (!cost || window.confirm(`Lay out "${ep.title}"? ${cost}`)) {
+      try {
+        await api.post(`/api/episodes/${ep.id}/layout`, {});
+      } catch (e) {
+        setNotice(e instanceof ApiError ? e.message : "Couldn't queue the layout.");
+      }
+    }
+    await load();
+  };
+
+  /** Stop (or start again) going by AURA for this show. */
+  const ignoreAura = async (off: boolean) => {
+    if (off && !window.confirm(`Ignore AURA for ${show.title}? FrameTxt then treats its episodes as if no artist had made cards. Use this when the show's episodes are numbered differently in AURA.`)) return;
+    try {
+      await api.put(`/api/shows/${show.id}/aura`, { off });
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't change that.");
+    }
+  };
+
   // An episode waiting for its real title: lay it out by hand with the title it has now.
   const layOutAnyway = async (ep: EpisodeRow) => {
     const cost = placement.ai ? aiCostText(1, placement.model) : null;
@@ -274,7 +358,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const pageStyle = {
     "--color-poster": (light ? color?.accentLight : color?.accent) ?? "var(--color-text)",
   } as CSSProperties;
-  const notLaidOut = all.filter((e) => !e.waiting_title && ["none", "failed"].includes(e.status)).length;
+  const notLaidOut = all.filter((e) => !e.waiting_title && !theirs(e) && ["none", "failed"].includes(e.status)).length;
   const toReview = all.filter((e) => ["needs_review", "stale"].includes(e.status)).length;
   // The show's actions: plain text buttons with an icon, split by thin lines (no pill box around them)
   const tool =
@@ -312,14 +396,34 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             />
           )}
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-[17px] font-bold">
+            {covered > 0 && <span className="text-artist">{covered} artist {covered === 1 ? "card" : "cards"}</span>}
+            {aura && missing > 0 && <span className="text-stale">{missing} missing</span>}
             {onPlex > 0 && <Count dot="bg-approved">{onPlex} sent to {server().label}</Count>}
             {approved.length > 0 && <Count dot="bg-approved/50">{approved.length} approved</Count>}
             {toReview > 0 && <Count dot="bg-text">{toReview} to review</Count>}
-            {notLaidOut > 0 && <Count dot="bg-queued">{notLaidOut} not laid out</Count>}
+            {notLaidOut > 0 && !aura && <Count dot="bg-queued">{notLaidOut} not laid out</Count>}
             {working > 0 && <Count dot="bg-stale">{working} in the queue</Count>}
             {takenOver > 0 && <Count dot="bg-stale">{takenOver} replaced by another app</Count>}
             {waiting > 0 && <Count dot="bg-queued">{waiting} waiting for a title</Count>}
           </div>
+          {data.aura && (
+            <p className="text-[13px] leading-[18px] text-muted">
+              {data.aura.off ? (
+                "FrameTxt ignores AURA for this show."
+              ) : covered > 0 ? (
+                <>
+                  Artist cards{data.aura.creator && ` by ${data.aura.creator}`}, from AURA. FrameTxt leaves those episodes alone.
+                </>
+              ) : (
+                <>
+                  AURA has a set{data.aura.creator && ` by ${data.aura.creator}`} for this show, but no title cards on {server().label} yet.
+                </>
+              )}{" "}
+              <button onClick={() => ignoreAura(!data.aura!.off)} className="font-semibold text-soft hover:text-text hover:underline">
+                {data.aura.off ? "Use AURA again" : "Ignore AURA for this show"}
+              </button>
+            </p>
+          )}
           {data.servers.length > 0 && (
             <ServerBoxes
               episodes={all}
@@ -367,6 +471,11 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             <button className={tool} onClick={() => setStyling(true)} title="Font, colour and label for this show's titles, designed by your AI model or by hand">
               {ToolIcon.type} Title style
             </button>
+            {aura?.suggest_style && (
+              <button className={tool} onClick={() => navigate(`/shows/${show.id}/match`)} title="Find a title style close to the artist's cards, so filled-in episodes blend in">
+                {ToolIcon.match} Match the artist's cards
+              </button>
+            )}
             <button
               className={tool}
               onClick={() => layout(true, true)}
@@ -434,7 +543,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               )}
             >
               {seasonName(s.season)}
-              {on && <span className="text-[15px] font-medium text-subtle tabular-nums">{s.episodes.length}</span>}
+              {on && <span className="text-[15px] font-medium text-subtle tabular-nums">{aura && s.episodes.some(theirs) ? `${s.episodes.filter(theirs).length} of ${s.episodes.length}` : s.episodes.length}</span>}
               {s.skipped && <span className="text-[13px] font-semibold text-subtle">Skipped</span>}
             </button>
           );
@@ -460,9 +569,16 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         />
       )}
 
+      {aura && current && covered > 0 && (
+        <MissingBar episodes={current.episodes.filter(noCard)} creator={aura.creator} onLayOut={() => layOutMissing(current.season)} busy={busy} />
+      )}
+
       {current && (
         <div className={cx("grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-[18px] gap-y-6", skips(current.season) && "opacity-60")}>
-          {current.episodes.map((ep) => (
+          {current.episodes.map((ep) =>
+            aura && ep.status === "none" && noCard(ep) ? (
+              <MissingTile key={ep.id} ep={ep} onLayOut={() => layOutOne(ep)} />
+            ) : (
             <EpisodeTile
               key={ep.id}
               ep={ep}
@@ -480,7 +596,8 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                 )
               }
             />
-          ))}
+            ),
+          )}
         </div>
       )}
 
@@ -489,6 +606,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           showId={show.id}
           showTitle={show.title}
           aiModel={caps?.ai_model ?? null}
+          artist={aura?.suggest_style ? aura.creator : null}
           onClose={() => setStyling(false)}
           onApplied={(m) => {
             setNotice(m);
@@ -539,6 +657,12 @@ const ToolIcon = {
       <path d="M15.5 8A6 6 0 0 0 4.7 5.3L3.5 6.5M3.5 3.5v3h3M4.5 12a6 6 0 0 0 10.8 2.7l1.2-1.2M16.5 16.5v-3h-3" />
     </svg>
   ),
+  match: (
+    <svg {...svg}>
+      <rect x="3" y="3" width="9" height="7" rx="1.2" />
+      <path d="M8 13v2.8A1.2 1.2 0 0 0 9.2 17h6.6a1.2 1.2 0 0 0 1.2-1.2v-4.6a1.2 1.2 0 0 0-1.2-1.2H15" />
+    </svg>
+  ),
   redo: (
     <svg {...svg}>
       <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
@@ -564,6 +688,43 @@ function SkippedBar({ title, text, onUndo, busy }: { title: string; text: string
       <Button variant="ghost" onClick={onUndo} busy={busy} className="px-3.5 py-1.5 text-[13px]">
         Don't skip
       </Button>
+    </div>
+  );
+}
+
+/** This season's episodes without an artist's card, with the button that fills them in. */
+function MissingBar({ episodes, creator, onLayOut, busy }: { episodes: EpisodeRow[]; creator: string; onLayOut: () => void; busy: boolean }) {
+  if (!episodes.length) return null;
+  const waits = episodes.filter((e) => e.artist_days_left);
+  const ready = episodes.length - waits.length;
+  const days = Math.max(0, ...waits.map((e) => e.artist_days_left ?? 0));
+  const number = (n: number, start = false) => {
+    const w = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] ?? String(n);
+    return start ? w[0].toUpperCase() + w.slice(1) : w;
+  };
+  const waiting = `${number(waits.length, true)} arrived lately, so FrameTxt is giving ${artistName(creator)} ${waits.length > 1 ? "up to " : ""}${days} more ${days === 1 ? "day" : "days"}.`;
+  const text = !waits.length
+    ? `${episodes.length === 1 ? "It's" : "They're"} ready to fill in.`
+    : ready
+      ? `${waiting} The other ${ready === 1 ? "one is" : `${number(ready)} are`} ready to fill in.`
+      : waiting;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3 rounded-lg bg-surface px-4 py-3.5">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="shrink-0 text-stale" aria-hidden>
+        <rect x="2" y="4.5" width="16" height="11" rx="2" strokeDasharray="3 2" />
+        <path d="M10 7.5v5M7.5 10h5" strokeLinecap="round" />
+      </svg>
+      <div className="flex min-w-[220px] flex-1 flex-col gap-0.5">
+        <span className="text-[15px] font-bold text-text">
+          {episodes.length} {episodes.length === 1 ? "episode has" : "episodes have"} no artist card
+        </span>
+        <span className="text-[13px] leading-[18px] text-muted">{text}</span>
+      </div>
+      {ready > 0 && (
+        <Button variant="primary" onClick={onLayOut} busy={busy} className="max-md:w-full">
+          Lay out {ready} missing
+        </Button>
+      )}
     </div>
   );
 }
