@@ -8,6 +8,14 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.2.1 · Dec 22, 2026
+
+### Fixed
+- **Artists' cards on your other servers.** When AURA puts an artist's card on another server, such as Tofa, its badge
+  now says "artist's card" instead of "changed there". Wrong badges fix themselves on the next sync.
+- **Artists' cards stay put.** Sending cards in bulk, sending new ones by themselves and Restore no longer replace an
+  artist's card on another server. To use FrameTxt's there, open the card and choose Use FrameTxt's card.
+
 ## 2.2.0 · Dec 22, 2026
 
 ### New
