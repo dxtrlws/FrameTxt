@@ -136,3 +136,13 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
 - Git: work on a feature branch; Dexter tests before merging to `main`. End commit messages with a
   `Co-Authored-By:` line for the model you are.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are GitHub issues on `dxtrlws/FrameTxt` (public), through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
