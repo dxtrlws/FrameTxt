@@ -8,7 +8,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
-## 2.2.0 · Not out yet
+## 2.2.0 · Dec 22, 2026
 
 ### New
 - **Artists' title cards from AURA come first.** If you use AURA, connect it in Settings → AURA. FrameTxt leaves
