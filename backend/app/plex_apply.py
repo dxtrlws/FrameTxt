@@ -278,6 +278,25 @@ def same_picture(a: bytes, b: bytes) -> bool:
     return diff is not None and diff < SAME_PICTURE
 
 
+# The most any part of two copies of the same picture differs (0-255) after re-encoding and resizing.
+SAME_PARTS = 14.0
+
+
+def part_diff(a: bytes, b: bytes) -> float | None:
+    """How different two images are where they differ most (0 = identical): the largest mean difference of any of
+    16 × 9 parts. Lettering on the same still barely moves `picture_diff`'s average, but fills some of the parts.
+    None if either can't be read."""
+
+    def grey(data: bytes) -> np.ndarray:
+        img = Image.open(io.BytesIO(data)).convert("L").resize((160, 90), Image.Resampling.BOX)
+        return np.asarray(img, dtype=np.float32)
+
+    try:
+        return float(np.abs(grey(a) - grey(b)).reshape(9, 10, 16, 10).mean(axis=(1, 3)).max())
+    except Exception:  # noqa: BLE001
+        return None
+
+
 CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")
 
 

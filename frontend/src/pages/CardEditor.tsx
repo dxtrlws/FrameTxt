@@ -75,7 +75,7 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 /** What another server has of this card (the "Also on" line). */
-type OtherState = "missing" | "covered" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "kept" | "failed";
+type OtherState = "missing" | "covered" | "unsent" | "sent" | "old" | "stale" | "taken_over" | "kept" | "artist" | "failed";
 const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
   missing: { text: "episode not found there", tone: "" },
   covered: { text: "gets another copy's card", tone: "" },
@@ -85,6 +85,7 @@ const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
   stale: { text: "replaced there", tone: "text-stale" },
   taken_over: { text: "replaced again by another app", tone: "text-stale" },
   kept: { text: "keeping their picture", tone: "" },
+  artist: { text: "artist's card", tone: "" },
   failed: { text: "couldn't be sent", tone: "text-failed" },
 };
 
@@ -456,6 +457,17 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
+  /** FrameTxt's card in place of the artist's, on one other server. */
+  const useOursThere = async (o: CardOnServer) => {
+    if (!detail) return;
+    if (!window.confirm(`Send FrameTxt's card to ${o.name} in place of the artist's?`)) return;
+    const ok = await run("keep", () => api.post(`/api/servers/${o.server_id}/send`, { episode_id: detail.episode.id }));
+    if (ok) {
+      await load();
+      onChanged?.();
+    }
+  };
+
   const restore = async () => {
     if (!window.confirm(`Put the original thumbnail back in ${server().label}?${server().canLock ? " The thumbnail is unlocked again;" : ""} This card stays approved.`)) return;
     const ok = await run("restore", () => api.post(`/api/cards/${cardId}/restore`));
@@ -672,7 +684,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const onPlex = detail.card.applied_version_id != null;
   const others = detail.card.servers ?? [];
   // Another server still needs this version (added later, a failed send, or replaced there)
-  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent" && o.state !== "kept");
+  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent" && o.state !== "kept" && o.state !== "artist");
   const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
   const artist = detail.artist?.covers && (status === "stale" || status === "needs_review") ? detail.artist : null; // pick one
@@ -811,6 +823,11 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               {(o.state === "stale" || o.state === "taken_over") && onPlex && (
                 <button type="button" onClick={() => keepTheirs(o)} disabled={!!working || !!busy} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Keep the picture ${o.name} shows now and stop sending this card there`}>
                   Keep theirs
+                </button>
+              )}
+              {o.state === "artist" && status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && (
+                <button type="button" onClick={() => useOursThere(o)} disabled={!!working || !!busy || dirty} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Replace the artist's card on ${o.name}`}>
+                  Use FrameTxt's card
                 </button>
               )}
               {o.state === "kept" && onPlex && (

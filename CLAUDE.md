@@ -49,6 +49,10 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     sets `own_card`. An artist's card over a sent one: status `artist` (FrameTxt's kept, out of Review), or `stale` for a
     pick in Ask me each time. `aura.arrived` looks once more right before a send without review; if AURA can't be
     read then, the card waits in Review. AURA not answering keeps what was last known and never fails a sync.
+    Other servers (`servers/links.py`, link state `artist`): AURA doesn't say where it put a card, so the server's picture
+    is compared with the artist's image and FrameTxt's card (`_is_artists`, `plex_apply.part_diff`). Only the main server
+    decides *covered*; another one showing the artist's card never sends a card to Review, and only a send of that one
+    card by hand goes over it. When it can't be told, everything stays as it was.
     Frontend: `artist.tsx` (shared bits), `SettingsAura.tsx`, `ArtistCard.tsx` (`/cards/:id` of an `artist` card),
     `MatchArtist.tsx` (`/shows/:id/match`: `ai/style_ai.match_style`, always one AI request, only on the button).
   - `local_thumbs.py`: Settings → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is
