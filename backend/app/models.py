@@ -205,7 +205,11 @@ class EpisodeLink(Base):
 
     `state`: "" (nothing sent) / sent / stale (something replaced the card there) / taken_over (replaced again
     after being sent again: not sent there in bulk any more) / kept ("Keep theirs": the picture there stays; not
-    checked, sent or restored there until "Send ours again") / failed (`error` says why).
+    checked, sent or restored there until "Send ours again") / artist (it shows the artist's card from AURA: left
+    alone by everything but a send of that one card by hand) / failed (`error` says why).
+
+    `artist_there`: whether the picture `judged_thumb` is the artist's card, worked out from the image in
+    `judged_image` (None: not known). Only asked again when the picture changes, or, when it wasn't theirs, the image.
 
     One row per item on that server: an episode can have several there (Tofa keeps a show's TV and 4K copies as
     two shows, each with its own episodes and pictures), and each of them gets the card. An item there belongs
@@ -233,6 +237,9 @@ class EpisodeLink(Base):
     error: Mapped[str | None] = mapped_column(String(500))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     label_changes: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # like card.label_changes, on this server
+    artist_there: Mapped[bool | None] = mapped_column(Boolean)
+    judged_thumb: Mapped[str | None] = mapped_column(String(500))
+    judged_image: Mapped[str | None] = mapped_column(String(250))
 
     server: Mapped[MediaServer] = relationship()
 

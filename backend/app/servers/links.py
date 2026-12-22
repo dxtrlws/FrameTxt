@@ -23,9 +23,10 @@ from PIL import Image
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import assets, events, kometa, settings_store, storage
+from .. import assets, aura, events, kometa, settings_store, storage
 from ..db import session_scope
 from ..models import (
+    ArtistCard,
     Asset,
     Card,
     CardVersion,
@@ -47,6 +48,9 @@ SENT = ("sent", "stale", "taken_over")  # something of FrameTxt's is (or was) on
 # "Keep theirs": the picture that replaced the card there stays. Not checked, sent or restored there any more,
 # until "Send ours again" (`keep_theirs(..., keep=False)`).
 KEPT = "kept"
+# The server shows the artist's card from AURA. Nothing sends there or restores there, but a send of that one card by hand.
+ARTIST = "artist"
+ARTIST_ACTION = "artist_on_server"
 CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")  # same names as plex_apply's, with server_id in the details
 
 
@@ -237,7 +241,8 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
             # other episode's card, so it's sent again, and the backup of the original stays.
             moved += 1
             link.episode_id = ep_id
-            link.state = "sent" if link.state in SENT else ""
+            link.state = "sent" if link.state in SENT else "stale" if link.state == ARTIST else ""
+            link.artist_there = link.judged_thumb = link.judged_image = None
             link.sent_version_id = None
             link.error = None
             fresh.add(ep_id)
@@ -248,7 +253,7 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
     db.flush()
     # Episodes that lost their item to the episode that won it (the 4K copy, when the TV copy has a card)
     covered = {ep for options in wants.values() for _r, ep, _k, _o in options} - linked
-    gone = [link.id for link in existing.values() if link.last_seen_at < stamp and link.state not in (*SENT, KEPT)]
+    gone = [link.id for link in existing.values() if link.last_seen_at < stamp and link.state not in (*SENT, KEPT, ARTIST)]
     if gone:
         db.execute(delete(EpisodeLink).where(EpisodeLink.id.in_(gone)).execution_options(synchronize_session=False))
     missing.sort(key=lambda m: (m["reason"] == "episodes", m["title"].casefold()))
@@ -391,7 +396,8 @@ def _is_ours(link_id: int, data: bytes) -> bool:
 
 def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool, server_id: int | None = None) -> list[int]:
     """The links of an episode a card should go to: not those already showing this version, and those
-    another app keeps replacing (`taken_over`) only when sent by hand, and never those whose picture is kept.
+    another app keeps replacing (`taken_over`) or that show the artist's card only when sent by hand, and never
+    those whose picture is kept.
     `server_id`: only that server's (a send to one server, from its pill on the show page)."""
     ids = []
     stmt = (
@@ -401,7 +407,7 @@ def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool, server
     if server_id is not None:
         stmt = stmt.where(EpisodeLink.server_id == server_id)
     for link in db.scalars(stmt):
-        if link.state == KEPT or (link.state == "taken_over" and not by_hand):
+        if link.state == KEPT or (link.state in ("taken_over", ARTIST) and not by_hand):
             continue
         if link.state == "sent" and link.sent_version_id == version_id and link.sent_thumb and link.sent_thumb == link.server_thumb:
             continue
@@ -422,6 +428,7 @@ def send(
         card = db.get(Card, card_id)
         link_ids = to_send(db, card.episode_id, version_id, by_hand, server_id)
         label_plan = kometa.plan(db)
+        pictures = aura.Pictures(db)
     sent = failed = 0
     for link_id in link_ids:
         with session_scope() as db:
@@ -430,6 +437,9 @@ def send(
             name, remote_id, section, before = server.name, link.remote_id, link.library_key, link.sent_thumb
             client = client_for(db, server, timeout=60)
         try:
+            if not by_hand and _artist_now(client, link_id, pictures) is not False:
+                log.info("Card %s: not sent to %s item %s, which may show an artist's card", card_id, name, remote_id)
+                continue
             say(f"Sending to {name}")
             _backup(client, link_id)
             client.upload_thumb(remote_id, jpeg)
@@ -481,7 +491,8 @@ def send(
 
 
 def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
-    """Put the original picture back on every other server the card was sent to (not where their picture is kept)."""
+    """Put the original picture back on every other server the card was sent to (not where their picture is kept,
+    or where the artist's card shows)."""
     from ..plex_apply import labels_on_restore
 
     say = say or (lambda _m: None)
@@ -489,9 +500,10 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
         card = db.get(Card, card_id)
         link_ids = [
             link.id for link in db.scalars(select(EpisodeLink).where(EpisodeLink.episode_id == card.episode_id))
-            if link.state != KEPT and (link.state in SENT or link.sent_thumb)
+            if link.state not in (KEPT, ARTIST) and (link.state in SENT or link.sent_thumb)
         ]
         undo_labels = kometa.undo_on_restore(db)
+        pictures = aura.Pictures(db)
     done = failed = 0
     for link_id in link_ids:
         with session_scope() as db:
@@ -503,6 +515,12 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             label_changes = link.label_changes
             client = client_for(db, server, timeout=60)
         try:
+            now = _artist_now(client, link_id, pictures)
+            if now:
+                log.info("Card %s: %s item %s shows the artist's card; left alone", card_id, name, remote_id)
+                continue
+            if now is None:
+                raise ServerError("FrameTxt couldn't check whether this is the artist's card, so the picture there was left alone")
             say(f"Putting the original back on {name}")
             if client.capabilities.removes_upload:
                 if sent:
@@ -559,31 +577,214 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
 
 def earlier_changes(db: Session, card_id: int, server_id: int | None) -> int:
     """How many times something replaced this card on one server (None: the main server). For another server,
-    only since it was added: a server removed and added again (ids can repeat) starts afresh."""
-    stmt = select(Event.details).where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_(CHANGE_ACTIONS))
+    only since it was added: a server removed and added again (ids can repeat) starts afresh. An artist's card there
+    starts afresh too: AURA put it there, and older versions of FrameTxt counted that as a change."""
+    stmt = (
+        select(Event.action, Event.details)
+        .where(Event.entity_type == "card", Event.entity_id == card_id, Event.action.in_((*CHANGE_ACTIONS, ARTIST_ACTION)))
+        .order_by(Event.id)
+    )
     server = db.get(MediaServer, server_id) if server_id is not None else None
     if server is not None:
         stmt = stmt.where(Event.ts >= server.created_at)
-    rows = db.scalars(stmt)
-    return sum(1 for d in rows if (d or {}).get("server_id") == server_id)
+    times = 0
+    for action, details in db.execute(stmt):
+        if (details or {}).get("server_id") == server_id:
+            times = 0 if action == ARTIST_ACTION else times + 1
+    return times
+
+
+# -- the artist's card (AURA) --------------------------------------------------------------
+
+
+def _version_bytes(db: Session, version_id: int | None) -> bytes | None:
+    render = storage.render_path(db, db.get(CardVersion, version_id) if version_id else None)
+    try:
+        return render.read_bytes() if render is not None else None
+    except OSError:
+        return None
+
+
+def _is_artists(client, remote_id: str, current: bytes, theirs: bytes, mine: bytes | None) -> bool | None:
+    """Whether `current`, the picture a server shows, is the artist's card. AURA doesn't say which other servers it
+    put a card on, and its dates don't change when it does, so the pictures are compared: with the artist's image
+    and FrameTxt's card, as both can be made from the same still. None: a picture couldn't be read."""
+    from ..plex_apply import SAME_PARTS, part_diff, picture_diff
+
+    diff = part_diff(current, theirs)
+    if diff is None:
+        return None
+    ours = part_diff(current, mine) if mine is not None else None
+    log.debug("%s item %s: difference from the artist's card %.1f, from FrameTxt's %s", client.label, remote_id, diff, ours)
+    if ours is not None and ours <= diff:
+        return False
+    if diff < SAME_PARTS:
+        return True
+    # Kometa's badges on the artist's card fill some parts, but leave most of it as it was.
+    if not getattr(client.capabilities, "can_label", False):
+        return False
+    whole, whole_ours = picture_diff(current, theirs), picture_diff(current, mine) if mine is not None else None
+    if whole is None or whole >= kometa.KOMETA_SIMILAR or (whole_ours is not None and whole_ours <= whole):
+        return False
+    try:
+        return kometa.has_overlay(client.item_labels(remote_id))
+    except ServerError as exc:
+        log.info("Item %s: couldn't read its labels (%s)", remote_id, exc)
+        return None
+
+
+def _judged(link: EpisodeLink, thumb: str, theirs: aura.Theirs, there: bool) -> None:
+    link.artist_there, link.judged_thumb, link.judged_image = there, thumb, theirs.key
+
+
+def _shows_artists(db: Session, link: EpisodeLink, thumb: str, theirs: aura.Theirs) -> None:
+    """This server shows the artist's card. It never sends a card to review, and takes it out when this was why."""
+    was, link.state = link.state, ARTIST
+    link.server_thumb, link.error = thumb, None
+    _judged(link, thumb, theirs, True)
+    card = db.scalars(select(Card).where(Card.episode_id == link.episode_id)).first()
+    if card is None or was == ARTIST:
+        return
+    log.info("Card %s: %s shows the artist's card by %s", card.id, link.server.name, theirs.creator)
+    events.log(
+        db, "card", ARTIST_ACTION, card.id, episode_id=link.episode_id, server_id=link.server_id, server=link.server.name,
+        creator=theirs.creator, was=was,
+    )
+    db.flush()
+    _leave_review(db, card)
+
+
+def _leave_review(db: Session, card: Card) -> None:
+    """Out of review, when no server shows something else in the card's place any more."""
+    if card.status != "stale":
+        return
+    others = db.scalar(select(EpisodeLink.id).where(EpisodeLink.episode_id == card.episode_id, EpisodeLink.state == "stale").limit(1))
+    if others is None and not _main_changed(db, card):
+        card.status = "applied"
+
+
+def _artist_now(client, link_id: int, pictures: aura.Pictures) -> bool | None:
+    """Right before something is put on this server: does it show the artist's card now? The last sync can be hours
+    old. None: AURA or the picture couldn't be read, so it isn't known. Asks nothing for an episode AURA has no card for."""
+    with session_scope() as db:
+        link = db.get(EpisodeLink, link_id)
+        theirs = aura.known(db, link.episode_id).get(link.episode_id)
+        if theirs is None:
+            return False
+        remote_id, sent_thumb, version_id = link.remote_id, link.sent_thumb, link.sent_version_id
+        there, judged = link.artist_there, (link.judged_thumb, link.judged_image)
+    thumb = client.episode_thumb(remote_id)
+    if not thumb or thumb == sent_thumb:
+        return False
+    if there and judged[0] == thumb:
+        out: bool | None = True
+    elif there is False and judged == (thumb, theirs.key):
+        return False
+    else:
+        image = pictures.get(theirs)
+        if image is None:
+            return None
+        current = client.image(thumb).content
+        with session_scope() as db:
+            mine = _version_bytes(db, version_id)
+        out = _is_artists(client, remote_id, current, image, mine)
+    if out is not None:
+        with session_scope() as db:
+            link = db.get(EpisodeLink, link_id)
+            if out:
+                _shows_artists(db, link, thumb, theirs)
+            else:
+                _judged(link, thumb, theirs, False)
+    return out
+
+
+def settle_artists(db: Session, show_ids: list[int] | None = None) -> None:
+    """After AURA was switched on or off (for a show, or altogether), or no longer has a card: what was already
+    worked out about the other servers' pictures counts again, or doesn't."""
+    known = aura.known(db)
+    stmt = select(EpisodeLink).where(
+        or_(
+            EpisodeLink.state == ARTIST,
+            and_(
+                EpisodeLink.state.in_(("stale", "taken_over")), EpisodeLink.artist_there.is_(True),
+                EpisodeLink.judged_thumb == EpisodeLink.server_thumb,
+            ),
+        )
+    )
+    if show_ids is not None:
+        stmt = stmt.join(Episode, Episode.id == EpisodeLink.episode_id).where(Episode.show_id.in_(show_ids))
+    for link in list(db.scalars(stmt)):
+        theirs = known.get(link.episode_id)
+        if link.state != ARTIST:
+            if theirs is not None:
+                _shows_artists(db, link, link.judged_thumb, theirs)
+        elif theirs is None:
+            link.state = "stale" if link.sent_version_id is not None else ""
+            card = db.scalars(select(Card).where(Card.episode_id == link.episode_id)).first()
+            if link.state and card is not None and card.status == "applied":
+                card.status = "stale"
+    db.flush()
+
+
+def check_artists() -> None:
+    """"Check AURA now", for the other servers: read what each shows now for the episodes AURA has a card for, then
+    the change check. A problem with one server is logged."""
+    with session_scope() as db:
+        extras = [(s.id, s.name) for s in extra_servers(db)]
+        episodes = set(aura.known(db))
+    for server_id, name in extras:
+        try:
+            with session_scope() as db:
+                client = client_for(db, db.get(MediaServer, server_id))
+                rows = [
+                    (link.id, link.remote_id)
+                    for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, EpisodeLink.state.in_((*SENT, ARTIST))))
+                    if link.episode_id in episodes
+                ]
+            for link_id, remote_id in rows:
+                thumb = client.episode_thumb(remote_id)
+                with session_scope() as db:
+                    link = db.get(EpisodeLink, link_id)
+                    if link is not None and thumb and link.server_thumb != thumb:
+                        link.server_thumb = thumb
+            check_links(server_id, client)
+        except Exception as exc:  # noqa: BLE001 - another server never fails the check
+            if isinstance(exc, ServerError):
+                log.warning("Couldn't check %s for artists' cards: %s", name, exc)
+            else:
+                log.exception("Checking %s for artists' cards crashed", name)
 
 
 def check_links(server_id: int, client) -> dict:
     """Compare every card sent to this server with what it shows now (like `plex_apply.check_applied`).
     Replaced → the link is "stale" and the card goes back to review; replaced again after being sent
-    again → "taken_over" (only sent there by hand). The same picture under a new reference stays sent."""
+    again → "taken_over" (only sent there by hand). The same picture under a new reference stays sent.
+
+    When it's the artist's card from AURA, nothing is wrong: the link is "artist", and the card isn't sent back to
+    review. Cards already marked as replaced are looked at again for that. If the artist's image can't be read,
+    everything stays as it was until the next check."""
     from ..plex_apply import SAME_PICTURE, picture_diff, what_replaced
 
-    changed = checked = taken = 0
+    changed = checked = taken = by_artist = 0
     with session_scope() as db:
         name = db.get(MediaServer, server_id).name
+        known, pictures = aura.known(db), aura.Pictures(db)
         rows = [
-            (link.id, link.episode_id, link.remote_id, link.server_thumb, link.sent_thumb, link.sent_version_id, link.label_changes)
-            for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, EpisodeLink.state == "sent"))
+            (
+                link.id, link.episode_id, link.remote_id, link.server_thumb, link.sent_thumb, link.sent_version_id, link.label_changes,
+                link.state, (link.judged_thumb, link.judged_image),
+            )
+            for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, EpisodeLink.state.in_((*SENT, ARTIST))))
         ]
-    for link_id, ep_id, remote_id, now, ours, version_id, label_changes in rows:
-        checked += 1
-        if not now or now == ours or version_id is None:  # None: another episode's card, being replaced
+    for link_id, ep_id, remote_id, now, ours, version_id, label_changes, was, judged in rows:
+        theirs = known.get(ep_id)
+        if was == "sent":
+            checked += 1
+            if now == ours or version_id is None:  # None: another episode's card, being replaced
+                continue
+        elif theirs is None or (judged[0] == now if was == ARTIST else judged == (now, theirs.key)):
+            continue  # nothing new to tell the artist's card by
+        if not now:
             continue
         try:
             current = client.image(now).content
@@ -591,11 +792,27 @@ def check_links(server_id: int, client) -> dict:
             log.warning("%s item %s: couldn't download its picture %s (%s); left as sent", name, remote_id, now, exc)
             continue
         with session_scope() as db:
-            render = storage.render_path(db, db.get(CardVersion, version_id) if version_id else None)
-            try:
-                mine = render.read_bytes() if render is not None else None
-            except OSError:
-                mine = None
+            mine = _version_bytes(db, version_id)
+        if theirs is not None:
+            image = pictures.get(theirs)
+            there = _is_artists(client, remote_id, current, image, mine) if image is not None else None
+            if there is None:
+                log.info("%s item %s: couldn't tell whether it shows the artist's card; left as it was", name, remote_id)
+                continue
+            with session_scope() as db:
+                link = db.get(EpisodeLink, link_id)
+                if link is None or link.state != was:
+                    continue
+                if there:
+                    _shows_artists(db, link, now, theirs)
+                    by_artist += 1
+                    continue
+                if was in ("stale", "taken_over"):
+                    _judged(link, now, theirs, False)
+                    continue
+                if was == ARTIST and mine is None:  # FrameTxt's card was never there, or can't be compared
+                    link.state = "" if version_id is None else "stale"
+                    continue
         diff = picture_diff(current, mine) if mine is not None else None
         if diff is None:
             log.warning("%s item %s: pictures couldn't be compared; left as sent", name, remote_id)
@@ -605,12 +822,13 @@ def check_links(server_id: int, client) -> dict:
         with session_scope() as db:
             link = db.get(EpisodeLink, link_id)
             card = db.scalars(select(Card).where(Card.episode_id == ep_id)).first()
-            if link is None or link.state != "sent" or card is None:
+            if link is None or link.state != was or card is None:
                 continue
             if diff < SAME_PICTURE:
-                link.sent_thumb = now
+                link.state, link.sent_thumb = "sent", now
                 continue
             if by_kometa == "redrawn":
+                link.state = "sent"
                 link.sent_thumb = now  # the card with Kometa's badges on top: still ours
                 log.info("Card %s: Kometa drew its overlays on the card on %s (difference %.1f); still sent", card.id, name, diff)
                 events.log(
@@ -636,11 +854,16 @@ def check_links(server_id: int, client) -> dict:
                     card.status = "stale"
                 log.warning("Card %s: %s now shows a different picture (difference %.1f); back to review", card.id, name, diff)
                 events.log(db, "card", "plex_changed", card.id, **details)
-    return {"checked": checked, "changed": changed, "taken_over": taken}
+    return {"checked": checked, "changed": changed, "taken_over": taken, "artist": by_artist}
 
 
 def _main_changed(db: Session, card: Card) -> bool:
-    """Something replaced the card on the main server since it was last sent there."""
+    """Something replaced the card on the main server since it was last sent there (also the artist's card, waiting
+    for a pick: that isn't logged as a change)."""
+    ep = card.episode
+    row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
+    if row is not None and row.on_server and row.judged_thumb == ep.server_thumb and ep.id in aura.known(db, ep.id):
+        return True
     ev = next(
         (
             e for e in db.scalars(
@@ -666,12 +889,9 @@ def keep_theirs(db: Session, server_id: int, episode_id: int, keep: bool = True)
         link.state = KEPT if keep else "stale"
         link.error = None
     card = db.scalars(select(Card).where(Card.episode_id == episode_id)).first()
-    if keep and mine and card is not None and card.status == "stale":
-        others = db.scalar(
-            select(EpisodeLink.id).where(EpisodeLink.episode_id == episode_id, EpisodeLink.state == "stale").limit(1)
-        )
-        if others is None and not _main_changed(db, card):
-            card.status = "applied"
+    if keep and mine and card is not None:
+        db.flush()
+        _leave_review(db, card)
     return len(mine)
 
 
@@ -690,7 +910,7 @@ def settled_status(db: Session, card: Card, was: str) -> str:
 
 
 _NEEDS = or_(EpisodeLink.state.in_(("", "failed")), and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None)))
-_WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, KEPT: 4, "sent": 5}
+_WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, KEPT: 4, ARTIST: 4, "sent": 5}
 
 
 def _covered(db: Session, show: Show, server_id: int, ep: Episode | None = None) -> dict[tuple[int, int], str]:
@@ -846,6 +1066,7 @@ def server_counts(db: Session, server_id: int) -> dict:
         "stale": by_state.get("stale", 0),
         "taken_over": by_state.get("taken_over", 0),
         "kept": by_state.get(KEPT, 0),
+        "artist": by_state.get(ARTIST, 0),
         "failed": by_state.get("failed", 0),
         "failed_why": why,
         "to_send": unsent,
@@ -871,7 +1092,7 @@ def sent_anywhere(db: Session, episode_id: int) -> bool:
 
 def has_unsent(db: Session, episode_id: int, by_hand: bool) -> bool:
     """Another server still needs this episode's card (so an applied card can be sent again)."""
-    states = ("", "failed", "stale", "taken_over") if by_hand else ("", "failed", "stale")
+    states = ("", "failed", "stale", "taken_over", ARTIST) if by_hand else ("", "failed", "stale")
     return db.scalar(
         select(EpisodeLink.id).join(MediaServer, MediaServer.id == EpisodeLink.server_id)
         .where(
@@ -885,6 +1106,7 @@ __all__ = [
     "LIB_4K",
     "card_states",
     "cards_to_send",
+    "check_artists",
     "check_links",
     "earlier_changes",
     "has_unsent",
@@ -898,6 +1120,7 @@ __all__ = [
     "send_late",
     "sent_anywhere",
     "set_hand_match",
+    "settle_artists",
     "restore",
     "send",
     "server_counts",

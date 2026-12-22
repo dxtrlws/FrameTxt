@@ -166,7 +166,7 @@ export type CardOnServer = {
   found: boolean;
   copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
   covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
-  state: "" | "sent" | "stale" | "taken_over" | "kept" | "failed";
+  state: "" | "sent" | "stale" | "taken_over" | "kept" | "artist" | "failed"; // artist: the artist's card shows there
   sent_version_id: number | null;
   sent_at: string | null;
   error: string | null;
@@ -182,7 +182,7 @@ export type MediaServerRow = {
   version: string | null;
   can_lock: boolean;
   last_sync_at: string | null;
-  counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; failed: number; failed_why: string | null; to_send: number };
+  counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; artist: number; failed: number; failed_why: string | null; to_send: number };
   sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
 };
 

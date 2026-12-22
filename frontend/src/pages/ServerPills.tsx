@@ -44,7 +44,7 @@ function onMain(ep: EpisodeRow): boolean {
 }
 
 /** What another server has of this card, in the pill's words. */
-function otherState(o: CardOnServer, ep: EpisodeRow): "covered" | "missing" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "kept" | "failed" {
+function otherState(o: CardOnServer, ep: EpisodeRow): "covered" | "missing" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "kept" | "artist" | "failed" {
   if (!o.found) return o.covered_by ? "covered" : "missing";
   if (o.state === "") return "unsent";
   if (o.state === "sent" && ep.version_id != null && o.sent_version_id !== ep.version_id) return "old";
@@ -55,7 +55,12 @@ function otherPill(o: CardOnServer, ep: EpisodeRow): Pill {
   const ready = onMain(ep); // otherwise it goes there when it's sent to the main server
   const tag = o.copies === 2 ? "TV · 4K" : o.copies > 2 ? `${o.copies} copies` : undefined;
   const base = { key: String(o.server_id), name: o.name, tag };
-  switch (otherState(o, ep)) {
+  const state = otherState(o, ep);
+  // The main server shows the artist's card and this one still has FrameTxt's: say whose it is
+  if (ep.main?.state === "artist" && (state === "sent" || state === "old")) return { ...base, tone: "sent", words: "FrameTxt's card", fix: false };
+  switch (state) {
+    case "artist":
+      return { ...base, tone: "kept", words: "artist's card", fix: false };
     case "sent":
       return { ...base, tone: "sent", words: null, fix: false };
     case "covered":
@@ -338,7 +343,7 @@ function OtherPanel({ ep, o, showFound, onDone }: { ep: EpisodeRow; o: CardOnSer
             : `Something on ${name} replaced the card, probably a metadata refresh.`}
         </Words>
         <Buttons error={error}>
-          <button type="button" className={MAIN_BTN} disabled={!!busy} onClick={sendHere("send", `Sending it to ${name} again.`)}>
+          <button type="button" className={MAIN_BTN} disabled={!!busy || !onMain(ep)} onClick={sendHere("send", `Sending it to ${name} again.`)}>
             {busy === "send" && <Spinner />} Send ours again
           </button>
           <button

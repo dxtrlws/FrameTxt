@@ -107,6 +107,21 @@ class Aura:
         self._get("/api/db", items_per_page=1)
         return health["version"]
 
+    def picture(self, image_id: str, modified_at: datetime | None) -> bytes:
+        """The artist's image, in a small copy (AURA only makes the widths its own pages use)."""
+        params = {"asset_id": image_id, "type": "titlecard", "quality": "optimized", "w": 640}
+        if modified_at is not None:
+            params["modified_date"] = modified_at.isoformat() + "Z"
+        try:
+            resp = self.session.get(f"{self.url}/api/images/mediux/item", params=params, timeout=self.timeout, allow_redirects=False)
+        except requests.RequestException as exc:
+            raise AuraError(f"Can't reach AURA at {self.url}. Check the address, and that AURA is running.", "unreachable") from exc
+        if resp.status_code in (401, 403):
+            raise AuraError("AURA didn't accept the API key. Copy it again from AURA's settings.", "unauthorized")
+        if resp.status_code != 200 or not resp.headers.get("Content-Type", "").startswith("image/") or not resp.content:
+            raise AuraError(f"AURA couldn't send the artist's image {image_id} (it answered {resp.status_code})")
+        return resp.content
+
     def saved(self, tmdb_id: int | None = None) -> list[Saved]:
         """Every title card saved in AURA (or one show's), by the show it's for."""
         params: dict[str, Any] = {"items_per_page": -1}
@@ -313,6 +328,60 @@ class Cover:
         }
 
 
+# -- the artist's image, for the other servers ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Theirs:
+    """The artist's card AURA has for an episode, wherever it's showing."""
+
+    creator: str
+    image_id: str
+    modified_at: datetime | None
+    key: str
+
+
+def known(db: Session, episode_id: int | None = None) -> dict[int, Theirs]:
+    """The artists' cards AURA has, by episode (or only this one's). None with AURA off, or for a show that ignores it."""
+    if not config(db).on:
+        return {}
+    stmt = (
+        select(ArtistCard).join(Episode, Episode.id == ArtistCard.episode_id).join(Show, Show.id == Episode.show_id)
+        .where(Show.aura_off.is_(False), ArtistCard.image_id != "")
+    )
+    if episode_id is not None:
+        stmt = stmt.where(ArtistCard.episode_id == episode_id)
+    return {r.episode_id: Theirs(r.creator, r.image_id, r.modified_at, r.image_key) for r in db.scalars(stmt)}
+
+
+class Pictures:
+    """The artists' images, from AURA, for one check. Once AURA can't be reached it isn't asked again."""
+
+    KEEP = 32  # an episode's copies on one server come close together
+
+    def __init__(self, db: Session) -> None:
+        self.aura = client(db)
+        self.down = False
+        self.have: dict[str, bytes | None] = {}
+
+    def get(self, theirs: Theirs) -> bytes | None:
+        """None: it couldn't be read now."""
+        if theirs.key in self.have:
+            return self.have[theirs.key]
+        if self.down:
+            return None
+        data = None
+        try:
+            data = self.aura.picture(theirs.image_id, theirs.modified_at)
+        except AuraError as exc:
+            self.down = exc.kind in ("unreachable", "unauthorized")
+            log.warning("The artist's image %s couldn't be read (%s)", theirs.image_id, exc)
+        if len(self.have) >= self.KEEP:
+            self.have.pop(next(iter(self.have)))
+        self.have[theirs.key] = data
+        return data
+
+
 # FrameTxt has a card for the episode (sent or not).
 FILLED = ("needs_review", "approved", "applied", "stale", "taken_over", "applying", "restoring")
 
@@ -512,7 +581,7 @@ def checking() -> bool:
 
 
 def start_check(*, background: bool = True) -> None:
-    """"Check AURA now": read AURA and the server's pictures, then the change check, in a thread."""
+    """"Check AURA now": read AURA and every server's pictures, then the change checks, in a thread."""
     if _checking.is_set():
         return
     _checking.set()
@@ -524,10 +593,12 @@ def start_check(*, background: bool = True) -> None:
 
 def _check() -> None:
     from . import plex_apply
+    from .servers import links
 
     try:
         if refresh(live=True):
             plex_apply.check_applied()
+            links.check_artists()
     except Exception as exc:  # noqa: BLE001 - shown in Settings → AURA
         log.exception("Checking AURA failed")
         with session_scope() as db:
@@ -605,6 +676,9 @@ def step_aside(db: Session, card: Card, row: ArtistCard | None, *, action: str =
 def settle(db: Session, show_ids: list[int] | None = None) -> int:
     """Bring every card's status in line with whose card is wanted. Cards on the server that changed are left to
     the change check (plex_apply.check_applied). Returns how many moved."""
+    from .servers import links
+
+    links.settle_artists(db, show_ids)
     cover = Cover(db, show_ids)
     moved = 0
     stmt = select(Card, Episode, Show).join(Episode, Episode.id == Card.episode_id).join(Show, Show.id == Episode.show_id)

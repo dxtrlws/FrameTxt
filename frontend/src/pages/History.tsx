@@ -20,6 +20,7 @@ const DOT: Record<string, string> = {
   card_restore_failed: "var(--color-failed)",
   card_failed: "var(--color-failed)",
   artist_took_over: "var(--color-artist)",
+  artist_on_server: "var(--color-artist)",
   artist_kept: "var(--color-artist)",
   artist_ask: "var(--color-artist)",
   own_card_picked: "var(--color-approved)",
@@ -149,6 +150,8 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: `Checked the cards on ${server().label}: ${d.changed} changed` };
     case "artist_took_over":
       return { title: `${artistCard(d.creator)} took over`, note: "FrameTxt's card is kept in case you want it back" };
+    case "artist_on_server":
+      return { title: `${artistCard(d.creator)} is on ${d.server}`, note: "FrameTxt leaves it alone" };
     case "artist_kept":
       return { title: "Kept the artist's card", note: d.creator ? `by ${d.creator}` : undefined };
     case "artist_ask":
