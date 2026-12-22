@@ -127,6 +127,7 @@ export function SeriesReview({ id }: { id: number }) {
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-review" /> to review</span>
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-approved" /> approved / on {server().label}</span>
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-stale" /> changed in {server().label}</span>
+          {all.some((e) => e.artist_covers) && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-artist" /> artist card</span>}
         </span>
       </div>
 

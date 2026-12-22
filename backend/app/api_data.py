@@ -102,7 +102,7 @@ async def import_settings(request: Request, db: Session = Depends(get_db)) -> di
 @router.post("/data/restore-all")
 def restore_all(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Put the original picture back for every card FrameTxt sent."""
-    cards = list(db.scalars(select(Card).where(Card.applied_version_id.is_not(None))))
+    cards = list(db.scalars(select(Card).where(Card.applied_version_id.is_not(None) | (Card.status == "artist"))))
     res = worker.enqueue_apply(db, cards, restore=True)
     events.log(db, "settings", "restore_all", None, queued=res["queued"])
     return res

@@ -92,6 +92,10 @@ class FakePlex:
         self.requests: list[str] = []
         self.uploads: dict[str, bytes] = {}  # thumb path -> uploaded bytes
         self.locked: set[str] = set()  # episode rating keys with thumb.locked
+        # False: the poster list always says an upload is selected (enough for most tests). True: it says what's
+        # really there: the upload when one is showing, a picture in the media folder, or else the agent's.
+        self.real_posters = False
+        self.media_folder: set[str] = set()  # episode rating keys whose picture is a file next to the video
         self.fail_labels = False  # label changes answer 500 (a Plex that won't change labels)
         self.agent_thumbs = {e["ratingKey"]: e["thumb"] for e in self.episodes}
         self._n = 0
@@ -197,14 +201,20 @@ class FakePlex:
                 if len(parts) == 4 and parts[:2] == ["library", "metadata"] and parts[3] == "posters":
                     # What Plex Web shows under Edit → Poster: two from the agents, one uploaded by an app.
                     rk = parts[2]
+                    upload = not state.real_posters or state.episode(rk)["thumb"] in state.uploads
+                    if upload and rk in state.media_folder:
+                        return self._json({"MediaContainer": {"size": 1, "Metadata": [
+                            {"key": f"/library/metadata/{rk}/file?url=media%3A%2F%2Fx.jpg", "ratingKey": "media://x.jpg",
+                             "provider": "com.plexapp.agents.localmedia", "selected": True},
+                        ]}})
                     return self._json(
                         {
                             "MediaContainer": {
                                 "size": 3,
                                 "Metadata": [
-                                    {"key": f"https://metadata-static.plex.tv/{rk}/a.jpg", "provider": "tv.plex.agents.series", "selected": False},
+                                    {"key": f"https://metadata-static.plex.tv/{rk}/a.jpg", "provider": "tv.plex.agents.series", "selected": not upload},
                                     {"key": f"metadata://posters/tmdb_{rk}_b", "provider": "tv.plex.agents.series", "selected": False},
-                                    {"key": f"/library/metadata/{rk}/file?url=upload%3A%2F%2Fposters%2Fx", "ratingKey": "upload://posters/x", "selected": True},
+                                    {"key": f"/library/metadata/{rk}/file?url=upload%3A%2F%2Fposters%2Fx", "ratingKey": "upload://posters/x", "selected": upload},
                                 ],
                             }
                         }

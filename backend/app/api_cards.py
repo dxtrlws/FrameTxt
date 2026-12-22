@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     assets,
+    aura,
     events,
     media,
     pipeline,
@@ -401,6 +402,7 @@ def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_
     for s in db.scalars(select(Still).where(Still.episode_id == card.episode_id)):
         s.chosen = s.id == still_id
     card.current_version_id = version.id
+    aura.by_hand(db, card.episode)
     card.status = "needs_review"
     events.log(db, "card", "card_edited", card.id, episode_id=card.episode_id, version=version_no, zone=doc["zone"], flags=version.flags)
     db.commit()
@@ -422,6 +424,7 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
         raise HTTPException(404, "Version not found")
     storage.render_path(db, version)  # drawn again if it was freed, so it can be sent to Plex
     card.current_version_id = version.id
+    aura.by_hand(db, card.episode)
     card.status = "needs_review"
     events.log(db, "card", "card_version_restored", card.id, episode_id=card.episode_id, version=version.version_no)
     db.commit()
@@ -437,6 +440,7 @@ def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     version = _current(db, card)
     if version is None:
         raise HTTPException(409, "This card has nothing to approve yet")
+    aura.by_hand(db, card.episode)
     if card.status != "applied":
         card.status = "approved"
     events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, version=version.version_no)
@@ -811,7 +815,10 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
     if body.card_ids is not None:
         stmt = stmt.where(Card.id.in_(body.card_ids))
     approved = 0
-    for card, ep in db.execute(stmt):
+    cover = aura.Cover(db, [show.id])
+    for card, ep in db.execute(stmt).all():
+        if cover.covered(ep, show):
+            continue  # an artist's card is there: picked one by one
         card.status = "approved"
         approved += 1
         events.log(db, "card", "card_approved", card.id, episode_id=ep.id, bulk=True)
@@ -838,6 +845,7 @@ def review_list(show_id: int | None = None, season: int | None = None, db: Sessi
     if season is not None:
         stmt = stmt.where(Episode.season == season)
     rows = list(db.execute(stmt))
+    cover = aura.Cover(db)
     rows.sort(key=lambda r: ((r[2].sort_title or r[2].title).casefold(), r[2].id, r[1].season == 0, r[1].season, r[1].number or 0))
     items = [
         {
@@ -849,6 +857,7 @@ def review_list(show_id: int | None = None, season: int | None = None, db: Sessi
             "flags": v.flags if v else [],
             "layout_source": v.layout_source if v else None,
             "custom_style": bool(card.style_overrides),
+            "artist": row.creator if (row := cover.artist(ep, show)) is not None else None,
         }
         for card, ep, show, v in rows
     ]

@@ -8,6 +8,19 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.2.0 · Not out yet
+
+### New
+- **Artists' title cards from AURA come first.** If you use AURA, connect it in Settings → AURA. FrameTxt leaves
+  episodes with an artist's card alone and fills in the ones they haven't made.
+- **Give the artist time.** New episodes of a show with an AURA set wait 7 days before FrameTxt lays them out. Pick
+  another wait, or none, in Settings → AURA.
+- **The artist catches up.** When their card arrives it takes over and FrameTxt's is kept, so you can go back to it. Or
+  choose Ask me each time and pick in Review.
+- **See what's missing.** Library shows whose cards each show has, with a "with missing cards" filter and a Most
+  missing sort.
+- **Match the artist's cards.** FrameTxt can find a title style close to theirs with one request to your AI model.
+
 ## 2.1.0 · Dec 19, 2026
 
 ### New

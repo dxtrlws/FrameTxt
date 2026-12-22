@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 from sqlalchemy import select
 
-from . import assets, events, kometa, local_thumbs, notify, servers, storage
+from . import assets, aura, events, kometa, local_thumbs, notify, servers, storage
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
 from .servers import links
@@ -46,6 +46,7 @@ def backup_original(card_id: int) -> int | None:
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
+        aura.before_backup(db, ep)
         if ep.original_thumb_asset_id:
             row = db.get(Asset, ep.original_thumb_asset_id)
             if row is not None and assets.abs_path(row).exists():
@@ -156,6 +157,17 @@ def restore_card(card_id: int, progress=None) -> None:
         if card is None:
             raise ApplyError("Card no longer exists", "not_found")
         ep = card.episode
+        aside = ep.id if card.applied_version_id is None else None
+    if aside is not None:
+        # It stepped aside for an artist's card, which stays on the main server: only the other places are cleared.
+        local_thumbs.after_restore(aside, say)
+        links.restore(card_id, say)
+        with session_scope() as db:
+            db.get(Card, card_id).status = "artist"
+        return
+    with session_scope() as db:
+        card = db.get(Card, card_id)
+        ep = card.episode
         library = db.get(Library, db.get(Show, ep.show_id).library_id)
         remote_id, section, episode_id = ep.remote_id, library.remote_key, ep.id
         row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
@@ -191,6 +203,7 @@ def restore_card(card_id: int, progress=None) -> None:
         card.applied_thumb_url = None
         ep.server_thumb = thumb
         ep.thumb_locked = False
+        aura.after_restore(db, ep)
         labels = {}
         if label_error is None:
             card.label_changes = None  # put back (or, with "Put labels back on Restore" off, left as they are)
@@ -320,9 +333,12 @@ def check_applied(client=None) -> dict:
     which stays out of Review and isn't checked or sent in bulk again, so the two apps don't
     take turns forever. Sending that one card by hand still works.
 
+    When it was replaced by an artist's card from AURA (aura.py), nothing is wrong: the card steps aside
+    ("artist"), or goes to Review for a pick when Settings says to ask.
+
     A card is only sent back when FrameTxt could compare both pictures and they differ: if
     its own picture or Plex's can't be read, the card stays on Plex and the log says why."""
-    changed = checked = moved = skipped = taken = redrawn = 0
+    changed = checked = moved = skipped = taken = redrawn = by_artist = 0
     replaced_eps: list[tuple[str, int | None, int | None]] = []  # for the "replaced on your server" message
     with session_scope() as db:
         rows = [
@@ -387,10 +403,19 @@ def check_applied(client=None) -> dict:
                 )
                 events.log(db, "card", "kometa_redrawn", card_id, episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1))
                 continue
+            who = {"source": "kometa", "provider": ""} if by_kometa == "replaced" else (replaced or {"source": "unknown", "provider": ""})
+            # Kometa's badges on a picture that isn't ours: whoever uploaded that picture, it was another app
+            artist = aura.replaced(db, card, "another_app" if by_kometa == "replaced" else who["source"])
+            if artist == "aside":
+                by_artist += 1
+                log.info("Card %s (Plex item %s): an artist's card from AURA took over (difference %.1f)", card_id, remote_id, diff)
+                continue
             changed += 1
             replaced_eps.append((card.episode.show.title, card.episode.season, card.episode.number))
+            if artist == "ask":
+                log.info("Card %s (Plex item %s): an artist's card from AURA replaced it; in Review for a pick", card_id, remote_id)
+                continue
             earlier = links.earlier_changes(db, card_id, None)  # on the main server only
-            who = {"source": "kometa", "provider": ""} if by_kometa == "replaced" else (replaced or {"source": "unknown", "provider": ""})
             details = dict(episode_id=ep_id, thumb=now, was=ours, difference=round(diff, 1), times=earlier + 1, **who)
             if earlier:
                 card.status = "taken_over"
@@ -411,8 +436,8 @@ def check_applied(client=None) -> dict:
                 events.log(db, "card", "plex_changed", card_id, **details)
     log.info(
         "Plex check done: %d checked, %d changed (%d taken over by another app), %d same picture under a new path, "
-        "%d redrawn by Kometa, %d couldn't be checked",
-        checked, changed, taken, moved, redrawn, skipped,
+        "%d redrawn by Kometa, %d replaced by an artist's card, %d couldn't be checked",
+        checked, changed, taken, moved, redrawn, by_artist, skipped,
     )
     if replaced_eps:
         n = len(replaced_eps)
@@ -421,4 +446,4 @@ def check_applied(client=None) -> dict:
             f"{notify.describe_episodes(replaced_eps)} {'now show' if n != 1 else 'now shows'} a different picture on your server.",
             page="/review", link_label="Open Review",
         )
-    return {"checked": checked, "changed": changed, "taken_over": taken, "kometa_redrawn": redrawn}
+    return {"checked": checked, "changed": changed, "taken_over": taken, "kometa_redrawn": redrawn, "artist": by_artist}

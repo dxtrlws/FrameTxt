@@ -41,6 +41,16 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   - `kometa.py` + `api_kometa.py`: Settings → Media server → Kometa and labels (Plex only, off by default). A send takes
     the `Overlay` label off and adds `FrameTxt` (`card.label_changes`, `episode_link.label_changes`), Restore undoes it,
     and the change check keeps a card Kometa drew its badges on as sent (`kometa_redrawn`). docs/Kometa-Plan.md.
+  - `aura.py` + `api_aura.py`: Settings → AURA (off by default; off changes nothing). Reads which episodes have an artist's
+    title card from AURA (read only; API as in its v1.2.0 source) after each sync, into `artist_card` and `show.aura_sets`.
+    Ask everything through `Cover`: *covered* = the server really shows the artist's card, not `episode.own_card` (someone
+    picked or worked on FrameTxt's) and not `show.aura_off`; *waiting* = the show has a set, no card yet, still in the wait
+    since `first_seen_at`. Bulk layouts, approvals and sends leave both alone (`worker._layout_skip`); one by hand works and
+    sets `own_card`. An artist's card over a sent one: status `artist` (FrameTxt's kept, out of Review), or `stale` for a
+    pick in Ask me each time. `aura.arrived` looks once more right before a send without review; if AURA can't be
+    read then, the card waits in Review. AURA not answering keeps what was last known and never fails a sync.
+    Frontend: `artist.tsx` (shared bits), `SettingsAura.tsx`, `ArtistCard.tsx` (`/cards/:id` of an `artist` card),
+    `MatchArtist.tsx` (`/shows/:id/match`: `ai/style_ai.match_style`, always one AI request, only on the button).
   - `local_thumbs.py`: Settings → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is
     also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file
     FrameTxt didn't write is copied into `/assets` first and put back; one changed since is left alone. Problems never
@@ -123,5 +133,6 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
   pointing at that table. A new migration needs `test_upgrading_keeps_cards` to cover its revision.
 - A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out.
 - UI copy: short, plain English, no jargon.
+- Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
 - Git: work on a feature branch; Dexter tests before merging to `main`. End commit messages with a
   `Co-Authored-By:` line for the model you are.

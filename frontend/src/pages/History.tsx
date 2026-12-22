@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, cardImage, epLabel, fmt, REPLACED_BY, type EventRow, type ShowRow } from "../api";
+import { artistCard, artistName } from "../artist";
 import { Link } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
@@ -18,6 +19,10 @@ const DOT: Record<string, string> = {
   card_apply_failed: "var(--color-failed)",
   card_restore_failed: "var(--color-failed)",
   card_failed: "var(--color-failed)",
+  artist_took_over: "var(--color-artist)",
+  artist_kept: "var(--color-artist)",
+  artist_ask: "var(--color-artist)",
+  own_card_picked: "var(--color-approved)",
   card_approved: "var(--color-approved)",
   show_approved: "var(--color-approved)",
 };
@@ -142,6 +147,26 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: "Still deleted" };
     case "plex_check":
       return { title: `Checked the cards on ${server().label}: ${d.changed} changed` };
+    case "artist_took_over":
+      return { title: `${artistCard(d.creator)} took over`, note: "FrameTxt's card is kept in case you want it back" };
+    case "artist_kept":
+      return { title: "Kept the artist's card", note: d.creator ? `by ${d.creator}` : undefined };
+    case "artist_ask":
+      return { title: `${artistCard(d.creator)} arrived`, note: "waiting in review for you to pick one" };
+    case "artist_gone":
+      return { title: `The artist's card isn't on ${server().label} any more`, note: "FrameTxt's card is back in review" };
+    case "artist_waited":
+      return { title: `Waited ${d.days} days for an artist card`, note: "FrameTxt fills it in" };
+    case "own_card_picked":
+      return { title: "Picked FrameTxt's card over the artist's" };
+    case "aura_saved":
+      return { title: "Changed AURA settings", note: d.on ? "on" : "off" };
+    case "aura_show_off":
+      return { title: "Ignoring AURA for this show" };
+    case "aura_show_on":
+      return { title: "Using AURA for this show again" };
+    case "style_matched":
+      return { title: `Matched the title style to ${artistName(d.creator)}'s cards`, note: d.font };
     default:
       return { title: e.action.replace(/_/g, " ") };
   }

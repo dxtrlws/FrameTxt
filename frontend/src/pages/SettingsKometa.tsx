@@ -266,7 +266,7 @@ export function KometaSection({ status }: { status: Status | null }) {
   );
 }
 
-function ModeRow({
+export function ModeRow({
   selected,
   onPick,
   title,

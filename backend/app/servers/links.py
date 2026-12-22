@@ -781,7 +781,7 @@ def show_states(db: Session, show: Show, episodes: list[Episode]) -> tuple[list[
 def main_states(db: Session, cards: list[Card]) -> dict[int, dict]:
     """What the main server has of each card (the show page's first pill), by card id, in two queries:
     state "none" (nothing to send yet) / unsent / old (an older version) / sent / stale / taken_over (something
-    replaced it there) / failed (the last send to it didn't work; `error` says why) / busy."""
+    replaced it there) / artist (an artist's card shows there, ours is kept) / failed (the last send to it didn't work; `error` says why) / busy."""
     ids = [c.id for c in cards]
     if not ids:
         return {}
@@ -806,6 +806,8 @@ def main_states(db: Session, cards: list[Card]) -> dict[int, dict]:
             state = "none"
         elif c.status in ("applying", "restoring"):
             state = "busy"
+        elif c.status == "artist":
+            state = "artist"  # an artist's card from AURA shows there; ours is kept
         elif main_changed and c.applied_version_id is not None:
             state = c.status
         elif c.applied_version_id is not None and c.applied_version_id == c.current_version_id:
@@ -862,6 +864,11 @@ def cards_to_send(db: Session, server_id: int) -> list[Card]:
     )
 
 
+def sent_anywhere(db: Session, episode_id: int) -> bool:
+    """FrameTxt's card is on another server."""
+    return db.scalar(select(EpisodeLink.id).where(EpisodeLink.episode_id == episode_id, EpisodeLink.state.in_(SENT)).limit(1)) is not None
+
+
 def has_unsent(db: Session, episode_id: int, by_hand: bool) -> bool:
     """Another server still needs this episode's card (so an applied card can be sent again)."""
     states = ("", "failed", "stale", "taken_over") if by_hand else ("", "failed", "stale")
@@ -889,6 +896,7 @@ __all__ = [
     "show_states",
     "missing_list",
     "send_late",
+    "sent_anywhere",
     "set_hand_match",
     "restore",
     "send",

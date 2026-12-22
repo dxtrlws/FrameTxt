@@ -113,6 +113,10 @@ class Show(Base):
     # Skipped: FrameTxt leaves the show (or these seasons) out of layouts; one episode laid out by hand still works.
     skipped: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     skipped_seasons: Mapped[list[int] | None] = mapped_column(JSON)
+    # AURA (aura.py): the title-card sets saved there for this show, [{"id", "title", "creator", "auto_download"}],
+    # and "Ignore AURA for this show".
+    aura_sets: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    aura_off: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     library: Mapped[Library] = relationship(back_populates="shows")
@@ -158,8 +162,42 @@ class Episode(Base):
     # When a sync first found it (None: from the library's first sync, or from before 1.14): New this week.
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
+    # AURA: "Use FrameTxt's card" (the artist's doesn't count for this episode any more), and since when a new
+    # episode is held back to give the artist time (None: not held).
+    own_card: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    artist_wait_from: Mapped[datetime | None] = mapped_column(DateTime)
+
     show: Mapped[Show] = relationship(back_populates="episodes")
     card: Mapped[Card | None] = relationship(back_populates="episode", uselist=False)
+
+
+class ArtistCard(Base):
+    """An artist's title card for an episode, saved in AURA (aura.py). One per episode.
+
+    `on_server`: the media server shows it now (None: not known yet). That was worked out for the picture in
+    `judged_thumb` and the image in `judged_image`, and is only asked again when one of them changes."""
+
+    __tablename__ = "artist_card"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), unique=True, nullable=False)
+    set_id: Mapped[str] = mapped_column(String(100), default="", server_default="", nullable=False)
+    set_title: Mapped[str] = mapped_column(String(300), default="", server_default="", nullable=False)
+    creator: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
+    image_id: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
+    modified_at: Mapped[datetime | None] = mapped_column(DateTime)  # the artist's last change to it
+    downloaded_at: Mapped[datetime | None] = mapped_column(DateTime)  # when AURA last put the set on the server
+    auto_download: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    on_server: Mapped[bool | None] = mapped_column(Boolean)
+    judged_thumb: Mapped[str | None] = mapped_column(String(500))
+    judged_image: Mapped[str | None] = mapped_column(String(250))
+    # The episode's backed-up original is this artist's card (FrameTxt's was sent over it by hand).
+    in_original: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    @property
+    def image_key(self) -> str:
+        return f"{self.image_id}@{self.modified_at.isoformat() if self.modified_at else ''}"
 
 
 class EpisodeLink(Base):
@@ -252,7 +290,8 @@ class Card(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     episode_id: Mapped[int] = mapped_column(ForeignKey("episode.id", ondelete="CASCADE"), unique=True, nullable=False)
-    # none / queued / generating / needs_review / approved / applied / failed / stale / taken_over
+    # none / queued / generating / needs_review / approved / applied / failed / stale / taken_over /
+    # artist (FrameTxt's card is kept while an artist's card from AURA is on the server)
     status: Mapped[str] = mapped_column(String(20), default="none", nullable=False, index=True)
     current_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_version_id: Mapped[int | None] = mapped_column(Integer)

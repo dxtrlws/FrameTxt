@@ -15,6 +15,12 @@ SYSTEM = (
     "titles look like they belong to the show. Reply with a single JSON object and nothing else."
 )
 
+SYSTEM_MATCH = (
+    "You are the title designer for FrameTxt, which writes each episode's title on its thumbnail. "
+    "An artist made title cards for some episodes of a show; your job is to describe their lettering so the "
+    "other episodes' cards match. Reply with a single JSON object and nothing else."
+)
+
 PROMPT = """The image shows the poster of the TV show "{title}" ({genres}).{which}
 Look closely at how the show's title is lettered on the poster and copy that lettering for the episode titles.
 
@@ -108,4 +114,67 @@ def design_style(
         except AIError as exc:
             raise AIError(_why(reply, meta), "bad_reply") from exc
     out["model"] = meta.get("model") or cfg.model  # shown in Title style: which model read the poster
+    return out
+
+
+MATCH_PROMPT = """The image shows {count} title cards an artist made for episodes of the TV show "{title}", one under the
+other. Each is a picture from the episode with the episode's title and a small line for its number.
+Describe the lettering they share, so FrameTxt can make cards for other episodes that blend in with them.
+
+Report:
+- title_font: the Google Fonts family that looks most like the episode titles' lettering. Match its shape
+  (condensed, wide, serif, slab, script and so on). Use the exact family name from fonts.google.com.
+- title_weight (100-900), title_case ("upper", "title" or "as_is"), title_tracking (letter spacing in em, -0.02 to 0.3)
+  and title_color (hex) of the episode titles.
+- effect: "none", "shadow", "glow" or "outline" (only what the titles have) and effect_color (hex).
+- text_position: where the text sits: {positions}.
+- label: how the small line is worded: {labels}. Pick the closest.
+- label_position: "above" or "below" the title.
+- label_font, label_weight, label_color, label_case, label_tracking: the small line's lettering.
+- shading: how the picture is darkened behind the text: "soft" (one side, softly), "gradient" (up from the bottom),
+  "vignette" (all around the edges) or "none".
+- reason: one short sentence describing the cards' lettering.
+
+{own}Reply with a single JSON object with exactly these keys: title_font, title_weight, title_case, title_tracking, title_color,
+effect, effect_color, text_position, label, label_position, label_font, label_weight, label_color, label_case, label_tracking,
+shading, reason."""
+
+
+def cards_image(cards: list[Image.Image], samples: list[Image.Image] | None = None) -> bytes:
+    """The artist's cards under each other, 960 px wide, and under them a sample of each of your own fonts."""
+    small = [c.convert("RGB").resize((960, 540), Image.Resampling.LANCZOS) for c in cards]
+    for s in samples or []:
+        s = s.convert("RGB")
+        if s.width > 960:
+            s.thumbnail((960, s.height))
+        small.append(s)
+    canvas = Image.new("RGB", (960, sum(s.height for s in small) + 12 * max(0, len(small) - 1)), (16, 16, 16))
+    y = 0
+    for s in small:
+        canvas.paste(s, (0, y))
+        y += s.height + 12
+    buf = io.BytesIO()
+    canvas.save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+def match_style(
+    cfg: ModelConfig, title: str, cards: list[Image.Image], positions: list[str], labels: dict[str, str],
+    own: list[tuple[str, Image.Image]] | None = None,
+) -> dict:
+    """The lettering of an artist's title cards. Always one request: the button says so."""
+    own = own or []
+    names = ", ".join(f'"{n}"' for n, _ in own)
+    prompt = MATCH_PROMPT.format(
+        count=len(cards), title=title, positions=", ".join(f'"{p}"' for p in positions),
+        labels=", ".join(f'"{k}" (like {v})' for k, v in labels.items()),
+        own=OWN.format(names=names).replace("poster's title", "titles'").replace("the poster", "the cards") if own else "",
+    )
+    meta: dict = {}
+    reply = ask_vision(cfg, cards_image(cards, [s for _, s in own]), SYSTEM_MATCH, prompt, meta)
+    try:
+        out = extract_json(reply)
+    except AIError as exc:
+        raise AIError(_why(reply, meta).replace(" twice", "").replace(",.", "."), "bad_reply") from exc
+    out["model"] = meta.get("model") or cfg.model
     return out

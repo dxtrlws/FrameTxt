@@ -120,6 +120,8 @@ export type Status = {
   new_episodes: { episodes: number; shows: number; new_shows: number };
   /** The newest Settings → Health check (the dot in the sidebar); null until the first one. */
   health: { state: "ok" | "warning" | "problem"; issues: number; checked_at: string } | null;
+  /** Artists' cards from AURA: null while Settings → AURA is off. */
+  aura: { checked_at: string | null; ok: boolean; checking: boolean } | null;
   /** Browsers that signed in from outside the home network, waiting for "Yes, it was me". */
   new_browsers: number;
   /** Approved cards not sent to Plex yet. */
@@ -215,6 +217,12 @@ export type EpisodeRow = {
   layout_source: "vision_model" | "rules" | "user" | null;
   flags?: string[];
   has_original?: boolean;
+  /** The artist's card from AURA the server shows; `artist_covers`: FrameTxt leaves the episode alone (false when you
+   *  picked FrameTxt's card). */
+  artist?: { creator: string; set_title: string } | null;
+  artist_covers?: boolean;
+  /** No card yet, and FrameTxt is giving the artist this many more days. */
+  artist_days_left?: number | null;
   /** Only on the show page, and only when cards go to other servers too: */
   applied_version_id?: number | null;
   main?: OnMainServer | null; // what the main server has (null: no card yet)
@@ -224,12 +232,45 @@ export type EpisodeRow = {
 /** What the main server has of a card: none (nothing to send yet) / unsent / old (an older version) / sent /
  *  stale / taken_over (something replaced it there) / failed (the last send didn't work) / busy. */
 export type OnMainServer = {
-  state: "none" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "failed" | "busy";
+  state: "none" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "failed" | "busy" | "artist"; // artist: an artist's card is there
   error: string | null;
 };
 
 /** Another server, on the show page: `show_found` is false when none of the show's episodes was found there. */
 export type ShowServer = { server_id: number; name: string; kind: string; show_found: boolean };
+
+/** A show's episodes by whose card they have (only with Settings → AURA on). */
+export type Coverage = { artist: number; frametxt: number; missing: number };
+
+/** GET/PUT /api/aura: Settings → AURA. */
+export type AuraSettings = {
+  on: boolean;
+  url: string;
+  has_key: boolean;
+  mode: "wins" | "ask";
+  wait_days: number;
+  waits: number[];
+  suggest_style: boolean;
+  checking: boolean;
+  last: { at: string | null; ok_at: string | null; version: string | null; error: string | null; kind: string | null } | null;
+  counts: Coverage | null;
+};
+export type AuraTest = { ok: boolean; error: string | null; kind: string | null; version: string | null };
+
+/** The show page's part from AURA: null when it's off or AURA has nothing for the show. */
+export type ShowAura = { off: boolean; creator: string; sets: number; suggest_style: boolean };
+
+/** /api/shows/{id}/style/match: the artist's cards, and after asking the AI model (POST) the style that comes closest. */
+export type StyleMatch = {
+  creator: string;
+  cards: { episode_id: number; season: number; number: number | null; title: string; thumb: string }[];
+  model: string | null;
+  problem: string | null;
+  ai_requests: number;
+  style?: TitleStyle;
+  previews?: StylePreview["previews"];
+  notes?: string[];
+};
 
 export type ShowRow = {
   id: number;
@@ -251,12 +292,15 @@ export type ShowRow = {
   waiting_titles: number;
   kometa_overlays: number;
   status_counts: Record<string, number>;
+  coverage: Coverage | null;
   strip_season: number | null;
   strip: EpisodeRow[];
 };
 
 export type ShowsResponse = {
   shows: ShowRow[];
+  /** Settings → AURA is on. */
+  aura: boolean;
   libraries: { id: number; title: string }[];
   totals: { shows: number; episodes: number; waiting_titles: number };
   /** New this week: episodes a sync first found in the last `days` days, newest first (up to 30). */
@@ -287,6 +331,7 @@ export type ShowDetailResponse = {
   };
   seasons: { season: number; episodes: EpisodeRow[]; skipped: boolean }[];
   placement: ShowPlacement;
+  aura: ShowAura | null;
   servers: ShowServer[]; // the other servers that get every card (empty with the main server alone)
 };
 
@@ -441,6 +486,16 @@ export type CardDetail = {
   versions: { id: number; version_no: number; created_at: string; layout_source: string }[];
   stills: { id: number; source: string; width: number; height: number; quality: number; chosen: boolean }[];
   last_error: string | null;
+  /** The artist's card from AURA the server shows for this episode, and what happened between the two (newest first). */
+  artist: {
+    creator: string;
+    set_title: string;
+    at: string | null;
+    covers: boolean;
+    history: {
+      id: number; action: string; ts: string; creator?: string; at?: string | null; since?: string; days?: number; filled_days?: number | null; replaced?: boolean;
+    }[];
+  } | null;
   /** The show's title style and what this episode changes on top of it. */
   style: CardStyle | null;
 };
@@ -497,6 +552,8 @@ export type ReviewItem = {
   layout_source: string | null;
   /** This episode has its own title style changes. */
   custom_style: boolean;
+  /** Who made the artist's card that's on the server now (Ask me each time). */
+  artist: string | null;
 };
 
 export type QueueJob = {

@@ -18,6 +18,8 @@
   --color-stale: #e0a86a;
   --color-subtle: #85858c;
   --color-gold: #f1c46b;
+  /* Made by an artist (their title cards from AURA), always. */
+  --color-artist: #b7a6f5;
   /* Secondary text and stronger edges, so pages don't hard-code greys that only work on dark. */
   --color-soft: #c8c8cc;
   --color-dim: #b4b4ba;
@@ -59,6 +61,7 @@
   --color-stale: #b5701f;
   --color-subtle: #86868d;
   --color-gold: #a87a12;
+  --color-artist: #6f55d0;
   --color-poster: #17171a;
   --color-on-poster: #ffffff;
   --color-soft: #3f3f46;

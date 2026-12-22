@@ -11,6 +11,8 @@ import {
   type TextPosition,
   type TitleStyle,
 } from "../api";
+import { artistName } from "../artist";
+import { Link } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { server } from "../server";
 
@@ -268,10 +270,12 @@ const CASES: [TitleStyle["title_case"], string][] = [
  * or set it by hand. Previews are free (rules placement, no AI calls); nothing changes on
  * your cards until you choose "Use for all episodes".
  */
-export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplied }: {
+export function TitleStyleDialog({ showId, showTitle, aiModel, artist, onClose, onApplied }: {
   showId: number;
   showTitle: string;
   aiModel: string | null;
+  /** Settings → AURA, Suggest the artist's style: whose cards this show's style could be matched to. */
+  artist?: string | null;
   onClose: () => void;
   onApplied: (message: string) => void;
 }) {
@@ -456,6 +460,16 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, onClose, onApplie
         ) : (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_1fr] lg:gap-7">
             <div className="flex flex-col gap-4">
+              {artist != null && (
+                <Link href={`/shows/${showId}/match`} className="flex items-center gap-3 rounded-xl border border-line bg-raised/50 p-4 hover:bg-raised">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-artist" />
+                  <span className="flex flex-1 flex-col gap-0.5">
+                    <span className="text-sm font-semibold">Match the artist's cards</span>
+                    <span className="text-xs text-muted">Find a title style close to {artistName(artist)}'s.</span>
+                  </span>
+                  <span aria-hidden className="text-muted">›</span>
+                </Link>
+              )}
               <div className="flex flex-col gap-2 rounded-xl border border-line bg-raised/50 p-4">
                 <p className="text-sm font-semibold">Matched to the poster</p>
                 <p className="text-xs text-muted">

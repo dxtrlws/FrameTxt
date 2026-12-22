@@ -232,6 +232,7 @@ const THUMBS = 8;
 function ShowRow({ group }: { group: ShowGroup }) {
   const { show, cards } = group;
   const more = cards.length - THUMBS;
+  const theirs = cards.filter((c) => c.status === "stale" && c.artist != null).length;
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-line px-4 py-4 first:border-t-0 md:flex-nowrap md:px-5">
       <Poster path={show.poster ?? null} title={show.title} />
@@ -242,9 +243,14 @@ function ShowRow({ group }: { group: ShowGroup }) {
         <span className="font-mono text-[11px] text-muted">
           {fmt(cards.length)} {cards.length === 1 ? "card" : "cards"} · {seasonsText(group.seasons)}
         </span>
-        {group.stale > 0 && (
+        {theirs > 0 && (
+          <span className="text-xs font-semibold text-artist">
+            {fmt(theirs)} {theirs === 1 ? "has" : "have"} an artist's card: pick one
+          </span>
+        )}
+        {group.stale - theirs > 0 && (
           <span className="text-xs text-muted">
-            {fmt(group.stale)} changed in {server().label} since {group.stale === 1 ? "it was" : "they were"} sent
+            {fmt(group.stale - theirs)} changed in {server().label} since {group.stale - theirs === 1 ? "it was" : "they were"} sent
           </span>
         )}
         <Link href={`/shows/${show.id}/series`} className="text-xs text-muted underline-offset-4 hover:text-text hover:underline">
