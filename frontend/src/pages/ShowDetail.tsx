@@ -61,7 +61,7 @@ const DOT: Record<string, string> = {
 };
 
 /** With AURA in play for the show: an episode nobody has made a card for, with the button that lays it out. */
-function MissingTile({ ep, onLayOut }: { ep: EpisodeRow; onLayOut: () => void }) {
+function MissingTile({ ep, onLayOut, pills }: { ep: EpisodeRow; onLayOut: () => void; pills?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const wait = ep.artist_days_left;
   return (
@@ -83,6 +83,7 @@ function MissingTile({ ep, onLayOut }: { ep: EpisodeRow; onLayOut: () => void })
         <span className="truncate text-[15px] leading-5 font-bold text-text">{ep.title}</span>
         <span className="text-[13px] leading-[18px] text-muted">{epLabel(ep.season, ep.number)}</span>
         <span className={cx("text-xs leading-[18px] font-semibold", wait ? "text-muted" : "text-stale")}>{wait ? waitingText(wait) : "Missing"}</span>
+        {pills}
       </div>
     </div>
   );
@@ -143,6 +144,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [approving, setApproving] = useState(false);
   const [sending, setSending] = useState(false);
   const [skipping, setSkipping] = useState(false);
+  const [askPutBack, setAskPutBack] = useState(false); // "Use AURA again" with FrameTxt's cards still over the artist's
 
   const posterSrc = plexImage(data?.show.poster ?? null, 300, 450);
   const color = usePosterColor(posterSrc);
@@ -198,6 +200,17 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
   // Nobody has made a card: left out by the bulk buttons while the artist has time (`artist_days_left`).
   const noCard = (e: EpisodeRow) => !e.waiting_title && !theirs(e) && !skips(e.season) && ["none", "failed"].includes(e.status);
+  const pills = (ep: EpisodeRow) =>
+    data.servers.length > 0 && (
+      <ServerPills
+        ep={ep}
+        servers={data.servers}
+        onDone={(m) => {
+          setNotice(m);
+          load();
+        }}
+      />
+    );
   const todo = all.filter((e) => noCard(e) && !e.artist_days_left).length;
   const covered = all.filter(theirs).length;
   const missing = all.filter(noCard).length;
@@ -206,6 +219,9 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const approved = all.filter((e) => e.status === "approved");
   const onPlex = all.filter((e) => !e.artist_pick && ["applied", "stale", "taken_over"].includes(e.status)).length;
   const picks = all.filter((e) => e.artist_pick).length;
+  const restorable = data.restorable; // on any server
+  const everywhere = [server().label, ...data.servers.filter((s) => s.show_found).map((s) => s.name)];
+  const places = everywhere.length > 1 ? `${everywhere.slice(0, -1).join(", ")} and ${everywhere[everywhere.length - 1]}` : everywhere[0];
   const takenOver = all.filter((e) => e.status === "taken_over").length;
 
   const sendAll = async () => {
@@ -227,7 +243,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
 
   const restoreAll = async () => {
     const keep = picks ? `\n\n${picks} waiting for you to pick a card ${picks === 1 ? "keeps" : "keep"} the artist's.` : "";
-    if (!window.confirm(`Put the original thumbnails back in ${server().label} for ${onPlex} episodes of ${show.title}?${server().canLock ? " Their thumbnails are unlocked again." : ""}${keep}`)) return;
+    if (!window.confirm(`Put the original thumbnails back on ${places} for ${restorable} ${restorable === 1 ? "episode" : "episodes"} of ${show.title}?${server().canLock ? " Their thumbnails are unlocked again." : ""}${keep}`)) return;
     setSending(true);
     try {
       const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/restore`, {});
@@ -333,10 +349,12 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   };
 
   /** Stop (or start again) going by AURA for this show. */
-  const ignoreAura = async (off: boolean) => {
+  const ignoreAura = async (off: boolean, putBack = false) => {
     if (off && !window.confirm(`Ignore AURA for ${show.title}? FrameTxt then treats its episodes as if no artist had made cards. Use this when the show's episodes are numbered differently in AURA.`)) return;
     try {
-      await api.put(`/api/shows/${show.id}/aura`, { off });
+      const r = await api.put<{ queued: number }>(`/api/shows/${show.id}/aura`, { off, put_back: putBack });
+      setAskPutBack(false);
+      if (r.queued) setNotice(`The artist's cards are being put back (${r.queued} ${r.queued === 1 ? "episode" : "episodes"}).`);
       await load();
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't change that.");
@@ -421,10 +439,29 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                   AURA has a set{data.aura.creator && ` by ${data.aura.creator}`} for this show, but no title cards on {server().label} yet.
                 </>
               )}{" "}
-              <button onClick={() => ignoreAura(!data.aura!.off)} className="font-semibold text-soft hover:text-text hover:underline">
+              <button onClick={() => (data.aura!.off && data.aura!.put_back > 0 ? setAskPutBack(true) : ignoreAura(!data.aura!.off))} className="font-semibold text-soft hover:text-text hover:underline">
                 {data.aura.off ? "Use AURA again" : "Ignore AURA for this show"}
               </button>
             </p>
+          )}
+          {askPutBack && data.aura?.off && (
+            <div role="group" aria-label="Use AURA again" className="flex flex-col gap-2.5 rounded-xl bg-raised px-4 py-3 text-sm">
+              <span className="text-text">
+                FrameTxt's cards went over the artist's for {data.aura.put_back} {data.aura.put_back === 1 ? "episode" : "episodes"}. Put the artist's{" "}
+                {data.aura.put_back === 1 ? "card" : "cards"} back on {places}?
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="primary" onClick={() => ignoreAura(false, true)} disabled={!!working} className="px-3.5 py-1.5 text-[13px]">
+                  Put {data.aura.put_back === 1 ? "it" : "them"} back
+                </Button>
+                <Button variant="secondary" onClick={() => ignoreAura(false)} className="px-3.5 py-1.5 text-[13px]">
+                  Leave FrameTxt's
+                </Button>
+                <Button variant="ghost" onClick={() => setAskPutBack(false)} className="px-3 py-1.5 text-[13px]">
+                  Cancel
+                </Button>
+              </div>
+            </div>
           )}
           {data.servers.length > 0 && (
             <ServerBoxes
@@ -508,7 +545,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               </button>
             )}
           </div>
-          {(done > 0 || onPlex > 0) && (
+          {(done > 0 || restorable > 0) && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <Link href={`/shows/${show.id}/series`} className="rounded-full px-3 py-1.5 font-semibold text-text hover:bg-raised">
                 Series review
@@ -518,7 +555,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                   Send {approved.length} to {server().label}
                 </Button>
               )}
-              {onPlex > 0 && (
+              {restorable > 0 && (
                 <Button variant="ghost" onClick={restoreAll} busy={sending} disabled={!!working} className="px-3 py-1.5 text-[13px]">
                   Restore originals
                 </Button>
@@ -579,24 +616,13 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         <div className={cx("grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-[18px] gap-y-6", skips(current.season) && "opacity-60")}>
           {current.episodes.map((ep) =>
             aura && ep.status === "none" && noCard(ep) ? (
-              <MissingTile key={ep.id} ep={ep} onLayOut={() => layOutOne(ep)} />
+              <MissingTile key={ep.id} ep={ep} onLayOut={() => layOutOne(ep)} pills={pills(ep)} />
             ) : (
             <EpisodeTile
               key={ep.id}
               ep={ep}
               onOpen={() => (ep.waiting_title ? layOutAnyway(ep) : ep.card_id && navigate(`/cards/${ep.card_id}`))}
-              pills={
-                data.servers.length > 0 && (
-                  <ServerPills
-                    ep={ep}
-                    servers={data.servers}
-                    onDone={(m) => {
-                      setNotice(m);
-                      load();
-                    }}
-                  />
-                )
-              }
+              pills={pills(ep)}
             />
             ),
           )}

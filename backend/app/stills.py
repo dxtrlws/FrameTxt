@@ -4,7 +4,9 @@ Sources, in the order they're tried by default:
 1. TMDB episode stills (needs a TMDB key). Tried first by default: Plex thumbnails
    are sometimes replaced by other apps (or, later, by FrameTxt itself).
 2. Plex's current thumbnail, unless switched off in Settings or the library is
-   spoiler-safe (Plex may have picked any frame of the episode).
+   spoiler-safe (Plex may have picked any frame of the episode). Never a card: an artist's
+   (AURA), FrameTxt's own or another app's upload already has a title on it, so Plex's own
+   pictures are used instead, also when such a card was saved as a still earlier.
 3. Frames grabbed from the video file with ffmpeg (needs /media mapped), only when
    1-2 gave nothing good, since it's the slowest.
 Settings → Stills → "Try first" can put Plex ahead of TMDB, or video frames first: then
@@ -34,7 +36,7 @@ from sqlalchemy.orm import Session
 
 from . import assets, media
 from .imaging.quality import assess
-from .models import Episode, Show, Still
+from .models import ArtistCard, Card, Episode, Event, Show, Still
 from .servers.base import ServerClient, ServerError
 from .tmdb import TMDB, TMDBError
 
@@ -118,15 +120,83 @@ def store_upload(db: Session, episode: Episode, data: bytes, source: str = "uplo
     return still
 
 
+def _artists_original(db: Session, episode: Episode) -> bool:
+    """The picture backed up before FrameTxt's first card is the artist's."""
+    row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == episode.id)).first()
+    return row is not None and bool(row.in_original) and episode.original_thumb_asset_id is not None
+
+
+def _shows_card(db: Session, episode: Episode) -> bool:
+    """The server shows an artist's card or FrameTxt's own right now, as far as FrameTxt knows."""
+    row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == episode.id)).first()
+    if row is not None and row.on_server and row.judged_thumb == episode.server_thumb:
+        return True
+    card = db.scalars(select(Card).where(Card.episode_id == episode.id)).first()
+    return card is not None and card.applied_version_id is not None and card.applied_thumb_url == episode.server_thumb
+
+
+def _uploads(db: Session, episode: Episode, plex: ServerClient | None) -> list[str]:
+    """The pictures apps uploaded for the episode. Empty when the server can't be asked or can't say (Jellyfin)."""
+    if plex is None:
+        return []
+    remote_id = episode.remote_id
+    db.commit()  # nothing held open while asking
+    try:
+        return [c["url"] for c in plex.thumb_choices(remote_id) if c["uploaded"]]
+    except ServerError as exc:
+        log.info("Episode %s: couldn't read its picture list (%s)", episode.id, exc)
+        return []
+
+
+def _put_back(db: Session, episode: Episode) -> bool:
+    """Restore uploaded the original again, so its being an upload doesn't say it was one to begin with."""
+    stmt = select(Event.id).join(Card, Card.id == Event.entity_id).where(
+        Event.entity_type == "card", Event.action == "card_restored", Card.episode_id == episode.id
+    )
+    return db.scalars(stmt.limit(1)).first() is not None
+
+
+def _uploaded(data: bytes, uploads: list[str]) -> bool:
+    """Plex names an upload after the picture's SHA-1."""
+    sha1 = hashlib.sha1(data, usedforsecurity=False).hexdigest()
+    return any(sha1 in url for url in uploads)
+
+
+def _without_cards(db: Session, episode: Episode, have: list[Still], plex: ServerClient | None) -> list[Still]:
+    """The episode's stills, minus the server's pictures that turn out to be cards with a title on them."""
+    if not any(s.source == "plex" for s in have):
+        return have
+    backup = db.get(assets.Asset, episode.original_thumb_asset_id) if episode.original_thumb_asset_id else None
+    original = backup.sha256 if backup is not None else None
+    artists, put_back = _artists_original(db, episode), _put_back(db, episode)
+    uploads = _uploads(db, episode, plex)
+    out = []
+    for s in have:
+        asset = db.get(assets.Asset, s.asset_id) if s.source == "plex" and s.asset_id else None
+        if asset is not None:
+            path, is_original = assets.abs_path(asset), asset.sha256 == original
+            if is_original and (artists or put_back):
+                card = artists
+            else:
+                card = bool(uploads) and path.exists() and _uploaded(path.read_bytes(), uploads)
+            if card:
+                log.info("Episode %s: still %s is a card with a title on it; not used", episode.id, s.id)
+                continue
+        out.append(s)
+    return out
+
+
 def fetch_plex_choices(db: Session, episode: Episode, plex: ServerClient, prefer: str = "tmdb", limit: int = 8) -> tuple[list[Still], int]:
     """Download every thumbnail Plex offers for the episode that an app didn't upload (those carry
     text: FrameTxt's own cards, Kometa, other card makers). Returns (stills, how many were skipped
     as uploads). Commits after each download."""
     choices = plex.thumb_choices(episode.remote_id)
-    skipped = sum(1 for c in choices if c["uploaded"])
+    shows_card = _shows_card(db, episode)  # the one shown is a card, also when the server can't say who put it there
+    theirs = [c for c in choices if not c["uploaded"] and not (shows_card and c["selected"])]
+    skipped = len(choices) - len(theirs)
     out: list[Still] = []
     db.commit()  # nothing held open during downloads
-    for c in [c for c in choices if not c["uploaded"]][:limit]:
+    for c in theirs[:limit]:
         try:
             s = _store(db, episode, "plex", plex.choice_image(c["url"]).content, prefer)
         except ServerError:
@@ -227,6 +297,7 @@ def gather(
     a set like {"tmdb"} re-fetches just those sources and keeps the rest."""
     refresh_set: set[str] = set(SOURCES) if refresh is True else set(refresh or ())
     have = [s for s in db.scalars(select(Still).where(Still.episode_id == episode.id, Still.hidden.is_(False))) if src.allowed(s.source)]
+    have = _without_cards(db, episode, have, src.plex)
     # With video frames first, an episode that has stills but no frames yet (e.g. stills fetched
     # before the setting changed, or by a Title style preview) gets frames now.
     wants_frames = src.prefer == "frame" and bool(episode.file_path) and not any(s.source == "frame" for s in have)
@@ -236,6 +307,7 @@ def gather(
     out: list[Still] = [s for s in have if s.source not in refresh_set]
     notes: list[str] = []
     fallback: set[str] = set()
+    uploads_only: list[bool] = []  # the server's picture is an app's upload, not known to be a card
 
     def fetch_tmdb() -> None:
         if src.tmdb is None:
@@ -263,7 +335,7 @@ def gather(
             if exc.kind == "unauthorized":
                 raise
 
-    def fetch_plex(last_resort: bool = False) -> None:
+    def fetch_plex(last_resort: bool = False, cards_too: bool = False) -> None:
         if src.plex is None:
             notes.append("plex_not_connected")
             return
@@ -279,7 +351,19 @@ def gather(
             if backup is not None and assets.abs_path(backup).exists():
                 data = assets.abs_path(backup).read_bytes()
             else:
+                backup = None
                 data = src.plex.image(episode.server_thumb).content
+            card = _artists_original(db, episode) if backup is not None else _shows_card(db, episode)
+            known = card or cards_too or (backup is not None and _put_back(db, episode))
+            uploads = [] if known else _uploads(db, episode, src.plex)
+            if card or _uploaded(data, uploads) or (backup is None and episode.server_thumb in uploads):
+                if "plex_card" not in notes:
+                    notes.append("plex_card")
+                if not card:
+                    uploads_only.append(True)
+                if src.prefer == "plex" or _best(out) < GOOD_ENOUGH:
+                    out.extend(s for s in fetch_plex_choices(db, episode, src.plex, src.prefer, limit=4)[0] if s not in out)
+                return
             s = _store(db, episode, "plex", data, src.prefer)
             if s and s not in out:
                 out.append(s)
@@ -340,5 +424,7 @@ def gather(
         fetch_frames(last_resort=True)
     if not out and not src.allowed("plex") and src.last_resort("plex"):
         fetch_plex(last_resort=True)
+    if not out and uploads_only:
+        fetch_plex(last_resort=True, cards_too=True)
 
     return Gathered(out, notes, fallback)

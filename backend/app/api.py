@@ -153,7 +153,7 @@ def _aura_status(db: Session) -> dict[str, Any] | None:
     if not aura.config(db).on:
         return None
     was = aura.last(db)
-    return {"checked_at": was.get("ok_at"), "ok": bool(was) and not was.get("error"), "checking": aura.checking()}
+    return {"checked_at": was.get("ok_at"), "ok": bool(was) and not was.get("error"), "checking": aura.checking(), "progress": aura.progress()}
 
 
 def _new_count(db: Session) -> dict[str, int]:
@@ -538,7 +538,7 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         row = _ep_out(ep, st, waiting, cover, show)
         if others:
             row["applied_version_id"] = st.applied_version_id if st else None
-            row["main"] = on_main.get(st.id) if st else None
+            row["main"] = links.main_artist_state(cover, ep, st, show) or (on_main.get(st.id) if st else None)
             row["others"] = on_others.get(ep.id, [])
         seasons[ep.season].append(row)
     ordered = sorted(seasons.items(), key=lambda kv: (kv[0] == 0, kv[0]))  # specials last
@@ -557,11 +557,13 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         "seasons": [{"season": n, "episodes": eps, "skipped": n in (show.skipped_seasons or [])} for n, eps in ordered],
         "placement": placement.show_info(db, show),
         "servers": others,  # the other servers (empty with the main server alone)
-        "aura": _show_aura(show, cover, pairs),
+        "aura": _show_aura(db, show, cover, pairs),
+        # Cards "Restore originals" puts an original back for, on any server (not the ones waiting for a pick)
+        "restorable": sum(not cover.to_pick(c.episode, c, show) for c in worker.restorable(db, [c for _, c in pairs if c is not None])),
     }
 
 
-def _show_aura(show: Show, cover: aura.Cover, pairs: list[tuple[Episode, Card | None]]) -> dict[str, Any] | None:
+def _show_aura(db: Session, show: Show, cover: aura.Cover, pairs: list[tuple[Episode, Card | None]]) -> dict[str, Any] | None:
     """The show page's part from AURA. None when AURA is off or has nothing for the show."""
     if not cover.cfg.on or not (show.aura_off or show.aura_sets or any(e.id in cover.rows for e, _ in pairs)):
         return None
@@ -572,6 +574,7 @@ def _show_aura(show: Show, cover: aura.Cover, pairs: list[tuple[Episode, Card | 
         "creator": aura.creator_of(cover, show, eps),
         "sets": len(show.aura_sets or []),
         "suggest_style": cover.cfg.suggest_style and cards > 0,
+        "put_back": len(worker.over_artists(db, show)) if show.aura_off else 0,  # what "Use AURA again" can put back
     }
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -201,6 +202,8 @@ class FakePlex:
                 if len(parts) == 4 and parts[:2] == ["library", "metadata"] and parts[3] == "posters":
                     # What Plex Web shows under Edit → Poster: two from the agents, one uploaded by an app.
                     rk = parts[2]
+                    # Plex names an upload after the picture's SHA-1.
+                    names = [hashlib.sha1(b).hexdigest() for p, b in state.uploads.items() if p.startswith(f"/library/metadata/{rk}/")]
                     upload = not state.real_posters or state.episode(rk)["thumb"] in state.uploads
                     if upload and rk in state.media_folder:
                         return self._json({"MediaContainer": {"size": 1, "Metadata": [
@@ -214,7 +217,7 @@ class FakePlex:
                                 "Metadata": [
                                     {"key": f"https://metadata-static.plex.tv/{rk}/a.jpg", "provider": "tv.plex.agents.series", "selected": not upload},
                                     {"key": f"metadata://posters/tmdb_{rk}_b", "provider": "tv.plex.agents.series", "selected": False},
-                                    {"key": f"/library/metadata/{rk}/file?url=upload%3A%2F%2Fposters%2Fx", "ratingKey": "upload://posters/x", "selected": upload},
+                                    {"key": f"/library/metadata/{rk}/file?url=upload%3A%2F%2Fposters%2F{'-'.join(names) or 'x'}", "ratingKey": "upload://posters/x", "selected": upload},
                                 ],
                             }
                         }

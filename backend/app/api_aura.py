@@ -27,6 +27,7 @@ def _out(db: Session) -> dict[str, Any]:
         "waits": list(aura.WAITS),
         "suggest_style": cfg.suggest_style,
         "checking": aura.checking(),
+        "progress": aura.progress(),
         "last": {k: was.get(k) for k in ("at", "ok_at", "version", "error", "kind")} if was else None,
         "counts": aura.library_counts(db) if cfg.on and was.get("ok_at") else None,
     }
@@ -117,6 +118,7 @@ def check_aura(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 class ShowBody(BaseModel):
     off: bool
+    put_back: bool = False  # using AURA again: also put the artist's cards back where FrameTxt's went over them
 
 
 @router.put("/shows/{show_id}/aura")
@@ -129,8 +131,11 @@ def show_aura(show_id: int, body: ShowBody, db: Session = Depends(get_db)) -> di
     db.flush()
     events.log(db, "show", "aura_show_off" if body.off else "aura_show_on", show.id)
     moved = aura.settle(db, [show.id])
+    queued = 0
+    if body.put_back and not body.off:
+        queued = worker.enqueue_apply(db, worker.over_artists(db, show), restore=True)["queued"]
     db.commit()
-    return {"off": show.aura_off, "moved": moved}
+    return {"off": show.aura_off, "moved": moved, "queued": queued}
 
 
 class PickBody(BaseModel):

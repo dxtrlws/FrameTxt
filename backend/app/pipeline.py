@@ -54,6 +54,7 @@ _NOTES = {
     "tmdb_show_not_found": "show not found on TMDB",
     "no_tmdb_key": "no TMDB key in Settings",
     "plex_thumb_unusable": "{server}'s thumbnail is a placeholder or too small",
+    "plex_card": "{server}'s picture already has a title on it",
     "plex_off": "{server} thumbnails are off in Settings",
     "plex_spoiler_safe": "spoiler-safe show, so {server}'s thumbnail isn't used",
     "plex_no_thumb": "{server} has no thumbnail for this episode",

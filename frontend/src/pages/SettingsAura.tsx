@@ -36,22 +36,23 @@ export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void>
     };
   }, [take]);
 
-  // While AURA is being read, look again until the numbers are in.
+  // While AURA is being read, or a sync looks at the other servers, look again until the numbers are in.
   const checking = !!st?.checking;
+  const looking = checking || !!st?.progress;
   useEffect(() => {
-    if (!checking) return;
+    if (!looking) return;
     const t = window.setInterval(() => {
       api.get<AuraSettings>("/api/aura").then(
         (s) => {
           if (!alive.current) return;
           setSt(s);
-          if (!s.checking) void onChanged();
+          if (!s.checking && !s.progress) void onChanged();
         },
         () => undefined,
       );
     }, 1500);
     return () => window.clearInterval(t);
-  }, [checking, onChanged]);
+  }, [looking, onChanged]);
 
   const put = async (patch: Partial<AuraSettings>, connection?: { url: string; key: string | null }) => {
     if (!st) return false;
@@ -226,6 +227,7 @@ export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void>
                 {(checking || busy === "check") && <Spinner />} {checking ? "Checking AURA…" : "Check AURA now"}
               </button>
             </div>
+            {st.progress && <p className="text-[13px] text-muted">{st.progress}</p>}
             <div className="grid grid-cols-3 gap-3">
               <Stat n={st.counts?.artist} color="text-artist" label="episodes with an artist card" />
               <Stat n={st.counts?.frametxt} color="text-approved" label="gaps filled by FrameTxt" />

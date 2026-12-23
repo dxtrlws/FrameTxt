@@ -138,6 +138,7 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
         card.applied_thumb_url = thumb
         ep.server_thumb = thumb
         ep.thumb_locked = locked
+        aura.after_send(db, ep)
         labels = {}
         if added or removed:
             card.label_changes = kometa.merge(card.label_changes, added, removed)
@@ -170,11 +171,14 @@ def restore_card(card_id: int, progress=None) -> None:
             card.status = "restoring"
             aside = ep.id
     if aside is not None:
-        # It stepped aside for an artist's card, which stays on the main server: only the other places are cleared.
+        # It stepped aside for an artist's card, which stays on the main server, or the main server has its original
+        # back already: only the other places are cleared.
         local_thumbs.after_restore(aside, say)
         links.restore(card_id, say)
         with session_scope() as db:
-            db.get(Card, card_id).status = "artist"
+            card = db.get(Card, card_id)
+            artist = aura.Cover(db, [card.episode.show_id]).artist(card.episode)
+            card.status = "artist" if artist is not None else "approved"
         return
     with session_scope() as db:
         card = db.get(Card, card_id)

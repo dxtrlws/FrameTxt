@@ -184,7 +184,7 @@ def test_covered_only_when_the_server_shows_it(client, fake_plex, fake_aura):
     assert eps[1, 2]["artist"] is None
     row, detail = _show(client)
     assert row["coverage"] == {"artist": 1, "frametxt": 0, "missing": 1}  # E3 has no real title yet
-    assert detail["aura"] == {"off": False, "creator": "NorthPier", "sets": 1, "suggest_style": False}
+    assert detail["aura"] == {"off": False, "creator": "NorthPier", "sets": 1, "suggest_style": False, "put_back": 0}
     assert client.get("/api/aura").json()["counts"]["artist"] == 1
     # The server isn't asked again while nothing changed.
     before = sum("/posters" in r for r in fake_plex.requests)
