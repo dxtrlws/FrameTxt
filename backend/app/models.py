@@ -151,6 +151,9 @@ class Episode(Base):
     kometa_overlay: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # The server's picture as it was before FrameTxt's first upload (Restore puts it back).
     original_thumb_asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id", ondelete="SET NULL"))
+    # That original was an app's upload, so it likely has a title on it (None: not known). Asked when it's backed up:
+    # after Restore the server says "upload" for any original.
+    original_uploaded: Mapped[bool | None] = mapped_column(Boolean)
     # The card saved next to the video for other media servers ("<video>-thumb.jpg", local_thumbs.py):
     # the file FrameTxt wrote (container path and its SHA-256), a byte-for-byte copy of a file that
     # was there before (put back on Restore), and the last problem saving or removing it.

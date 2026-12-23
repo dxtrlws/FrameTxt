@@ -214,7 +214,7 @@ def move(db: Session, old: MediaServer, new: MediaServer, catalog: Catalog) -> d
     db.execute(delete(ArtistCard).where(ArtistCard.episode_id.in_(kept_ids)).execution_options(synchronize_session=False))
     for ep in db.scalars(select(Episode).where(Episode.id.in_(kept_ids))):
         info = p.episodes[ep.id]
-        ep.original_thumb_asset_id = None
+        ep.original_thumb_asset_id = ep.original_uploaded = None
         ep.thumb_locked = False
         ep.kometa_overlay = info.has_kometa_overlay
         ep.server_thumb = info.thumb_ref

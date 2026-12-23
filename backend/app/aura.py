@@ -815,6 +815,12 @@ def keep(db: Session, card: Card, row: ArtistCard) -> None:
         step_aside(db, card, row, action="artist_kept")
 
 
+def original_is_artists(db: Session, ep: Episode) -> bool:
+    """The picture backed up from the main server before FrameTxt's card is the artist's."""
+    row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
+    return row is not None and row.in_original and ep.original_thumb_asset_id is not None
+
+
 def before_backup(db: Session, ep: Episode) -> None:
     """FrameTxt's card is about to go over the artist's, by hand. Restore should bring the artist's back, not
     the picture from before both, so it's backed up now."""
@@ -835,12 +841,12 @@ def after_send(db: Session, ep: Episode) -> None:
         row.on_server, row.judged_thumb, row.judged_image = False, ep.server_thumb, row.image_key
 
 
-def after_restore(db: Session, ep: Episode) -> None:
+def after_restore(db: Session, ep: Episode, had_backup: bool) -> None:
     """The original is back, uploaded by FrameTxt: it's only the artist's card if that was the one backed up."""
     ep.own_card = False
     row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
     if row is not None:
-        row.on_server, row.judged_thumb, row.judged_image = row.in_original, ep.server_thumb, row.image_key
+        row.on_server, row.judged_thumb, row.judged_image = row.in_original and had_backup, ep.server_thumb, row.image_key
 
 
 # -- holding new episodes --------------------------------------------------------------------

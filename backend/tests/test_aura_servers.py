@@ -594,8 +594,7 @@ def test_ignoring_aura_while_its_down(s, older):
     _send(s.client, s.card)
     assert s.states()["tofa"] == "sent" and s.tofa.picture(uid(100 + s.n)) == s.render
     _restore(s)
-    if not older:
-        assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs)
+    assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs), "what was there is kept, also in place of an older original"
 
 
 def test_restore_brings_an_upload_back_without_aura(s):
@@ -696,6 +695,92 @@ def test_laying_out_over_an_artists_card_never_uses_it_as_the_still(s):
             assert db.get(Card, s.card).status == "needs_review"
             used = db.query(Still).filter_by(episode_id=s.ep, chosen=True).one()
             assert assets.abs_path(db.get(Asset, used.asset_id)).read_bytes() != theirs
+
+
+@pytest.mark.parametrize("how", ["ignored", "aura_off"])
+def test_restore_stays_while_another_server_has_the_card(s, how):
+    """The artist's card came back on Plex only; then AURA is ignored or switched off."""
+    _over_the_artists(s)
+    _ignore(s, False)
+    s.plex.change_thumb(f"10{s.n}", _again(s.theirs, 80))
+    s.sync()
+    assert s.status() == "artist" and s.states() == {"tofa": "sent", "jellyfin": "sent"}
+    if how == "ignored":
+        _ignore(s, True)
+        assert _page(s)[0]["aura"]["put_back"] == 1
+    else:
+        s.client.put("/api/aura", json={"on": False, "url": s.aura.url})
+    assert s.status() == "needs_review" and _page(s)[0]["restorable"] == 1
+    assert s.client.get(f"/api/cards/{s.card}").json()["card"]["restorable"]
+    on_plex = _on_plex(s)
+    _restore(s)
+    assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs) and _same(s.jellyfin.pictures[gid(100 + s.n)], s.theirs)
+    assert _on_plex(s) == on_plex and s.status() == "needs_review", "Restore doesn't approve it"
+    assert _page(s)[0]["restorable"] == 0
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_laying_out_after_a_failed_restore_keeps_restore(s, monkeypatch, cancel):
+    from app import worker
+    from app.db import session_scope
+    from app.servers.base import ServerError
+    from app.servers.tofa import TofaClient
+
+    s.aura_has()
+    s.on_tofa()
+    s.sync()
+    _use_frametxts(s, "tofa")
+
+    def refuse(self, *_a):
+        raise ServerError("Tofa is full")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(TofaClient, "upload_thumb", refuse)
+        _restore(s)
+    s.client.post(f"/api/episodes/{s.ep}/layout", json={})
+    _drain()
+    assert s.status() == "needs_review" and _page(s)[0]["restorable"] == 1
+    if cancel:
+        assert s.client.post(f"/api/cards/{s.card}/restore").status_code == 200
+        with session_scope() as db:
+            worker.cancel_queued(db)
+        assert s.status() == "needs_review"
+    _restore(s)
+    assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs) and s.status() == "needs_review"
+
+
+def test_restore_on_a_main_tofa(client, fake_tofa, fake_aura):  # noqa: F811
+    """Tofa as the main server doesn't go back to the artist's upload by itself either."""
+    from test_tofa import _setup
+
+    show, eps = _setup(client, fake_tofa)
+    ep, n = eps[0], eps[0]["number"]
+    fake_aura.routes[("GET", "/api/images/mediux/item")] = lambda r: fake_aura._authed(r, lambda _r: (200, _noise(3)))
+    fake_aura.show([(1, n)], downloaded="2099-01-01T00:00:00Z", modified=OLD)
+    fake_tofa.change_picture(uid(100 + n), _again(_noise(3)))
+    client.post("/api/sync")
+    _on(client, fake_aura)
+    assert _status(client, ep["card_id"]) == "artist"
+    show_id = client.get(f"/api/cards/{ep['card_id']}").json()["episode"]["show_id"]
+    client.put(f"/api/shows/{show_id}/aura", json={"off": True})
+    _send(client, ep["card_id"])
+    assert fake_tofa.picture(uid(100 + n)) == client.get(f"/api/cards/{ep['card_id']}/render").content
+    assert client.put(f"/api/shows/{show_id}/aura", json={"off": False, "put_back": True}).json()["queued"] == 1
+    _drain()
+    assert _same(fake_tofa.picture(uid(100 + n)), _noise(3)) and _status(client, ep["card_id"]) == "artist"
+
+
+def test_another_apps_upload_comes_back_on_a_main_tofa(client, fake_tofa):  # noqa: F811
+    from test_tofa import _setup
+
+    _, eps = _setup(client, fake_tofa)
+    n = eps[0]["number"]
+    fake_tofa.change_picture(uid(100 + n), _other())
+    client.post("/api/sync")
+    _send(client, eps[0]["card_id"])
+    client.post(f"/api/cards/{eps[0]['card_id']}/restore")
+    _drain()
+    assert _same(fake_tofa.picture(uid(100 + n)), _other())
 
 
 # -- episodes with only an artist's card (#84) --------------------------------------------------

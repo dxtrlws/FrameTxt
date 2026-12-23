@@ -51,7 +51,7 @@ def backup_original(card_id: int) -> int | None:
             row = db.get(Asset, ep.original_thumb_asset_id)
             if row is not None and assets.abs_path(row).exists():
                 return row.id
-        thumb = ep.server_thumb
+        thumb, remote_id = ep.server_thumb, ep.remote_id
         client = _client(db)
     if not thumb:
         return None
@@ -60,10 +60,12 @@ def backup_original(card_id: int) -> int | None:
         Image.open(io.BytesIO(data)).verify()
     except Exception as exc:  # noqa: BLE001
         raise ApplyError(f"{client.label}'s current thumbnail couldn't be read, so it wasn't backed up; nothing was sent") from exc
+    source = what_replaced(client, remote_id)["source"]
     with session_scope() as db:
         row = assets.save_image(db, "original_thumb", data, max_width=4096)
         ep = db.get(Card, card_id).episode
         ep.original_thumb_asset_id = row.id
+        ep.original_uploaded = None if source == "unknown" else source == "another_app"
         events.log(db, "episode", "original_backed_up", ep.id, asset_id=row.id, sha256=row.sha256)
         return row.id
 
@@ -156,7 +158,8 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
     links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)  # problems stay on each server's link
 
 
-def restore_card(card_id: int, progress=None) -> None:
+def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
+    """`was`: the status to go back to when only other places are cleared (a card nobody approved yet)."""
     say = progress or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -178,7 +181,7 @@ def restore_card(card_id: int, progress=None) -> None:
         with session_scope() as db:
             card = db.get(Card, card_id)
             artist = aura.Cover(db, [card.episode.show_id]).artist(card.episode)
-            card.status = "artist" if artist is not None else "approved"
+            card.status = "artist" if artist is not None else was or "approved"
         return
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -187,14 +190,17 @@ def restore_card(card_id: int, progress=None) -> None:
         remote_id, section, episode_id = ep.remote_id, library.remote_key, ep.id
         row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
         original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
+        # An upload (the artist's card, another app's) doesn't come back by itself on Tofa
+        was_upload = bool(ep.original_uploaded) or aura.original_is_artists(db, ep)
         sent = card.applied_thumb_url
         label_changes = card.label_changes
         undo_labels = kometa.undo_on_restore(db)
         client = _client(db)
     if client.capabilities.removes_upload:
-        # Tofa: delete the card's upload and Tofa shows what it would by itself (nothing is uploaded back)
+        # Tofa: delete the card's upload and Tofa shows what it would by itself
         say("Removing the card")
         client.remove_upload(remote_id, sent)
+        links.put_upload_back(client, remote_id, original, was_upload)
         how = "card's upload removed"
     elif original is not None:
         say("Putting the original back")
@@ -218,7 +224,7 @@ def restore_card(card_id: int, progress=None) -> None:
         card.applied_thumb_url = None
         ep.server_thumb = thumb
         ep.thumb_locked = False
-        aura.after_restore(db, ep)
+        aura.after_restore(db, ep, original is not None)
         if card.current_version_id and aura.Cover(db, [ep.show_id]).covered(ep):
             card.status = "artist"  # the original was the artist's card: nothing to send or review
         labels = {}

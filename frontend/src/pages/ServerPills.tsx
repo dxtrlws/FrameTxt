@@ -390,7 +390,11 @@ function OtherPanel({ ep, o, showFound, onDone }: { ep: EpisodeRow; o: CardOnSer
   if (state === "failed")
     return (
       <Panel title={`Couldn't send to ${name}`}>
-        <Words>Nothing changed there. {name} may have been restarting or out of reach.</Words>
+        <Words>
+          {o.sent_version_id != null
+            ? `The card got there, but ${name} had a problem right after. Try again to finish.`
+            : `Nothing changed there. ${name} may have been restarting or out of reach.`}
+        </Words>
         <Why error={o.error} />
         <Buttons error={error}>
           <button type="button" className={MAIN_BTN} disabled={!!busy || !onMain(ep)} onClick={sendHere("send", `Trying ${name} again.`)}>
