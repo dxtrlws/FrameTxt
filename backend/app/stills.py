@@ -34,7 +34,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, media
+from . import assets, aura, media
 from .imaging.quality import assess
 from .models import ArtistCard, Card, Episode, Event, Show, Still
 from .servers.base import ServerClient, ServerError
@@ -120,12 +120,6 @@ def store_upload(db: Session, episode: Episode, data: bytes, source: str = "uplo
     return still
 
 
-def _artists_original(db: Session, episode: Episode) -> bool:
-    """The picture backed up before FrameTxt's first card is the artist's."""
-    row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == episode.id)).first()
-    return row is not None and bool(row.in_original) and episode.original_thumb_asset_id is not None
-
-
 def _shows_card(db: Session, episode: Episode) -> bool:
     """The server shows an artist's card or FrameTxt's own right now, as far as FrameTxt knows."""
     row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == episode.id)).first()
@@ -149,11 +143,18 @@ def _uploads(db: Session, episode: Episode, plex: ServerClient | None) -> list[s
 
 
 def _put_back(db: Session, episode: Episode) -> bool:
-    """Restore uploaded the original again, so its being an upload doesn't say it was one to begin with."""
-    stmt = select(Event.id).join(Card, Card.id == Event.entity_id).where(
+    """Restore uploaded the original to the main server again, so its being an upload now doesn't say it was one."""
+    stmt = select(Event.details).join(Card, Card.id == Event.entity_id).where(
         Event.entity_type == "card", Event.action == "card_restored", Card.episode_id == episode.id
     )
-    return db.scalars(stmt.limit(1)).first() is not None
+    return any(not (details or {}).get("server_id") for details in db.scalars(stmt))
+
+
+def _original_uploaded(db: Session, episode: Episode, data: bytes, uploads: list[str]) -> bool:
+    """The backed-up original was an app's upload. Kept with it; worked out for one backed up before 2.3."""
+    if episode.original_uploaded is not None:
+        return episode.original_uploaded
+    return not _put_back(db, episode) and _uploaded(data, uploads)
 
 
 def _uploaded(data: bytes, uploads: list[str]) -> bool:
@@ -168,17 +169,18 @@ def _without_cards(db: Session, episode: Episode, have: list[Still], plex: Serve
         return have
     backup = db.get(assets.Asset, episode.original_thumb_asset_id) if episode.original_thumb_asset_id else None
     original = backup.sha256 if backup is not None else None
-    artists, put_back = _artists_original(db, episode), _put_back(db, episode)
+    artists = aura.original_is_artists(db, episode)
     uploads = _uploads(db, episode, plex)
     out = []
     for s in have:
         asset = db.get(assets.Asset, s.asset_id) if s.source == "plex" and s.asset_id else None
         if asset is not None:
-            path, is_original = assets.abs_path(asset), asset.sha256 == original
-            if is_original and (artists or put_back):
-                card = artists
+            path = assets.abs_path(asset)
+            data = path.read_bytes() if path.exists() else b""
+            if asset.sha256 == original:
+                card = artists or _original_uploaded(db, episode, data, uploads)
             else:
-                card = bool(uploads) and path.exists() and _uploaded(path.read_bytes(), uploads)
+                card = _uploaded(data, uploads)
             if card:
                 log.info("Episode %s: still %s is a card with a title on it; not used", episode.id, s.id)
                 continue
@@ -192,7 +194,13 @@ def fetch_plex_choices(db: Session, episode: Episode, plex: ServerClient, prefer
     as uploads). Commits after each download."""
     choices = plex.thumb_choices(episode.remote_id)
     shows_card = _shows_card(db, episode)  # the one shown is a card, also when the server can't say who put it there
-    theirs = [c for c in choices if not c["uploaded"] and not (shows_card and c["selected"])]
+    # A file next to the video can be a card too, also when it isn't the one shown: the artist's (AURA can save it there)
+    # or FrameTxt's.
+    file_is_card = shows_card or aura.original_is_artists(db, episode) or episode.local_thumb_path is not None
+    theirs = [
+        c for c in choices
+        if not c["uploaded"] and not (shows_card and c["selected"]) and not (file_is_card and "local" in (c["provider"] or ""))
+    ]
     skipped = len(choices) - len(theirs)
     out: list[Still] = []
     db.commit()  # nothing held open during downloads
@@ -353,10 +361,15 @@ def gather(
             else:
                 backup = None
                 data = src.plex.image(episode.server_thumb).content
-            card = _artists_original(db, episode) if backup is not None else _shows_card(db, episode)
-            known = card or cards_too or (backup is not None and _put_back(db, episode))
-            uploads = [] if known else _uploads(db, episode, src.plex)
-            if card or _uploaded(data, uploads) or (backup is None and episode.server_thumb in uploads):
+            card = aura.original_is_artists(db, episode) if backup is not None else _shows_card(db, episode)
+            uploads = [] if card or cards_too else _uploads(db, episode, src.plex)
+            if card or cards_too:
+                uploaded = False
+            elif backup is not None:
+                uploaded = _original_uploaded(db, episode, data, uploads)
+            else:
+                uploaded = _uploaded(data, uploads) or episode.server_thumb in uploads
+            if card or uploaded:
                 if "plex_card" not in notes:
                     notes.append("plex_card")
                 if not card:

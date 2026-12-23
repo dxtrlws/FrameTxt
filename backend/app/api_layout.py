@@ -169,6 +169,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             "applied_version_id": card.applied_version_id, "applied_at": iso(card.applied_at),
             "plex_change": plex_apply.last_change(db, card.id) if card.status in ("stale", "taken_over") else None,
             "servers": links.card_states(db, ep.id),  # the other servers that get every card
+            "restorable": bool(worker.restorable(db, [card])),  # Restore has something to put back, on any server
         },
         "artist": _artist_out(db, card),
         "episode": {

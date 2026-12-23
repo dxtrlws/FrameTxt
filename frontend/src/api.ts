@@ -458,6 +458,8 @@ export type CardDetail = {
     plex_change: PlexChange | null;
     /** The other servers that get every card, and what each has of this one. */
     servers: CardOnServer[];
+    /** Restore has something to put back, on any server. */
+    restorable: boolean;
   };
   episode: {
     id: number;

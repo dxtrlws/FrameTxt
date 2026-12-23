@@ -37,7 +37,7 @@ class Capabilities:
     has_choices: bool = True  # the server offers other pictures for an episode (editor: server stills)
     has_file_paths: bool = True  # episodes come with their video file's path (frame grabs, files next to the video)
     has_webhook: bool = True  # the server can tell FrameTxt about new episodes
-    removes_upload: bool = False  # Restore deletes the card's upload (`remove_upload`) instead of uploading the original
+    removes_upload: bool = False  # Restore deletes the card's upload (`remove_upload`) and only uploads an original that was an upload
     can_label: bool = False  # an episode's labels can be read and changed (Plex: Kometa's "Overlay" label)
 
 

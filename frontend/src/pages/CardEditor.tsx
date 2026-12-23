@@ -697,8 +697,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent" && o.state !== "kept" && o.state !== "artist");
   const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
-  // Restored on the main server, but a problem left FrameTxt's card on another one
-  const notRestored = status === "approved" && !onPlex ? others.filter((o) => o.error && o.sent_version_id != null && ["sent", "stale", "taken_over", "failed"].includes(o.state)) : [];
+  // Not on the main server any more, but another one still has FrameTxt's card (a problem there, or an artist's card came back here)
+  const leftElsewhere = !onPlex && detail.card.restorable;
 
   if (aside)
     return (
@@ -820,7 +820,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <Button onClick={save} disabled={!dirty} busy={busy === "save"} title="Save as a new version (Ctrl+S)">
             Save
           </Button>
-          {(onPlex || notRestored.length > 0) && !choice && status !== "restoring" && (
+          {detail.card.restorable && !choice && status !== "restoring" && (
             <Button variant="ghost" onClick={restore} busy={busy === "restore"} disabled={!!working} title={`Put the original thumbnail back${server().canLock ? " and unlock it" : ""}`}>
               Restore original
             </Button>
@@ -884,7 +884,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
             </span>
           ))}
           {others
-            .filter((o) => (stateOf(o, detail.card.current_version_id) === "failed" && o.error) || notRestored.includes(o))
+            .filter((o) => (stateOf(o, detail.card.current_version_id) === "failed" && o.error) || (leftElsewhere && o.error))
             .map((o) => (
               <span key={`why-${o.server_id}`} className="basis-full leading-5 text-failed">
                 {o.name}: {o.error}
