@@ -8,6 +8,23 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.3.0 · Dec 23, 2026
+
+### New
+- **Put the artist's cards back in one go.** After Ignore AURA for this show, Use AURA again offers to bring the
+  artist's cards back on every server where FrameTxt's went over them.
+- **Badges for artists' cards on every server.** Episodes with only an artist's card now show whether each server has
+  it. The first check reads every picture, so it can take a while, and shows how far it is.
+
+### Fixed
+- **Restore on your other servers.** When FrameTxt's card went over an artist's card on Tofa, Jellyfin, Emby or a second
+  Plex, Restore now brings the artist's card back there too.
+- **Restore can be tried again.** If one server has a problem, Restore stays available until every server has its
+  original back.
+- **No more double titles.** FrameTxt no longer uses a picture that already has a title on it, such as an artist's
+  card, as the still for its own card. Lay out affected episodes again to fix them.
+- **Artist card labels.** An episode no longer says "Artist card" right after you send FrameTxt's.
+
 ## 2.2.2 · Dec 23, 2026
 
 ### Fixed
