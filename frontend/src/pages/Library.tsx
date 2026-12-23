@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type NewEpisode, type ShowRow, type ShowsResponse, type Status } from "../api";
-import { CoverageBar, CoverageLegend, coverageText, waitingText } from "../artist";
+import { CoverageBar, CoverageLegend, coverageText, showsArtist, waitingText } from "../artist";
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
@@ -463,9 +463,9 @@ function NewThisWeek({
 }
 
 function NewTile({ ep, hidden }: { ep: NewEpisode; hidden?: boolean }) {
-  const theirs = !!ep.artist_covers && ep.status !== "stale"; // the artist's card is on the server
+  const theirs = showsArtist(ep); // the artist's card is on the server
   const waits = !theirs && !ep.waiting_title ? ep.artist_days_left : null;
-  const badge = theirs ? NEW_BADGE.artist : ep.waiting_title ? { text: "No title yet", tone: "text-muted" } : waits ? undefined : NEW_BADGE[ep.status];
+  const badge = ep.artist_pick ? { text: "Pick a card", tone: "text-artist" } : theirs ? NEW_BADGE.artist : ep.waiting_title ? { text: "No title yet", tone: "text-muted" } : waits ? undefined : NEW_BADGE[ep.status];
   const href = ep.card_id && ep.version_id ? `/cards/${ep.card_id}` : `/shows/${ep.show_id}?season=${ep.season}`;
   return (
     <Link href={href} className={cx("group flex w-[62vw] max-w-[240px] shrink-0 snap-start flex-col gap-1.5 md:w-auto md:max-w-none", hidden && "md:hidden")}>

@@ -41,7 +41,7 @@ Someone's choice to leave an **other server's** picture as it is, whatever it is
 _Avoid_: Ignored, skipped
 
 **Picked**:
-Someone's choice of **FrameTxt's card** over the **artist's card** for an episode. It is one choice for the episode, on every server.
+Someone's choice of **FrameTxt's card** over the **artist's card** for an episode. It is one choice for the episode, on every server. It lasts until the **main server** is **showing** the **artist's card** again, and then it has to be made again.
 _Avoid_: Own card, override
 
 **Original**:

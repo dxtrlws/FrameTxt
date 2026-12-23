@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, cardImage, checkFlags, epLabel, flagText, plexImage, type EpisodeRow } from "../api";
 import { server } from "../server";
+import { showsArtist } from "../artist";
 import { Button, cx, Spinner } from "../ui";
 
 export const BUSY = ["queued", "generating", "applying", "restoring"];
@@ -33,13 +34,13 @@ export const STATUS_TEXT: Record<string, string> = {
 /** Something to look at: a flag worth checking on a card not yet approved, a card changed in Plex, or a failure.
  *  Approving a card counts as having checked it. */
 export function needsCheck(ep: EpisodeRow): boolean {
-  if (ep.status === "stale" || ep.status === "failed") return true;
+  if (ep.artist_pick || ep.status === "stale" || ep.status === "failed") return true;
   return ep.status === "needs_review" && checkFlags(ep.flags).length > 0;
 }
 
 /** A card that can be approved now, so it gets a tick box. */
 export function canTick(ep: EpisodeRow): boolean {
-  return !!ep.card_id && !!ep.version_id && !ep.artist_covers && !ep.waiting_title && (ep.status === "needs_review" || ep.status === "stale");
+  return !!ep.card_id && !!ep.version_id && !showsArtist(ep) && !ep.waiting_title && (ep.status === "needs_review" || ep.status === "stale");
 }
 
 export function Tile({
@@ -62,7 +63,8 @@ export function Tile({
   here?: boolean;
 }) {
   const busy = BUSY.includes(ep.status);
-  const theirs = !!ep.artist_covers && ep.status !== "stale"; // the artist's card is the one on the server
+  const theirs = showsArtist(ep); // the artist's card is the one on the server
+  const pick = !!ep.artist_pick;
   const src =
     view === "new" && theirs
       ? plexImage(ep.thumb, width, Math.round((width * 9) / 16))
@@ -72,7 +74,7 @@ export function Tile({
         ? `/api/episodes/${ep.id}/original?w=${Math.min(1920, width * 2)}`
         : plexImage(ep.thumb, width, Math.round((width * 9) / 16));
   const flags = checkFlags(ep.flags);
-  const done = ep.status === "approved" || ep.status === "applied" || theirs;
+  const done = ep.status === "approved" || ep.status === "applied" || (theirs && !pick);
   const name = `${epLabel(ep.season, ep.number)} ${ep.title}`;
   return (
     <div className="group flex shrink-0 flex-col gap-1" style={{ width }}>
@@ -80,7 +82,7 @@ export function Tile({
         <button
           onClick={() => ep.card_id && onOpen(ep)}
           disabled={!ep.card_id}
-          title={[name, STATUS_TEXT[ep.status], ...flags.map(flagText)].filter(Boolean).join("\n")}
+          title={[name, pick ? "Pick a card" : STATUS_TEXT[ep.status], ...flags.map(flagText)].filter(Boolean).join("\n")}
           className="block w-full text-left disabled:cursor-default"
         >
           {src ? (
@@ -114,15 +116,16 @@ export function Tile({
           </button>
         ) : (
           flags.length > 0 &&
-          !done && <span className="pointer-events-none absolute top-1 right-1 rounded bg-stale px-1 font-mono text-[9px] font-semibold text-ground">!</span>
+          !done &&
+          !pick && <span className="pointer-events-none absolute top-1 right-1 rounded bg-stale px-1 font-mono text-[9px] font-semibold text-ground">!</span>
         )}
       </div>
       <span className="w-full truncate font-mono text-[10px] text-muted">
         {epLabel(ep.season, ep.number)} · {ep.title}
       </span>
-      {theirs && <span className="w-full truncate text-[11px] font-semibold text-artist">Artist card</span>}
+      {theirs && <span className="w-full truncate text-[11px] font-semibold text-artist">{pick ? "Pick a card" : "Artist card"}</span>}
       {here && <span className="w-full text-[11px] font-semibold text-text">You were here</span>}
-      {!done && (flags.length > 0 || ep.status === "stale" || ep.status === "failed") && (
+      {!done && !pick && (flags.length > 0 || ep.status === "stale" || ep.status === "failed") && (
         <span className={cx("w-full truncate text-[11px]", ep.status === "failed" ? "text-failed" : "text-stale")}>
           {ep.status === "stale" ? `Changed in ${server().label}` : ep.status === "failed" ? "Layout failed" : flags.map(flagText).join(" · ")}
         </span>

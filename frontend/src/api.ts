@@ -221,6 +221,8 @@ export type EpisodeRow = {
    *  picked FrameTxt's card). */
   artist?: { creator: string; set_title: string } | null;
   artist_covers?: boolean;
+  /** FrameTxt's card is in Review while the server shows the artist's: pick one, also when FrameTxt's was picked before. */
+  artist_pick?: boolean;
   /** No card yet, and FrameTxt is giving the artist this many more days. */
   artist_days_left?: number | null;
   /** Only on the show page, and only when cards go to other servers too: */
@@ -492,6 +494,8 @@ export type CardDetail = {
     set_title: string;
     at: string | null;
     covers: boolean;
+    /** The card waits for a pick between the two. */
+    pick: boolean;
     history: {
       id: number; action: string; ts: string; creator?: string; at?: string | null; since?: string; days?: number; filled_days?: number | null; replaced?: boolean;
     }[];
@@ -552,8 +556,10 @@ export type ReviewItem = {
   layout_source: string | null;
   /** This episode has its own title style changes. */
   custom_style: boolean;
-  /** Who made the artist's card that's on the server now (Ask me each time). */
+  /** Who made the artist's card that's on the server now. */
   artist: string | null;
+  /** Pick between that one and FrameTxt's. */
+  artist_pick: boolean;
 };
 
 export type QueueJob = {

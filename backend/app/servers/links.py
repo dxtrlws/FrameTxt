@@ -1018,6 +1018,7 @@ def main_states(db: Session, cards: list[Card]) -> dict[int, dict]:
         select(Job.card_id, Job.error).where(Job.card_id.in_(ids), Job.type == "apply", Job.status == "failed").order_by(Job.id)
     ):
         failed[card_id] = error or ""
+    cover = aura.Cover(db, list({c.episode.show_id for c in cards}))
     out: dict[int, dict] = {}
     for c in cards:
         ev = changed.get(c.id)
@@ -1026,8 +1027,8 @@ def main_states(db: Session, cards: list[Card]) -> dict[int, dict]:
             state = "none"
         elif c.status in ("applying", "restoring"):
             state = "busy"
-        elif c.status == "artist":
-            state = "artist"  # an artist's card from AURA shows there; ours is kept
+        elif c.status == "artist" or cover.to_pick(c.episode, c):
+            state = "artist"  # an artist's card from AURA shows there; ours is kept, or waits for a pick
         elif main_changed and c.applied_version_id is not None:
             state = c.status
         elif c.applied_version_id is not None and c.applied_version_id == c.current_version_id:

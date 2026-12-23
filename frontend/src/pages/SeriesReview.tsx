@@ -6,6 +6,7 @@ import { api, ApiError, type EpisodeRow, type ShowDetailResponse } from "../api"
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { server, sendNote } from "../server";
+import { showsArtist } from "../artist";
 import { BUSY, canTick, needsCheck, Tile, TickAll, TickedBar, useTicks } from "./SeasonGrid";
 
 export function SeriesReview({ id }: { id: number }) {
@@ -88,7 +89,7 @@ export function SeriesReview({ id }: { id: number }) {
               act("approve", `/api/shows/${show.id}/approve`, {}, `Approve every card that's ready to review in ${show.title}?`, (n) => `${n} cards approved.`)
             }
             busy={busy === "approve"}
-            disabled={!count(all, "needs_review", "stale") || working}
+            disabled={!all.some(canTick) || working}
           >
             Approve whole show
           </Button>
@@ -127,7 +128,7 @@ export function SeriesReview({ id }: { id: number }) {
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-review" /> to review</span>
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-approved" /> approved / on {server().label}</span>
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-stale" /> changed in {server().label}</span>
-          {all.some((e) => e.artist_covers) && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-artist" /> artist card</span>}
+          {all.some(showsArtist) && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-artist" /> artist card</span>}
         </span>
       </div>
 
@@ -157,7 +158,7 @@ export function SeriesReview({ id }: { id: number }) {
                   act(`a${season}`, `/api/shows/${show.id}/approve`, { season }, null, (n) => `${n} cards in ${name} approved.`)
                 }
                 busy={busy === `a${season}`}
-                disabled={!count(episodes, "needs_review", "stale") || working}
+                disabled={!episodes.some(canTick) || working}
                 className="px-2.5 py-1 text-xs"
               >
                 Approve {name.toLowerCase()}

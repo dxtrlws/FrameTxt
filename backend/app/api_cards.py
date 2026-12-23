@@ -402,7 +402,7 @@ def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_
     for s in db.scalars(select(Still).where(Still.episode_id == card.episode_id)):
         s.chosen = s.id == still_id
     card.current_version_id = version.id
-    aura.by_hand(db, card.episode)
+    aura.by_hand(db, card.episode, picked=False)
     card.status = "needs_review"
     events.log(db, "card", "card_edited", card.id, episode_id=card.episode_id, version=version_no, zone=doc["zone"], flags=version.flags)
     db.commit()
@@ -424,7 +424,7 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
         raise HTTPException(404, "Version not found")
     storage.render_path(db, version)  # drawn again if it was freed, so it can be sent to Plex
     card.current_version_id = version.id
-    aura.by_hand(db, card.episode)
+    aura.by_hand(db, card.episode, picked=False)
     card.status = "needs_review"
     events.log(db, "card", "card_version_restored", card.id, episode_id=card.episode_id, version=version.version_no)
     db.commit()
@@ -440,6 +440,8 @@ def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     version = _current(db, card)
     if version is None:
         raise HTTPException(409, "This card has nothing to approve yet")
+    if aura.Cover(db, [card.episode.show_id]).to_pick(card.episode, card):
+        raise HTTPException(409, "The media server shows an artist's card for this episode. Pick which one to use")
     aura.by_hand(db, card.episode)
     if card.status != "applied":
         card.status = "approved"
@@ -817,7 +819,7 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
     approved = 0
     cover = aura.Cover(db, [show.id])
     for card, ep in db.execute(stmt).all():
-        if cover.covered(ep, show):
+        if cover.covered(ep, show) or cover.showing(ep, card, show):
             continue  # an artist's card is there: picked one by one
         card.status = "approved"
         approved += 1
@@ -858,6 +860,7 @@ def review_list(show_id: int | None = None, season: int | None = None, db: Sessi
             "layout_source": v.layout_source if v else None,
             "custom_style": bool(card.style_overrides),
             "artist": row.creator if (row := cover.artist(ep, show)) is not None else None,
+            "artist_pick": cover.to_pick(ep, card, show),
         }
         for card, ep, show, v in rows
     ]

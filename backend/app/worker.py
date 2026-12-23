@@ -129,7 +129,7 @@ def enqueue_layout(
             skipped_done += 1
             continue
         if any_title:
-            aura.by_hand(db, ep)
+            aura.by_hand(db, ep, picked=False)
         card = ep.card
         if card is None:
             card = Card(episode_id=ep.id, status="none")
@@ -169,7 +169,9 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
             ok = card.status not in BUSY_STATUSES and (
                 card.applied_version_id is not None or (card.status == "artist" and _elsewhere(db, card))
             )
-        elif cover is not None and cover.covered(card.episode):
+        elif cover is not None and (
+            cover.covered(card.episode) or (card.status != "applied" and cover.showing(card.episode, card))
+        ):
             ok = False
         else:
             ok = card.current_version_id is not None and (
@@ -227,13 +229,18 @@ def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_ha
     return {"queued": queued, "skipped": skipped}
 
 
-def _undo_status(card: Card, kind: str) -> None:
-    """A failed or cancelled apply/restore leaves the card as it was."""
-    if kind == "apply":
-        on_plex = card.applied_version_id is not None and card.applied_version_id == card.current_version_id
-        card.status = "applied" if on_plex else "approved"
+def _undo_status(db: Session, card: Card, kind: str) -> None:
+    """A failed or cancelled apply/restore leaves the card as it was (back to picking one, with the artist's card there)."""
+    sent = card.applied_version_id is not None
+    if card.current_version_id is not None and aura.Cover(db, [card.episode.show_id]).showing(card.episode, card):
+        if kind == "apply" or sent:
+            card.status = "stale" if sent else "needs_review"
+        else:
+            card.status = "artist"
+    elif kind == "apply":
+        card.status = "applied" if sent and card.applied_version_id == card.current_version_id else "approved"
     elif kind == "restore":
-        card.status = "applied" if card.applied_version_id is not None else "artist"
+        card.status = "applied" if sent else "artist"
 
 
 def is_paused(db: Session) -> bool:
@@ -300,7 +307,7 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
         job.finished_at = utcnow()
         card = db.get(Card, job.card_id) if job.card_id else None
         if card is not None and job.type in ("apply", "restore"):
-            _undo_status(card, job.type)
+            _undo_status(db, card, job.type)
         elif card is not None and card.status == "queued":
             card.status = "needs_review" if card.current_version_id else "none"
         n += 1
@@ -376,7 +383,7 @@ def _finish(
         if error and card_id and job_type in ("apply", "restore"):
             card = db.get(Card, card_id)
             if card is not None:
-                _undo_status(card, job_type)
+                _undo_status(db, card, job_type)
                 events.log(db, "card", f"card_{job_type}_failed", card_id, error=error, kind=kind, episode_id=card.episode_id)
             return
         if error and card_id:

@@ -34,10 +34,11 @@ import { clone, sameDoc, scrimOf, textLayer, ZONE_NAMES, ZONES } from "../card/e
 import { loadDocFonts } from "../card/render";
 import { fontBook, loadArt, loadIcon, loadImage, stillCanvasUrl, stillOf } from "../card/sources";
 import { Link, navigate } from "../router";
-import { Banner, Button, cx, Spinner } from "../ui";
+import { Banner, Button, cx, Key, Spinner } from "../ui";
 import { server, sendNote } from "../server";
 import { formatDateTime } from "../time";
-import { artistName } from "../artist";
+import { showsArtist } from "../artist";
+import { PickCard } from "./PickCard";
 import { ArtistCardPage } from "./ArtistCard";
 import { ViewSwitch } from "./SeasonGrid";
 
@@ -49,6 +50,8 @@ export type StripItem = {
   number: number | null;
   status: string;
   show_title?: string;
+  /** The server's picture, where that's the artist's card. */
+  thumb?: string | null;
 };
 
 const SCRIMS: { value: string; label: string }[] = [
@@ -111,10 +114,6 @@ function sourceLabel(source: string | undefined | null): string {
   return source === "vision_model" ? "AI" : source === "user" ? "Edited" : "Rules";
 }
 
-function Key({ children }: { children: ReactNode }) {
-  return <kbd className="rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-[10px] text-text">{children}</kbd>;
-}
-
 type Props = {
   cardId: number;
   strip: StripItem[];
@@ -122,10 +121,8 @@ type Props = {
   /** Review: the original is a small inset on the card instead of a second picture. */
   review?: boolean;
   onGo: (cardId: number) => void;
-  /** Called after A (approve); the page decides what comes next. */
-  onApproved: (cardId: number) => void;
-  /** Called after picking the artist's card or FrameTxt's (Settings → AURA, Ask me each time). */
-  onPicked?: () => void;
+  /** Called after A (approve) or picking a card (`use`, when the server had an artist's); the page decides what comes next. */
+  onApproved: (cardId: number, use?: "artist" | "frametxt") => void;
   onChanged?: () => void;
   backHref: string;
   backLabel: string;
@@ -133,7 +130,7 @@ type Props = {
   onSeason?: () => void;
 };
 
-export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo, onApproved, onPicked, onChanged, backHref, backLabel, onSeason }: Props) {
+export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo, onApproved, onChanged, backHref, backLabel, onSeason }: Props) {
   const [detail, setDetail] = useState<CardDetail | null>(null);
   const [saved, setSaved] = useState<CardDoc | null>(null);
   const [doc, setDoc] = useState<CardDoc | null>(null);
@@ -151,6 +148,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   // Compare versions: open, with the version to put on the left (undefined: the one before)
   const [comparing, setComparing] = useState<{ left?: number } | null>(null);
   const [picking, setPicking] = useState(false);
+  // With an artist's card to pick or not, the editor only opens when asked for.
+  const [editing, setEditing] = useState(false);
   const [titleText, setTitleText] = useState("");
   const [labelText, setLabelText] = useState("");
   // What the card started with, so a draft only overrides what was actually changed.
@@ -164,6 +163,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const styleTimer = useRef<number | undefined>(undefined);
 
   const dirty = !!doc && !!saved && (!sameDoc(doc, saved) || !sameOverrides(overrides, savedOverrides));
+  const choice = detail?.artist?.pick ? detail.artist : null; // pick one
   const working = detail && ["queued", "generating", "applying", "restoring"].includes(detail.card.status);
 
   // -- loading ---------------------------------------------------------------------------
@@ -201,6 +201,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     setSaved(null);
     setCheck(null);
     setSources(null);
+    setEditing(false);
     load();
   }, [load]);
 
@@ -391,12 +392,13 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     setSavedOverrides(ov);
     setPast([]);
     setFuture([]);
+    setEditing(false); // back to the choice, if there is one
     onChanged?.();
     return true;
   };
 
   const approve = async () => {
-    if (!detail?.version || working) return;
+    if (!detail?.version || working || choice) return;
     if (!(await save())) return;
     const ok = await run("approve", () => api.post(`/api/cards/${cardId}/approve`));
     if (ok) {
@@ -405,18 +407,12 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
-  /** Ask me each time: the artist's card or FrameTxt's. */
+  /** The artist's card or FrameTxt's, when the server shows the artist's. */
   const pick = async (use: "artist" | "frametxt") => {
-    if (use === "frametxt" && !(await save())) return;
-    if (use === "artist" && !confirmLeave()) return;
     if (use === "frametxt" && !window.confirm(`Send FrameTxt's card to ${server().label} in place of the artist's?${sendNote(false)}`)) return;
     if (!(await run("pick", () => api.post(`/api/cards/${cardId}/pick`, { use })))) return;
     onChanged?.();
-    if (review) onApproved(cardId);
-    else {
-      await load();
-      onPicked?.();
-    }
+    onApproved(cardId, use);
   };
 
   const send = async () => {
@@ -488,6 +484,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     if (!detail || !confirmLeave()) return;
     const ok = await run(opts.ai ? "ai" : "relayout", () => api.post(`/api/episodes/${detail.episode.id}/layout`, opts));
     if (ok !== undefined) {
+      setEditing(false);
       await load();
       onChanged?.();
     }
@@ -600,6 +597,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     const d = await run("version", () => api.post<CardDetail>(`/api/cards/${cardId}/current`, { version_id: versionId }));
     if (d) {
       setComparing(null);
+      setEditing(false);
       await load();
       onChanged?.();
     }
@@ -617,6 +615,16 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     if (isTyping(e) || e.altKey) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    if (choice && !editing) {
+      // Picking has no key of its own, so A can't choose by accident
+      if (mod || busy) return;
+      if (k === "g" && onSeason) onSeason();
+      else if (e.key === "ArrowRight") go(nextId);
+      else if (e.key === "ArrowLeft") go(prevId);
+      else return;
+      e.preventDefault();
+      return;
+    }
     if (mod && k === "z") {
       e.preventDefault();
       if (e.shiftKey) redo();
@@ -678,7 +686,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   // Once a card is on Plex, "Plex now" is that card: show the backed-up original instead.
   // With an artist's card to pick or not, the picture to compare with is theirs.
-  const theirs = !!detail.artist?.covers;
+  const theirs = !!detail.artist?.covers || !!choice;
   const original = ep?.has_original && !theirs ? `/api/episodes/${ep.id}/original?w=960` : ep?.thumb ? plexImage(ep.thumb, 960, 540) : undefined;
   const status = detail.card.status;
   const onPlex = detail.card.applied_version_id != null;
@@ -687,7 +695,39 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent" && o.state !== "kept" && o.state !== "artist");
   const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
-  const artist = detail.artist?.covers && (status === "stale" || status === "needs_review") ? detail.artist : null; // pick one
+
+  if (choice && !editing)
+    return (
+      <PickCard
+        detail={detail}
+        busy={!!busy}
+        error={error}
+        onKeep={() => pick("artist")}
+        onUse={() => pick("frametxt")}
+        onEdit={() => setEditing(true)}
+        onPrev={prevId != null ? () => go(prevId) : undefined}
+        onNext={nextId != null ? () => go(nextId) : undefined}
+        backHref={backHref}
+        backLabel={backLabel}
+        view={onSeason && <ViewSwitch season={false} onPick={onSeason} />}
+        others={others.map((o) => ({ id: o.server_id, name: o.name, text: stateText(o, detail.card.current_version_id) }))}
+        strip={
+          <>
+            <span className="label-caps">
+              {stripTitle} {index >= 0 && <span className="text-muted">· {index + 1} of {strip.length}</span>}
+            </span>
+            <Strip items={strip} current={cardId} onPick={(id) => go(id)} />
+          </>
+        }
+      />
+    );
+
+  /** Back to the choice without saving. */
+  const stopEditing = async () => {
+    if (!confirmLeave()) return;
+    if (dirty) await load();
+    setEditing(false);
+  };
 
   return (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-8 xl:px-10">
@@ -737,7 +777,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
             </span>
           )}
           <span className="rounded-full border border-line px-3 py-1 text-xs">
-            {artist
+            {choice
               ? "Pick a card"
               : status === "stale" && !change && others.some((o) => o.state === "stale")
               ? `Changed in ${others.find((o) => o.state === "stale")?.name}`
@@ -752,19 +792,25 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <Button onClick={save} disabled={!dirty} busy={busy === "save"} title="Save as a new version (Ctrl+S)">
             Save
           </Button>
-          {onPlex && status !== "restoring" && (
+          {onPlex && !choice && status !== "restoring" && (
             <Button variant="ghost" onClick={restore} busy={busy === "restore"} disabled={!!working} title={`Put the original thumbnail back${server().canLock ? " and unlock it" : ""}`}>
               Restore original
             </Button>
           )}
-          {((canSend && !artist) || status === "applying") && (
+          {((canSend && !choice) || status === "applying") && (
             <Button onClick={send} busy={busy === "send" || status === "applying"} disabled={!!working || dirty} title={`Back up the current thumbnail and upload this card${server().canLock ? " and lock it" : ""}`}>
               {status === "applying" ? "Sending…" : onPlex ? "Send again" : `Send to ${server().label}`}
             </Button>
           )}
-          <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)" className="max-md:hidden">
-            Approve and next
-          </Button>
+          {choice ? (
+            <Button variant="primary" onClick={stopEditing} disabled={!!busy} title="Go back to picking a card" className="max-md:hidden">
+              Back to the choice
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)" className="max-md:hidden">
+              Approve and next
+            </Button>
+          )}
         </div>
       </div>
 
@@ -773,33 +819,21 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
         <Button onClick={() => go(prevId)} disabled={prevId == null} aria-label="Previous episode" className="h-12 w-12 shrink-0 px-0 text-lg shadow-lg">
           ‹
         </Button>
-        <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} className="h-12 flex-1 text-[15px] shadow-lg">
-          Approve and next
-        </Button>
+        {choice ? (
+          <Button variant="primary" onClick={stopEditing} disabled={!!busy} className="h-12 flex-1 text-[15px] shadow-lg">
+            Back to the choice
+          </Button>
+        ) : (
+          <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} className="h-12 flex-1 text-[15px] shadow-lg">
+            Approve and next
+          </Button>
+        )}
         <Button onClick={() => go(nextId)} disabled={nextId == null} aria-label="Next episode" className="h-12 w-12 shrink-0 px-0 text-lg shadow-lg">
           ›
         </Button>
       </div>
 
-      {artist && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-surface px-4 py-3">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-artist" />
-          <div className="flex min-w-[220px] flex-1 flex-col gap-0.5">
-            <span className="text-[15px] font-bold">{artistName(artist.creator, true)} made a card for this episode</span>
-            <span className="text-[13px] text-muted">It's on {server().label} now. Which one do you want there?</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => pick("artist")} busy={busy === "pick"} disabled={!!working || !!busy}>
-              Keep the artist's card
-            </Button>
-            <Button onClick={() => pick("frametxt")} disabled={!!working || !!busy || !v}>
-              Use FrameTxt's card
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {change && !artist && (status === "stale" || status === "taken_over") && (
+      {change && !choice && (status === "stale" || status === "taken_over") && (
         <div className="flex flex-col gap-1 rounded-lg border border-stale/40 bg-stale/10 px-4 py-3">
           <span className="text-sm font-semibold text-stale">
             {status === "taken_over" ? `Replaced on ${server().label} ${change.times} times` : `Changed in ${server().label} since it was sent`}
@@ -850,7 +884,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       {v && !dirty && checkFlags(v.flags).length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-lg border border-stale/40 bg-stale/10 px-4 py-3">
           <span className="text-sm font-semibold text-stale">
-            {["approved", "applied"].includes(detail.card.status) ? "Flagged when it was laid out" : "Worth a look before you approve"}
+            {["approved", "applied"].includes(detail.card.status) ? "Flagged when it was laid out" : choice ? "Worth a look before you use it" : "Worth a look before you approve"}
           </span>
           <ul className="flex flex-col gap-1 text-xs leading-5 text-text">
             {checkFlags(v.flags).map((f) => (
@@ -1067,7 +1101,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
             {stripTitle} {index >= 0 && <span className="text-muted">· {index + 1} of {strip.length}</span>}
           </span>
           <span className="hidden flex-wrap items-center gap-2 text-[11px] text-muted lg:flex">
-            <Key>A</Key> approve and next <Key>←</Key>
+            {!choice && <><Key>A</Key> approve and next </>}<Key>←</Key>
             <Key>→</Key> {review ? "back / skip" : "episodes"} <Key>S</Key> next still <Key>T</Key> fresh TMDB still <Key>L</Key> lay out again <Key>E</Key> more settings <Key>R</Key> real size{onSeason && <> <Key>G</Key> whole season</>}
           </span>
         </div>
@@ -1401,15 +1435,15 @@ function Strip({ items, current, onPick }: { items: StripItem[]; current: number
             className={cx("flex w-[128px] shrink-0 flex-col gap-1.5 text-left md:w-[168px]", on ? "" : "opacity-70 hover:opacity-100")}
           >
             <div className={cx("relative overflow-hidden rounded", on && "outline-2 outline-offset-2 outline-accent")}>
-              {it.version_id ? (
-                <img src={cardImage(it.card_id, it.version_id, 168)} alt="" loading="lazy" className="aspect-video w-full bg-raised object-cover" />
+              {it.thumb || it.version_id ? (
+                <img src={(it.thumb && plexImage(it.thumb, 336, 189)) || cardImage(it.card_id, it.version_id!, 168)} alt="" loading="lazy" className="aspect-video w-full bg-raised object-cover" />
               ) : (
                 <div className="aspect-video w-full bg-raised" />
               )}
               <span
                 className={cx(
                   "absolute top-1 left-1 h-2 w-2 rounded-full",
-                  it.status === "approved" || it.status === "applied" ? "bg-approved" : it.status === "needs_review" ? "bg-review" : it.status === "artist" ? "bg-artist" : "bg-queued",
+                  it.thumb ? "bg-artist" : it.status === "approved" || it.status === "applied" ? "bg-approved" : it.status === "needs_review" ? "bg-review" : it.status === "artist" ? "bg-artist" : "bg-queued",
                 )}
               />
             </div>
@@ -1620,7 +1654,7 @@ function seasonStrip(show: ShowDetailResponse | null, detail: CardDetail | null)
   const season = show?.seasons.find((s) => s.season === detail?.episode.season);
   return (season?.episodes ?? [])
     .filter((e) => e.card_id)
-    .map((e) => ({ card_id: e.card_id!, version_id: e.version_id, title: e.title, season: e.season, number: e.number, status: e.status }));
+    .map((e) => ({ card_id: e.card_id!, version_id: e.version_id, title: e.title, season: e.season, number: e.number, status: e.status, thumb: showsArtist(e) ? e.thumb : null }));
 }
 
 /** /cards/:id — the editor with the episode's season as the strip. */
@@ -1665,13 +1699,12 @@ export function EditorPage({ cardId }: { cardId: number }) {
       cardId={cardId}
       strip={strip}
       stripTitle={seasonName}
-      onPicked={loadStrip}
       onGo={(id) => navigate(`/cards/${id}`)}
       onApproved={async () => {
         // Next card still waiting in this season: later episodes first, then earlier ones skipped on the way.
         // None left: the season is done, so go to Review, where approved cards are sent.
         const fresh = seasonStrip(await refreshShow(), detail);
-        const waiting = (s: StripItem) => s.card_id !== cardId && !["approved", "applied", "artist"].includes(s.status);
+        const waiting = (s: StripItem) => s.card_id !== cardId && !["approved", "applied", "applying", "artist"].includes(s.status);
         const i = fresh.findIndex((s) => s.card_id === cardId);
         const next = fresh.slice(i + 1).find(waiting) ?? fresh.slice(0, Math.max(i, 0)).find(waiting);
         navigate(next ? `/cards/${next.card_id}` : "/review");

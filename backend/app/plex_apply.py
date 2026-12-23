@@ -158,6 +158,13 @@ def restore_card(card_id: int, progress=None) -> None:
             raise ApplyError("Card no longer exists", "not_found")
         ep = card.episode
         aside = ep.id if card.applied_version_id is None else None
+        cover = aura.Cover(db, [ep.show_id])
+        if aside is None and cover.showing(ep, card):
+            # The artist's came back over it: the original mustn't go over that
+            ep.own_card = False
+            aura.step_aside(db, card, cover.artist(ep), action="artist_kept")
+            card.status = "restoring"
+            aside = ep.id
     if aside is not None:
         # It stepped aside for an artist's card, which stays on the main server: only the other places are cleared.
         local_thumbs.after_restore(aside, say)
@@ -204,6 +211,8 @@ def restore_card(card_id: int, progress=None) -> None:
         ep.server_thumb = thumb
         ep.thumb_locked = False
         aura.after_restore(db, ep)
+        if card.current_version_id and aura.Cover(db, [ep.show_id]).covered(ep):
+            card.status = "artist"  # the original was the artist's card: nothing to send or review
         labels = {}
         if label_error is None:
             card.label_changes = None  # put back (or, with "Put labels back on Restore" off, left as they are)

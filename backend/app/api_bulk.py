@@ -40,15 +40,20 @@ def _cards(db: Session, shows: list[Show]) -> list[Card]:
     return list(db.scalars(stmt.order_by(Episode.show_id, Episode.season, Episode.number)))
 
 
+def _artists(card: Card, cover: aura.Cover) -> bool:
+    """The artist's card is there, picked over before or not: only a pick on the episode itself replaces it."""
+    return cover.covered(card.episode) or cover.showing(card.episode, card)
+
+
 def _to_approve(card: Card, cover: aura.Cover) -> bool:
-    return card.status in ("needs_review", "stale") and card.current_version_id is not None and not cover.covered(card.episode)
+    return card.status in ("needs_review", "stale") and card.current_version_id is not None and not _artists(card, cover)
 
 
 def _to_send(card: Card, cover: aura.Cover) -> bool:
     # Like worker.enqueue_apply without the "another server still needs it" case (the show page covers that).
     return card.current_version_id is not None and (
         card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
-    ) and not cover.covered(card.episode)
+    ) and not _artists(card, cover)
 
 
 def _to_restore(card: Card) -> bool:

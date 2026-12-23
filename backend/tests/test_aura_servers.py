@@ -271,6 +271,8 @@ def test_waiting_for_a_pick_stays_in_review(s):
     s.on_tofa()
     s.sync()
     assert s.states()["tofa"] == "artist" and s.status() == "stale"
+    ep = next(e for x in s.client.get(f"/api/shows/{s.show}").json()["seasons"] for e in x["episodes"] if e["card_id"] == s.card)
+    assert ep["main"]["state"] == "artist"  # what Plex shows, not "sent"
 
 
 def test_ignoring_aura(s):
