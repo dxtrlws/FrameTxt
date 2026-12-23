@@ -8,6 +8,18 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.2.2 · Dec 23, 2026
+
+### Fixed
+- **Picking between an artist's card and FrameTxt's.** When AURA puts an artist's card back over one of yours, Review
+  now shows both and asks which one to keep. Before, it only offered Approve, without saying which card that meant.
+- **Artists' cards aren't replaced without asking.** Approving or sending in bulk, sending a show to another server and
+  Retry failed skip episodes waiting for your pick. Editing FrameTxt's card doesn't count as picking it.
+- **Restore to an artist's card.** When the original was the artist's card, the episode is an artist card right away
+  instead of showing FrameTxt's as approved.
+- **Counts and badges match your server.** An episode waiting for your pick shows the artist's card and counts as to
+  review, not sent.
+
 ## 2.2.1 · Dec 22, 2026
 
 ### Fixed
