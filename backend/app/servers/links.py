@@ -368,15 +368,16 @@ def _backup(client, link_id: int, shows_artists: bool | None, ignored: bool = Fa
     `shows_artists` (`_artist_now`): FrameTxt's card is about to go over the artist's, by hand. That's what Restore
     should bring back, so it takes the older original's place. None: it can't be told now. It's kept when there is
     no original yet; with one, nothing is sent, as either could be the picture to lose. `ignored`: the show ignores
-    AURA, so not being able to tell never stops a send; the older original stays."""
+    AURA, so not being able to tell never stops a send. What's there may be the artist's, so it's kept in place of
+    an older original that isn't."""
     with session_scope() as db:
         link = db.get(EpisodeLink, link_id)
         row = db.get(Asset, link.original_asset_id) if link.original_asset_id else None
         settled = link.state in SENT or (row is not None and assets.abs_path(row).exists())
-        thumb, remote_id = link.server_thumb, link.remote_id
+        thumb, remote_id, has_artists = link.server_thumb, link.remote_id, bool(link.in_original)
     if settled and shows_artists is None and not ignored:
         raise ServerError(f"FrameTxt couldn't check whether {client.label} shows the artist's card, so nothing was sent there")
-    if settled and not shows_artists:
+    if settled and (shows_artists is False or (shows_artists is None and has_artists)):
         return
     if shows_artists is None or ignored:
         thumb = client.episode_thumb(remote_id)  # the last sync's can be from before the artist's card came
@@ -593,11 +594,7 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             say(f"Putting the original back on {name}")
             if client.capabilities.removes_upload:
                 _remove_ours(client, link_id, remote_id, sent)
-                # It goes back to its own picture, never to someone's upload (an artist's card, another app's).
-                if original is not None and not _shows(client, remote_id, original) and (
-                    original_is_artists is not False or _was_uploaded(client, remote_id, original)
-                ):
-                    client.upload_thumb(remote_id, original)
+                put_upload_back(client, remote_id, original, original_is_artists is not False)
             elif original is not None:
                 client.upload_thumb(remote_id, original)
             else:
@@ -649,6 +646,15 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
                     when="restore", error=label_error[:300],
                 )
     return {"restored": done, "failed": failed}
+
+
+def put_upload_back(client, remote_id: str, original: bytes | None, was_upload: bool) -> None:
+    """Tofa, once FrameTxt's upload is gone: it shows its own picture then, never someone's upload (an artist's card,
+    another app's), so an original that was one is uploaded again. Also on the main server (plex_apply)."""
+    if original is None or _shows(client, remote_id, original):
+        return
+    if was_upload or _was_uploaded(client, remote_id, original):
+        client.upload_thumb(remote_id, original)
 
 
 def _shows(client, remote_id: str, picture: bytes) -> bool:
@@ -1258,13 +1264,6 @@ def with_ours(db: Session, show_id: int | None = None) -> dict[int, list[Episode
     return out
 
 
-def restore_failed(db: Session) -> set[int]:
-    """Episodes with FrameTxt's card still on another server after a problem there, so Restore can be tried again
-    once the main server has its original back."""
-    links = db.scalars(select(EpisodeLink).where(EpisodeLink.error.is_not(None), EpisodeLink.state.in_((*SENT, "failed"))))
-    return {link.episode_id for link in links if _has_ours(link)}
-
-
 def has_unsent(db: Session, episode_id: int, by_hand: bool) -> bool:
     """Another server still needs this episode's card (so an applied card can be sent again)."""
     states = ("", "failed", "stale", "taken_over", ARTIST) if by_hand else ("", "failed", "stale")
@@ -1294,10 +1293,10 @@ __all__ = [
     "show_states",
     "missing_list",
     "send_late",
-    "restore_failed",
     "set_hand_match",
     "settle_artists",
     "restore",
+    "put_upload_back",
     "send",
     "server_counts",
     "sync_extras",

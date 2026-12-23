@@ -755,3 +755,45 @@ def test_an_upload_is_the_last_resort(client, fake_plex, monkeypatch):
     harbor = next(s for s in _setup(client, fake_plex) if s["title"] == "Harbor Lights")["id"]
     _, card = _laid_out(client, harbor, {})
     assert _used(card) == theirs and "plex_still_fallback" in card["version"]["flags"]
+
+
+def test_another_apps_card_put_back_is_still_a_card(client, fake_plex):
+    """After Restore every original is an upload on Plex. This one was one before FrameTxt's card too."""
+    from fakeplex import jpeg
+
+    theirs = jpeg(4321)
+    fake_plex.real_posters = True
+    fake_plex.change_thumb("101", theirs)
+    harbor = next(s for s in _setup(client, fake_plex) if s["title"] == "Harbor Lights")["id"]
+    ep, _ = _laid_out(client, harbor, {})
+    for step in ("approve", "apply", "restore"):
+        assert client.post(f"/api/cards/{ep['card_id']}/{step}").status_code == 200
+        _drain()
+    _, card = _laid_out(client, harbor, {"force": True, "refresh_stills": True})
+    assert theirs not in [_picture(s["id"]) for s in card["stills"]]
+
+
+@pytest.mark.parametrize("card_there", [True, False])
+def test_a_card_next_to_the_video_isnt_a_still(client, fake_plex, monkeypatch, card_there):
+    """The artist's card (or FrameTxt's) in the media folder, not selected. A plain picture there is fine."""
+    from app import stills
+    from app.db import session_scope
+    from app.models import Episode
+    from app.servers import client_for, current_server
+    from app.servers.plex import PlexServerClient
+
+    harbor = next(s for s in _setup(client, fake_plex) if s["title"] == "Harbor Lights")["id"]
+    ep = client.get(f"/api/shows/{harbor}").json()["seasons"][0]["episodes"][0]
+    asked = []
+    monkeypatch.setattr(PlexServerClient, "thumb_choices", lambda self, _id: [
+        {"url": "/file", "provider": "com.plexapp.agents.localmedia", "selected": False, "uploaded": False},
+        {"url": "/agent", "provider": "tmdb", "selected": True, "uploaded": False},
+    ])
+    real = PlexServerClient.choice_image
+    monkeypatch.setattr(PlexServerClient, "choice_image", lambda self, url, *a: asked.append(url) or real(self, url, *a))
+    with session_scope() as db:
+        row = db.get(Episode, ep["id"])
+        if card_there:
+            row.local_thumb_path = "/media/x-thumb.jpg"
+        stills.fetch_plex_choices(db, row, client_for(db, current_server(db)))
+    assert asked == (["/agent"] if card_there else ["/file", "/agent"])

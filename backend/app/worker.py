@@ -53,6 +53,13 @@ def _options(refresh_stills: bool | list[str], still_id: int | None, ai: bool = 
     return "opts:" + json.dumps(opts) if opts else None
 
 
+def _restore_options(card: Card) -> str | None:
+    """Only other places are cleared and nobody approved the card yet: Restore mustn't make it approved."""
+    if card.applied_version_id is None and card.status in ("needs_review", "failed", "none"):
+        return "opts:" + json.dumps({"was": card.status})
+    return None
+
+
 def _parse_options(message: str | None) -> dict:
     if message and message.startswith("opts:"):
         try:
@@ -181,9 +188,9 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
         if not ok:
             skipped += 1
             continue
+        message = _restore_options(card) if restore else "opts:" + json.dumps({"by_hand": True}) if taken_over else None
         card.status = JOB_STATUS[kind]
-        by_hand = not restore and taken_over
-        db.add(Job(type=kind, card_id=card.id, status="queued", message="opts:" + json.dumps({"by_hand": True}) if by_hand else None))
+        db.add(Job(type=kind, card_id=card.id, status="queued", message=message))
         queued += 1
     db.flush()
     if queued:
@@ -192,19 +199,16 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
 
 
 def restorable(db: Session, cards: list[Card]) -> list[Card]:
-    """The cards Restore has something to put back for. A card that stepped aside for an artist's can still be on
-    other servers or next to the video. So can one restored on the main server, when another server had a problem."""
+    """The cards Restore has something to put back for: on the main server, on another server or next to the video.
+    The last two can still have FrameTxt's card when the main server doesn't (an artist's card came back there, or
+    another server had a problem during a Restore), whatever happened to the card since."""
     from .servers import links
 
-    elsewhere = links.with_ours(db) if any(c.status == "artist" for c in cards) else {}
-    unfinished = links.restore_failed(db)
+    elsewhere = links.with_ours(db) if any(c.applied_version_id is None for c in cards) else {}
     return [
         c for c in cards
-        if c.status not in BUSY_STATUSES and (
-            c.applied_version_id is not None
-            or (c.status == "artist" and (c.episode_id in elsewhere or c.episode.local_thumb_path is not None))
-            or (c.status == "approved" and c.episode_id in unfinished)
-        )
+        if c.status not in BUSY_STATUSES
+        and (c.applied_version_id is not None or c.episode_id in elsewhere or c.episode.local_thumb_path is not None)
     ]
 
 
@@ -255,7 +259,7 @@ def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_ha
     return {"queued": queued, "skipped": skipped}
 
 
-def _undo_status(cover: aura.Cover, card: Card, kind: str) -> None:
+def _undo_status(cover: aura.Cover, card: Card, kind: str, was: str | None = None) -> None:
     """A failed or cancelled apply/restore leaves the card as it was (back to picking one, with the artist's card there)."""
     sent = card.applied_version_id is not None
     if (kind == "apply" or sent) and aura.back_to_review(cover, card):
@@ -263,7 +267,7 @@ def _undo_status(cover: aura.Cover, card: Card, kind: str) -> None:
     if kind == "apply":
         card.status = "applied" if sent and card.applied_version_id == card.current_version_id else "approved"
     elif kind == "restore":
-        card.status = "applied" if sent else "artist" if cover.artist(card.episode) is not None else "approved"
+        card.status = "applied" if sent else "artist" if cover.artist(card.episode) is not None else was or "approved"
 
 
 def is_paused(db: Session) -> bool:
@@ -296,7 +300,7 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
             continue
         job.status = "queued"
         job.error = None
-        job.message = None
+        job.message = _restore_options(card) if job.type == "restore" and card is not None else None
         job.finished_at = None
         if card is not None:
             card.status = JOB_STATUS.get(job.type, "queued")
@@ -336,7 +340,7 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
         job.finished_at = utcnow()
         card = db.get(Card, job.card_id) if job.card_id else None
         if card is not None and job.type in ("apply", "restore"):
-            _undo_status(cover, card, job.type)
+            _undo_status(cover, card, job.type, _parse_options(job.message).get("was") if job.type == "restore" else None)
         elif card is not None and card.status == "queued":
             card.status = "needs_review" if card.current_version_id else "none"
         n += 1
@@ -389,7 +393,7 @@ def _claim() -> tuple[int, int | None, dict, str] | None:
 
 
 def _finish(
-    job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout"
+    job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout", was: str | None = None
 ) -> None:
     if error:
         log.warning("Job %s failed: %s for card %s: %s (%s)", job_id, job_type, card_id, error, kind)
@@ -412,7 +416,7 @@ def _finish(
         if error and card_id and job_type in ("apply", "restore"):
             card = db.get(Card, card_id)
             if card is not None:
-                _undo_status(aura.Cover(db, [card.episode.show_id]), card, job_type)
+                _undo_status(aura.Cover(db, [card.episode.show_id]), card, job_type, was)
                 events.log(db, "card", f"card_{job_type}_failed", card_id, error=error, kind=kind, episode_id=card.episode_id)
             return
         if error and card_id:
@@ -445,7 +449,7 @@ def process_one() -> bool:
             log.debug("Couldn't update progress for job %s", job_id)
 
     refresh = options.get("refresh", False)
-    fin = {"job_type": job_type}
+    fin = {"job_type": job_type, "was": options.get("was") if job_type == "restore" else None}
     try:
         if card_id is None:
             raise PipelineError("Job has no card", "error")
@@ -455,7 +459,7 @@ def process_one() -> bool:
                 server_id=options.get("server_id"), was=options.get("was") or "applied",
             )
         elif job_type == "restore":
-            restore_card(card_id, progress)
+            restore_card(card_id, progress, was=options.get("was"))
         else:
             run_card(
                 card_id,
