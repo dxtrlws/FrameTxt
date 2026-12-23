@@ -358,14 +358,17 @@ class Theirs:
     key: str
 
 
-def known(db: Session, episode_id: int | None = None) -> dict[int, Theirs]:
-    """The artists' cards AURA has, by episode (or only this one's). None with AURA off, or for a show that ignores it."""
+def known(db: Session, episode_id: int | None = None, *, ignored: bool = False) -> dict[int, Theirs]:
+    """The artists' cards AURA has, by episode (or only this one's). None with AURA off, or for a show that ignores it
+    (`ignored`: those too)."""
     if not config(db).on:
         return {}
     stmt = (
         select(ArtistCard).join(Episode, Episode.id == ArtistCard.episode_id).join(Show, Show.id == Episode.show_id)
-        .where(Show.aura_off.is_(False), ArtistCard.image_id != "")
+        .where(ArtistCard.image_id != "")
     )
+    if not ignored:
+        stmt = stmt.where(Show.aura_off.is_(False))
     if episode_id is not None:
         stmt = stmt.where(ArtistCard.episode_id == episode_id)
     return {r.episode_id: Theirs(r.creator, r.image_id, r.modified_at, r.image_key) for r in db.scalars(stmt)}
@@ -823,6 +826,13 @@ def before_backup(db: Session, ep: Episode) -> None:
         ep.original_thumb_asset_id = None
     elif ep.original_thumb_asset_id is None:
         row.in_original = False
+
+
+def after_send(db: Session, ep: Episode) -> None:
+    """FrameTxt's card went over whatever the main server showed: the artist's doesn't show there any more."""
+    row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
+    if row is not None:
+        row.on_server, row.judged_thumb, row.judged_image = False, ep.server_thumb, row.image_key
 
 
 def after_restore(db: Session, ep: Episode) -> None:

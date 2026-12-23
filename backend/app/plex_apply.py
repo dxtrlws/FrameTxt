@@ -138,6 +138,7 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
         card.applied_thumb_url = thumb
         ep.server_thumb = thumb
         ep.thumb_locked = locked
+        aura.after_send(db, ep)
         labels = {}
         if added or removed:
             card.label_changes = kometa.merge(card.label_changes, added, removed)

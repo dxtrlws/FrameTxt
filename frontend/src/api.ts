@@ -263,7 +263,7 @@ export type AuraSettings = {
 export type AuraTest = { ok: boolean; error: string | null; kind: string | null; version: string | null };
 
 /** The show page's part from AURA: null when it's off or AURA has nothing for the show. */
-export type ShowAura = { off: boolean; creator: string; sets: number; suggest_style: boolean };
+export type ShowAura = { off: boolean; creator: string; sets: number; suggest_style: boolean; put_back: number }; // put_back: episodes "Use AURA again" can put the artist's card back for
 
 /** /api/shows/{id}/style/match: the artist's cards, and after asking the AI model (POST) the style that comes closest. */
 export type StyleMatch = {
@@ -337,6 +337,7 @@ export type ShowDetailResponse = {
   seasons: { season: number; episodes: EpisodeRow[]; skipped: boolean }[];
   placement: ShowPlacement;
   aura: ShowAura | null;
+  restorable: number; // cards Restore originals has something to put back for, on any server
   servers: ShowServer[]; // the other servers that get every card (empty with the main server alone)
 };
 

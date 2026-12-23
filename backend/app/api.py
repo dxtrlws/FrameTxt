@@ -557,11 +557,13 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         "seasons": [{"season": n, "episodes": eps, "skipped": n in (show.skipped_seasons or [])} for n, eps in ordered],
         "placement": placement.show_info(db, show),
         "servers": others,  # the other servers (empty with the main server alone)
-        "aura": _show_aura(show, cover, pairs),
+        "aura": _show_aura(db, show, cover, pairs),
+        # Cards "Restore originals" puts an original back for, on any server (not the ones waiting for a pick)
+        "restorable": sum(not cover.to_pick(c.episode, c, show) for c in worker.restorable(db, [c for _, c in pairs if c is not None])),
     }
 
 
-def _show_aura(show: Show, cover: aura.Cover, pairs: list[tuple[Episode, Card | None]]) -> dict[str, Any] | None:
+def _show_aura(db: Session, show: Show, cover: aura.Cover, pairs: list[tuple[Episode, Card | None]]) -> dict[str, Any] | None:
     """The show page's part from AURA. None when AURA is off or has nothing for the show."""
     if not cover.cfg.on or not (show.aura_off or show.aura_sets or any(e.id in cover.rows for e, _ in pairs)):
         return None
@@ -572,6 +574,7 @@ def _show_aura(show: Show, cover: aura.Cover, pairs: list[tuple[Episode, Card | 
         "creator": aura.creator_of(cover, show, eps),
         "sets": len(show.aura_sets or []),
         "suggest_style": cover.cfg.suggest_style and cards > 0,
+        "put_back": len(worker.over_artists(db, show)) if show.aura_off else 0,  # what "Use AURA again" can put back
     }
 
 

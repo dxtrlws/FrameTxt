@@ -360,24 +360,25 @@ def _sync_extras(job_id: int | None, say: Callable[[str], None]) -> list[dict]:
 # -- sending and restoring ----------------------------------------------------------------
 
 
-def _backup(client, link_id: int, shows_artists: bool | None) -> None:
+def _backup(client, link_id: int, shows_artists: bool | None, ignored: bool = False) -> None:
     """Keep the other server's picture for the episode once, before anything is uploaded there. Once a card
     has been there, what it shows isn't the original any more (another app's picture after a change, or
     nothing to back up when the episode had no picture): Restore keeps what it had.
 
     `shows_artists` (`_artist_now`): FrameTxt's card is about to go over the artist's, by hand. That's what Restore
     should bring back, so it takes the older original's place. None: it can't be told now. It's kept when there is
-    no original yet; with one, nothing is sent, as either could be the picture to lose."""
+    no original yet; with one, nothing is sent, as either could be the picture to lose. `ignored`: the show ignores
+    AURA, so not being able to tell never stops a send; the older original stays."""
     with session_scope() as db:
         link = db.get(EpisodeLink, link_id)
         row = db.get(Asset, link.original_asset_id) if link.original_asset_id else None
         settled = link.state in SENT or (row is not None and assets.abs_path(row).exists())
         thumb, remote_id = link.server_thumb, link.remote_id
-    if settled and shows_artists is None:
+    if settled and shows_artists is None and not ignored:
         raise ServerError(f"FrameTxt couldn't check whether {client.label} shows the artist's card, so nothing was sent there")
     if settled and not shows_artists:
         return
-    if shows_artists is None:
+    if shows_artists is None or ignored:
         thumb = client.episode_thumb(remote_id)  # the last sync's can be from before the artist's card came
     if not thumb:
         return
@@ -464,6 +465,7 @@ def send(
             link = db.get(EpisodeLink, link_id)
             server = link.server
             name, remote_id, section, before = server.name, link.remote_id, link.library_key, link.sent_thumb
+            ignored = db.get(Episode, link.episode_id).show.aura_off
             client = client_for(db, server, timeout=60)
         uploaded = False
         try:
@@ -472,7 +474,9 @@ def send(
                 log.info("Card %s: not sent to %s item %s, which may show an artist's card", card_id, name, remote_id)
                 continue
             say(f"Sending to {name}")
-            _backup(client, link_id, shows_artists)
+            if ignored:  # FrameTxt's goes there all the same, but Restore should bring the artist's back
+                shows_artists = _artist_now(client, link_id, pictures, ignored=True)
+            _backup(client, link_id, shows_artists, ignored)
             client.upload_thumb(remote_id, jpeg)
             uploaded = True
             locked = client.capabilities.can_lock and bool(section)
@@ -589,8 +593,11 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             say(f"Putting the original back on {name}")
             if client.capabilities.removes_upload:
                 _remove_ours(client, link_id, remote_id, sent)
-                if original_is_artists is not False and not _shows(client, remote_id, original):
-                    client.upload_thumb(remote_id, original)  # it went back to an older picture than the artist's
+                # It goes back to its own picture, never to someone's upload (an artist's card, another app's).
+                if original is not None and not _shows(client, remote_id, original) and (
+                    original_is_artists is not False or _was_uploaded(client, remote_id, original)
+                ):
+                    client.upload_thumb(remote_id, original)
             elif original is not None:
                 client.upload_thumb(remote_id, original)
             else:
@@ -651,6 +658,19 @@ def _shows(client, remote_id: str, picture: bytes) -> bool:
     thumb = client.episode_thumb(remote_id)
     diff = part_diff(client.image(thumb).content, picture) if thumb else None
     return diff is not None and diff < SAME_PARTS
+
+
+def _was_uploaded(client, remote_id: str, picture: bytes) -> bool:
+    """Whether this picture is one of the uploads the server still has for the episode, not its own picture."""
+    from ..plex_apply import SAME_PARTS, part_diff
+
+    for choice in client.thumb_choices(remote_id):
+        if not choice["uploaded"]:
+            continue
+        diff = part_diff(client.image(choice["url"]).content, picture)
+        if diff is not None and diff < SAME_PARTS:
+            return True
+    return False
 
 
 # -- noticing changes ----------------------------------------------------------------------
@@ -751,12 +771,13 @@ def _leave_review(db: Session, card: Card) -> None:
         card.status = "applied"
 
 
-def _artist_now(client, link_id: int, pictures: aura.Pictures) -> bool | None:
+def _artist_now(client, link_id: int, pictures: aura.Pictures, *, ignored: bool = False) -> bool | None:
     """Right before something is put on this server: does it show the artist's card now? The last sync can be hours
-    old. None: AURA or the picture couldn't be read, so it isn't known. Asks nothing for an episode AURA has no card for."""
+    old. None: AURA or the picture couldn't be read, so it isn't known. Asks nothing for an episode AURA has no card for.
+    `ignored`: also for a show that ignores AURA. The answer is kept, but its badge stays as it is."""
     with session_scope() as db:
         link = db.get(EpisodeLink, link_id)
-        theirs = aura.known(db, link.episode_id).get(link.episode_id)
+        theirs = aura.known(db, link.episode_id, ignored=ignored).get(link.episode_id)
         if theirs is None:
             return False
         ep_id, remote_id, sent_thumb, version_id = link.episode_id, link.remote_id, link.sent_thumb, link.sent_version_id
@@ -779,10 +800,10 @@ def _artist_now(client, link_id: int, pictures: aura.Pictures) -> bool | None:
     if out is not None:
         with session_scope() as db:
             link = db.get(EpisodeLink, link_id)
-            if out:
+            if out and not ignored:
                 _shows_artists(db, link, thumb, theirs)
             else:
-                _judged(link, thumb, theirs, False)
+                _judged(link, thumb, theirs, out)
     return out
 
 
@@ -1225,9 +1246,16 @@ def cards_to_send(db: Session, server_id: int) -> list[Card]:
     )
 
 
-def sent_anywhere(db: Session, episode_id: int) -> bool:
-    """FrameTxt's card is on another server."""
-    return any(_has_ours(link) for link in db.scalars(select(EpisodeLink).where(EpisodeLink.episode_id == episode_id)))
+def with_ours(db: Session, show_id: int | None = None) -> dict[int, list[EpisodeLink]]:
+    """Episodes with FrameTxt's card on another server, and where (`show_id`: only that show's)."""
+    stmt = select(EpisodeLink).where(EpisodeLink.state.in_((*SENT, "failed")))
+    if show_id is not None:
+        stmt = stmt.join(Episode, Episode.id == EpisodeLink.episode_id).where(Episode.show_id == show_id)
+    out: dict[int, list[EpisodeLink]] = defaultdict(list)
+    for link in db.scalars(stmt):
+        if _has_ours(link):
+            out[link.episode_id].append(link)
+    return out
 
 
 def restore_failed(db: Session) -> set[int]:
@@ -1267,7 +1295,6 @@ __all__ = [
     "missing_list",
     "send_late",
     "restore_failed",
-    "sent_anywhere",
     "set_hand_match",
     "settle_artists",
     "restore",
@@ -1276,5 +1303,6 @@ __all__ = [
     "sync_extras",
     "sync_note",
     "update_links",
+    "with_ours",
 ]
 

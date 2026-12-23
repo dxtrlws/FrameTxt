@@ -51,10 +51,6 @@ def _to_send(card: Card, cover: aura.Cover) -> bool:
     ) and not cover.hands_off(card.episode, card)
 
 
-def _to_restore(card: Card) -> bool:
-    return card.applied_version_id is not None and card.status not in worker.BUSY_STATUSES
-
-
 @router.post("/shows/bulk/count")
 def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
     """What each action would do to the ticked shows, so the bar and the confirm window can say so first
@@ -62,6 +58,7 @@ def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
     shows = _shows(db, body.show_ids)
     cards = _cards(db, shows)
     cover = aura.Cover(db, [s.id for s in shows])
+    restorable = worker.restorable(db, cards)
     per_show = []
     totals = {"layout": 0, "redo": 0, "ai_layout": 0, "ai_redo": 0, "episodes": 0, "skipped": 0}
     for show in shows:
@@ -81,8 +78,8 @@ def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
         "cards": len(cards),
         "approve": sum(_to_approve(c, cover) for c in cards),
         "send": sum(_to_send(c, cover) for c in cards),
-        "restore": sum(_to_restore(c) and not cover.to_pick(c.episode, c) for c in cards),
-        "restore_kept": sum(_to_restore(c) and cover.to_pick(c.episode, c) for c in cards),  # the artist's card stays there
+        "restore": sum(not cover.to_pick(c.episode, c) for c in restorable),
+        "restore_kept": sum(cover.to_pick(c.episode, c) for c in restorable),  # the artist's card stays there
     }
 
 

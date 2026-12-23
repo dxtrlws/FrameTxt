@@ -11,7 +11,8 @@ Keys only work on a direct connection to the server (http://<server>:33333), not
   (`provider` = Tofa's own, `local` = a `-thumb.jpg` next to the video, `upload`) and `selected`.
 - Sending a card uploads it (`POST …/artwork/upload?type=still&episode_id=…`, form field `file`); Tofa selects
   it at once. Restore deletes that upload (`DELETE …/artwork?path=…&episode_id=…`) and Tofa goes back to what
-  it would show by itself (the file next to the video, or its own picture), so nothing is uploaded back.
+  it would show by itself (the file next to the video, or its own picture), never to an older upload: when the
+  original was one (an artist's card from AURA), it's uploaded again.
 - Tofa can't lock just the picture (its locks are for metadata fields): cards aren't locked, as on Jellyfin.
 - Webhooks: Settings → Notifications → Add destination → Any URL, event `episode.imported`; JSON with
   `event`, `data` and `server`.

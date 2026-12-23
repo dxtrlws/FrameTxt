@@ -555,6 +555,149 @@ def test_a_failed_restore_can_be_tried_again(s, monkeypatch):
     assert s.client.post(f"/api/cards/{s.card}/restore").status_code == 409, "nothing left to restore"
 
 
+def _ignore(s, off):
+    assert s.client.put(f"/api/shows/{s.show}/aura", json={"off": off}).status_code == 200
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_restore_after_a_send_while_the_show_ignores_aura(s, older):
+    """Ignore AURA for the show, send, restore, use AURA again: the artist's card is back everywhere, badges too.
+    `older`: a card was sent there before the artist's came, so there's an older original."""
+    s.aura_has()
+    s.on_tofa()
+    s.on_jellyfin()
+    if not older:
+        _never_sent(s, "tofa")
+        _never_sent(s, "jellyfin")
+    s.sync()
+    _ignore(s, True)
+    for _ in range(2):
+        _send(s.client, s.card)
+        assert s.states() == {"tofa": "sent", "jellyfin": "sent"} and s.tofa.picture(uid(100 + s.n)) == s.render
+        _restore(s)
+        assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs) and _same(s.jellyfin.pictures[gid(100 + s.n)], s.theirs)
+        assert s.states() == {"tofa": "", "jellyfin": ""}, "ignored: no artist's badge"
+    _ignore(s, False)
+    assert s.states() == {"tofa": "artist", "jellyfin": "artist"}
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_ignoring_aura_while_its_down(s, older):
+    """AURA not answering never stops a send for a show that ignores it."""
+    s.aura_has()
+    s.on_tofa()
+    if not older:
+        _never_sent(s, "tofa")
+    _ignore(s, True)
+    s.broken = True
+    s.sync()
+    _send(s.client, s.card)
+    assert s.states()["tofa"] == "sent" and s.tofa.picture(uid(100 + s.n)) == s.render
+    _restore(s)
+    if not older:
+        assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs)
+
+
+def test_restore_brings_an_upload_back_without_aura(s):
+    """Tofa showed another app's upload before FrameTxt's first card. Its own picture isn't uploaded over itself."""
+    ep = s.tofa.episode(uid(100 + s.n))
+    s.on_tofa(_other())
+    _never_sent(s, "tofa")
+    s.sync()
+    _send(s.client, s.card)
+    _restore(s)
+    assert _same(s.tofa.picture(uid(100 + s.n)), _other())
+    ep["uploads"].clear()
+    ep["selected"] = ep["provider"]
+    _never_sent(s, "tofa")
+    s.sync()
+    _send(s.client, s.card)
+    _restore(s)
+    assert ep["selected"] == ep["provider"] and not ep["uploads"]
+
+
+def _over_the_artists(s):
+    """The artist's card shows on all three; FrameTxt's goes over it while the show ignores AURA."""
+    s.aura_has()
+    s.aura.show([(1, s.n)], downloaded="2099-01-01T00:00:00Z", modified=OLD)
+    s.plex.change_thumb(f"10{s.n}", _again(s.theirs))
+    s.on_tofa()
+    s.on_jellyfin()
+    s.sync()
+    assert s.status() == "artist" and s.states() == {"tofa": "artist", "jellyfin": "artist"}
+    _ignore(s, True)
+    s.client.post(f"/api/cards/{s.card}/approve")
+    _send(s.client, s.card)
+    assert s.states() == {"tofa": "sent", "jellyfin": "sent"}
+
+
+def _page(s):
+    page = s.client.get(f"/api/shows/{s.show}").json()
+    return page, next(e for x in page["seasons"] for e in x["episodes"] if e["id"] == s.ep)
+
+
+def _on_plex(s):
+    return s.plex.uploads[s.plex.episode(f"10{s.n}")["thumb"]]
+
+
+def test_use_aura_again_puts_the_artists_cards_back(s):
+    _over_the_artists(s)
+    assert _page(s)[0]["aura"]["put_back"] == 1
+    r = s.client.put(f"/api/shows/{s.show}/aura", json={"off": False, "put_back": True})
+    assert r.json()["queued"] == 1
+    _drain()
+    assert _same(_on_plex(s), s.theirs) and _same(s.tofa.picture(uid(100 + s.n)), s.theirs)
+    assert _same(s.jellyfin.pictures[gid(100 + s.n)], s.theirs)
+    assert s.status() == "artist" and s.states() == {"tofa": "artist", "jellyfin": "artist"}
+    page, _ = _page(s)
+    assert page["restorable"] == page["aura"]["put_back"] == 0
+
+
+def test_use_aura_again_and_leave_the_cards(s):
+    """AURA then puts the artist's card back on Plex by itself: Restore is still there for the other servers."""
+    _over_the_artists(s)
+    assert s.client.put(f"/api/shows/{s.show}/aura", json={"off": False}).json()["queued"] == 0
+    page, ep = _page(s)
+    assert ep["artist"] is None and ep["main"]["state"] == "sent", "not called an artist's card while FrameTxt's shows"
+    s.plex.change_thumb(f"10{s.n}", _again(s.theirs, 80))
+    s.sync()
+    page, ep = _page(s)
+    assert s.status() == "artist" and s.states() == {"tofa": "sent", "jellyfin": "sent"} and page["restorable"] == 1
+    assert s.client.post("/api/shows/bulk/count", json={"show_ids": [s.show]}).json()["restore"] == 1
+    assert s.client.post(f"/api/shows/{s.show}/restore", json={}).json()["queued"] == 1
+    _drain()
+    assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs) and s.states() == {"tofa": "artist", "jellyfin": "artist"}
+    assert _page(s)[0]["restorable"] == 0
+
+
+def test_nothing_offered_when_the_original_isnt_the_artists(s):
+    """The artist's card came after FrameTxt's, so Restore would bring an ordinary still back."""
+    s.aura_has()
+    _ignore(s, True)
+    page, _ = _page(s)
+    assert page["restorable"] == 1 and page["aura"]["put_back"] == 0
+    assert s.client.put(f"/api/shows/{s.show}/aura", json={"off": False, "put_back": True}).json()["queued"] == 0
+
+
+def test_laying_out_over_an_artists_card_never_uses_it_as_the_still(s):
+    """Two titles on one card: the artist's card on Plex was used as the still."""
+    from app import assets, stills
+    from app.db import session_scope
+    from app.models import Asset, Card, Episode, Still
+
+    _over_the_artists(s)
+    theirs = _again(s.theirs)
+    with session_scope() as db:  # saved as a still by an older version, and the best looking one
+        stills._store(db, db.get(Episode, s.ep), "plex", theirs).quality_score = 1.0
+    for body in ({}, {"refresh_stills": True}):
+        assert s.client.post(f"/api/episodes/{s.ep}/layout", json=body).json()["queued"] == 1
+        _drain()
+        with session_scope() as db:
+            assert db.get(Card, s.card).status == "needs_review"
+            used = db.query(Still).filter_by(episode_id=s.ep, chosen=True).one()
+            assert assets.abs_path(db.get(Asset, used.asset_id)).read_bytes() != theirs
+
+
 # -- episodes with only an artist's card (#84) --------------------------------------------------
 
 

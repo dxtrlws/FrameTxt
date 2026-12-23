@@ -663,3 +663,95 @@ def test_text_position_falls_back_to_the_rules_when_no_still_has_room(client, fa
     v = card["version"]
     assert v["layers"]["zone"] in ("bottom_left", "bottom_right", "middle_left", "middle_right")
     assert "position_moved" in v["flags"] and "would cover a face at bottom centre" in v["reason"]
+
+
+# -- a still never has a title on it already ----------------------------------------------------
+
+
+def _laid_out(client, show_id, body):
+    assert client.post(f"/api/shows/{show_id}/layout", json=body).json()["queued"] == 2
+    _drain()
+    ep = client.get(f"/api/shows/{show_id}").json()["seasons"][0]["episodes"][0]
+    return ep, client.get(f"/api/cards/{ep['card_id']}").json() if ep["card_id"] else None
+
+
+def _picture(still_id):
+    from app import assets
+    from app.db import session_scope
+    from app.models import Asset, Still
+
+    with session_scope() as db:
+        return assets.abs_path(db.get(Asset, db.get(Still, still_id).asset_id)).read_bytes()
+
+
+def _used(card):
+    return _picture(next(s["id"] for s in card["stills"] if s["chosen"]))
+
+
+def test_a_card_on_plex_isnt_used_as_the_still(client, fake_plex):
+    """Another app's card shows on Plex: Plex's own picture is used, also after FrameTxt's card went over it."""
+    from fakeplex import jpeg
+
+    theirs = jpeg(4321)
+    fake_plex.real_posters = True
+    fake_plex.change_thumb("101", theirs)
+    harbor = next(s for s in _setup(client, fake_plex) if s["title"] == "Harbor Lights")["id"]
+    ep, card = _laid_out(client, harbor, {})
+    assert ep["status"] == "needs_review" and card["version"]["analysis"]["still_source"] == "plex"
+    assert theirs not in [_picture(s["id"]) for s in card["stills"]]
+    client.post(f"/api/cards/{ep['card_id']}/approve")
+    client.post(f"/api/cards/{ep['card_id']}/apply")
+    _drain()
+    ep, card = _laid_out(client, harbor, {"force": True, "refresh_stills": True})
+    sent = list(fake_plex.uploads.values())
+    assert not {theirs, *sent} & {_picture(s["id"]) for s in card["stills"]}
+
+
+def test_a_card_saved_as_a_still_earlier_isnt_used_again(client, fake_plex):
+    from fakeplex import jpeg
+
+    from app import stills
+    from app.db import session_scope
+    from app.models import Episode
+
+    theirs = jpeg(4321)
+    fake_plex.real_posters = True
+    fake_plex.change_thumb("101", theirs)
+    harbor = next(s for s in _setup(client, fake_plex) if s["title"] == "Harbor Lights")["id"]
+    ep = client.get(f"/api/shows/{harbor}").json()["seasons"][0]["episodes"][0]
+    with session_scope() as db:
+        old = stills._store(db, db.get(Episode, ep["id"]), "plex", theirs)
+        old.quality_score = 1.0
+    _, card = _laid_out(client, harbor, {})
+    assert theirs in [_picture(s["id"]) for s in card["stills"]], "still there to pick by hand"
+    assert _used(card) != theirs
+
+
+def test_a_plain_original_put_back_is_still_a_still(client, fake_plex):
+    """Restore uploads Plex's own picture again. That doesn't make it a card."""
+    fake_plex.real_posters = True
+    harbor = next(s for s in _setup(client, fake_plex) if s["title"] == "Harbor Lights")["id"]
+    ep, card = _laid_out(client, harbor, {})
+    first = _used(card)
+    for step in ("approve", "apply", "restore"):
+        assert client.post(f"/api/cards/{ep['card_id']}/{step}").status_code == 200
+        _drain()
+    assert first in fake_plex.uploads.values()
+    for body in ({"force": True}, {"force": True, "refresh_stills": True}):
+        _, card = _laid_out(client, harbor, body)
+        assert _used(card) == first and "plex_still_fallback" not in card["version"]["flags"]
+
+
+def test_an_upload_is_the_last_resort(client, fake_plex, monkeypatch):
+    """Nothing else at all: the upload is used and the card says so."""
+    from fakeplex import jpeg
+
+    from app import stills
+
+    theirs = jpeg(4321)
+    fake_plex.real_posters = True
+    fake_plex.change_thumb("101", theirs)
+    monkeypatch.setattr(stills, "fetch_plex_choices", lambda *a, **k: ([], 1))
+    harbor = next(s for s in _setup(client, fake_plex) if s["title"] == "Harbor Lights")["id"]
+    _, card = _laid_out(client, harbor, {})
+    assert _used(card) == theirs and "plex_still_fallback" in card["version"]["flags"]

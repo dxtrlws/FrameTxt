@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from . import aura, events, notify, settings_store
 from .ai.providers import AIError
 from .db import session_scope
-from .models import Card, Episode, Job, Library, Show, utcnow
+from .models import ArtistCard, Card, Episode, Job, Library, Show, utcnow
 from .pipeline import PipelineError, run_card
 from .plex_apply import ApplyError, apply_card, restore_card
 from .servers.base import ServerError
@@ -163,15 +163,10 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
     resend = ("stale", "taken_over") if taken_over else ("stale",)
     kind = "restore" if restore else "apply"
     cover = None if restore or taken_over or not aura.config(db).on else aura.Cover.of(db, [c.episode for c in cards])
-    unfinished = links.restore_failed(db) if restore else set()
+    can_restore = {c.id for c in restorable(db, cards)} if restore else set()
     for card in cards:
         if restore:
-            # A card that stepped aside for an artist's can still be on other servers or next to the video. So can
-            # one restored on the main server, when another server had a problem.
-            ok = card.status not in BUSY_STATUSES and (
-                card.applied_version_id is not None or (card.status == "artist" and _elsewhere(db, card))
-                or (card.status == "approved" and card.episode_id in unfinished)
-            )
+            ok = card.id in can_restore
         elif cover is not None and cover.hands_off(card.episode, card):
             ok = False
         else:
@@ -196,11 +191,39 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
     return {"queued": queued, "skipped": skipped}
 
 
-def _elsewhere(db: Session, card: Card) -> bool:
-    """FrameTxt's card is on another server or next to the video (whatever the main server shows)."""
+def restorable(db: Session, cards: list[Card]) -> list[Card]:
+    """The cards Restore has something to put back for. A card that stepped aside for an artist's can still be on
+    other servers or next to the video. So can one restored on the main server, when another server had a problem."""
     from .servers import links
 
-    return card.episode.local_thumb_path is not None or links.sent_anywhere(db, card.episode_id)
+    elsewhere = links.with_ours(db) if any(c.status == "artist" for c in cards) else {}
+    unfinished = links.restore_failed(db)
+    return [
+        c for c in cards
+        if c.status not in BUSY_STATUSES and (
+            c.applied_version_id is not None
+            or (c.status == "artist" and (c.episode_id in elsewhere or c.episode.local_thumb_path is not None))
+            or (c.status == "approved" and c.episode_id in unfinished)
+        )
+    ]
+
+
+def over_artists(db: Session, show: Show) -> list[Card]:
+    """This show's cards that went over an artist's and still show somewhere, where Restore brings the artist's back
+    ("Use AURA again" offers it). One whose original is another picture anywhere is left out."""
+    from .servers import links
+
+    if not aura.config(db).on:
+        return []
+    cards = list(db.scalars(select(Card).join(Episode, Episode.id == Card.episode_id).where(Episode.show_id == show.id)))
+    stmt = select(ArtistCard).join(Episode, Episode.id == ArtistCard.episode_id).where(Episode.show_id == show.id, ArtistCard.image_id != "")
+    rows = {r.episode_id: r for r in db.scalars(stmt)}
+    ours = links.with_ours(db, show.id)
+    return [
+        c for c in restorable(db, cards)
+        if (row := rows.get(c.episode_id)) is not None and (row.on_server or row.in_original)
+        and all(link.in_original is not False for link in ours.get(c.episode_id, []))
+    ]
 
 
 def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_hand: bool = False) -> dict:
