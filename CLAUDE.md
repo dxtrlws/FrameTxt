@@ -55,7 +55,11 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
     Other servers (`servers/links.py`, link state `artist`): AURA doesn't say where it put a card, so the server's picture
     is compared with the artist's image and FrameTxt's card (`_is_artists`, `plex_apply.part_diff`). Only the main server
     decides *covered*; another one showing the artist's card never sends a card to Review, and only a send of that one
-    card by hand goes over it. When it can't be told, everything stays as it was.
+    card by hand goes over it. When it can't be told, everything stays as it was. That send backs the artist's card up
+    in place of an older original (`in_original`, None when AURA couldn't be asked; nothing is sent when it can't be), and
+    Restore brings it back (on Tofa uploaded again unless it shows by itself; it can be tried again when only another
+    server had a problem, `links.restore_failed`). Episodes AURA has a card for are looked at where nothing was sent too, for
+    the show page's badges (`artist_there`, `main_artist_state`); a long look says how far it is (`aura.show_progress`).
     Frontend: `artist.tsx` (shared bits), `PickCard.tsx` (the choice, in place of the editor), `SettingsAura.tsx`,
     `ArtistCard.tsx` (the card's page while its status is `artist`), `MatchArtist.tsx` (`/shows/:id/match`: `ai/style_ai.match_style`, always one AI request, only on the button).
   - `local_thumbs.py`: Settings → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is

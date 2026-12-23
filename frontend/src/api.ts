@@ -121,7 +121,7 @@ export type Status = {
   /** The newest Settings → Health check (the dot in the sidebar); null until the first one. */
   health: { state: "ok" | "warning" | "problem"; issues: number; checked_at: string } | null;
   /** Artists' cards from AURA: null while Settings → AURA is off. */
-  aura: { checked_at: string | null; ok: boolean; checking: boolean } | null;
+  aura: { checked_at: string | null; ok: boolean; checking: boolean; progress: string | null } | null; // progress: a long look at the other servers' pictures
   /** Browsers that signed in from outside the home network, waiting for "Yes, it was me". */
   new_browsers: number;
   /** Approved cards not sent to Plex yet. */
@@ -167,6 +167,8 @@ export type CardOnServer = {
   copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
   covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
   state: "" | "sent" | "stale" | "taken_over" | "kept" | "artist" | "failed"; // artist: the artist's card shows there
+  artist_there: boolean | null; // whether it shows the artist's card (null: not looked at yet, or it couldn't be told)
+  artist_copies: number; // how many of `copies` show the artist's card
   sent_version_id: number | null;
   sent_at: string | null;
   error: string | null;
@@ -227,14 +229,14 @@ export type EpisodeRow = {
   artist_days_left?: number | null;
   /** Only on the show page, and only when cards go to other servers too: */
   applied_version_id?: number | null;
-  main?: OnMainServer | null; // what the main server has (null: no card yet)
+  main?: OnMainServer | null; // what the main server has (null: no card yet, FrameTxt's or an artist's)
   others?: CardOnServer[]; // what each other server has, in `ShowDetailResponse.servers` order
 };
 
 /** What the main server has of a card: none (nothing to send yet) / unsent / old (an older version) / sent /
  *  stale / taken_over (something replaced it there) / failed (the last send didn't work) / busy. */
 export type OnMainServer = {
-  state: "none" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "failed" | "busy" | "artist"; // artist: an artist's card is there
+  state: "none" | "unsent" | "old" | "sent" | "stale" | "taken_over" | "failed" | "busy" | "artist" | "no_artist" | "unchecked"; // artist: an artist's card is there; the last two: AURA has one, FrameTxt has none, and it isn't there / not known
   error: string | null;
 };
 
@@ -254,6 +256,7 @@ export type AuraSettings = {
   waits: number[];
   suggest_style: boolean;
   checking: boolean;
+  progress: string | null;
   last: { at: string | null; ok_at: string | null; version: string | null; error: string | null; kind: string | null } | null;
   counts: Coverage | null;
 };

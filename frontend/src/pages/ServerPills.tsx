@@ -25,6 +25,9 @@ function mainPill(ep: EpisodeRow): Pill | null {
       return { key: "main", name, tone: "busy", words: ep.status === "restoring" ? "restoring" : "sending", fix: false };
     case "artist":
       return { key: "main", name, tone: "kept", words: "artist's card", fix: false };
+    case "no_artist":
+    case "unchecked":
+      return { key: "main", name, tone: "unsent", words: m.state === "unchecked" ? "not known yet" : "no artist's card", fix: false };
     case "stale":
       return { key: "main", name, tone: "changed", words: "changed there", fix: true };
     case "taken_over":
@@ -58,6 +61,13 @@ function otherPill(o: CardOnServer, ep: EpisodeRow): Pill {
   const state = otherState(o, ep);
   // The main server shows the artist's card and this one still has FrameTxt's: say whose it is
   if (ep.main?.state === "artist" && (state === "sent" || state === "old")) return { ...base, tone: "sent", words: "FrameTxt's card", fix: false };
+  // Only an artist's card: there's nothing of FrameTxt's to send, so say what the server shows
+  if (!ep.version_id && state !== "artist") {
+    if (state === "missing") return { ...base, tone: "missing", words: "no episode", fix: false };
+    if (state === "covered") return { ...base, tone: "missing", words: `see the ${o.covered_by} copy`, fix: false };
+    if (o.artist_copies) return { ...base, tone: "kept", words: `artist's card on ${o.artist_copies} of ${o.copies}`, fix: false };
+    return { ...base, tone: "unsent", words: o.artist_there === null ? "not known yet" : "no artist's card", fix: false };
+  }
   switch (state) {
     case "artist":
       return { ...base, tone: "kept", words: "artist's card", fix: false };
@@ -94,7 +104,7 @@ const PILL: Record<Tone, { box: string; dot: string | null; text: string }> = {
 
 function PillView({ pill, open, onClick }: { pill: Pill; open: boolean; onClick?: () => void }) {
   const look = PILL[pill.tone];
-  // A pill with nothing to fix (sent, or waiting for the main server) is plain and quiet
+  // A pill with nothing to fix (waiting for the main server, or no card of FrameTxt's to send) is plain and quiet
   const quiet = pill.tone === "unsent" && !pill.fix;
   const body = (
     <>
@@ -417,7 +427,7 @@ function OtherPanel({ ep, o, showFound, onDone }: { ep: EpisodeRow; o: CardOnSer
 export function ServerBoxes({ episodes, servers, showId, showTitle, onDone }: { episodes: EpisodeRow[]; servers: ShowServer[]; showId: number; showTitle: string; onDone: Done }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const carded = episodes.filter((e) => e.main && e.main.state !== "none");
+  const carded = episodes.filter((e) => e.version_id && e.main && e.main.state !== "none");
   const boxes = servers
     .map((s) => {
       let unsent = 0, changed = 0, again = 0, failed = 0, missing = 0;

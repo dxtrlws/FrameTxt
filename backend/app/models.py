@@ -206,9 +206,10 @@ class EpisodeLink(Base):
     `state`: "" (nothing sent) / sent / stale (something replaced the card there) / taken_over (replaced again
     after being sent again: not sent there in bulk any more) / kept ("Keep theirs": the picture there stays; not
     checked, sent or restored there until "Send ours again") / artist (it shows the artist's card from AURA: left
-    alone by everything but a send of that one card by hand) / failed (`error` says why).
+    alone by everything but a send of that one card by hand) / failed (`error` says why;
+    with a `sent_version_id`, the card did get there).
 
-    `artist_there`: whether the picture `judged_thumb` is the artist's card, worked out from the image in
+    `artist_there`: whether the picture `judged_thumb` is the artist's card (also where nothing was sent), from the image in
     `judged_image` (None: not known). Only asked again when the picture changes, or, when it wasn't theirs, the image.
 
     One row per item on that server: an episode can have several there (Tofa keeps a show's TV and 4K copies as
@@ -240,6 +241,8 @@ class EpisodeLink(Base):
     artist_there: Mapped[bool | None] = mapped_column(Boolean)
     judged_thumb: Mapped[str | None] = mapped_column(String(500))
     judged_image: Mapped[str | None] = mapped_column(String(250))
+    # The original kept is the artist's card (FrameTxt's was sent over it by hand). None: AURA couldn't be asked then.
+    in_original: Mapped[bool | None] = mapped_column(Boolean, default=False, server_default=false())
 
     server: Mapped[MediaServer] = relationship()
 

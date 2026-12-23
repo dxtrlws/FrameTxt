@@ -27,6 +27,7 @@ def _out(db: Session) -> dict[str, Any]:
         "waits": list(aura.WAITS),
         "suggest_style": cfg.suggest_style,
         "checking": aura.checking(),
+        "progress": aura.progress(),
         "last": {k: was.get(k) for k in ("at", "ok_at", "version", "error", "kind")} if was else None,
         "counts": aura.library_counts(db) if cfg.on and was.get("ok_at") else None,
     }

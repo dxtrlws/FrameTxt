@@ -153,7 +153,7 @@ def _aura_status(db: Session) -> dict[str, Any] | None:
     if not aura.config(db).on:
         return None
     was = aura.last(db)
-    return {"checked_at": was.get("ok_at"), "ok": bool(was) and not was.get("error"), "checking": aura.checking()}
+    return {"checked_at": was.get("ok_at"), "ok": bool(was) and not was.get("error"), "checking": aura.checking(), "progress": aura.progress()}
 
 
 def _new_count(db: Session) -> dict[str, int]:
@@ -538,7 +538,7 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         row = _ep_out(ep, st, waiting, cover, show)
         if others:
             row["applied_version_id"] = st.applied_version_id if st else None
-            row["main"] = on_main.get(st.id) if st else None
+            row["main"] = links.main_artist_state(cover, ep, st, show) or (on_main.get(st.id) if st else None)
             row["others"] = on_others.get(ep.id, [])
         seasons[ep.season].append(row)
     ordered = sorted(seasons.items(), key=lambda kv: (kv[0] == 0, kv[0]))  # specials last

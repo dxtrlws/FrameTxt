@@ -61,7 +61,7 @@ const DOT: Record<string, string> = {
 };
 
 /** With AURA in play for the show: an episode nobody has made a card for, with the button that lays it out. */
-function MissingTile({ ep, onLayOut }: { ep: EpisodeRow; onLayOut: () => void }) {
+function MissingTile({ ep, onLayOut, pills }: { ep: EpisodeRow; onLayOut: () => void; pills?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const wait = ep.artist_days_left;
   return (
@@ -83,6 +83,7 @@ function MissingTile({ ep, onLayOut }: { ep: EpisodeRow; onLayOut: () => void })
         <span className="truncate text-[15px] leading-5 font-bold text-text">{ep.title}</span>
         <span className="text-[13px] leading-[18px] text-muted">{epLabel(ep.season, ep.number)}</span>
         <span className={cx("text-xs leading-[18px] font-semibold", wait ? "text-muted" : "text-stale")}>{wait ? waitingText(wait) : "Missing"}</span>
+        {pills}
       </div>
     </div>
   );
@@ -198,6 +199,17 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
   // Nobody has made a card: left out by the bulk buttons while the artist has time (`artist_days_left`).
   const noCard = (e: EpisodeRow) => !e.waiting_title && !theirs(e) && !skips(e.season) && ["none", "failed"].includes(e.status);
+  const pills = (ep: EpisodeRow) =>
+    data.servers.length > 0 && (
+      <ServerPills
+        ep={ep}
+        servers={data.servers}
+        onDone={(m) => {
+          setNotice(m);
+          load();
+        }}
+      />
+    );
   const todo = all.filter((e) => noCard(e) && !e.artist_days_left).length;
   const covered = all.filter(theirs).length;
   const missing = all.filter(noCard).length;
@@ -579,24 +591,13 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
         <div className={cx("grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-[18px] gap-y-6", skips(current.season) && "opacity-60")}>
           {current.episodes.map((ep) =>
             aura && ep.status === "none" && noCard(ep) ? (
-              <MissingTile key={ep.id} ep={ep} onLayOut={() => layOutOne(ep)} />
+              <MissingTile key={ep.id} ep={ep} onLayOut={() => layOutOne(ep)} pills={pills(ep)} />
             ) : (
             <EpisodeTile
               key={ep.id}
               ep={ep}
               onOpen={() => (ep.waiting_title ? layOutAnyway(ep) : ep.card_id && navigate(`/cards/${ep.card_id}`))}
-              pills={
-                data.servers.length > 0 && (
-                  <ServerPills
-                    ep={ep}
-                    servers={data.servers}
-                    onDone={(m) => {
-                      setNotice(m);
-                      load();
-                    }}
-                  />
-                )
-              }
+              pills={pills(ep)}
             />
             ),
           )}

@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -233,3 +233,5 @@ def test_upgrading_keeps_cards(tmp_path, start):
     assert con.execute("select skipped, skipped_seasons from show").fetchone() == (0, None)
     # 0015: when a sync first found each episode; ones from before don't count as new
     assert con.execute("select first_seen_at from episode where id = ?", (ep,)).fetchone() == (None,)
+    # 0018: the original kept from another server can be the artist's card; none is until a send says so
+    assert con.execute("select distinct in_original from episode_link").fetchall() == [(0,)]

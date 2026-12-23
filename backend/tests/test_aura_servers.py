@@ -317,3 +317,420 @@ def test_the_artists_card_goes_away_there(s):
     s.on_tofa(_again(s.render))
     s.sync()
     assert s.states()["tofa"] == "sent" and s.status() == "applied"
+
+
+# -- Restore after FrameTxt's card went over the artist's (#83) --------------------------------
+
+
+def _use_frametxts(s, kind):
+    r = s.client.post(f"/api/servers/{s.ids[kind]}/send", json={"episode_id": s.ep})
+    assert r.json()["queued"] == 1
+    _drain()
+
+
+def _restore(s):
+    assert s.client.post(f"/api/cards/{s.card}/restore").status_code == 200
+    _drain()
+
+
+def _same(a, b):
+    from app.plex_apply import SAME_PARTS, part_diff
+
+    return part_diff(a, b) < SAME_PARTS
+
+
+@pytest.mark.parametrize("synced", [True, False])
+def test_restore_brings_the_artists_card_back(s, synced):
+    """A card was sent to both before, so each has an older original: the artist's card takes its place."""
+    s.aura_has()
+    s.on_tofa()
+    s.on_jellyfin()
+    if synced:
+        s.sync()
+    else:  # found right before sending
+        from app.db import session_scope
+        from app.models import EpisodeLink
+
+        with session_scope() as db:
+            db.query(EpisodeLink).filter_by(episode_id=s.ep).update({"state": "failed"})
+    for kind in ("tofa", "jellyfin"):
+        _use_frametxts(s, kind)
+    assert s.states() == {"tofa": "sent", "jellyfin": "sent"} and s.tofa.picture(uid(100 + s.n)) == s.render
+    # AURA's copy isn't on Tofa any more, so deleting FrameTxt's upload alone wouldn't bring it back.
+    _restore(s)
+    assert s.states() == {"tofa": "artist", "jellyfin": "artist"}
+    assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs) and _same(s.jellyfin.pictures[gid(100 + s.n)], s.theirs)
+    s.sync()
+    assert s.states() == {"tofa": "artist", "jellyfin": "artist"}
+
+
+def test_tofa_goes_back_to_it_by_itself(s):
+    s.aura_has()
+    s.on_tofa()
+    s.sync()
+    _use_frametxts(s, "tofa")
+    ep = s.tofa.episode(uid(100 + s.n))
+    ep["local"] = next(p for p in ep["uploads"] if s.tofa.files[p] != s.render)  # what Tofa falls back to
+    uploads = len(ep["uploads"])
+    _restore(s)
+    assert ep["selected"] == ep["local"] and len(ep["uploads"]) == uploads - 1, "nothing was uploaded again"
+    assert s.states()["tofa"] == "artist"
+
+
+@pytest.mark.parametrize("kind", ["plex", "emby"])
+def test_restore_on_a_second_plex_and_emby(client, fake_plex, fake_aura, kind):  # noqa: F811
+    from fakejellyfin import FakeJellyfin
+    from fakeplex import TOKEN as PLEX_TOKEN
+    from fakeplex import FakePlex
+
+    ep = _plex_laid_out(client, fake_plex)[0]
+    card, n = ep["card_id"], ep["number"]
+    with FakePlex(machine_id="second") if kind == "plex" else FakeJellyfin(emby=True) as there:
+        if kind == "plex":
+            body = {"base_url": there.url, "token": PLEX_TOKEN, "extra": True}
+            added = client.post("/api/plex/manual", json=body)
+            put = lambda data: there.change_thumb(f"10{n}", data)  # noqa: E731
+            shown = lambda: there.uploads[there.episode(f"10{n}")["thumb"]]  # noqa: E731
+        else:
+            body = {"base_url": there.url, "username": "admin", "password": "secret", "extra": True}
+            added = client.post("/api/servers/emby/password", json=body)
+            put = lambda data: there.change_picture(gid(100 + n), data)  # noqa: E731
+            shown = lambda: there.pictures[gid(100 + n)]  # noqa: E731
+        assert added.status_code == 200, added.text
+        client.post("/api/sync")
+        _send(client, card)  # keeps the picture from before both cards
+        fake_aura.routes[("GET", "/api/images/mediux/item")] = lambda r: fake_aura._authed(r, lambda _r: (200, _noise(3)))
+        fake_aura.show([(1, n)], downloaded=OLD, modified=OLD)
+        put(_again(_noise(3)))
+        _on(client, fake_aura)
+        client.post("/api/sync")
+        server = _servers(client, card)[kind]
+        assert server["state"] == "artist"
+        client.post(f"/api/servers/{server['server_id']}/send", json={"episode_id": ep["id"]})
+        _drain()
+        assert shown() == client.get(f"/api/cards/{card}/render").content
+        client.post(f"/api/cards/{card}/restore")
+        _drain()
+        assert _same(shown(), _noise(3)) and _servers(client, card)[kind]["state"] == "artist"
+        if kind == "plex":
+            assert f"10{n}" not in there.locked
+        client.post("/api/sync")
+        assert _servers(client, card)[kind]["state"] == "artist"
+
+
+def test_no_backup_no_send(s, monkeypatch):
+    from app.servers.base import ServerError
+    from app.servers.tofa import TofaClient as Tofa
+
+    s.aura_has()
+    s.on_tofa()
+    s.sync()
+    theirs = s.tofa.episode(uid(100 + s.n))["selected"]
+    real = Tofa.image
+
+    def broken(self, ref, *a):
+        if ref == theirs:
+            raise ServerError("no picture")
+        return real(self, ref, *a)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Tofa, "image", broken)
+        _use_frametxts(s, "tofa")
+    assert s.tofa.episode(uid(100 + s.n))["selected"] == theirs, "nothing was sent"
+    assert _servers(s.client, s.card)["tofa"]["state"] == "failed"
+    s.sync()
+    assert s.states()["tofa"] == "artist", "the badge says what's there again"
+
+
+def test_no_send_when_it_cant_be_told(s):
+    """Tofa's picture changed and AURA can't be read: it may be the artist's, and only an older original is kept."""
+    s.aura_has()
+    s.broken = True
+    s.on_tofa()
+    s.sync()
+    theirs = s.tofa.episode(uid(100 + s.n))["selected"]
+    from app.db import session_scope
+    from app.models import EpisodeLink
+
+    with session_scope() as db:
+        db.query(EpisodeLink).filter_by(server_id=s.ids["tofa"], episode_id=s.ep).update({"state": "stale"})
+    _use_frametxts(s, "tofa")
+    assert s.tofa.episode(uid(100 + s.n))["selected"] == theirs
+    assert "couldn't check" in _servers(s.client, s.card)["tofa"]["error"]
+
+
+def test_restore_after_another_apps_picture(s):
+    """No artist's card was replaced: the picture from before FrameTxt's first card comes back."""
+    before = s.tofa.episode(uid(100 + s.n))["provider"]
+    s.aura_has()
+    s.on_tofa(_other())
+    s.sync()
+    _use_frametxts(s, "tofa")
+    s.tofa.episode(uid(100 + s.n))["uploads"][:] = s.tofa.episode(uid(100 + s.n))["uploads"][-1:]
+    _restore(s)
+    assert s.tofa.episode(uid(100 + s.n))["selected"] == before and s.states() == {"tofa": "", "jellyfin": ""}
+
+
+def _never_sent(s, kind):
+    """As if nothing was ever sent there, and nothing kept."""
+    from app.db import session_scope
+    from app.models import EpisodeLink
+
+    fresh = {"state": "", "sent_version_id": None, "sent_thumb": None, "sent_at": None, "original_asset_id": None}
+    with session_scope() as db:
+        db.query(EpisodeLink).filter_by(server_id=s.ids[kind], episode_id=s.ep).update(fresh)
+    if kind == "tofa":
+        ep = s.tofa.episode(uid(100 + s.n))
+        ep["uploads"][:] = [p for p in ep["uploads"] if s.tofa.files[p] != s.render]
+
+
+@pytest.mark.parametrize("still", ["another", "same"])
+def test_first_send_while_aura_is_down(s, still):
+    """Nothing says it's the artist's card, but it's kept, and Restore puts it back on Tofa too."""
+    if still == "same":  # looks like FrameTxt's as a whole; only the lettering differs
+        s.theirs = _lettered(s.render, (0.75, 0.45, 0.85, 0.55))
+    s.aura_has()
+    s.on_tofa()
+    _never_sent(s, "tofa")
+    s.broken = True
+    _use_frametxts(s, "tofa")
+    assert s.tofa.picture(uid(100 + s.n)) == s.render
+    _restore(s)
+    assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs)
+    s.broken = False
+    s.sync()
+    assert s.states()["tofa"] == "artist"
+
+
+@pytest.mark.parametrize("reads_back", [True, False])
+def test_restore_after_a_send_that_failed_late(s, monkeypatch, reads_back):
+    """The upload worked and something after it didn't: the card is on Tofa, so Restore takes it off again."""
+    from app.servers.base import ServerError
+    from app.servers.tofa import TofaClient
+
+    s.aura_has()
+    s.on_tofa()
+    _never_sent(s, "tofa")
+    real, upload, state = TofaClient.episode_thumb, TofaClient.upload_thumb, {"left": 0}
+
+    def uploads(self, *a):
+        upload(self, *a)
+        state["left"] = 1 if reads_back else 99
+
+    def thumb(self, *a):
+        if state["left"]:
+            state["left"] -= 1
+            raise ServerError("gone for a moment")
+        return real(self, *a)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(TofaClient, "upload_thumb", uploads)
+        mp.setattr(TofaClient, "episode_thumb", thumb)
+        _use_frametxts(s, "tofa")
+    assert s.states()["tofa"] == "failed" and s.tofa.picture(uid(100 + s.n)) == s.render
+    _restore(s)
+    assert s.states()["tofa"] == "artist" and _same(s.tofa.picture(uid(100 + s.n)), s.theirs)
+    assert s.render not in [s.tofa.files[p] for p in s.tofa.episode(uid(100 + s.n))["uploads"]]
+
+
+def test_a_failed_restore_can_be_tried_again(s, monkeypatch):
+    from app.servers.base import ServerError
+    from app.servers.tofa import TofaClient
+
+    s.aura_has()
+    s.on_tofa()
+    s.sync()
+    _use_frametxts(s, "tofa")
+
+    def refuse(self, *_a):
+        raise ServerError("Tofa is full")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(TofaClient, "upload_thumb", refuse)
+        _restore(s)
+    assert s.status() == "approved" and "full" in _servers(s.client, s.card)["tofa"]["error"]
+    _restore(s)
+    assert s.status() == "approved" and s.states() == {"tofa": "artist", "jellyfin": ""}
+    assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs)
+    assert s.client.post(f"/api/cards/{s.card}/restore").status_code == 409, "nothing left to restore"
+
+
+# -- episodes with only an artist's card (#84) --------------------------------------------------
+
+
+@pytest.fixture
+def bare(s):
+    """Another episode, which FrameTxt never made a card for, with an artist's card on Plex and Tofa."""
+    from app.db import session_scope
+    from app.models import Card, Episode
+
+    with session_scope() as db:
+        ep = db.query(Episode).filter(Episode.show_id == s.show, Episode.id != s.ep, Episode.number.is_not(None)).order_by(Episode.number).first()
+        s.bare, s.m = ep.id, ep.number
+        db.query(Card).filter_by(episode_id=ep.id).delete()
+    s.images[f"img-1-{s.m}"] = s.theirs
+    s.aura.show([(1, s.m)], downloaded="2099-01-01T00:00:00Z", modified=OLD)
+    s.plex.change_thumb(f"10{s.m}", _again(s.theirs))
+    s.tofa.change_picture(uid(100 + s.m), _again(s.theirs))
+    return s
+
+
+def _row(s):
+    return next(e for x in s.client.get(f"/api/shows/{s.show}").json()["seasons"] for e in x["episodes"] if e["id"] == s.bare)
+
+
+def _badges(s):
+    row = _row(s)
+    return {"main": (row["main"] or {}).get("state"), **{o["kind"]: (o["state"], o["artist_there"]) for o in row["others"]}}
+
+
+def _reads(fake, part):
+    return sum(part in str(r) for r in fake.requests)
+
+
+def test_badges_with_only_an_artists_card(bare):
+    s = bare
+    behind = {k: s.counts(k)["to_send"] for k in ("tofa", "jellyfin")}
+    s.sync()
+    assert _badges(s)["main"] is None, "AURA is off: as before"
+    _on(s.client, s.aura)
+    assert _badges(s) == {"main": "artist", "tofa": ("artist", True), "jellyfin": ("", False)}
+    assert {k: s.counts(k)["to_send"] for k in behind} == behind
+    # Nothing changed: no picture is downloaded again, from AURA or from the servers.
+    asked, images = s.asked(), _reads(s.tofa, "/cache/images/stills") + _reads(s.jellyfin, "/Images/")
+    s.sync()
+    assert s.asked() == asked and _reads(s.tofa, "/cache/images/stills") + _reads(s.jellyfin, "/Images/") == images
+    # AURA puts it on Jellyfin too, and something else goes on Tofa.
+    s.jellyfin.change_picture(gid(100 + s.m), _again(s.theirs))
+    s.tofa.change_picture(uid(100 + s.m), _other())
+    s.sync()
+    assert _badges(s) == {"main": "artist", "tofa": ("", False), "jellyfin": ("artist", True)}
+    # Off and on again
+    s.client.put(f"/api/shows/{s.show}/aura", json={"off": True})
+    assert _badges(s)["main"] is None and _badges(s)["jellyfin"][0] == ""
+    s.client.put(f"/api/shows/{s.show}/aura", json={"off": False})
+    assert _badges(s)["main"] == "artist" and _badges(s)["jellyfin"][0] == "artist"
+
+
+def test_the_main_server_doesnt_show_it(bare):
+    s = bare
+    s.plex.change_thumb(f"10{s.m}", _other())
+    s.aura.show([(1, s.m)], downloaded=None, modified=OLD)
+    from app import aura
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(aura, "is_artists", lambda *_a: False)
+        _on(s.client, s.aura)
+    assert _badges(s)["main"] == "no_artist" and _badges(s)["tofa"] == ("artist", True)
+
+
+@pytest.mark.parametrize("how", ["sync", "check"])
+def test_a_large_first_check(bare, monkeypatch, how):
+    """It says how far it is, and one picture that can't be read doesn't stop the others."""
+    from app import aura
+    from app.servers import links
+    from app.servers.base import ServerError
+    from app.servers.tofa import TofaClient as Tofa
+
+    s = bare
+    from app.db import session_scope
+    from app.models import Episode
+
+    with session_scope() as db:
+        numbers = [n for (n,) in db.query(Episode.number).filter(Episode.show_id == s.show, Episode.number.is_not(None))]
+    for n in numbers:
+        s.images[f"img-1-{n}"] = s.theirs
+        s.tofa.change_picture(uid(100 + n), _again(s.theirs))
+    s.aura.show([(1, n) for n in numbers], downloaded=OLD, modified=OLD)
+    monkeypatch.setattr(links, "PROGRESS_FROM", 1)
+    said, real_say = [], aura.show_progress
+    monkeypatch.setattr(aura, "show_progress", lambda t: (said.append(t), real_say(t)))
+    broken = s.tofa.episode(uid(100 + s.m))["selected"]
+    real = Tofa.image
+
+    def image(self, ref, *a):
+        if ref == broken:
+            raise ServerError("no picture")
+        return real(self, ref, *a)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Tofa, "image", image)
+        _on(s.client, s.aura)
+        if how == "check":
+            s.client.post("/api/aura/check")
+        else:
+            s.sync()
+    assert any(t and "on Tofa (" in t and " of " in t for t in said) and said[-1] is None and aura.progress() is None
+    assert _badges(s)["tofa"] == ("", None) and s.states()["tofa"] == "artist"
+    s.sync()
+    assert _badges(s)["tofa"] == ("artist", True), "the next check looks at it again"
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_many_pictures_that_cant_be_read(bare, monkeypatch, away):
+    """Bad pictures never stop the check or fail the sync. A server that went away isn't asked for all of them."""
+    from app.servers.base import ServerError
+    from app.servers.tofa import TofaClient
+
+    s = bare
+    asked = []
+
+    def image(self, ref, *_a):
+        asked.append(ref)
+        raise ServerError("no", kind="unreachable" if away else "not_found")
+
+    def identity(self, timeout=None):
+        raise ServerError("no", kind="unreachable")
+
+    s.aura.show([(1, n) for n in (1, 2, 3)], downloaded=OLD, modified=OLD)
+    for n in (1, 2, 3):
+        s.images[f"img-1-{n}"] = s.theirs
+    _never_sent(s, "tofa")
+    with monkeypatch.context() as mp:
+        mp.setattr(TofaClient, "image", image)
+        if away:
+            mp.setattr(TofaClient, "identity", identity)
+        _on(s.client, s.aura)
+        asked.clear()
+        s.sync()
+    assert len(asked) == (1 if away else 3)
+    note = next(x for x in s.client.get("/api/servers").json()["extras"] if x["kind"] == "tofa")["sync"]
+    assert "error" not in note
+    s.sync()
+    assert _badges(s)["tofa"] == ("artist", True)
+
+
+def test_two_copies_there(client, fake_plex, fake_aura):  # noqa: F811
+    """Tofa's TV copy shows the artist's card and its 4K copy doesn't."""
+    from faketofa import TOKEN, FakeTofa
+
+    ep = _plex_laid_out(client, fake_plex)[0]
+    n = ep["number"]
+    with FakeTofa(four_k=True) as tofa:
+        client.post("/api/servers/tofa/api-key", json={"base_url": tofa.url, "api_key": TOKEN, "extra": True})
+        client.post("/api/sync")
+        fake_aura.routes[("GET", "/api/images/mediux/item")] = lambda r: fake_aura._authed(r, lambda _r: (200, _noise(3)))
+        fake_aura.show([(1, n)], downloaded=OLD, modified=OLD)
+        tofa.change_picture(uid(100 + n), _again(_noise(3)))
+        _on(client, fake_aura)
+        client.post("/api/sync")
+        there = _servers(client, ep["card_id"])["tofa"]
+    assert (there["copies"], there["artist_copies"], there["state"]) == (2, 1, "")
+
+
+def test_only_the_main_server(client, fake_plex, fake_aura):  # noqa: F811
+    eps = _plex_laid_out(client, fake_plex)
+    _on(client, fake_aura)
+    show = client.get(f"/api/cards/{eps[0]['card_id']}").json()["episode"]["show_id"]
+    out = client.get(f"/api/shows/{show}").json()
+    assert out["servers"] == [] and all("main" not in e for x in out["seasons"] for e in x["episodes"])
+
+
+def test_an_item_that_goes_away_there(bare):
+    """Nothing was ever sent through it, so its badge goes with it."""
+    s = bare
+    _on(s.client, s.aura)
+    assert _badges(s)["tofa"][0] == "artist"
+    s.tofa.episodes[:] = [e for e in s.tofa.episodes if e["id"] != uid(100 + s.m)]
+    s.sync()
+    assert next(o for o in _row(s)["others"] if o["kind"] == "tofa")["found"] is False

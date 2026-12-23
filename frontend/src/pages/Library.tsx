@@ -503,11 +503,12 @@ function SyncPill({ status }: { status: Status | null }) {
   const at = status?.server?.last_sync_at;
   // Each sync checks AURA too; when that didn't work, only the sync is said.
   const both = !!status?.aura?.ok && !!at && !!status.aura.checked_at && Date.parse(status.aura.checked_at) >= Date.parse(at) - 60_000;
+  const looking = !running && !failed ? status?.aura?.progress : null;
   if (!running && !failed && !at) return null;
   return (
     <span className="flex items-center gap-2 truncate rounded-full bg-surface px-3.5 py-1.5 text-[13px] text-soft">
-      <span className={cx("h-2 w-2 shrink-0 rounded-full", failed ? "bg-failed" : running ? "bg-text" : "bg-approved")} />
-      {running ? `Syncing with ${server().label}…` : failed ? "Last sync failed" : `${server().label} synced ${both ? "and AURA checked " : ""}${timeAgo(at!)}`}
+      <span className={cx("h-2 w-2 shrink-0 rounded-full", failed ? "bg-failed" : running || looking ? "bg-text" : "bg-approved")} />
+      {looking ? `${looking}…` : running ? `Syncing with ${server().label}…` : failed ? "Last sync failed" : `${server().label} synced ${both ? "and AURA checked " : ""}${timeAgo(at!)}`}
     </span>
   );
 }

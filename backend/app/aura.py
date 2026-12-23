@@ -599,6 +599,17 @@ def refresh(server=None, *, live: bool = False, say: Callable[[str], None] | Non
 
 
 _checking = threading.Event()
+_progress: str | None = None
+
+
+def show_progress(text: str | None) -> None:
+    """How far a long look at the other servers' pictures is (Library, Settings → AURA). None: it's done."""
+    global _progress
+    _progress = text
+
+
+def progress() -> str | None:
+    return _progress
 
 
 def checking() -> bool:

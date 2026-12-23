@@ -62,6 +62,7 @@ export function App() {
   const running =
     status?.sync?.status === "running" ||
     status?.sync?.status === "queued" ||
+    !!status?.aura?.progress ||
     (!!status && !status.queue.paused && status.queue.running + status.queue.queued > 0);
   useEffect(() => {
     window.clearTimeout(timer.current);

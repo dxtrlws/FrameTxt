@@ -163,11 +163,14 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
     resend = ("stale", "taken_over") if taken_over else ("stale",)
     kind = "restore" if restore else "apply"
     cover = None if restore or taken_over or not aura.config(db).on else aura.Cover.of(db, [c.episode for c in cards])
+    unfinished = links.restore_failed(db) if restore else set()
     for card in cards:
         if restore:
-            # A card that stepped aside for an artist's can still be on other servers or next to the video.
+            # A card that stepped aside for an artist's can still be on other servers or next to the video. So can
+            # one restored on the main server, when another server had a problem.
             ok = card.status not in BUSY_STATUSES and (
                 card.applied_version_id is not None or (card.status == "artist" and _elsewhere(db, card))
+                or (card.status == "approved" and card.episode_id in unfinished)
             )
         elif cover is not None and cover.hands_off(card.episode, card):
             ok = False
@@ -237,7 +240,7 @@ def _undo_status(cover: aura.Cover, card: Card, kind: str) -> None:
     if kind == "apply":
         card.status = "applied" if sent and card.applied_version_id == card.current_version_id else "approved"
     elif kind == "restore":
-        card.status = "applied" if sent else "artist"
+        card.status = "applied" if sent else "artist" if cover.artist(card.episode) is not None else "approved"
 
 
 def is_paused(db: Session) -> bool:
