@@ -273,6 +273,14 @@ def test_waiting_for_a_pick_stays_in_review(s):
     assert s.states()["tofa"] == "artist" and s.status() == "stale"
     ep = next(e for x in s.client.get(f"/api/shows/{s.show}").json()["seasons"] for e in x["episodes"] if e["card_id"] == s.card)
     assert ep["main"]["state"] == "artist"  # what Plex shows, not "sent"
+    # Sending the whole show to one other server leaves it out too, even where that server needs the card.
+    from app.db import session_scope
+    from app.models import EpisodeLink
+
+    with session_scope() as db:
+        db.query(EpisodeLink).filter_by(server_id=s.ids["jellyfin"], episode_id=s.ep).update({"state": "failed"})
+    r = s.client.post(f"/api/servers/{s.ids['jellyfin']}/send", json={"show_id": s.show})
+    assert r.json()["queued"] == 0 and s.status() == "stale"
 
 
 def test_ignoring_aura(s):

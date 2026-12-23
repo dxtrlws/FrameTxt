@@ -40,20 +40,15 @@ def _cards(db: Session, shows: list[Show]) -> list[Card]:
     return list(db.scalars(stmt.order_by(Episode.show_id, Episode.season, Episode.number)))
 
 
-def _artists(card: Card, cover: aura.Cover) -> bool:
-    """The artist's card is there, picked over before or not: only a pick on the episode itself replaces it."""
-    return cover.covered(card.episode) or cover.showing(card.episode, card)
-
-
 def _to_approve(card: Card, cover: aura.Cover) -> bool:
-    return card.status in ("needs_review", "stale") and card.current_version_id is not None and not _artists(card, cover)
+    return card.status in ("needs_review", "stale") and card.current_version_id is not None and not cover.hands_off(card.episode, card)
 
 
 def _to_send(card: Card, cover: aura.Cover) -> bool:
     # Like worker.enqueue_apply without the "another server still needs it" case (the show page covers that).
     return card.current_version_id is not None and (
         card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
-    ) and not _artists(card, cover)
+    ) and not cover.hands_off(card.episode, card)
 
 
 def _to_restore(card: Card) -> bool:
@@ -86,7 +81,8 @@ def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
         "cards": len(cards),
         "approve": sum(_to_approve(c, cover) for c in cards),
         "send": sum(_to_send(c, cover) for c in cards),
-        "restore": sum(_to_restore(c) for c in cards),
+        "restore": sum(_to_restore(c) and not cover.to_pick(c.episode, c) for c in cards),
+        "restore_kept": sum(_to_restore(c) and cover.to_pick(c.episode, c) for c in cards),  # the artist's card stays there
     }
 
 

@@ -163,6 +163,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const styleTimer = useRef<number | undefined>(undefined);
 
   const dirty = !!doc && !!saved && (!sameDoc(doc, saved) || !sameOverrides(overrides, savedOverrides));
+  const aside = detail?.card.status === "artist" && !!detail.artist; // the artist's card is there, FrameTxt's stepped aside
   const choice = detail?.artist?.pick ? detail.artist : null; // pick one
   const working = detail && ["queued", "generating", "applying", "restoring"].includes(detail.card.status);
 
@@ -398,7 +399,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   };
 
   const approve = async () => {
-    if (!detail?.version || working || choice) return;
+    if (!detail?.version || working || choice || aside) return;
     if (!(await save())) return;
     const ok = await run("approve", () => api.post(`/api/cards/${cardId}/approve`));
     if (ok) {
@@ -410,7 +411,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   /** The artist's card or FrameTxt's, when the server shows the artist's. */
   const pick = async (use: "artist" | "frametxt") => {
     if (use === "frametxt" && !window.confirm(`Send FrameTxt's card to ${server().label} in place of the artist's?${sendNote(false)}`)) return;
-    if (!(await run("pick", () => api.post(`/api/cards/${cardId}/pick`, { use })))) return;
+    if (!(await run(`pick-${use}`, () => api.post(`/api/cards/${cardId}/pick`, { use })))) return;
     onChanged?.();
     onApproved(cardId, use);
   };
@@ -465,7 +466,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   };
 
   const restore = async () => {
-    if (!window.confirm(`Put the original thumbnail back in ${server().label}?${server().canLock ? " The thumbnail is unlocked again;" : ""} This card stays approved.`)) return;
+    if (!window.confirm(`Put the original thumbnail back in ${server().label}?${server().canLock ? " The thumbnail is unlocked again;" : ""} FrameTxt keeps this card.`)) return;
     const ok = await run("restore", () => api.post(`/api/cards/${cardId}/restore`));
     if (ok) {
       await load();
@@ -615,8 +616,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     if (isTyping(e) || e.altKey) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    if (choice && !editing) {
-      // Picking has no key of its own, so A can't choose by accident
+    if ((choice && !editing) || aside) {
+      // Picking has no key of its own, so A can't choose by accident; with the artist's card kept there's nothing to edit
       if (mod || busy) return;
       if (k === "g" && onSeason) onSeason();
       else if (e.key === "ArrowRight") go(nextId);
@@ -696,11 +697,23 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
 
+  if (aside)
+    return (
+      <ArtistCardPage
+        detail={detail}
+        onPicked={async () => {
+          await load();
+          onChanged?.();
+        }}
+      />
+    );
+
   if (choice && !editing)
     return (
       <PickCard
         detail={detail}
         busy={!!busy}
+        picking={busy === "pick-artist" ? "artist" : busy === "pick-frametxt" ? "frametxt" : null}
         error={error}
         onKeep={() => pick("artist")}
         onUse={() => pick("frametxt")}
@@ -728,6 +741,18 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     if (dirty) await load();
     setEditing(false);
   };
+
+  /** At the top, and in the phone's bar. */
+  const mainButton = (className: string) =>
+    choice ? (
+      <Button variant="primary" onClick={stopEditing} disabled={!!busy} title="Go back to picking a card" className={className}>
+        Back to the choice
+      </Button>
+    ) : (
+      <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)" className={className}>
+        Approve and next
+      </Button>
+    );
 
   return (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-8 xl:px-10">
@@ -802,15 +827,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
               {status === "applying" ? "Sending…" : onPlex ? "Send again" : `Send to ${server().label}`}
             </Button>
           )}
-          {choice ? (
-            <Button variant="primary" onClick={stopEditing} disabled={!!busy} title="Go back to picking a card" className="max-md:hidden">
-              Back to the choice
-            </Button>
-          ) : (
-            <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} title="Approve and go to the next episode (A)" className="max-md:hidden">
-              Approve and next
-            </Button>
-          )}
+          {mainButton("max-md:hidden")}
         </div>
       </div>
 
@@ -819,15 +836,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
         <Button onClick={() => go(prevId)} disabled={prevId == null} aria-label="Previous episode" className="h-12 w-12 shrink-0 px-0 text-lg shadow-lg">
           ‹
         </Button>
-        {choice ? (
-          <Button variant="primary" onClick={stopEditing} disabled={!!busy} className="h-12 flex-1 text-[15px] shadow-lg">
-            Back to the choice
-          </Button>
-        ) : (
-          <Button variant="primary" onClick={approve} disabled={!v || !!working} busy={busy === "approve"} className="h-12 flex-1 text-[15px] shadow-lg">
-            Approve and next
-          </Button>
-        )}
+        {mainButton("h-12 flex-1 text-[15px] shadow-lg")}
         <Button onClick={() => go(nextId)} disabled={nextId == null} aria-label="Next episode" className="h-12 w-12 shrink-0 px-0 text-lg shadow-lg">
           ›
         </Button>
@@ -864,7 +873,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
                   Use FrameTxt's card
                 </button>
               )}
-              {o.state === "kept" && onPlex && (
+              {o.state === "kept" && onPlex && !choice && (
                 <button type="button" onClick={() => sendOursAgain(o)} disabled={!!working || !!busy || dirty} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Put this card back on ${o.name}`}>
                   Send ours again
                 </button>
@@ -1689,10 +1698,6 @@ export function EditorPage({ cardId }: { cardId: number }) {
 
   if (error) return <div className="p-4 md:p-8 xl:p-10"><Banner tone="error" title={error} /></div>;
   const seasonName = detail ? (detail.episode.season === 0 ? "Specials" : `Season ${detail.episode.season}`) : "Season";
-
-  // The artist's card is on the server and FrameTxt's stepped aside: nothing to edit or review.
-  if (detail?.card.id === cardId && detail.card.status === "artist" && detail.artist)
-    return <ArtistCardPage key={cardId} detail={detail} onPicked={() => (loadStrip(), refreshShow())} />;
 
   return (
     <CardWorkspace

@@ -531,8 +531,8 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     waiting = waiting_among((e.id, e.show_id, e.season, e.title) for e, _ in pairs)
     # Where each card is, when cards go to other servers too (one pill per server on the show page)
     others, on_others = links.show_states(db, show, [e for e, _ in pairs])
-    on_main = links.main_states(db, [c for _, c in pairs if c is not None]) if others else {}
     cover = aura.Cover(db, [show.id])
+    on_main = links.main_states(db, [c for _, c in pairs if c is not None], cover) if others else {}
     seasons: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for ep, st in pairs:
         row = _ep_out(ep, st, waiting, cover, show)

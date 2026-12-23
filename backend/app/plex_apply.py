@@ -78,6 +78,11 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
         card = db.get(Card, card_id)
         if card is None:
             raise ApplyError("Card no longer exists", "not_found")
+        if not by_hand and server_id is None and aura.back_to_review(aura.Cover(db, [card.episode.show_id]), card):
+            # Queued before the artist's card came: only a pick on the episode itself goes over that
+            log.info("Card %s: an artist's card is on the main server now; not sent", card_id)
+            aura.settle(db, [card.episode.show_id])
+            return
         version = db.get(CardVersion, card.current_version_id) if card.current_version_id else None
         render = storage.render_path(db, version)
         if render is None:
@@ -161,8 +166,7 @@ def restore_card(card_id: int, progress=None) -> None:
         cover = aura.Cover(db, [ep.show_id])
         if aside is None and cover.showing(ep, card):
             # The artist's came back over it: the original mustn't go over that
-            ep.own_card = False
-            aura.step_aside(db, card, cover.artist(ep), action="artist_kept")
+            aura.keep(db, card, cover.artist(ep))
             card.status = "restoring"
             aside = ep.id
     if aside is not None:

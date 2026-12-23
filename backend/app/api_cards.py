@@ -440,7 +440,7 @@ def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     version = _current(db, card)
     if version is None:
         raise HTTPException(409, "This card has nothing to approve yet")
-    if aura.Cover(db, [card.episode.show_id]).to_pick(card.episode, card):
+    if card.status != "applied" and aura.Cover(db, [card.episode.show_id]).showing(card.episode, card):
         raise HTTPException(409, "The media server shows an artist's card for this episode. Pick which one to use")
     aura.by_hand(db, card.episode)
     if card.status != "applied":
@@ -819,7 +819,7 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
     approved = 0
     cover = aura.Cover(db, [show.id])
     for card, ep in db.execute(stmt).all():
-        if cover.covered(ep, show) or cover.showing(ep, card, show):
+        if cover.hands_off(ep, card, show):
             continue  # an artist's card is there: picked one by one
         card.status = "approved"
         approved += 1

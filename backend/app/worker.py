@@ -169,9 +169,7 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
             ok = card.status not in BUSY_STATUSES and (
                 card.applied_version_id is not None or (card.status == "artist" and _elsewhere(db, card))
             )
-        elif cover is not None and (
-            cover.covered(card.episode) or (card.status != "applied" and cover.showing(card.episode, card))
-        ):
+        elif cover is not None and cover.hands_off(card.episode, card):
             ok = False
         else:
             ok = card.current_version_id is not None and (
@@ -205,12 +203,14 @@ def _elsewhere(db: Session, card: Card) -> bool:
 def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_hand: bool = False) -> dict:
     """Queue sending cards already on the main server to one other server only (the show page's pills and
     server boxes). A card goes when that server still needs it (`links.to_send`); `by_hand` also sends it
-    where another app keeps replacing it ("taken_over")."""
+    where another app keeps replacing it ("taken_over"). Cards waiting for a pick between FrameTxt's and the
+    artist's on the main server are left out unless it's `by_hand`."""
     from .servers import links
 
     queued = skipped = 0
+    cover = None if by_hand else aura.Cover.of(db, [c.episode for c in cards])
     for card in cards:
-        ok = (
+        ok = (cover is None or not cover.hands_off(card.episode, card)) and (
             card.current_version_id is not None
             and card.applied_version_id == card.current_version_id
             and card.status in ("applied", "stale", "taken_over")
@@ -229,15 +229,12 @@ def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_ha
     return {"queued": queued, "skipped": skipped}
 
 
-def _undo_status(db: Session, card: Card, kind: str) -> None:
+def _undo_status(cover: aura.Cover, card: Card, kind: str) -> None:
     """A failed or cancelled apply/restore leaves the card as it was (back to picking one, with the artist's card there)."""
     sent = card.applied_version_id is not None
-    if card.current_version_id is not None and aura.Cover(db, [card.episode.show_id]).showing(card.episode, card):
-        if kind == "apply" or sent:
-            card.status = "stale" if sent else "needs_review"
-        else:
-            card.status = "artist"
-    elif kind == "apply":
+    if (kind == "apply" or sent) and aura.back_to_review(cover, card):
+        return
+    if kind == "apply":
         card.status = "applied" if sent and card.applied_version_id == card.current_version_id else "approved"
     elif kind == "restore":
         card.status = "applied" if sent else "artist"
@@ -255,12 +252,19 @@ def set_paused(db: Session, paused: bool) -> None:
 
 
 def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
-    """Re-queue failed layout jobs, except ones that need a setting fixed first."""
+    """Re-queue failed jobs, except ones that need a setting fixed first. A failed send isn't tried again over an
+    artist's card that's there now: it's cleared, and the card waits for a pick (or stepped aside)."""
     stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "failed")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
-    retried = skipped = 0
+    retried = skipped = skipped_artist = 0
+    cover = aura.Cover(db)
     for job in db.scalars(stmt):
+        card = db.get(Card, job.card_id) if job.card_id else None
+        if job.type == "apply" and card is not None and cover.hands_off(card.episode, card):
+            job.status = "cleared"
+            skipped_artist += 1
+            continue
         if (job.message or "") in NO_RETRY_KINDS:
             skipped += 1
             continue
@@ -268,15 +272,13 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
         job.error = None
         job.message = None
         job.finished_at = None
-        if job.card_id:
-            card = db.get(Card, job.card_id)
-            if card is not None:
-                card.status = JOB_STATUS.get(job.type, "queued")
+        if card is not None:
+            card.status = JOB_STATUS.get(job.type, "queued")
         retried += 1
     db.flush()
     if retried:
         wake()
-    return {"retried": retried, "skipped_needs_fix": skipped}
+    return {"retried": retried, "skipped_needs_fix": skipped, "skipped_artist": skipped_artist}
 
 
 def clear_failed(db: Session, job_ids: list[int] | None = None) -> int:
@@ -302,12 +304,13 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
     n = 0
+    cover = aura.Cover(db)
     for job in db.scalars(stmt):
         job.status = "cancelled"
         job.finished_at = utcnow()
         card = db.get(Card, job.card_id) if job.card_id else None
         if card is not None and job.type in ("apply", "restore"):
-            _undo_status(db, card, job.type)
+            _undo_status(cover, card, job.type)
         elif card is not None and card.status == "queued":
             card.status = "needs_review" if card.current_version_id else "none"
         n += 1
@@ -383,12 +386,12 @@ def _finish(
         if error and card_id and job_type in ("apply", "restore"):
             card = db.get(Card, card_id)
             if card is not None:
-                _undo_status(db, card, job_type)
+                _undo_status(aura.Cover(db, [card.episode.show_id]), card, job_type)
                 events.log(db, "card", f"card_{job_type}_failed", card_id, error=error, kind=kind, episode_id=card.episode_id)
             return
         if error and card_id:
             card = db.get(Card, card_id)
-            if card is not None:
+            if card is not None and not aura.back_to_review(aura.Cover(db, [card.episode.show_id]), card):
                 card.status = "failed"
             ep = db.get(Episode, card.episode_id) if card else None
             show = db.get(Show, ep.show_id) if ep else None

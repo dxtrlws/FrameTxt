@@ -8,6 +8,8 @@ import { Banner, Button, Key } from "../ui";
 type Props = {
   detail: CardDetail;
   busy: boolean;
+  /** The choice being saved. */
+  picking: "artist" | "frametxt" | null;
   error: string | null;
   onKeep: () => void;
   onUse: () => void;
@@ -26,18 +28,18 @@ type Props = {
 
 /** A card in Review while the server shows an artist's card: what's there now, large, and FrameTxt's beside it, with the
  *  two choices in place of Approve and Send. FrameTxt's card is only edited after asking for it. */
-export function PickCard({ detail, busy, error, onKeep, onUse, onEdit, onPrev, onNext, backHref, backLabel, view, others, strip }: Props) {
+export function PickCard({ detail, busy, picking, error, onKeep, onUse, onEdit, onPrev, onNext, backHref, backLabel, view, others, strip }: Props) {
   const { card, episode: ep, artist } = detail;
   const label = server().label;
   const theirs = plexImage(ep.thumb, 1280, 720);
   const ours = card.current_version_id;
   const keep = (className: string) => (
-    <Button onClick={onKeep} disabled={busy} className={className}>
+    <Button onClick={onKeep} busy={picking === "artist"} disabled={busy} className={className}>
       Keep the artist's card
     </Button>
   );
   const use = (className: string) => (
-    <Button onClick={onUse} disabled={busy || !ours} className={className}>
+    <Button onClick={onUse} busy={picking === "frametxt"} disabled={busy || !ours} className={className}>
       Use FrameTxt's card
     </Button>
   );
@@ -97,7 +99,7 @@ export function PickCard({ detail, busy, error, onKeep, onUse, onEdit, onPrev, o
           )}
           <div className="flex flex-col gap-0.5">
             <span className="text-[15px] font-bold">{artistCard(artist?.creator)}</span>
-            <span className="text-[13px] font-semibold text-approved">On {label} now</span>
+            <span className="text-[13px] font-semibold text-artist">On {label} now</span>
           </div>
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3">

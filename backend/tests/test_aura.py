@@ -461,19 +461,113 @@ def test_approved_before_the_update_asks_too(client, fake_plex, fake_aura):
 
 
 def test_a_pick_that_cant_be_sent_asks_again(client, fake_plex, fake_aura, monkeypatch):
+    _, card_id = _comes_back(client, fake_plex, fake_aura)
+    _fail_apply(monkeypatch)
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    assert _eps(client)[1, 1]["artist_pick"]
+    assert client.get(f"/api/cards/{card_id}").json()["last_error"] == "No room"
+
+
+def _fail_apply(monkeypatch):
     from app import worker
     from app.plex_apply import ApplyError
-
-    _, card_id = _comes_back(client, fake_plex, fake_aura)
 
     def fails(*_a, **_k):
         raise ApplyError("No room", "error")
 
     monkeypatch.setattr(worker, "apply_card", fails)
-    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_trying_a_failed_send_again_leaves_the_artists_card(client, fake_plex, fake_aura, monkeypatch, mode):
+    _connect(client, fake_plex)
+    _on(client, fake_aura, mode=mode)
+    row, _ = _show(client)
+    client.post(f"/api/shows/{row['id']}/layout", json={})
+    _drain()
+    card_id = _eps(client)[1, 1]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    with monkeypatch.context() as m:
+        _fail_apply(m)
+        client.post(f"/api/cards/{card_id}/apply")
+        _drain()
+    assert _eps(client)[1, 1]["status"] == "approved"
+    fake_aura.show([(1, 1)], downloaded="2099-01-01T00:00:00Z")
+    fake_plex.change_thumb("101", _noise(1))
+    client.post("/api/sync")
+    before = len(fake_plex.uploads)
+    r = client.post("/api/queue/retry", json={}).json()
+    assert r["retried"] == 0 and r["skipped_artist"] == 1
+    _drain()
+    ep = _eps(client)[1, 1]
+    assert len(fake_plex.uploads) == before
+    assert ep["status"] == "artist" if mode == "wins" else ep["artist_pick"]
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_the_artists_card_comes_while_a_send_waits(client, fake_plex, fake_aura, mode):
+    """Say the queue was paused: the send stops instead of going over it."""
+    _connect(client, fake_plex)
+    _on(client, fake_aura, mode=mode)
+    row, _ = _show(client)
+    client.post(f"/api/shows/{row['id']}/layout", json={})
+    _drain()
+    card_id = _eps(client)[1, 1]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    assert client.post(f"/api/shows/{row['id']}/apply", json={}).json()["queued"] == 1
+    fake_aura.show([(1, 1)], downloaded="2099-01-01T00:00:00Z")
+    fake_plex.change_thumb("101", _noise(1))
+    client.post("/api/sync")
+    before = len(fake_plex.uploads)
+    _drain()
+    ep = _eps(client)[1, 1]
+    assert len(fake_plex.uploads) == before
+    assert ep["status"] == "artist" if mode == "wins" else ep["artist_pick"]
+
+
+def test_a_failed_layout_keeps_the_choice(client, fake_plex, fake_aura, monkeypatch):
+    from app import worker
+    from app.db import session_scope
+    from app.models import Card
+    from app.pipeline import PipelineError
+
+    _, card_id = _comes_back(client, fake_plex, fake_aura)
+
+    def fails(*_a, **_k):
+        raise PipelineError("No still", "error")
+
+    monkeypatch.setattr(worker, "run_card", fails)
+    client.post(f"/api/episodes/{_eps(client)[1, 1]['id']}/layout", json={})
     _drain()
     assert _eps(client)[1, 1]["artist_pick"]
-    assert client.get(f"/api/cards/{card_id}").json()["last_error"] == "No room"
+    assert client.get(f"/api/cards/{card_id}").json()["last_error"] == "No still"
+    with session_scope() as db:  # one that failed before the update
+        db.get(Card, card_id).status = "failed"
+    assert client.post(f"/api/cards/{card_id}/approve").status_code == 409
+    client.post("/api/sync")
+    assert _eps(client)[1, 1]["artist_pick"]
+
+
+def test_a_card_to_pick_isnt_counted_as_sent(client, fake_plex, fake_aura):
+    from app import local_thumbs
+    from app.db import session_scope
+
+    row, card_id = _comes_back(client, fake_plex, fake_aura)
+    assert client.get("/api/plex/summary").json() == {"on_plex": 0, "locked": 0, "changed": 0, "taken_over": 0}
+    with session_scope() as db:
+        assert local_thumbs.counts(db)["on_plex"] == 0
+    count = client.post("/api/shows/bulk/count", json={"show_ids": [row["id"]]}).json()
+    assert count["restore"] == 0 and count["restore_kept"] == 1
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    assert client.get("/api/plex/summary").json()["on_plex"] == 1
+
+
+def test_a_kept_artists_card_cant_be_approved_over(client, fake_plex, fake_aura):
+    _, card_id = _handover(client, fake_plex, fake_aura)
+    assert client.post(f"/api/cards/{card_id}/approve").status_code == 409
+    assert _eps(client)[1, 1]["status"] == "artist"
 
 
 def test_restoring_a_show_leaves_an_artists_card_to_pick(client, fake_plex, fake_aura):

@@ -218,7 +218,7 @@ export type EpisodeRow = {
   flags?: string[];
   has_original?: boolean;
   /** The artist's card from AURA the server shows; `artist_covers`: FrameTxt leaves the episode alone (false when you
-   *  picked FrameTxt's card). */
+   *  picked or worked on FrameTxt's card). */
   artist?: { creator: string; set_title: string } | null;
   artist_covers?: boolean;
   /** FrameTxt's card is in Review while the server shows the artist's: pick one, also when FrameTxt's was picked before. */

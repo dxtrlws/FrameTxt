@@ -205,6 +205,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
 
   const approved = all.filter((e) => e.status === "approved");
   const onPlex = all.filter((e) => !e.artist_pick && ["applied", "stale", "taken_over"].includes(e.status)).length;
+  const picks = all.filter((e) => e.artist_pick).length;
   const takenOver = all.filter((e) => e.status === "taken_over").length;
 
   const sendAll = async () => {
@@ -225,11 +226,12 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   };
 
   const restoreAll = async () => {
-    if (!window.confirm(`Put the original thumbnails back in ${server().label} for ${onPlex} episodes of ${show.title}?${server().canLock ? " Their thumbnails are unlocked again." : ""}`)) return;
+    const keep = picks ? `\n\n${picks} waiting for you to pick a card ${picks === 1 ? "keeps" : "keep"} the artist's.` : "";
+    if (!window.confirm(`Put the original thumbnails back in ${server().label} for ${onPlex} episodes of ${show.title}?${server().canLock ? " Their thumbnails are unlocked again." : ""}${keep}`)) return;
     setSending(true);
     try {
       const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/restore`, {});
-      setNotice(`${r.queued} originals are being put back.`);
+      setNotice(`The originals are being put back (${r.queued} ${r.queued === 1 ? "episode" : "episodes"}).`);
       await load();
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't restore the originals.");

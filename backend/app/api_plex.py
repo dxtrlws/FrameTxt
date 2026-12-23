@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import assets, aura, kometa, worker
@@ -91,14 +91,21 @@ def original_thumb(episode_id: int, w: int | None = None, db: Session = Depends(
 @router.get("/plex/summary")
 def plex_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
     """How many cards FrameTxt has on Plex, how many of those are locked, and how many changed since."""
-    on_plex = db.scalar(select(func.count(Card.id)).where(Card.applied_version_id.is_not(None))) or 0
-    locked = db.scalar(
-        select(func.count(Card.id)).join(Episode, Episode.id == Card.episode_id)
-        .where(Card.applied_version_id.is_not(None), Episode.thumb_locked.is_(True))
-    ) or 0
-    changed = db.scalar(select(func.count(Card.id)).where(Card.applied_version_id.is_not(None), Card.status == "stale")) or 0
-    taken = db.scalar(select(func.count(Card.id)).where(Card.applied_version_id.is_not(None), Card.status == "taken_over")) or 0
-    return {"on_plex": on_plex, "locked": locked, "changed": changed, "taken_over": taken}
+    picking = aura.to_pick(db)  # sent, but the artist's card is what shows
+    rows = [
+        (status, locked)
+        for card_id, status, locked in db.execute(
+            select(Card.id, Card.status, Episode.thumb_locked).join(Episode, Episode.id == Card.episode_id)
+            .where(Card.applied_version_id.is_not(None))
+        )
+        if card_id not in picking
+    ]
+    return {
+        "on_plex": len(rows),
+        "locked": sum(1 for _, locked in rows if locked),
+        "changed": sum(1 for status, _ in rows if status == "stale"),
+        "taken_over": sum(1 for status, _ in rows if status == "taken_over"),
+    }
 
 
 @router.post("/plex/check")
