@@ -62,7 +62,7 @@ export function ArtistCardPage({ detail, onPicked }: { detail: CardDetail; onPic
           )}
           <div className="flex flex-col gap-0.5">
             <span className="text-[15px] font-bold">{artistCard(name)}</span>
-            <span className="text-[13px] font-semibold text-approved">On {label} now</span>
+            <span className="text-[13px] font-semibold text-artist">On {label} now</span>
           </div>
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3.5 md:flex-[2]">

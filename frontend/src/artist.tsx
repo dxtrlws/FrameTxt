@@ -1,7 +1,7 @@
 // Small pieces about artists' title cards from AURA, shared by the pages. Violet always means "made by an artist",
 // green "made by FrameTxt", amber "missing". Designs: Paper, page "25 AURA artist cards".
 
-import { fmt, type Coverage } from "./api";
+import { fmt, type Coverage, type EpisodeRow } from "./api";
 import { formatDate, formatWhen } from "./time";
 import { cx } from "./ui";
 
@@ -9,6 +9,9 @@ import { cx } from "./ui";
 export const artistName = (name: string | null | undefined, start = false) => name || (start ? "The artist" : "the artist");
 /** "Artist card by NorthPier" / "Artist card". */
 export const artistCard = (name: string | null | undefined) => (name ? `Artist card by ${name}` : "Artist card");
+
+/** The server shows the artist's card for this episode, whether or not there's still one to pick. */
+export const showsArtist = (ep: Pick<EpisodeRow, "artist_covers" | "artist_pick">) => !!(ep.artist_covers || ep.artist_pick);
 
 export const daysText = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
 export const waitingText = (days: number) => `Waiting for the artist · ${daysText(days)} left`;

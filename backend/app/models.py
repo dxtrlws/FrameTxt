@@ -162,7 +162,7 @@ class Episode(Base):
     # When a sync first found it (None: from the library's first sync, or from before 1.14): New this week.
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
-    # AURA: "Use FrameTxt's card" (the artist's doesn't count for this episode any more), and since when a new
+    # AURA: someone picked or worked on FrameTxt's card (the artist's doesn't cover this episode then), and since when a new
     # episode is held back to give the artist time (None: not held).
     own_card: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     artist_wait_from: Mapped[datetime | None] = mapped_column(DateTime)

@@ -29,7 +29,7 @@ What one server really displays for an episode now. It is a fact about each serv
 _Avoid_: Synced, applied
 
 **Covered**:
-An episode whose **main server** is **showing** the **artist's card**, where nobody chose **FrameTxt's card** instead. What an **other server** is showing doesn't change it.
+An episode whose **main server** is **showing** the **artist's card**, where nobody **picked** or worked on **FrameTxt's card**. What an **other server** is showing doesn't change it.
 _Avoid_: Artist episode, taken over
 
 **Changed there**:
@@ -41,8 +41,12 @@ Someone's choice to leave an **other server's** picture as it is, whatever it is
 _Avoid_: Ignored, skipped
 
 **Picked**:
-Someone's choice of **FrameTxt's card** over the **artist's card** for an episode. It is one choice for the episode, on every server.
+Someone's choice of **FrameTxt's card** over the **artist's card** for an episode. It is one choice for the episode, on every server. It lasts until the **main server** is **showing** the **artist's card** again, and then it has to be made again.
 _Avoid_: Own card, override
+
+**To pick**:
+An episode in Review whose **main server** is **showing** the **artist's card**, waiting for someone to choose between that and **FrameTxt's card**. Working on FrameTxt's card isn't choosing it.
+_Avoid_: Conflict, changed
 
 **Original**:
 The picture a server was **showing** right before **FrameTxt's card** went there, which Restore brings back. It can be an **artist's card**.

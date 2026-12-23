@@ -252,11 +252,14 @@ def _render_bytes(db, version_id: int | None) -> bytes | None:
 
 
 def counts(db) -> dict:
-    on_plex = list(db.execute(
-        select(Episode.id, Episode.local_thumb_path, Episode.local_thumb_sha256)
+    from . import aura
+
+    picking = aura.to_pick(db)  # the artist's card is what shows for these
+    on_plex = [r for r in db.execute(
+        select(Card.id, Episode.local_thumb_path, Episode.local_thumb_sha256)
         .join(Card, Card.episode_id == Episode.id)
         .where(Card.applied_version_id.is_not(None))
-    ))
+    ) if r[0] not in picking]
     saved = sum(1 for _, p, s in on_plex if p and s)
     files = db.scalar(select(Episode.id).where(Episode.local_thumb_path.is_not(None)).limit(1)) is not None
     problems = list(db.execute(

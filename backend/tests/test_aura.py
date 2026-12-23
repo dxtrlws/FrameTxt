@@ -398,6 +398,202 @@ def test_use_frametxts_card_instead(client, fake_plex, fake_aura):
     assert _eps(client)[1, 1]["artist_covers"] and _eps(client)[1, 1]["status"] == "artist"
 
 
+def _comes_back(client, fake_plex, fake_aura, **more):
+    """FrameTxt's card was picked over the artist's and sent; then AURA puts the artist's back."""
+    row, card_id = _handover(client, fake_plex, fake_aura, **more)
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    client.post("/api/sync")
+    assert _eps(client)[1, 1]["status"] == "applied" and not _eps(client)[1, 1]["artist_pick"]
+    fake_aura.show([(1, 1)], downloaded="2098-01-01T00:00:00Z", modified="2098-01-01T00:00:00Z")
+    fake_plex.change_thumb("101", _noise(5))
+    client.post("/api/sync")
+    return row, card_id
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_the_artists_card_comes_back_over_a_picked_one(client, fake_plex, fake_aura, mode):
+    """It asks again, and nothing done in bulk (or approving) answers for you."""
+    row, card_id = _comes_back(client, fake_plex, fake_aura, mode=mode)
+
+    def asks():
+        ep = _eps(client)[1, 1]
+        return ep["artist_pick"] and client.get(f"/api/cards/{card_id}").json()["artist"]["pick"]
+
+    assert asks()
+    item = next(i for i in client.get("/api/review").json()["items"] if i["card_id"] == card_id)
+    assert item["artist"] == "NorthPier" and item["artist_pick"]
+    before = len(fake_plex.uploads)
+    assert client.post(f"/api/cards/{card_id}/approve").status_code == 409
+    count = client.post("/api/shows/bulk/count", json={"show_ids": [row["id"]]}).json()
+    assert count["approve"] == 1 and count["send"] == 0  # E2
+    client.post(f"/api/shows/{row['id']}/approve", json={"card_ids": [card_id]})
+    client.post("/api/shows/bulk", json={"show_ids": [row["id"]], "action": "send"})
+    client.post(f"/api/shows/{row['id']}/apply", json={})
+    _drain()
+    assert asks() and len(fake_plex.uploads) == before
+    # Working on FrameTxt's card isn't picking it.
+    ep = _eps(client)[1, 1]
+    client.post(f"/api/cards/{card_id}/current", json={"version_id": ep["version_id"]})
+    client.post("/api/sync")
+    assert asks()
+    client.post(f"/api/episodes/{ep['id']}/layout", json={})
+    _drain()
+    client.post("/api/sync")
+    assert asks() and len(fake_plex.uploads) == before
+    # Either answer settles it.
+    assert client.post(f"/api/cards/{card_id}/pick", json={"use": "artist"}).json()["card"]["status"] == "artist"
+    client.post("/api/sync")
+    assert _eps(client)[1, 1]["status"] == "artist" and not _eps(client)[1, 1]["artist_pick"]
+
+
+def test_approved_before_the_update_asks_too(client, fake_plex, fake_aura):
+    """"Approve and next" used to be the only button there."""
+    from app.db import session_scope
+    from app.models import Card
+
+    row, card_id = _comes_back(client, fake_plex, fake_aura)
+    with session_scope() as db:
+        db.get(Card, card_id).status = "approved"
+    assert client.post(f"/api/shows/{row['id']}/apply", json={}).json()["queued"] == 0
+    client.post("/api/sync")
+    assert _eps(client)[1, 1]["artist_pick"]
+
+
+def test_a_pick_that_cant_be_sent_asks_again(client, fake_plex, fake_aura, monkeypatch):
+    _, card_id = _comes_back(client, fake_plex, fake_aura)
+    _fail_apply(monkeypatch)
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    assert _eps(client)[1, 1]["artist_pick"]
+    assert client.get(f"/api/cards/{card_id}").json()["last_error"] == "No room"
+
+
+def _fail_apply(monkeypatch):
+    from app import worker
+    from app.plex_apply import ApplyError
+
+    def fails(*_a, **_k):
+        raise ApplyError("No room", "error")
+
+    monkeypatch.setattr(worker, "apply_card", fails)
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_trying_a_failed_send_again_leaves_the_artists_card(client, fake_plex, fake_aura, monkeypatch, mode):
+    _connect(client, fake_plex)
+    _on(client, fake_aura, mode=mode)
+    row, _ = _show(client)
+    client.post(f"/api/shows/{row['id']}/layout", json={})
+    _drain()
+    card_id = _eps(client)[1, 1]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    with monkeypatch.context() as m:
+        _fail_apply(m)
+        client.post(f"/api/cards/{card_id}/apply")
+        _drain()
+    assert _eps(client)[1, 1]["status"] == "approved"
+    fake_aura.show([(1, 1)], downloaded="2099-01-01T00:00:00Z")
+    fake_plex.change_thumb("101", _noise(1))
+    client.post("/api/sync")
+    before = len(fake_plex.uploads)
+    r = client.post("/api/queue/retry", json={}).json()
+    assert r["retried"] == 0 and r["skipped_artist"] == 1
+    _drain()
+    ep = _eps(client)[1, 1]
+    assert len(fake_plex.uploads) == before
+    assert ep["status"] == "artist" if mode == "wins" else ep["artist_pick"]
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_the_artists_card_comes_while_a_send_waits(client, fake_plex, fake_aura, mode):
+    """Say the queue was paused: the send stops instead of going over it."""
+    _connect(client, fake_plex)
+    _on(client, fake_aura, mode=mode)
+    row, _ = _show(client)
+    client.post(f"/api/shows/{row['id']}/layout", json={})
+    _drain()
+    card_id = _eps(client)[1, 1]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    assert client.post(f"/api/shows/{row['id']}/apply", json={}).json()["queued"] == 1
+    fake_aura.show([(1, 1)], downloaded="2099-01-01T00:00:00Z")
+    fake_plex.change_thumb("101", _noise(1))
+    client.post("/api/sync")
+    before = len(fake_plex.uploads)
+    _drain()
+    ep = _eps(client)[1, 1]
+    assert len(fake_plex.uploads) == before
+    assert ep["status"] == "artist" if mode == "wins" else ep["artist_pick"]
+
+
+def test_a_failed_layout_keeps_the_choice(client, fake_plex, fake_aura, monkeypatch):
+    from app import worker
+    from app.db import session_scope
+    from app.models import Card
+    from app.pipeline import PipelineError
+
+    _, card_id = _comes_back(client, fake_plex, fake_aura)
+
+    def fails(*_a, **_k):
+        raise PipelineError("No still", "error")
+
+    monkeypatch.setattr(worker, "run_card", fails)
+    client.post(f"/api/episodes/{_eps(client)[1, 1]['id']}/layout", json={})
+    _drain()
+    assert _eps(client)[1, 1]["artist_pick"]
+    assert client.get(f"/api/cards/{card_id}").json()["last_error"] == "No still"
+    with session_scope() as db:  # one that failed before the update
+        db.get(Card, card_id).status = "failed"
+    assert client.post(f"/api/cards/{card_id}/approve").status_code == 409
+    client.post("/api/sync")
+    assert _eps(client)[1, 1]["artist_pick"]
+
+
+def test_a_card_to_pick_isnt_counted_as_sent(client, fake_plex, fake_aura):
+    from app import local_thumbs
+    from app.db import session_scope
+
+    row, card_id = _comes_back(client, fake_plex, fake_aura)
+    assert client.get("/api/plex/summary").json() == {"on_plex": 0, "locked": 0, "changed": 0, "taken_over": 0}
+    with session_scope() as db:
+        assert local_thumbs.counts(db)["on_plex"] == 0
+    count = client.post("/api/shows/bulk/count", json={"show_ids": [row["id"]]}).json()
+    assert count["restore"] == 0 and count["restore_kept"] == 1
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    assert client.get("/api/plex/summary").json()["on_plex"] == 1
+
+
+def test_a_kept_artists_card_cant_be_approved_over(client, fake_plex, fake_aura):
+    _, card_id = _handover(client, fake_plex, fake_aura)
+    assert client.post(f"/api/cards/{card_id}/approve").status_code == 409
+    assert _eps(client)[1, 1]["status"] == "artist"
+
+
+def test_restoring_a_show_leaves_an_artists_card_to_pick(client, fake_plex, fake_aura):
+    row, _ = _handover(client, fake_plex, fake_aura, mode="ask")  # the original is the picture from before both
+    now, before = fake_plex.episode("101")["thumb"], len(fake_plex.uploads)
+    client.post(f"/api/shows/{row['id']}/restore", json={})
+    _drain()
+    assert _eps(client)[1, 1]["status"] == "artist"
+    assert fake_plex.episode("101")["thumb"] == now and len(fake_plex.uploads) == before
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_restoring_to_the_artists_card(client, fake_plex, fake_aura, mode):
+    """It's an artist's card right away, not FrameTxt's "approved" until the next sync."""
+    row, card_id = _handover(client, fake_plex, fake_aura, mode=mode)
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    client.post(f"/api/cards/{card_id}/restore")
+    _drain()
+    for _ in range(2):
+        ep = _eps(client)[1, 1]
+        assert ep["status"] == "artist" and ep["artist_covers"] and not ep["artist_pick"]
+        assert client.post(f"/api/shows/{row['id']}/apply", json={}).json()["queued"] == 0
+        client.post("/api/sync")
+
+
 def test_restored_original_isnt_the_artists(client, fake_plex, fake_aura):
     """Restore uploads the old picture again; an upload alone doesn't make it the artist's card."""
     _connect(client, fake_plex)

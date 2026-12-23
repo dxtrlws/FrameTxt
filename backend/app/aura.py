@@ -5,9 +5,11 @@ FrameTxt only reads from AURA. Each sync (and "Check AURA now") reads which titl
 matches them to episodes (`artist_card`) and asks the media server whether each one is really showing: a card
 saved in AURA isn't proof of that. Then, for each episode:
 
-- **Covered**: the artist's card is on the server and nobody picked FrameTxt's for it (`episode.own_card`) or
+- **Covered**: the artist's card is on the server and nobody picked or worked on FrameTxt's (`episode.own_card`) or
   switched AURA off for the show (`show.aura_off`). Every bulk action leaves it alone. A FrameTxt card it
   already had is kept with the status `artist` ("The artist's card wins"), or goes to Review ("Ask me each time").
+- **To pick**: a card in Review while the server shows the artist's (`Cover.to_pick`), in Ask me each time or when
+  the artist's came back over a picked FrameTxt card. Only a pick on the episode itself sends FrameTxt's.
 - **Waiting**: the show has a title-card set in AURA, the episode has no card of either kind, and it arrived less
   than "Give the artist time first" ago. Left out of bulk layouts too; laying it out by hand works.
 - Anything else is as it was without AURA. With AURA off, nothing here changes anything.
@@ -33,7 +35,7 @@ from sqlalchemy.orm import Session
 
 from . import events, servers, settings_store
 from .db import session_scope
-from .models import ArtistCard, Card, Episode, Event, Library, Show, utcnow
+from .models import ArtistCard, Card, Episode, Event, Job, Library, Show, utcnow
 from .servers.base import ServerError
 
 log = logging.getLogger("frametxt.aura")
@@ -42,6 +44,7 @@ MODES = ("wins", "ask")
 WAITS = (0, 3, 7, 14)
 DEFAULT_WAIT = 7
 BUSY = ("queued", "generating", "applying", "restoring")
+IN_REVIEW = ("needs_review", "stale")
 # FrameTxt's and AURA's clocks can differ a little; AURA stamps a set when it finishes putting it on the server.
 CLOCK_SLACK = timedelta(minutes=10)
 
@@ -293,6 +296,19 @@ class Cover:
     def covered(self, ep: Episode, show: Show | None = None) -> bool:
         return not ep.own_card and self.artist(ep, show) is not None
 
+    def showing(self, ep: Episode, card: Card | None, show: Show | None = None) -> bool:
+        """The server shows the artist's card now, also when FrameTxt's was picked before. False right after
+        FrameTxt's was sent over it, before the next check has looked."""
+        return self.artist(ep, show) is not None and not _ours(ep, card)
+
+    def hands_off(self, ep: Episode, card: Card | None, show: Show | None = None) -> bool:
+        """The artist's card is there, whoever's was picked before: nothing done in bulk replaces it."""
+        return self.covered(ep, show) or self.showing(ep, card, show)
+
+    def to_pick(self, ep: Episode, card: Card | None, show: Show | None = None) -> bool:
+        """FrameTxt's card waits in Review while the server shows the artist's: someone has to pick one."""
+        return card is not None and card.status in IN_REVIEW and card.current_version_id is not None and self.showing(ep, card, show)
+
     def waiting_until(self, ep: Episode, card: Any = _LAZY, show: Show | None = None) -> datetime | None:
         """Until when FrameTxt gives the artist time for this episode, or None when it isn't waiting."""
         if not self.cfg.on or not self.cfg.wait_days or ep.first_seen_at is None or ep.own_card:
@@ -324,6 +340,7 @@ class Cover:
         return {
             "artist": {"creator": row.creator, "set_title": row.set_title} if row is not None else None,
             "artist_covers": row is not None and not ep.own_card,
+            "artist_pick": self.to_pick(ep, card, show),
             "artist_days_left": self.days_left(until) if until is not None else None,
         }
 
@@ -391,7 +408,7 @@ def tally(cover: Cover, show: Show, pairs: list[tuple[Episode, Card | None]], no
     without a real title aren't missing."""
     out = {"artist": 0, "frametxt": 0, "missing": 0}
     for ep, card in pairs:
-        if cover.covered(ep, show):
+        if cover.covered(ep, show) or cover.to_pick(ep, card, show):
             out["artist"] += 1
         elif card is not None and card.current_version_id is not None:
             out["frametxt"] += 1
@@ -470,6 +487,14 @@ def _ours(ep: Episode, card: Card | None) -> bool:
     return card is not None and card.applied_version_id is not None and card.applied_thumb_url == ep.server_thumb
 
 
+def _on_its_way(db: Session, card: Card) -> bool:
+    """FrameTxt's card was sent, or is being sent right now, so the picture there can be its own. One only waiting in
+    the queue for its first send isn't there yet."""
+    return card.applied_version_id is not None or db.scalars(
+        select(Job.id).where(Job.card_id == card.id, Job.type.in_(("apply", "restore")), Job.status == "running").limit(1)
+    ).first() is not None
+
+
 def is_artists(row: ArtistCard, ep: Episode, card: Card | None, source: str) -> bool:
     """Whether the picture the server shows, which isn't FrameTxt's, is the artist's card. `source` is where
     the server says it came from (plex_apply.what_replaced). AURA uploads a card, or saves it in the media folder;
@@ -521,8 +546,8 @@ def _judge(server, live: bool, say: Callable[[str], None], show_id: int | None =
             if not ep.server_thumb or _ours(ep, card):
                 row.on_server, row.judged_thumb, row.judged_image = False, ep.server_thumb, row.image_key
                 continue
-            if card is not None and card.status in ("applied", "applying", "restoring"):
-                continue  # the change check compares the pictures first: Kometa's badges on our card aren't the artist's
+            if card is not None and (card.status == "applied" or (card.status in ("applying", "restoring") and _on_its_way(db, card))):
+                continue  # the change check compares the pictures first: Kometa's badges on FrameTxt's card aren't the artist's
             if row.on_server is not None and row.judged_thumb == ep.server_thumb and row.judged_image == row.image_key:
                 continue
             seen = ep.server_thumb
@@ -659,6 +684,27 @@ def _filled_since(db: Session, card: Card) -> datetime | None:
     return since
 
 
+def to_pick(db: Session) -> set[int]:
+    """The cards waiting for a pick, in every show. Their pictures aren't on the server now, whatever was sent."""
+    cover = Cover(db)
+    if not cover.rows:
+        return set()
+    stmt = (
+        select(Card, Episode, Show).join(Episode, Episode.id == Card.episode_id).join(Show, Show.id == Episode.show_id)
+        .join(ArtistCard, ArtistCard.episode_id == Episode.id).where(Card.status.in_(IN_REVIEW))
+    )
+    return {card.id for card, ep, show in db.execute(stmt).all() if cover.to_pick(ep, card, show)}
+
+
+def back_to_review(cover: Cover, card: Card) -> bool:
+    """A job ended (or never ran) without FrameTxt's card going over the artist's: it waits for a pick. False when the
+    server doesn't show an artist's card."""
+    if card.current_version_id is None or not cover.showing(card.episode, card):
+        return False
+    card.status = "stale" if card.applied_version_id is not None else "needs_review"
+    return True
+
+
 def step_aside(db: Session, card: Card, row: ArtistCard | None, *, action: str = "artist_took_over") -> None:
     """The artist's card shows from now on; FrameTxt's is kept, out of Review and bulk actions."""
     since = _filled_since(db, card)
@@ -695,8 +741,9 @@ def settle(db: Session, show_ids: list[int] | None = None) -> int:
         elif covered and cover.cfg.mode == "wins":
             step_aside(db, card, cover.rows[ep.id])
             moved += 1
-        elif covered and card.status in ("approved", "taken_over"):  # Ask me each time: back to Review for a pick
-            card.status = "needs_review" if card.status == "approved" else "stale"
+        elif card.status in ("approved", "taken_over", "failed") and card.current_version_id and cover.hands_off(ep, card, show):
+            # Ask me each time, or it came back over a picked card: to Review for a pick
+            card.status = "stale" if card.status == "taken_over" else "needs_review"
             events.log(db, "card", "artist_ask", card.id, episode_id=ep.id, creator=cover.rows[ep.id].creator)
             moved += 1
     db.flush()
@@ -725,13 +772,14 @@ def replaced(db: Session, card: Card, source: str) -> str | None:
     return "ask"
 
 
-def by_hand(db: Session, ep: Episode) -> bool:
-    """Someone laid out, edited, approved or sent this covered episode by hand: they want FrameTxt's card for
-    it, so later checks leave it alone."""
-    if not Cover(db, [ep.show_id]).covered(ep):
+def by_hand(db: Session, ep: Episode, *, picked: bool = True) -> bool:
+    """Someone sent FrameTxt's card for this episode by hand while the server shows the artist's, so later checks
+    leave it alone. `picked=False`: they only laid it out or edited it. It stays in Review then, with the choice open."""
+    if not Cover(db, [ep.show_id]).showing(ep, ep.card):
         return False
     ep.own_card = True
-    events.log(db, "episode", "own_card_picked", ep.id, show_id=ep.show_id)
+    if picked:
+        events.log(db, "episode", "own_card_picked", ep.id, show_id=ep.show_id)
     db.flush()
     return True
 
@@ -742,10 +790,15 @@ def keep_artists(db: Session, card: Card) -> bool:
     row = Cover(db, [ep.show_id]).artist(ep)
     if row is None or card.status in BUSY:
         return False
-    ep.own_card = False
+    keep(db, card, row)
+    return True
+
+
+def keep(db: Session, card: Card, row: ArtistCard) -> None:
+    """The artist's card stays, and FrameTxt's steps aside for it."""
+    card.episode.own_card = False
     if card.status != "artist":
         step_aside(db, card, row, action="artist_kept")
-    return True
 
 
 def before_backup(db: Session, ep: Episode) -> None:

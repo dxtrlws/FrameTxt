@@ -10,7 +10,7 @@
 
 import { NewEpisodesBar } from "./NewEpisodesBar";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, cardImage, epLabel, fmt, type EpisodeRow, type ReviewItem, type ShowDetailResponse } from "../api";
+import { api, ApiError, cardImage, epLabel, fmt, plexImage, type EpisodeRow, type ReviewItem, type ShowDetailResponse } from "../api";
 import { Link, navigate, useSearch } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { CardWorkspace, type StripItem } from "./CardEditor";
@@ -36,16 +36,15 @@ function positive(v: string | null): number | null {
 
 const reviewUrl = (show: number, card: number, season = false) => `/review?show=${show}&card=${card}${season ? "&view=season" : ""}`;
 
-type ShowGroup = { show: ReviewItem["show"]; cards: ReviewItem[]; seasons: number[]; stale: number };
+type ShowGroup = { show: ReviewItem["show"]; cards: ReviewItem[]; seasons: number[] };
 
 function groupByShow(items: ReviewItem[]): ShowGroup[] {
   const groups = new Map<number, ShowGroup>();
   for (const i of [...items].sort(order)) {
     let g = groups.get(i.show.id);
-    if (!g) groups.set(i.show.id, (g = { show: i.show, cards: [], seasons: [], stale: 0 }));
+    if (!g) groups.set(i.show.id, (g = { show: i.show, cards: [], seasons: [] }));
     g.cards.push(i);
     if (!g.seasons.includes(i.episode.season)) g.seasons.push(i.episode.season);
-    if (i.status === "stale") g.stale += 1;
   }
   for (const g of groups.values()) g.seasons.sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
   return [...groups.values()];
@@ -140,7 +139,8 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
       title: i.episode.title,
       season: i.episode.season,
       number: i.episode.number,
-      status: done.some((d) => d.card_id === i.card_id) ? "approved" : i.status,
+      status: done.some((d) => d.card_id === i.card_id) ? (i.status === "artist" ? "artist" : "approved") : i.status,
+      thumb: i.artist_pick || i.status === "artist" ? i.episode.thumb : null,
       show_title: i.show.title,
     }));
     return (
@@ -150,9 +150,9 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
         stripTitle="To review"
         review
         onGo={(id) => navigate(reviewUrl(showId, id), true)}
-        onApproved={async (id) => {
+        onApproved={async (id, use) => {
           const item = inShow.find((i) => i.card_id === id);
-          if (item) setDone((d) => [...d.filter((x) => x.card_id !== id), item]);
+          if (item) setDone((d) => [...d.filter((x) => x.card_id !== id), { ...item, artist_pick: false, status: use === "artist" ? "artist" : "approved" }]);
           const left = ((await load()) ?? []).filter((l) => l.show.id === showId);
           const idx = inShow.findIndex((i) => i.card_id === id);
           const next =
@@ -232,7 +232,8 @@ const THUMBS = 8;
 function ShowRow({ group }: { group: ShowGroup }) {
   const { show, cards } = group;
   const more = cards.length - THUMBS;
-  const theirs = cards.filter((c) => c.status === "stale" && c.artist != null).length;
+  const theirs = cards.filter((c) => c.artist_pick).length;
+  const changed = cards.filter((c) => c.status === "stale" && !c.artist_pick).length;
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-line px-4 py-4 first:border-t-0 md:flex-nowrap md:px-5">
       <Poster path={show.poster ?? null} title={show.title} />
@@ -248,9 +249,9 @@ function ShowRow({ group }: { group: ShowGroup }) {
             {fmt(theirs)} {theirs === 1 ? "has" : "have"} an artist's card: pick one
           </span>
         )}
-        {group.stale - theirs > 0 && (
+        {changed > 0 && (
           <span className="text-xs text-muted">
-            {fmt(group.stale - theirs)} changed in {server().label} since {group.stale - theirs === 1 ? "it was" : "they were"} sent
+            {fmt(changed)} changed in {server().label} since {changed === 1 ? "it was" : "they were"} sent
           </span>
         )}
         <Link href={`/shows/${show.id}/series`} className="text-xs text-muted underline-offset-4 hover:text-text hover:underline">
@@ -261,7 +262,7 @@ function ShowRow({ group }: { group: ShowGroup }) {
         {cards.slice(0, THUMBS).map((c) => (
           <Link key={c.card_id} href={reviewUrl(show.id, c.card_id)} className="shrink-0">
             <img
-              src={cardImage(c.card_id, c.version_id, 112)}
+              src={(c.artist_pick && plexImage(c.episode.thumb, 224, 126)) || cardImage(c.card_id, c.version_id, 112)}
               title={`${epLabel(c.episode.season, c.episode.number)} · ${c.episode.title}`}
               alt=""
               loading="lazy"
@@ -298,7 +299,7 @@ function ReviewSeason({ showId, cardId, onChanged }: { showId: number; cardId: n
   }, [load]);
 
   const season =
-    data?.seasons.find((s) => s.episodes.some((e) => e.card_id === cardId)) ?? data?.seasons.find((s) => s.episodes.some(canTick));
+    data?.seasons.find((s) => s.episodes.some((e) => e.card_id === cardId)) ?? data?.seasons.find((s) => s.episodes.some((e) => canTick(e) || e.artist_pick));
   const eps = season?.episodes ?? [];
   const { ticked, tick, tickAll, clear } = useTicks(eps);
   const working = eps.some((e) => BUSY.includes(e.status));
@@ -327,9 +328,10 @@ function ReviewSeason({ showId, cardId, onChanged }: { showId: number; cardId: n
     await Promise.all([load(), onChanged()]);
   };
 
+  const waits = (e: EpisodeRow) => canTick(e) || !!e.artist_pick; // to approve, or to pick
   // A card still waiting opens one by one in Review; any other opens in the card editor.
   const open = (ep: EpisodeRow) =>
-    navigate(canTick(ep) ? reviewUrl(showId, ep.card_id as number) : `/cards/${ep.card_id}`, canTick(ep));
+    navigate(waits(ep) ? reviewUrl(showId, ep.card_id as number) : `/cards/${ep.card_id}`, waits(ep));
 
   if (error) return <div className="px-4 py-5 md:px-8 md:py-8 xl:px-10"><Banner tone="error" title={error} /></div>;
   if (!data) {
@@ -340,7 +342,7 @@ function ReviewSeason({ showId, cardId, onChanged }: { showId: number; cardId: n
     );
   }
   const name = !season ? "" : season.season === 0 ? "Specials" : `Season ${season.season}`;
-  const waiting = eps.filter(canTick).length;
+  const waiting = eps.filter(waits).length;
   const approved = eps.filter((e) => e.status === "approved" || e.status === "applied").length;
 
   const approveSeason = async () => {
@@ -383,7 +385,7 @@ function ReviewSeason({ showId, cardId, onChanged }: { showId: number; cardId: n
             </span>
             <span className="flex-1" />
             <TickAll eps={eps} ticked={ticked} onClick={() => tickAll(eps)} />
-            <Button variant="ghost" onClick={approveSeason} busy={busy} disabled={!waiting || working} className="px-2.5 py-1 text-xs">
+            <Button variant="ghost" onClick={approveSeason} busy={busy} disabled={!eps.some(canTick) || working} className="px-2.5 py-1 text-xs">
               Approve {name.toLowerCase()}
             </Button>
             <Link href={`/shows/${showId}/series`} className="px-2.5 py-1 text-xs font-semibold text-muted hover:text-text">

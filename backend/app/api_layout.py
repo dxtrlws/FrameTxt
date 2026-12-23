@@ -192,12 +192,13 @@ def _artist_out(db: Session, card: Card) -> dict[str, Any] | None:
     """The artist's card from AURA the server shows for this episode, and what happened between the two (the card's
     page). None without one."""
     ep = card.episode
-    row = aura.Cover(db, [ep.show_id]).artist(ep)
+    cover = aura.Cover(db, [ep.show_id])
+    row = cover.artist(ep)
     if row is None:
         return None
     return {
         "creator": row.creator, "set_title": row.set_title, "at": iso(row.downloaded_at),
-        "covers": not ep.own_card, "history": aura.history(db, card),
+        "covers": not ep.own_card, "pick": cover.to_pick(ep, card), "history": aura.history(db, card),
     }
 
 

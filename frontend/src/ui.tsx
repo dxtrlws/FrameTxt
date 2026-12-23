@@ -199,3 +199,8 @@ export const Icons = {
     </svg>
   ),
 };
+
+/** A key to press. */
+export function Key({ children }: { children: ReactNode }) {
+  return <kbd className="rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-[10px] text-text">{children}</kbd>;
+}

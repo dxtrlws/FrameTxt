@@ -17,6 +17,8 @@ export type BulkCount = {
   approve: number;
   send: number;
   restore: number;
+  /** Waiting for a pick: Restore leaves the artist's card there. */
+  restore_kept: number;
 };
 
 type Action = "layout" | "redo" | "approve" | "send" | "restore" | "skip" | "unskip";
@@ -99,7 +101,7 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
         redo: `${plural(r.queued ?? 0, "card")} queued to lay out again for ${shows}. They wait in Review.`,
         approve: `${plural(r.approved ?? 0, "card")} approved.`,
         send: `Sending ${plural(r.queued ?? 0, "card")} to ${server().label}.`,
-        restore: `Putting back ${plural(r.queued ?? 0, "original picture")} in ${server().label}.`,
+        restore: `Putting the originals back for ${plural(r.queued ?? 0, "episode")} in ${server().label}.`,
         skip: `${shows} skipped.${r.cancelled ? ` ${plural(r.cancelled, "waiting layout")} cancelled.` : ""}`,
         unskip: `${shows} not skipped any more.`,
       };
@@ -258,6 +260,11 @@ function Confirm({ action, count: c, busy, error, onClose, onGo }: { action: Act
         {redo && <span className="text-subtle">Hand edits to the title style are kept. Skipped shows and seasons are left alone.</span>}
         {action === "send" && <span>Only approved cards are sent. Cards still waiting for review stay here.</span>}
         {action === "restore" && <span>The pictures {label} had before FrameTxt go back. The cards stay approved, so you can send them again.</span>}
+        {action === "restore" && c.restore_kept > 0 && (
+          <span className="text-subtle">
+            {plural(c.restore_kept, "episode")} waiting for you to pick a card {c.restore_kept === 1 ? "keeps" : "keep"} the artist's.
+          </span>
+        )}
         {action === "skip" && <span>New episodes of these shows won't get cards, and they're left out of Lay out all. Cards already made, in {label} too, stay as they are.</span>}
       </div>
       {error && <p className="text-sm text-failed">{error}</p>}

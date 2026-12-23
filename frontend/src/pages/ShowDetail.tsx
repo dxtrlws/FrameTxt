@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { aiCostText, api, ApiError, cardImage, epLabel, plexImage, type EpisodeRow, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
-import { artistName, waitingText } from "../artist";
+import { artistName, showsArtist, waitingText } from "../artist";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner, useMedia } from "../ui";
 import { TitleStyleDialog } from "./TitleStyle";
@@ -24,8 +24,8 @@ const STATUS: Record<string, { text: string; tone: "muted" | "stale" | "review" 
   failed: { text: "Failed", tone: "stale" },
 };
 
-/** The artist's card is the one on the server (one waiting for your pick in Review still shows FrameTxt's). */
-const theirs = (ep: EpisodeRow) => !!ep.artist_covers && ep.status !== "stale";
+/** The artist's card is on the server and there's nothing to pick. */
+const theirs = (ep: EpisodeRow) => showsArtist(ep) && !ep.artist_pick;
 
 /** Statuses about the main server: the server pills say these, so the picture doesn't repeat them. */
 const ON_SERVER = new Set(["applied", "stale", "taken_over"]);
@@ -89,7 +89,7 @@ function MissingTile({ ep, onLayOut }: { ep: EpisodeRow; onLayOut: () => void })
 }
 
 function EpisodeTile({ ep, onOpen, pills }: { ep: EpisodeRow; onOpen: () => void; pills?: ReactNode }) {
-  const artist = theirs(ep);
+  const artist = showsArtist(ep);
   const status = STATUS[ep.status];
   const busy = ep.status in BUSY_TEXT;
   return (
@@ -124,7 +124,7 @@ function EpisodeTile({ ep, onOpen, pills }: { ep: EpisodeRow; onOpen: () => void
           {ep.waiting_title ? `${ep.title || "Untitled"} · waiting for the real title` : ep.title}
         </span>
         <span className="text-[13px] leading-[18px] text-muted">{epLabel(ep.season, ep.number)}</span>
-        {artist && <span className="text-xs leading-[18px] font-semibold text-artist">Artist card</span>}
+        {artist && <span className="text-xs leading-[18px] font-semibold text-artist">{ep.artist_pick ? "Pick a card" : "Artist card"}</span>}
         {ep.kometa_overlay && <span className="text-[11px] text-stale">Has a Kometa overlay label</span>}
       </div>
     </button>
@@ -201,10 +201,11 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const todo = all.filter((e) => noCard(e) && !e.artist_days_left).length;
   const covered = all.filter(theirs).length;
   const missing = all.filter(noCard).length;
-  const ready = all.filter((e) => !e.waiting_title && !e.artist_covers && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
+  const ready = all.filter((e) => !e.waiting_title && !showsArtist(e) && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
 
   const approved = all.filter((e) => e.status === "approved");
-  const onPlex = all.filter((e) => ["applied", "stale", "taken_over"].includes(e.status)).length;
+  const onPlex = all.filter((e) => !e.artist_pick && ["applied", "stale", "taken_over"].includes(e.status)).length;
+  const picks = all.filter((e) => e.artist_pick).length;
   const takenOver = all.filter((e) => e.status === "taken_over").length;
 
   const sendAll = async () => {
@@ -225,11 +226,12 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   };
 
   const restoreAll = async () => {
-    if (!window.confirm(`Put the original thumbnails back in ${server().label} for ${onPlex} episodes of ${show.title}?${server().canLock ? " Their thumbnails are unlocked again." : ""}`)) return;
+    const keep = picks ? `\n\n${picks} waiting for you to pick a card ${picks === 1 ? "keeps" : "keep"} the artist's.` : "";
+    if (!window.confirm(`Put the original thumbnails back in ${server().label} for ${onPlex} episodes of ${show.title}?${server().canLock ? " Their thumbnails are unlocked again." : ""}${keep}`)) return;
     setSending(true);
     try {
       const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/restore`, {});
-      setNotice(`${r.queued} originals are being put back.`);
+      setNotice(`The originals are being put back (${r.queued} ${r.queued === 1 ? "episode" : "episodes"}).`);
       await load();
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't restore the originals.");
@@ -410,7 +412,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             <p className="text-[13px] leading-[18px] text-muted">
               {data.aura.off ? (
                 "FrameTxt ignores AURA for this show."
-              ) : covered > 0 ? (
+              ) : all.some(showsArtist) ? (
                 <>
                   Artist cards{data.aura.creator && ` by ${data.aura.creator}`}, from AURA. FrameTxt leaves those episodes alone.
                 </>

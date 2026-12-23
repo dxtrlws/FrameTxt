@@ -998,10 +998,10 @@ def show_states(db: Session, show: Show, episodes: list[Episode]) -> tuple[list[
     return [{"server_id": s.id, "name": s.name, "kind": s.kind, "show_found": s.id in found} for s in servers], by_ep
 
 
-def main_states(db: Session, cards: list[Card]) -> dict[int, dict]:
-    """What the main server has of each card (the show page's first pill), by card id, in two queries:
+def main_states(db: Session, cards: list[Card], cover: aura.Cover) -> dict[int, dict]:
+    """What the main server has of each card (the show page's first pill), by card id:
     state "none" (nothing to send yet) / unsent / old (an older version) / sent / stale / taken_over (something
-    replaced it there) / artist (an artist's card shows there, ours is kept) / failed (the last send to it didn't work; `error` says why) / busy."""
+    replaced it there) / artist (an artist's card shows there) / failed (the last send to it didn't work; `error` says why) / busy."""
     ids = [c.id for c in cards]
     if not ids:
         return {}
@@ -1026,8 +1026,8 @@ def main_states(db: Session, cards: list[Card]) -> dict[int, dict]:
             state = "none"
         elif c.status in ("applying", "restoring"):
             state = "busy"
-        elif c.status == "artist":
-            state = "artist"  # an artist's card from AURA shows there; ours is kept
+        elif c.status == "artist" or cover.to_pick(c.episode, c):
+            state = "artist"  # an artist's card from AURA shows there; FrameTxt's is kept, or waits for a pick
         elif main_changed and c.applied_version_id is not None:
             state = c.status
         elif c.applied_version_id is not None and c.applied_version_id == c.current_version_id:
