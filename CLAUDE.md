@@ -2,7 +2,8 @@
 
 Self-hosted Docker app that adds designed episode-title text to Plex per-episode thumbnails.
 Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Plan.md`
-(architecture and the locked decisions table) before changing behaviour.
+(architecture and the locked decisions table) before changing behaviour. Git ignores both: `.worktreeinclude` copies them
+into a new worktree, and the real ones are in the main checkout, so `STATUS.md` changes go there.
 
 ## Layout
 
@@ -109,12 +110,12 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 
 ## Commands
 
-- Tests (full, in Docker): `docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx && pytest -q"`
+- Tests (full, in Docker): `docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx pytest-xdist && pytest -q -n auto"`
   (`-e PUID=` keeps it root so pip can install; `docker/entrypoint.sh` otherwise drops to `PUID:PGID`. Not
   `docker compose run`: the compose file makes the container read-only, so pip can't install there.)
 - Backend tests without FastAPI installed skip the API/pipeline tests (`test_api.py`, `test_pipeline.py`, `test_imports.py`).
   Run the full suite before saying something works.
-- Lint: `ruff check --select F,E9,B,UP,I001 --ignore B008,UP017 --target-version py312 backend/app backend/tests`
+- Lint: `ruff check backend/app backend/tests` (rules in `ruff.toml`)
 - Frontend: `cd frontend && npm run typecheck && npm run build`
 - Release: `docs/RELEASE.md`; pushing a `v*.*.*` tag publishes the image (ask Dexter first).
 - Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
@@ -148,7 +149,8 @@ Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Pla
 - A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out.
 - UI copy: short, plain English, no jargon.
 - Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
-- Git: work on a feature branch; Dexter tests before merging to `main`. End commit messages with a
+- Git: work on a feature branch. When it's finished, run the `code-review` skill on it and fix what it finds, then Dexter
+  tests, then it merges to `main`. End commit messages with a
   `Co-Authored-By:` line for the model you are.
 
 ## Agent skills

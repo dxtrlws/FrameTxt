@@ -241,7 +241,7 @@ want it. On Unraid, change the port mapping instead of `FRAMETXT_PORT`.
 ## Tests
 
 ```bash
-docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx && pytest -q"
+docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx pytest-xdist && pytest -q -n auto"
 ```
 
 This builds the source into its own `frametxt:test` image (your `latest` stays as it is). `-e PUID=` runs the tests as
