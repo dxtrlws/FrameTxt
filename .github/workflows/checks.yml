@@ -1,4 +1,4 @@
-# Tests, lint, typecheck and build. Runs on every pull request and every push to main,
+# Tests, lint, typecheck, build and the pixel test. Runs on every pull request and every push to main,
 # and the release workflow runs it before building the image.
 name: Checks
 
@@ -32,12 +32,12 @@ jobs:
         working-directory: backend
         run: |
           pip install -q -r requirements-dev.txt ruff
-          ruff check --select F,E9,B,UP,I001 --ignore B008,UP017 --target-version py312 app tests
+          ruff check app tests
       - name: Tests
         working-directory: backend
         env:
           FRAMETXT_UPDATE_CHECK: "0"
-        run: pytest -q
+        run: pytest -q -n auto
 
   frontend:
     name: Frontend typecheck and build
@@ -55,3 +55,29 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
           npm run build
+
+  # The browser's card preview must match the server's picture (frontend/scripts/pixel-test.mjs).
+  pixels:
+    name: Preview matches render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Pixel test
+        env:
+          FRAMETXT_PYTHON: python
+        run: |
+          pip install -q -r backend/requirements.txt
+          cd frontend
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npm run test:pixels

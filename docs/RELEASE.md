@@ -6,9 +6,10 @@ the minor version and `latest`.
 
 ## Checklist
 
-1. **On `main`, everything merged.** `git pull` and check `docs/STATUS.md` is current.
+1. **On `main`, everything merged,** each feature branch reviewed (`code-review` skill) before it was. `git pull` and check
+   `docs/STATUS.md` is current.
 2. **Checks pass locally:**
-   - `cd backend && pytest -q` and the ruff command from `CLAUDE.md`
+   - the full tests and the ruff command from `CLAUDE.md`
    - `cd frontend && npm ci && npm run typecheck && npm run build && npm run test:pixels`
 3. **Version:** set `__version__` in `backend/app/__init__.py` and `version` in `frontend/package.json`
    (and the two `version` lines at the top of `frontend/package-lock.json`) to the new version (e.g. `1.0.0`).
