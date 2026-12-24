@@ -232,16 +232,17 @@ def setup_jellyfin(url: str) -> None:
 
 
 def setup_emby(url: str) -> None:
-    if requests.get(f"{url}/Startup/User", timeout=10).status_code != 200:
-        return  # done before: only the first run answers without signing in
-    ok(requests.post(f"{url}/Startup/Configuration", json={"UICulture": "en-US"}, timeout=30))
-    ok(requests.post(f"{url}/Startup/User", json={"Name": USER, "Password": PASSWORD}, timeout=30))
-    ok(requests.post(f"{url}/Startup/Complete", timeout=30))
+    if requests.get(f"{url}/Startup/User", timeout=10).status_code == 200:  # only before the first run is finished
+        ok(requests.post(f"{url}/Startup/Configuration", json={"UICulture": "en-US"}, timeout=30))
+        ok(requests.post(f"{url}/Startup/User", json={"Name": USER, "Password": PASSWORD}, timeout=30))
+        ok(requests.post(f"{url}/Startup/Complete", timeout=30))
     from app.servers import emby
 
     try:
         emby.sign_in_with_password(url, "frametxt-testenv", USER, PASSWORD)
-    except emby.JellyfinError:  # this Emby made the user without its password
+    except emby.JellyfinError as exc:  # this Emby made the user without its password (maybe in an earlier run)
+        if exc.kind != "unauthorized":
+            raise
         signed = emby.sign_in_with_password(url, "frametxt-testenv", USER, "")
         ok(requests.post(f"{url}/Users/{signed.user_id}/Password", json={"CurrentPw": "", "NewPw": PASSWORD},
                          headers={"X-Emby-Token": signed.token}, timeout=30))
@@ -290,8 +291,28 @@ def setup_one(kind: str) -> str:
         until("the scan", all_there, 120)
     except Failed as exc:
         raise Failed(f"found {seen} of {EPISODES} episodes: {exc}") from exc
+    settle(kind, server)
     made = plex_pictures(server) if kind == "plex" else 0
     return f"{server.identity().version}, {seen} episodes" + (f" ({made} without a picture from Plex got a sample one)" if made else "")
+
+
+def settle(kind: str, server) -> None:
+    """Wait until the server has stopped scanning and its pictures have been the same for 5 seconds: it lists the
+    episodes before it has made their pictures, and a check that starts then sees the wrong original."""
+    last, since = None, time.monotonic()
+
+    def quiet() -> bool:
+        nonlocal last, since
+        if kind in ("jellyfin", "emby"):
+            tasks = server.session.get(f"{URLS[kind]}/ScheduledTasks", timeout=15).json()
+            if any(task.get("Key") == "RefreshLibrary" and task.get("State") != "Idle" for task in tasks):
+                since = time.monotonic()
+        now = [(ep.remote_id, ep.thumb_ref) for lib in server.tv_libraries() for ep in server.episodes(lib.key)]
+        if now != last:
+            last, since = now, time.monotonic()
+        return time.monotonic() - since >= 5
+
+    until("the pictures to settle", quiet, 90)
 
 
 def plex_pictures(server) -> int:
@@ -334,15 +355,22 @@ class FrameTxt:
 
     def __init__(self, port: int, tmp: str) -> None:
         self.url, self.log = f"http://127.0.0.1:{port}/api", Path(tmp) / "server.log"
+        self.session = requests.Session()
+        self.session.headers["X-FrameTxt"] = "1"
         env = {**os.environ, "FRAMETXT_CONFIG": f"{tmp}/config", "FRAMETXT_ASSETS": f"{tmp}/assets", "FRAMETXT_MEDIA": "/media",
                "FRAMETXT_SYNC_HOURS": "0", "FRAMETXT_UPDATE_CHECK": "0"}
         with self.log.open("w") as out:
             self.proc = subprocess.Popen(
                 ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), "--no-access-log"],
                 cwd="/app", env=env, stdout=out, stderr=subprocess.STDOUT)
-        self.session = requests.Session()
-        self.session.headers["X-FrameTxt"] = "1"
-        until("FrameTxt to start", lambda: requests.get(f"{self.url}/health", timeout=3).ok, 60, 0.3)
+
+    def start(self) -> None:
+        def up() -> bool:
+            if self.proc.poll() is not None:
+                raise Failed("FrameTxt stopped while starting (see its log)")
+            return requests.get(f"{self.url}/health", timeout=3).ok
+
+        until("FrameTxt to start", up, 60, 0.3)
         self.post("/auth/setup", {"username": USER, "password": "a-long-test-password-7"})
 
     def call(self, method: str, path: str, body=None, **kw):
@@ -380,6 +408,14 @@ class FrameTxt:
         if now["status"] != "succeeded":
             raise Failed(f"sync {now['status']}: {now['error']}")
 
+        def checked() -> bool:  # the change check runs after the sync already counts as done
+            log = self.log.read_text(errors="replace")
+            if "Checking the cards on Plex failed" in log:
+                raise Failed("FrameTxt's change check crashed")
+            return f"Sync {now['id']}: checked " in log
+
+        until("the change check", checked, 60, 0.3)
+
     def episodes(self) -> list[dict]:
         out = []
         for show in self.get("/shows")["shows"]:
@@ -402,6 +438,15 @@ class FrameTxt:
         except Failed as exc:
             raise Failed(f"{exc} (it is {self.card(card_id)['card']['status']})") from exc
 
+    def restore(self, card_id: int, seconds: float = 60) -> None:
+        self.post(f"/cards/{card_id}/restore")
+
+        def finished() -> bool:  # a card isn't `restorable` while it's being restored either
+            card = self.card(card_id)["card"]
+            return card["status"] not in ("applying", "restoring") and not card["restorable"]
+
+        until("the restore to finish", finished, seconds, 0.5)
+
     def lay_out(self, episode_id: int) -> int:
         out = self.post(f"/episodes/{episode_id}/layout")
         self.wait_card(out["card_id"], "needs_review")
@@ -422,6 +467,10 @@ def difference(a: bytes, b: bytes) -> float:
 
 
 SAME = 3.0  # JPEG and resizing on the server stay well under this
+
+
+def looks_like(a: bytes | None, b: bytes) -> bool:
+    return a is not None and difference(a, b) <= SAME
 
 
 def shown(server, remote_id: str) -> bytes | None:
@@ -449,7 +498,7 @@ def expect_shows(server, remote_id: str, want: bytes | None, what: str) -> None:
     """The server shows `want` (None: no picture), given a few seconds to get there."""
     def right() -> bool:
         now = shown(server, remote_id)
-        return now is None if want is None else now is not None and difference(now, want) <= SAME
+        return now is None if want is None else looks_like(now, want)
 
     try:
         until("the picture", right, 15, 0.5)
@@ -477,9 +526,14 @@ def check_one(kind: str, port: int, step) -> None:
     server = client(kind)
     remote = find(server, "Harbor Lights", 1, 2)
     before = shown(server, remote)
+    out = io.BytesIO()
+    scene(random.Random("someone else's picture")).save(out, "JPEG", quality=92)
+    other = out.getvalue()
     with tempfile.TemporaryDirectory() as tmp:
         app = FrameTxt(port, tmp)
         try:
+            step("start FrameTxt")
+            app.start()
             step("connect")
             app.connect(kind)
             app.libraries_on()
@@ -501,32 +555,36 @@ def check_one(kind: str, port: int, step) -> None:
                 app.wait_card(card, "applied")
                 expect_shows(server, remote, render, "after another sync")
                 step("notice a replaced picture")
-                other = io.BytesIO()
-                scene(random.Random("someone else's picture")).save(other, "JPEG", quality=92)
-                server.upload_thumb(remote, other.getvalue())
-                until("the server to show the other picture", lambda: difference(shown(server, remote) or render, other.getvalue()) <= SAME, 20)
+                server.upload_thumb(remote, other)
+                until("the server to show the other picture", lambda: looks_like(shown(server, remote), other), 20)
                 app.sync()
                 app.wait_card(card, "stale")
-                if server.capabilities.removes_upload:
-                    # On Tofa, Restore only takes away FrameTxt's own upload, so the other app's has to go by itself
-                    server.remove_upload(remote, server.episode_thumb(remote))
             except Exception:
                 _put_back(app, card)
+                remove_other(kind, server, remote, other)
                 raise
             step("restore")
-            app.post(f"/cards/{card}/restore")
-            until("restore", lambda: app.card(card)["card"]["applied_version_id"] is None, 60, 0.5)
-            if before is None and kind == "plex":
-                # With no original, Restore only takes FrameTxt's own card off Plex: the other app's picture stays
-                expect_shows(server, remote, other.getvalue(), "after restoring")
-                server.plex.session.delete(f"{URLS['plex']}/library/metadata/{remote}/thumb", timeout=15)
-            else:
-                expect_shows(server, remote, before, "after restoring")
+            app.restore(card)
+            if server.capabilities.removes_upload or (kind == "plex" and before is None):
+                # Tofa, and Plex with no original: Restore only takes FrameTxt's own card away, the other app's stays
+                expect_shows(server, remote, other, "after restoring")
+                remove_other(kind, server, remote, other)
+            expect_shows(server, remote, before, "after restoring")
         except Exception:
             _keep_log(app, kind)
             raise
         finally:
             app.close()
+
+
+def remove_other(kind: str, server, remote: str, other: bytes) -> None:
+    """Take the check's own "other app" picture off the server again, if that's what it shows."""
+    if not looks_like(shown(server, remote), other):
+        return
+    if server.capabilities.removes_upload:
+        server.remove_upload(remote, server.episode_thumb(remote))
+    elif kind == "plex":
+        server.plex.session.delete(f"{URLS['plex']}/library/metadata/{remote}/thumb", timeout=15)
 
 
 def check_together(kinds: list[str], port: int, step) -> None:
@@ -537,6 +595,8 @@ def check_together(kinds: list[str], port: int, step) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         app = FrameTxt(port, tmp)
         try:
+            step("start FrameTxt")
+            app.start()
             step(f"connect {kinds[0]}, add {', '.join(kinds[1:])}")
             app.connect(kinds[0])
             for kind in kinds[1:]:
@@ -544,6 +604,7 @@ def check_together(kinds: list[str], port: int, step) -> None:
             app.libraries_on()
             step("sync")
             app.sync()
+            until("the other servers to be read", lambda: all(s["last_sync_at"] for s in app.get("/servers")["extras"]), 60, 0.5)
             app.post("/settings/media/detect")
             step("lay out a card")
             card = app.lay_out(pick(app, "Copper Canyon", 1, 1)["id"])
@@ -554,13 +615,12 @@ def check_together(kinds: list[str], port: int, step) -> None:
             try:
                 app.wait_card(card, "applied")
                 for kind, c in clients.items():
-                    until(f"{kind} to show the card", lambda c=c, kind=kind: difference(shown(c, remotes[kind]) or before[kind] or b"", render) <= SAME, 30)
+                    until(f"{kind} to show the card", lambda c=c, kind=kind: looks_like(shown(c, remotes[kind]), render), 30)
             except Exception:
                 _put_back(app, card)
                 raise
             step("restore all")
-            app.post(f"/cards/{card}/restore")
-            until("restore", lambda: not app.card(card)["card"]["restorable"], 60, 0.5)
+            app.restore(card)
             for kind, c in clients.items():
                 expect_shows(c, remotes[kind], before[kind], "after restoring")
         except Exception:
@@ -573,8 +633,8 @@ def check_together(kinds: list[str], port: int, step) -> None:
 def _put_back(app: FrameTxt, card: int) -> None:
     """After a failed check: leave the server as it was if possible. The check's own error is what gets reported."""
     try:
-        app.post(f"/cards/{card}/restore")
-        until("restore", lambda: not app.card(card)["card"]["restorable"], 30, 0.5)
+        until("the job before it", lambda: app.card(card)["card"]["status"] not in ("applying", "restoring"), 30, 0.5)
+        app.restore(card, 30)
     except (Failed, requests.RequestException):
         pass
 
