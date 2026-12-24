@@ -8,6 +8,16 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.3.1 · Dec 24, 2026
+
+### Fixed
+- **Cards Plex wouldn't take.** Sending a card no longer fails when Plex lists a picture for the episode but doesn't
+  have it (a 404 error). If this happened to you, send the card again.
+- **Restore when there was no picture before.** On Plex, Restore now takes FrameTxt's card off. Before, it stayed there
+  although FrameTxt said it was restored. A picture you or another app chose since is left alone.
+- **Your originals are safer.** FrameTxt never saves its own card as the original, for example when a card is sent
+  again after a problem. It also keeps the older original until an artist's card is really saved.
+
 ## 2.3.0 · Dec 23, 2026
 
 ### New
