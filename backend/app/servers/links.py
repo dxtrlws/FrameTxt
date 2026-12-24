@@ -379,11 +379,11 @@ def _backup(client, link_id: int, shows_artists: bool | None, ignored: bool = Fa
         raise ServerError(f"FrameTxt couldn't check whether {client.label} shows the artist's card, so nothing was sent there")
     if settled and (shows_artists is False or (shows_artists is None and has_artists)):
         return
-    if shows_artists is None or ignored:
+    if shows_artists is not False or ignored:
         thumb = client.episode_thumb(remote_id)  # the last sync's can be from before the artist's card came
-    data = current_picture(client, remote_id, thumb)
+    data, found = current_picture(client, remote_id, thumb)
     if data is None:
-        if thumb:
+        if found:
             log.info("%s lists a picture for item %s but doesn't have it; nothing to back up", client.label, remote_id)
         return
     try:
@@ -404,14 +404,20 @@ def _backup(client, link_id: int, shows_artists: bool | None, ignored: bool = Fa
 
 
 def _is_ours(link_id: int, data: bytes, closely: bool = False) -> bool:
+    """Does this picture look like one of the versions of that episode's card?"""
+    with session_scope() as db:
+        link = db.get(EpisodeLink, link_id)
+        card_id = db.scalar(select(Card.id).where(Card.episode_id == link.episode_id))
+    return card_id is not None and is_a_version(card_id, data, closely)
+
+
+def is_a_version(card_id: int, data: bytes, closely: bool = False) -> bool:
     """Does this picture look like one of the card's own versions? `closely`: compared part by part, as an artist's
     card made from the same still looks alike as a whole."""
     from ..plex_apply import SAME_PARTS, part_diff, same_picture
 
     with session_scope() as db:
-        link = db.get(EpisodeLink, link_id)
-        card = db.scalars(select(Card).where(Card.episode_id == link.episode_id)).first()
-        versions = list(db.scalars(select(CardVersion).where(CardVersion.card_id == card.id))) if card else []
+        versions = list(db.scalars(select(CardVersion).where(CardVersion.card_id == card_id)))
         paths = [p for v in versions if (p := storage.render_path(db, v)) is not None]
     for path in paths:
         try:
@@ -556,6 +562,24 @@ def _remove_ours(client, link_id: int, remote_id: str, sent: str | None) -> None
         client.remove_upload(remote_id, sent)
 
 
+def clear_card(client, remote_id: str, card_id: int, sent: str | None, lost: bool) -> str:
+    """Restore with no original to put back: leave the episode without a picture, as it was. Returns what was done.
+
+    On Plex only the card itself is cleared. A picture someone chose since stays, and so does the card when there
+    was an original but its file is gone (`lost`): an empty episode would be worse."""
+    if client.kind != "plex":
+        client.clear_thumb(remote_id)
+        return "no picture before"
+    if lost:
+        return "the original's file is gone; left alone"
+    data, now = current_picture(client, remote_id, client.episode_thumb(remote_id))
+    if data is not None and now != sent and not is_a_version(card_id, data, closely=True):
+        return "no picture before; another picture is there now, left alone"
+    if now:
+        client.clear_thumb(remote_id)
+    return "no picture before"
+
+
 def _has_ours(link: EpisodeLink) -> bool:
     """FrameTxt's card is (or was) on that server, also after a send that failed once it was uploaded."""
     return link.state in SENT or (link.state == "failed" and link.sent_version_id is not None)
@@ -583,6 +607,7 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             name, remote_id, section, sent = server.name, link.remote_id, link.library_key, link.sent_thumb
             row = db.get(Asset, link.original_asset_id) if link.original_asset_id else None
             original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
+            lost = original is None and link.original_asset_id is not None
             original_is_artists = link.in_original if original is not None else False
             label_changes = link.label_changes
             client = client_for(db, server, timeout=60)
@@ -600,7 +625,8 @@ def restore(card_id: int, say: Callable[[str], None] | None = None) -> dict:
             elif original is not None:
                 client.upload_thumb(remote_id, original)
             else:
-                client.clear_thumb(remote_id)
+                how = clear_card(client, remote_id, card_id, sent, lost)
+                log.info("Card %s: %s item %s: %s", card_id, name, remote_id, how)
             if client.capabilities.can_lock and section:
                 client.set_thumb_lock(section, remote_id, False)
             thumb = client.episode_thumb(remote_id)

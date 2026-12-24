@@ -101,28 +101,26 @@ class Picture:
     content_type: str = "image/jpeg"
 
 
-def current_picture(client: ServerClient, remote_id: str, ref: str | None) -> bytes | None:
-    """The episode's picture as the server has it now, to back up. `ref` is where the last sync saw it.
+def current_picture(client: ServerClient, remote_id: str, ref: str | None) -> tuple[bytes | None, str | None]:
+    """The episode's picture as the server has it now, to back up, and where it is. `ref` is where the last sync saw it.
 
-    None when there's no picture, also when the server lists one it doesn't have: Plex does that for frames it never
-    made. A 404 alone doesn't mean that, as Plex drops the old path when a picture changes, so the server is asked
-    for the current one first. Any other problem raises, and nothing may be sent."""
-    if not ref:
-        return None
-    try:
-        return client.image(ref).content
-    except ServerError as exc:
-        if exc.kind != "not_found":
-            raise
+    No picture (None) also when the server lists one it doesn't have: Plex does that for frames it never made. A 404
+    alone doesn't mean that, as Plex drops the old path when a picture changes, and there may be one since a sync that
+    saw none, so the server is asked for the current one first. Any other problem raises, and nothing may be sent."""
+
+    def there(path: str) -> bytes | None:
+        try:
+            return client.image(path).content
+        except ServerError as exc:
+            if exc.status != 404:  # `kind` "not_found" is also a reference that was never asked for
+                raise
+            return None
+
+    data = there(ref) if ref else None
+    if data is not None:
+        return data, ref
     now = client.episode_thumb(remote_id)
-    if not now or now == ref:
-        return None
-    try:
-        return client.image(now).content
-    except ServerError as exc:
-        if exc.kind != "not_found":
-            raise
-        return None
+    return (there(now) if now and now != ref else None), now
 
 
 class ServerClient(Protocol):
