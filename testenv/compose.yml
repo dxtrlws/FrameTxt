@@ -1,0 +1,82 @@
+# Real media servers to test FrameTxt with. See README.md in this folder.
+# Everything lives in this project's own volumes and in testenv/data, away from your real servers.
+# The servers have known passwords, so their ports only open on this machine unless TESTENV_BIND says otherwise.
+name: frametxt-testenv
+
+services:
+  # FrameTxt built from this checkout, to click around in: http://localhost:8790
+  frametxt:
+    image: frametxt:testenv
+    build: ..
+    ports: ["${TESTENV_BIND:-127.0.0.1}:${FRAMETXT_TEST_PORT:-8790}:8789"]
+    environment:
+      - PUID=
+      - FRAMETXT_UPDATE_CHECK=0
+      - FRAMETXT_SYNC_HOURS=0
+    volumes:
+      - frametxt-config:/config
+      - frametxt-assets:/assets
+      - ./data/media:/media
+
+  jellyfin:
+    image: jellyfin/jellyfin:${JELLYFIN_TAG:-latest}
+    ports: ["${TESTENV_BIND:-127.0.0.1}:${JELLYFIN_TEST_PORT:-18096}:8096"]
+    volumes:
+      - jellyfin-config:/config
+      - ./data/media:/media
+
+  emby:
+    image: emby/embyserver:${EMBY_TAG:-latest}
+    ports: ["${TESTENV_BIND:-127.0.0.1}:${EMBY_TEST_PORT:-18097}:8096"]
+    environment: [UID=0, GID=0]
+    volumes:
+      - emby-config:/config
+      - ./data/media:/media
+
+  plex:
+    image: plexinc/pms-docker:${PLEX_TAG:-latest}
+    ports: ["${TESTENV_BIND:-127.0.0.1}:${PLEX_TEST_PORT:-18400}:32400"]
+    environment:
+      # Never signed in to a Plex account, so private addresses may use it without one. That only works by
+      # IP address (Plex refuses http://plex:32400), hence the fixed one below.
+      - ALLOWED_NETWORKS=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    volumes:
+      - plex-config:/config
+      - ./data/media:/media
+    networks:
+      default:
+        ipv4_address: ${TESTENV_NET:-172.31.79}.10
+
+  tofa:
+    image: ghcr.io/tofatv/tofa:${TOFA_TAG:-beta}
+    ports: ["${TESTENV_BIND:-127.0.0.1}:${TOFA_TEST_PORT:-13333}:33333"]
+    volumes:
+      - tofa-data:/data
+      - ./data/media:/media
+
+  # `docker compose run --rm tools setup|check|status`
+  tools:
+    image: frametxt:testenv
+    profiles: [tools]
+    entrypoint: ["python", "/testenv/testenv.py"]
+    environment:
+      - PLEX_URL=http://${TESTENV_NET:-172.31.79}.10:32400
+      - TOFA_API_KEY=${TOFA_API_KEY:-}
+      - FRAMETXT_UPDATE_CHECK=0
+    volumes:
+      - .:/testenv
+      - ./data/media:/media
+
+volumes:
+  frametxt-config:
+  frametxt-assets:
+  jellyfin-config:
+  emby-config:
+  plex-config:
+  tofa-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${TESTENV_NET:-172.31.79}.0/24

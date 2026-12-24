@@ -121,6 +121,9 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 - Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
   `npx playwright install chromium`; `--images` keeps pictures in `frontend/pixel-diffs/`). Uses `backend/.venv`
   or `FRAMETXT_PYTHON`.
+- Real Plex, Jellyfin, Emby and Tofa to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
+  or `plex_apply.py`, in `testenv/`: `docker compose build frametxt && docker compose run --rm tools check` (it tests
+  the built image, so build first). It sends a card to each server and restores it.
 - Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.
 
 ## Conventions
@@ -158,6 +161,10 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 ### Issue tracker
 
 Issues and specs are GitHub issues on `dxtrlws/FrameTxt` (public), through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The default names: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
