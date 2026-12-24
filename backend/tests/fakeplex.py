@@ -97,6 +97,8 @@ class FakePlex:
         # really there: the upload when one is showing, a picture in the media folder, or else the agent's.
         self.real_posters = False
         self.media_folder: set[str] = set()  # episode rating keys whose picture is a file next to the video
+        self.missing: set[str] = set()  # picture paths Plex lists but answers 404 for (it never made them, or they moved)
+        self.can_clear = True  # False: a Plex that won't clear an episode's picture (404)
         self.fail_labels = False  # label changes answer 500 (a Plex that won't change labels)
         self.agent_thumbs = {e["ratingKey"]: e["thumb"] for e in self.episodes}
         self._n = 0
@@ -171,6 +173,18 @@ class FakePlex:
                     return self._send(200, b"", "text/plain")
                 return self._send(404, b"not found", "text/plain")
 
+            def do_DELETE(self):  # noqa: N802
+                url = urlparse(self.path)
+                state.requests.append(f"DELETE {self.path}")
+                if not self._authed({k: v[0] for k, v in parse_qs(url.query).items()}):
+                    return None
+                parts = url.path.strip("/").split("/")
+                ep = state.episode(parts[2]) if len(parts) == 4 and parts[:2] == ["library", "metadata"] and parts[3] == "thumb" else None
+                if ep is None or not state.can_clear:
+                    return self._send(404, b"not found", "text/plain")
+                ep.pop("thumb", None)  # the uploads stay in its list, with none selected
+                return self._send(200, b"", "text/plain")
+
             def do_GET(self):  # noqa: N802
                 url = urlparse(self.path)
                 qs = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -228,6 +242,8 @@ class FakePlex:
                         return self._send(404, b"not found", "text/plain")
                     return self._json({"MediaContainer": {"size": 1, "Metadata": [ep]}})
                 src = qs.get("url") if url.path == "/photo/:/transcode" else url.path
+                if src in state.missing:
+                    return self._send(404, b"not found", "text/plain")
                 if src in state.uploads:
                     return self._send(200, state.uploads[src], "image/jpeg")
                 if url.path == "/photo/:/transcode" or url.path.startswith("/library/metadata/"):

@@ -821,17 +821,19 @@ def original_is_artists(db: Session, ep: Episode) -> bool:
     return row is not None and row.in_original and ep.original_thumb_asset_id is not None
 
 
-def before_backup(db: Session, ep: Episode) -> None:
+def before_backup(db: Session, ep: Episode) -> bool:
     """FrameTxt's card is about to go over the artist's, by hand. Restore should bring the artist's back, not
-    the picture from before both, so it's backed up now."""
+    the picture from before both, so it's backed up now. Returns whether the artist's card is what shows."""
     row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
     if row is None:
-        return
+        return False
     if row.on_server and row.judged_thumb == ep.server_thumb:
         row.in_original = True
         ep.original_thumb_asset_id = None
-    elif ep.original_thumb_asset_id is None:
+        return True
+    if ep.original_thumb_asset_id is None:
         row.in_original = False
+    return False
 
 
 def after_send(db: Session, ep: Episode) -> None:

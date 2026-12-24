@@ -21,7 +21,7 @@ from . import assets, aura, events, kometa, local_thumbs, notify, servers, stora
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
 from .servers import links
-from .servers.base import ServerError
+from .servers.base import ServerError, current_picture
 
 log = logging.getLogger("frametxt.plex_apply")
 
@@ -42,20 +42,26 @@ def _client(db):
 def backup_original(card_id: int) -> int | None:
     """Download and keep the episode's current Plex thumbnail, once. Returns the asset id
     (None if Plex has no thumbnail for the episode). Raises if it can't be saved, so
-    nothing is ever uploaded without a backup."""
+    nothing is ever uploaded without a backup.
+
+    A card sent again without one had no original: what shows now is the card (or what replaced it), never that."""
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
-        aura.before_backup(db, ep)
+        over_artists = aura.before_backup(db, ep)
         if ep.original_thumb_asset_id:
             row = db.get(Asset, ep.original_thumb_asset_id)
             if row is not None and assets.abs_path(row).exists():
                 return row.id
+        if card.applied_version_id is not None and not over_artists:
+            return None
         thumb, remote_id = ep.server_thumb, ep.remote_id
         client = _client(db)
-    if not thumb:
+    data = current_picture(client, remote_id, thumb)
+    if data is None:
+        if thumb:
+            log.info("Card %s: %s lists a picture for item %s but doesn't have it; nothing to back up", card_id, client.label, remote_id)
         return None
-    data = client.image(thumb).content
     try:
         Image.open(io.BytesIO(data)).verify()
     except Exception as exc:  # noqa: BLE001
@@ -207,7 +213,7 @@ def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
         client.upload_thumb(remote_id, original)
         how = "original put back"
     else:
-        client.clear_thumb(remote_id)  # nothing there before the card (Plex: keeps it, as before)
+        client.clear_thumb(remote_id)  # nothing there before the card
         how = "no backup"
     if client.capabilities.can_lock:
         say("Unlocking the thumbnail")

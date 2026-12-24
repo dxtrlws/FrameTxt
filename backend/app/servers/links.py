@@ -41,7 +41,7 @@ from ..models import (
     utcnow,
 )
 from . import client_for, extra_servers, switch
-from .base import EpisodeInfo, ServerError, ShowInfo
+from .base import EpisodeInfo, ServerError, ShowInfo, current_picture
 
 log = logging.getLogger("frametxt.servers.links")
 
@@ -381,9 +381,11 @@ def _backup(client, link_id: int, shows_artists: bool | None, ignored: bool = Fa
         return
     if shows_artists is None or ignored:
         thumb = client.episode_thumb(remote_id)  # the last sync's can be from before the artist's card came
-    if not thumb:
+    data = current_picture(client, remote_id, thumb)
+    if data is None:
+        if thumb:
+            log.info("%s lists a picture for item %s but doesn't have it; nothing to back up", client.label, remote_id)
         return
-    data = client.image(thumb).content
     try:
         Image.open(io.BytesIO(data)).verify()
     except Exception as exc:  # noqa: BLE001

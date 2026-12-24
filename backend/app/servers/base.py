@@ -101,6 +101,30 @@ class Picture:
     content_type: str = "image/jpeg"
 
 
+def current_picture(client: ServerClient, remote_id: str, ref: str | None) -> bytes | None:
+    """The episode's picture as the server has it now, to back up. `ref` is where the last sync saw it.
+
+    None when there's no picture, also when the server lists one it doesn't have: Plex does that for frames it never
+    made. A 404 alone doesn't mean that, as Plex drops the old path when a picture changes, so the server is asked
+    for the current one first. Any other problem raises, and nothing may be sent."""
+    if not ref:
+        return None
+    try:
+        return client.image(ref).content
+    except ServerError as exc:
+        if exc.kind != "not_found":
+            raise
+    now = client.episode_thumb(remote_id)
+    if not now or now == ref:
+        return None
+    try:
+        return client.image(now).content
+    except ServerError as exc:
+        if exc.kind != "not_found":
+            raise
+        return None
+
+
 class ServerClient(Protocol):
     kind: str
     label: str

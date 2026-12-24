@@ -192,6 +192,10 @@ class PlexClient:
             "POST", f"/library/metadata/{rating_key}/posters", data=image, headers={"Content-Type": "image/jpeg"}, timeout=60
         )
 
+    def clear_thumb(self, rating_key: str) -> None:
+        """Leave the episode with no thumbnail selected (uploads stay in its list). Checked on Plex 1.43."""
+        self._request("DELETE", f"/library/metadata/{rating_key}/thumb")
+
     def set_thumb_lock(self, section_key: str, rating_key: str, locked: bool) -> None:
         """Lock the thumbnail field so metadata refreshes and scans leave it alone (or unlock it)."""
         self._request(
