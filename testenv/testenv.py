@@ -516,7 +516,12 @@ def check_one(kind: str, port: int, step) -> None:
             step("restore")
             app.post(f"/cards/{card}/restore")
             until("restore", lambda: app.card(card)["card"]["applied_version_id"] is None, 60, 0.5)
-            expect_shows(server, remote, before, "after restoring")
+            if before is None and kind == "plex":
+                # With no original, Restore only takes FrameTxt's own card off Plex: the other app's picture stays
+                expect_shows(server, remote, other.getvalue(), "after restoring")
+                server.plex.session.delete(f"{URLS['plex']}/library/metadata/{remote}/thumb", timeout=15)
+            else:
+                expect_shows(server, remote, before, "after restoring")
         except Exception:
             _keep_log(app, kind)
             raise
