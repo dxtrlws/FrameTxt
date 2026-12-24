@@ -21,7 +21,7 @@ from . import assets, aura, events, kometa, local_thumbs, notify, servers, stora
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Event, Library, Show, utcnow
 from .servers import links
-from .servers.base import ServerError
+from .servers.base import ServerError, current_picture
 
 log = logging.getLogger("frametxt.plex_apply")
 
@@ -42,20 +42,33 @@ def _client(db):
 def backup_original(card_id: int) -> int | None:
     """Download and keep the episode's current Plex thumbnail, once. Returns the asset id
     (None if Plex has no thumbnail for the episode). Raises if it can't be saved, so
-    nothing is ever uploaded without a backup."""
+    nothing is ever uploaded without a backup.
+
+    A card sent again without one had no original: what shows now is the card (or what replaced it), never that."""
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
-        aura.before_backup(db, ep)
-        if ep.original_thumb_asset_id:
-            row = db.get(Asset, ep.original_thumb_asset_id)
-            if row is not None and assets.abs_path(row).exists():
-                return row.id
+        over_artists = aura.over_artists(db, ep)
+        row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
+        have = row.id if row is not None and assets.abs_path(row).exists() else None
+        if have is not None and not over_artists:
+            return have
+        if card.applied_version_id is not None and not over_artists:
+            return None
         thumb, remote_id = ep.server_thumb, ep.remote_id
         client = _client(db)
-    if not thumb:
-        return None
-    data = client.image(thumb).content
+    data, found = current_picture(client, remote_id, thumb)
+    if data is None:
+        if found:
+            log.info("Card %s: %s lists a picture for item %s but doesn't have it; nothing to back up", card_id, client.label, remote_id)
+        return have
+    if found != thumb:
+        if links.is_a_version(card_id, data, closely=True):
+            # An earlier try got as far as the upload: that's the card, not the original
+            log.info("Card %s: %s item %s shows this card already; nothing to back up", card_id, client.label, remote_id)
+            return have
+        if over_artists:
+            raise ApplyError(f"The picture on {client.label} changed since the last sync, so nothing was sent. Sync, then pick again")
     try:
         Image.open(io.BytesIO(data)).verify()
     except Exception as exc:  # noqa: BLE001
@@ -66,6 +79,7 @@ def backup_original(card_id: int) -> int | None:
         ep = db.get(Card, card_id).episode
         ep.original_thumb_asset_id = row.id
         ep.original_uploaded = None if source == "unknown" else source == "another_app"
+        aura.after_backup(db, ep, over_artists)
         events.log(db, "episode", "original_backed_up", ep.id, asset_id=row.id, sha256=row.sha256)
         return row.id
 
@@ -190,6 +204,7 @@ def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
         remote_id, section, episode_id = ep.remote_id, library.remote_key, ep.id
         row = db.get(Asset, ep.original_thumb_asset_id) if ep.original_thumb_asset_id else None
         original = assets.abs_path(row).read_bytes() if row is not None and assets.abs_path(row).exists() else None
+        lost = original is None and ep.original_thumb_asset_id is not None
         # An upload (the artist's card, another app's) doesn't come back by itself on Tofa
         was_upload = bool(ep.original_uploaded) or aura.original_is_artists(db, ep)
         sent = card.applied_thumb_url
@@ -207,8 +222,7 @@ def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
         client.upload_thumb(remote_id, original)
         how = "original put back"
     else:
-        client.clear_thumb(remote_id)  # nothing there before the card (Plex: keeps it, as before)
-        how = "no backup"
+        how = links.clear_card(client, remote_id, card_id, sent, lost=lost)
     if client.capabilities.can_lock:
         say("Unlocking the thumbnail")
         client.set_thumb_lock(section, remote_id, False)

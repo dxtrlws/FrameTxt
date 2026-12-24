@@ -187,6 +187,168 @@ def test_no_backup_means_no_upload(client, fake_plex, monkeypatch):
     assert "card_apply_failed" in _actions(client)
 
 
+def test_a_picture_plex_lists_but_doesnt_have(client, fake_plex):
+    """Plex lists a picture it never made (404): there's no original, so the card goes there and Restore clears it."""
+    show, eps = _setup(client, fake_plex)
+    ep, card_id = eps[0], eps[0]["card_id"]
+    rk = _rating_key(ep)
+    fake_plex.missing.add(fake_plex.episode(rk)["thumb"])
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    detail = client.get(f"/api/cards/{card_id}").json()
+    assert detail["card"]["status"] == "applied" and not detail["episode"]["has_original"]
+    assert fake_plex.uploads[fake_plex.episode(rk)["thumb"]] == client.get(f"/api/cards/{card_id}/render").content
+
+    client.post(f"/api/cards/{card_id}/restore")
+    _drain()
+    detail = client.get(f"/api/cards/{card_id}").json()
+    assert detail["card"]["status"] == "approved" and detail["episode"]["thumb"] is None
+    assert "thumb" not in fake_plex.episode(rk) and rk not in fake_plex.locked
+
+
+def test_a_picture_that_moved_since_the_last_sync_is_backed_up(client, fake_plex):
+    """The path from the last sync is a 404 because the picture changed since: the one there now is the original."""
+    show, eps = _setup(client, fake_plex)
+    ep, card_id = eps[0], eps[0]["card_id"]
+    rk = _rating_key(ep)
+    fake_plex.missing.add(fake_plex.episode(rk)["thumb"])
+    fake_plex.change_thumb(rk, jpeg(5))
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    from app.plex_apply import part_diff
+
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "applied"
+    assert part_diff(client.get(f"/api/episodes/{ep['id']}/original").content, jpeg(5)) < 1
+
+
+def test_a_card_sent_again_isnt_taken_for_the_original(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    ep, card_id = eps[0], eps[0]["card_id"]
+    rk = _rating_key(ep)
+    fake_plex.missing.add(fake_plex.episode(rk)["thumb"])
+    for _ in range(2):  # the second time with a new layout
+        client.post(f"/api/cards/{card_id}/approve")
+        client.post(f"/api/cards/{card_id}/apply")
+        _drain()
+        client.post(f"/api/episodes/{ep['id']}/layout", json={"force": True})
+        _drain()
+    assert len(fake_plex.uploads) == 2
+    assert not client.get(f"/api/cards/{card_id}").json()["episode"]["has_original"]
+    client.post(f"/api/cards/{card_id}/restore")
+    _drain()
+    assert "thumb" not in fake_plex.episode(rk)
+
+
+def _sent_without_original(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    ep, card_id = eps[0], eps[0]["card_id"]
+    fake_plex.missing.add(fake_plex.episode(_rating_key(ep))["thumb"])
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    return ep, card_id, _rating_key(ep)
+
+
+def test_a_send_that_failed_after_the_upload_isnt_the_original(client, fake_plex, monkeypatch):
+    from app.plex.client import PlexClient, PlexError
+
+    def fails(self, *_a):
+        raise PlexError("Plex returned 500", status=500)
+
+    with monkeypatch.context() as m:
+        m.setattr(PlexClient, "set_thumb_lock", fails)
+        ep, card_id, rk = _sent_without_original(client, fake_plex)
+    assert len(fake_plex.uploads) == 1 and client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "approved"
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    detail = client.get(f"/api/cards/{card_id}").json()
+    assert detail["card"]["status"] == "applied" and not detail["episode"]["has_original"]
+
+
+def test_restore_without_an_original_leaves_someone_elses_picture(client, fake_plex):
+    ep, card_id, rk = _sent_without_original(client, fake_plex)
+    fake_plex.change_thumb(rk, jpeg(5))
+    theirs = fake_plex.episode(rk)["thumb"]
+    client.post("/api/sync")
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "stale"
+    client.post(f"/api/cards/{card_id}/restore")
+    _drain()
+    assert fake_plex.episode(rk)["thumb"] == theirs and rk not in fake_plex.locked
+
+
+def test_restore_with_the_originals_file_gone_leaves_the_card(client, fake_plex):
+    from app import assets
+    from app.db import session_scope
+    from app.models import Asset, Episode
+
+    show, eps = _setup(client, fake_plex)
+    ep, card_id = eps[0], eps[0]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    with session_scope() as db:
+        assets.abs_path(db.get(Asset, db.get(Episode, ep["id"]).original_thumb_asset_id)).unlink()
+    client.post(f"/api/cards/{card_id}/restore")
+    _drain()
+    assert fake_plex.episode(_rating_key(ep)).get("thumb") in fake_plex.uploads
+
+
+def test_a_picture_that_came_after_the_last_sync_is_backed_up(client, fake_plex):
+    show, eps = _setup(client, fake_plex)
+    fake_plex.episode(_rating_key(eps[0])).pop("thumb")
+    client.post("/api/sync")
+    fake_plex.change_thumb(_rating_key(eps[0]), jpeg(5))
+    client.post(f"/api/cards/{eps[0]['card_id']}/approve")
+    client.post(f"/api/cards/{eps[0]['card_id']}/apply")
+    _drain()
+    assert client.get(f"/api/cards/{eps[0]['card_id']}").json()["episode"]["has_original"]
+
+
+def test_a_picture_that_was_never_asked_for_isnt_missing(fake_plex):
+    """Plex gives an address FrameTxt won't read: that's no proof there's no picture."""
+    from app.plex.client import PlexClient, PlexError
+    from app.servers.base import current_picture
+    from app.servers.plex import PlexServerClient
+
+    fake_plex.episode("101")["thumb"] = "https://example.com/a.jpg"
+    server = PlexServerClient(PlexClient(fake_plex.url, TOKEN, "test"))
+    with pytest.raises(PlexError):
+        current_picture(server, "101", "https://example.com/a.jpg")
+
+
+def test_restore_when_plex_wont_clear_a_picture(client, fake_plex):
+    """With no original and a Plex that can't clear the picture, Restore still finishes; the card stays there."""
+    show, eps = _setup(client, fake_plex)
+    card_id, rk = eps[0]["card_id"], _rating_key(eps[0])
+    fake_plex.missing.add(fake_plex.episode(rk)["thumb"])
+    fake_plex.can_clear = False
+    for step in ("approve", "apply"):
+        client.post(f"/api/cards/{card_id}/{step}")
+    _drain()
+    client.post(f"/api/cards/{card_id}/restore")
+    _drain()
+    assert client.get(f"/api/cards/{card_id}").json()["card"]["status"] == "approved"
+    assert fake_plex.episode(rk)["thumb"] in fake_plex.uploads and rk not in fake_plex.locked
+
+
+def test_other_problems_reading_the_original_still_stop_the_send(client, fake_plex, monkeypatch):
+    from app.plex.client import PlexClient, PlexError
+
+    show, eps = _setup(client, fake_plex)
+    card_id = eps[0]["card_id"]
+    client.post(f"/api/cards/{card_id}/approve")
+
+    def broken(self, path, width=None, height=None):
+        raise PlexError("Plex returned 500", status=500)
+
+    monkeypatch.setattr(PlexClient, "image", broken)
+    client.post(f"/api/cards/{card_id}/apply")
+    _drain()
+    assert not fake_plex.uploads
+
+
 def test_plex_sign_in_error_is_not_retried(client, fake_plex, monkeypatch):
     from app.plex.client import PlexClient, PlexError
 

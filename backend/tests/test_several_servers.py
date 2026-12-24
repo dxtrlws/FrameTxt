@@ -283,6 +283,25 @@ def test_no_picture_there_before(client, fake_plex, fake_tofa, fake_jellyfin):
     assert bare["ImageTags"] == {} and bare["Id"] not in fake_jellyfin.pictures
 
 
+def test_second_plex_lists_a_picture_it_doesnt_have(client, fake_plex):
+    """The same 404 on another server: the card goes there too, and Restore leaves no picture, as before."""
+    from fakeplex import TOKEN as PLEX_TOKEN
+    from fakeplex import FakePlex
+
+    eps = _plex_laid_out(client, fake_plex)
+    card_id, rk = eps[0]["card_id"], f"10{eps[0]['number']}"
+    with FakePlex(machine_id="second") as other:
+        other.missing.add(other.episode(rk)["thumb"])
+        assert client.post("/api/plex/manual", json={"base_url": other.url, "token": PLEX_TOKEN, "extra": True}).status_code == 200
+        client.post("/api/sync")
+        _send(client, card_id)
+        assert _servers(client, card_id)["plex"]["state"] == "sent"
+        assert other.episode(rk)["thumb"] in other.uploads
+        client.post(f"/api/cards/{card_id}/restore")
+        _drain()
+        assert "thumb" not in other.episode(rk) and fake_plex.episode(rk)["thumb"] in fake_plex.uploads
+
+
 def test_added_again_starts_afresh(client, fake_plex, fake_tofa):
     """Changes seen on a server before it was removed don't count once it's added again (its id can repeat)."""
     eps = _plex_laid_out(client, fake_plex)
