@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterator
 from typing import Any
 
-from ..plex.client import PlexClient
+from ..plex.client import PlexClient, PlexError
 from .base import (
     Capabilities,
     EpisodeInfo,
@@ -16,6 +17,8 @@ from .base import (
     ShowInfo,
     WebhookEvent,
 )
+
+log = logging.getLogger("frametxt.servers.plex")
 
 _REF = re.compile(r"^/library/metadata/\d+/(thumb|art|poster)(/\d+)?$")
 
@@ -90,7 +93,14 @@ class PlexServerClient:
         self.plex.upload_thumb(remote_id, image)
 
     def clear_thumb(self, remote_id: str) -> None:
-        """Plex keeps every picture it was given; with no original to put back, the card stays (as before)."""
+        """Leave the episode without a picture. Plex finds its own again on a metadata refresh. A Plex that can't do
+        this keeps the card, and the restore goes on."""
+        try:
+            self.plex.clear_thumb(remote_id)
+        except PlexError as exc:
+            if exc.kind in ("unreachable", "unauthorized"):
+                raise
+            log.warning("Plex item %s: its picture couldn't be cleared, so the card stays there (%s)", remote_id, exc)
 
     def set_thumb_lock(self, library_key: str, remote_id: str, locked: bool) -> None:
         self.plex.set_thumb_lock(library_key, remote_id, locked)

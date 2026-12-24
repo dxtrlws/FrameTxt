@@ -398,6 +398,38 @@ def test_use_frametxts_card_instead(client, fake_plex, fake_aura):
     assert _eps(client)[1, 1]["artist_covers"] and _eps(client)[1, 1]["status"] == "artist"
 
 
+def _original(ep_id):
+    from app import assets
+    from app.db import session_scope
+    from app.models import Asset, Episode
+
+    with session_scope() as db:
+        return assets.abs_path(db.get(Asset, db.get(Episode, ep_id).original_thumb_asset_id)).read_bytes()
+
+
+def test_an_artists_card_plex_doesnt_have_keeps_the_older_original(client, fake_plex, fake_aura):
+    row, card_id = _handover(client, fake_plex, fake_aura)
+    ep_id = _eps(client)[1, 1]["id"]
+    before = _original(ep_id)
+    fake_plex.missing.add(fake_plex.episode("101")["thumb"])
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    assert _eps(client)[1, 1]["status"] == "applied" and _original(ep_id) == before
+
+
+def test_a_picture_that_changed_after_the_artists_isnt_sent_over(client, fake_plex, fake_aura):
+    """What's there now may not be the artist's: nothing is sent, and the older original stays."""
+    row, card_id = _handover(client, fake_plex, fake_aura)
+    ep_id = _eps(client)[1, 1]["id"]
+    before = _original(ep_id)
+    fake_plex.missing.add(fake_plex.episode("101")["thumb"])
+    fake_plex.change_thumb("101", _noise(9))
+    theirs = fake_plex.episode("101")["thumb"]
+    client.post(f"/api/cards/{card_id}/pick", json={"use": "frametxt"})
+    _drain()
+    assert fake_plex.episode("101")["thumb"] == theirs and _original(ep_id) == before
+
+
 def _comes_back(client, fake_plex, fake_aura, **more):
     """FrameTxt's card was picked over the artist's and sent; then AURA puts the artist's back."""
     row, card_id = _handover(client, fake_plex, fake_aura, **more)
