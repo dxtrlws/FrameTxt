@@ -1,6 +1,7 @@
 """Sets up the test media servers and checks FrameTxt against them. Runs in the `tools` container (README.md).
 
     setup    make the sample videos, finish each server's first-run setup, add the TV library, wait for the scan
+    tofa     claim the Tofa server: prints a link to approve in your browser, then adds the library and an API key
     check    send a card to each real server through FrameTxt, look at what the server shows, and put it back
     status   which servers are up, and their versions
 
@@ -38,7 +39,8 @@ URLS = {
     "tofa": "http://tofa:33333",
 }
 PLEX_TOKEN = "unclaimed-test"  # Plex isn't signed in, so any token does
-TOFA_KEY = os.environ.get("TOFA_API_KEY", "").strip()
+TOFA_KEY_FILE = Path("/testenv/data/tofa.key")  # made by the `tofa` command; TOFA_API_KEY in .env wins
+TOFA_SIGN_IN = Path("/testenv/data/tofa.sign-in")  # the owner's sign-in from the claim, only until the key is made
 
 
 class Skip(Exception):
@@ -58,6 +60,10 @@ def until(what: str, fn, seconds: float = 90, every: float = 1.0):
             if got:
                 return got
         except (requests.RequestException, ValueError, KeyError) as exc:
+            last = exc
+        except Exception as exc:
+            if not hasattr(exc, "kind"):  # not a ServerError: e.g. Emby's 500 for a picture it is just removing
+                raise
             last = exc
         time.sleep(every)
     raise Failed(f"waited {seconds:.0f} s for {what}" + (f" ({last})" if last else ""))
@@ -150,10 +156,68 @@ def client(kind: str):
 
 def tofa_key() -> str:
     if not requests.get(f"{URLS['tofa']}/api/v1/auth/status", timeout=10).json().get("claimed"):
-        raise Skip("not claimed yet: open it in the browser and sign in with a tofa.tv account (README.md, Tofa)")
-    if not TOFA_KEY:
+        raise Skip("not claimed yet: run `docker compose run --rm tools tofa` (README.md, Tofa)")
+    key = os.environ.get("TOFA_API_KEY", "").strip() or (TOFA_KEY_FILE.read_text().strip() if TOFA_KEY_FILE.exists() else "")
+    if not key:
         raise Skip("no API key: make one in Tofa and put TOFA_API_KEY=... in testenv/.env (README.md, Tofa)")
-    return TOFA_KEY
+    return key
+
+
+def claim_tofa() -> int:
+    """What Tofa's own setup page does: ask for a code, let the owner approve it at tofa.tv, collect the sign-in."""
+    api = f"{URLS['tofa']}/api/v1"
+    until("tofa to start", lambda: requests.get(f"{api}/auth/status", timeout=5).ok, 120)
+    status = requests.get(f"{api}/auth/status", timeout=10).json()
+    if status.get("claimed"):
+        if TOFA_SIGN_IN.exists():  # claimed by an earlier run that didn't get as far as the key
+            return finish_tofa(api, TOFA_SIGN_IN.read_text().strip())
+        print("Tofa is claimed already.")
+        return 0
+    session = requests.Session()  # the claim belongs to this session's cookie
+    code = ok(session.post(f"{api}/cloud/claim", json={"server_name": "FrameTxt test"}, timeout=30)).json()["code"]
+    print("Open this in your browser within 10 minutes and sign in with your tofa.tv account:\n\n"
+          f"  {status['connect_url'].rstrip('/').replace('//api.', '//app.')}/setup?claim={code}&origin=http%3A%2F%2Flocalhost%3A13333\n", flush=True)
+
+    def approved() -> dict | None:
+        got = ok(session.get(f"{api}/cloud/claim/session", timeout=15)).json()
+        if got["status"] == "error":
+            raise Failed(got["message"])
+        return got if got["status"] == "ready" else None
+
+    try:
+        token = until("you to approve it", approved, 590, 2)["access_token"]
+    except Failed as exc:
+        print(f"FAILED: {exc}")
+        return 1
+    save_private(TOFA_SIGN_IN, token)
+    print("Claimed.", flush=True)
+    return finish_tofa(api, token)
+
+
+def save_private(path: Path, text: str) -> None:
+    path.touch(0o600)
+    path.write_text(text + "\n")
+
+
+def finish_tofa(api: str, token: str) -> int:
+    session = requests.Session()
+    session.headers["Authorization"] = f"Bearer {token}"
+    make_media()
+    try:
+        if not ok(session.get(f"{api}/libraries", timeout=30)).json():
+            ok(session.post(f"{api}/libraries", params={"start_scan": "true"}, timeout=60,
+                            json={"name": "TV", "media_type": "tv", "paths": [str(MEDIA)]}))
+            print("Added the TV library.", flush=True)
+        # "Metadata and artwork edits" in Tofa's settings: a read-only key that may change those
+        key = ok(session.post(f"{api}/auth/api-keys", timeout=30,
+                              json={"name": "FrameTxt test", "read_only": True, "can_edit_metadata": True})).json()["secret"]
+    except Failed as exc:
+        print(f"FAILED: {exc}\nRun the same command again to retry, or make the key in Tofa (README.md, Tofa).")
+        return 1
+    save_private(TOFA_KEY_FILE, key)
+    TOFA_SIGN_IN.unlink(missing_ok=True)
+    print("Made an API key and saved it in testenv/data/tofa.key. Now run setup, then check.")
+    return 0
 
 
 def setup_jellyfin(url: str) -> None:
@@ -443,6 +507,9 @@ def check_one(kind: str, port: int, step) -> None:
                 until("the server to show the other picture", lambda: difference(shown(server, remote) or render, other.getvalue()) <= SAME, 20)
                 app.sync()
                 app.wait_card(card, "stale")
+                if server.capabilities.removes_upload:
+                    # On Tofa, Restore only takes away FrameTxt's own upload, so the other app's has to go by itself
+                    server.remove_upload(remote, server.episode_thumb(remote))
             except Exception:
                 _put_back(app, card)
                 raise
@@ -539,9 +606,11 @@ def report(name: str, fn) -> str:
 
 def main() -> int:
     command, kinds = (sys.argv[1] if len(sys.argv) > 1 else "status"), sys.argv[2:] or list(URLS)
-    if command not in ("setup", "check", "status") or any(k not in URLS for k in kinds):
+    if command not in ("setup", "tofa", "check", "status") or any(k not in URLS for k in kinds):
         print(__doc__, f"\nServers: {', '.join(URLS)}")
         return 2
+    if command == "tofa":
+        return claim_tofa()
     if command == "setup":
         make_media()
         jobs = {k: (lambda step, k=k: setup_one(k)) for k in kinds}

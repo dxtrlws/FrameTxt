@@ -43,12 +43,18 @@ FrameTxt is at <http://localhost:8790>. Make an account, then connect servers wi
 
 ## Tofa
 
-Tofa can't be set up by a script: it has to be claimed with a tofa.tv account, once.
+Tofa has to be claimed with a tofa.tv account, once:
 
-1. Open <http://localhost:13333/setup> and claim the server.
-2. Add a TV library for the folder `/media/TV`.
-3. In Settings → API → API keys, make a key with "Metadata and artwork edits" access.
-4. Copy `.env.example` to `.env`, put the key in `TOFA_API_KEY`, and run `setup` again.
+```bash
+docker compose run --rm tools tofa    # prints a link: open it, sign in and approve
+docker compose run --rm tools setup
+```
+
+The command then adds the TV library and makes an API key ("Metadata and artwork edits" access), saved in
+`data/tofa.key`. That's also the key to give FrameTxt when you connect Tofa by hand.
+
+To use a key you made yourself (Tofa: Settings → API → API keys), copy `.env.example` to `.env` and put it in
+`TOFA_API_KEY`. Each claim adds a server to your Tofa account; remove the old one there after starting over.
 
 ## Good to know
 
@@ -56,6 +62,8 @@ Tofa can't be set up by a script: it has to be claimed with a tofa.tv account, o
   (`http://plex:32400` gets a 401). Signing in with Plex, and webhooks (Plex Pass), need a real server.
 - **Plex pictures:** Plex downloads a video decoder from plex.tv before it can make its own. If that fails, `setup`
   gives the episodes a sample picture instead and says so.
+- **Tofa's Restore** only takes away FrameTxt's own card. A picture another app uploaded since stays, so the check
+  removes the one it uploaded itself.
 - **Not checked:** webhooks, AURA, Kometa, TMDB stills, AI placement, and files next to the video.
 - Passwords here are public. Keep the ports on your own machine (`TESTENV_BIND`).
 
