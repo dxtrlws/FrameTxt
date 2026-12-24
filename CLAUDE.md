@@ -121,6 +121,8 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 - Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
   `npx playwright install chromium`; `--images` keeps pictures in `frontend/pixel-diffs/`). Uses `backend/.venv`
   or `FRAMETXT_PYTHON`.
+- Real Plex, Jellyfin, Emby and Tofa to test against: `testenv/README.md` (`docker compose run --rm tools check` in
+  `testenv/` sends a card to each and restores it). Run it after changing `servers/`, `plex/client.py` or `plex_apply.py`.
 - Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.
 
 ## Conventions

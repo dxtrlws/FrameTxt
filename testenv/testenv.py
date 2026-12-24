@@ -1,0 +1,562 @@
+"""Sets up the test media servers and checks FrameTxt against them. Runs in the `tools` container (README.md).
+
+    setup    make the sample videos, finish each server's first-run setup, add the TV library, wait for the scan
+    check    send a card to each real server through FrameTxt, look at what the server shows, and put it back
+    status   which servers are up, and their versions
+
+`check` starts its own FrameTxt with an empty database for every server, so the one in your browser isn't touched.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import requests
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
+
+sys.path.insert(0, "/app")
+
+USER, PASSWORD = "frametxt", "frametxt-test"  # on every test server
+MEDIA = Path("/media/TV")
+SHOWS = {
+    "Harbor Lights (2021)": [(1, 1, "The Long Pier"), (1, 2, "Riptide"), (2, 1, "Low Water")],
+    "Copper Canyon (2019)": [(1, 1, "Dust"), (1, 2, "The Stranger at the Well")],
+}
+EPISODES = sum(len(v) for v in SHOWS.values())
+URLS = {
+    "jellyfin": "http://jellyfin:8096",
+    "emby": "http://emby:8096",
+    "plex": os.environ.get("PLEX_URL", "http://172.31.79.10:32400"),  # by IP: Plex refuses the name
+    "tofa": "http://tofa:33333",
+}
+PLEX_TOKEN = "unclaimed-test"  # Plex isn't signed in, so any token does
+TOFA_KEY = os.environ.get("TOFA_API_KEY", "").strip()
+
+
+class Skip(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+def until(what: str, fn, seconds: float = 90, every: float = 1.0):
+    """Call `fn` until it gives something true. Errors on the way count as not yet."""
+    end, last = time.monotonic() + seconds, None
+    while time.monotonic() < end:
+        try:
+            got = fn()
+            if got:
+                return got
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            last = exc
+        time.sleep(every)
+    raise Failed(f"waited {seconds:.0f} s for {what}" + (f" ({last})" if last else ""))
+
+
+def ok(resp: requests.Response) -> requests.Response:
+    if resp.status_code >= 400:
+        raise Failed(f"{resp.request.method} {resp.url} answered {resp.status_code}: {resp.text[:300]}")
+    return resp
+
+
+# -- sample videos ---------------------------------------------------------------------------
+
+
+def scene(rng: random.Random) -> Image.Image:
+    """A made-up landscape with enough detail for FrameTxt to accept it as a still."""
+    w, h = 1280, 720
+    top, low = [tuple(rng.randint(a, b) for _ in range(3)) for a, b in ((20, 110), (120, 235))]
+    img = Image.new("RGB", (w, h))
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        d.line([(0, y), (w, y)], fill=tuple(int(a + (b - a) * y / h) for a, b in zip(top, low, strict=True)))
+    x, y, r = rng.randint(200, 1000), rng.randint(90, 260), rng.randint(35, 80)
+    d.ellipse([x - r, y - r, x + r, y + r], fill=(250, 236, 200))
+    for layer in range(4):
+        base, shade = 330 + layer * 95, 120 - layer * 26
+        pts, y = [(0, h)], base
+        for px in range(0, w + 20, 20):
+            y = max(base - 90, min(base + 70, y + rng.randint(-22, 22)))
+            pts.append((px, y))
+        d.polygon([*pts, (w, h)], fill=(shade, shade + rng.randint(0, 25), shade + rng.randint(0, 35)))
+    noise = Image.effect_noise((w, h), 28).convert("RGB")
+    return Image.blend(img, noise, 0.08).filter(ImageFilter.SHARPEN)
+
+
+def make_video(folder: str, season: int, number: int, title: str) -> None:
+    show = folder.split(" (")[0]
+    path = MEDIA / folder / f"Season {season:02d}" / f"{show} - S{season:02d}E{number:02d} - {title}.mkv"
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(path.name)
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in range(6):
+            scene(rng).save(f"{tmp}/{i}.png")
+        part = Path(tmp) / "video.mkv"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-framerate", "1/20", "-i", f"{tmp}/%d.png", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+             "-shortest", "-r", "10", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "20", "-c:a", "aac", str(part)],
+            check=True, timeout=120,
+        )
+        copy = path.with_suffix(".part")
+        copy.write_bytes(part.read_bytes())
+        copy.rename(path)  # a server never sees half a file
+
+
+def make_nfo(folder: str) -> None:
+    """Titles for the made-up shows, which no online database knows (Jellyfin and Emby read these)."""
+    show, year = folder[:-1].split(" (")
+    (MEDIA / folder / "tvshow.nfo").write_text(f"<tvshow><title>{show}</title><year>{year}</year></tvshow>\n")
+    for season, number, title in SHOWS[folder]:
+        path = MEDIA / folder / f"Season {season:02d}" / f"{show} - S{season:02d}E{number:02d} - {title}.nfo"
+        path.write_text(f"<episodedetails><title>{title}</title><season>{season}</season><episode>{number}</episode></episodedetails>\n")
+
+
+def make_media() -> None:
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda a: make_video(*a), [(f, *e) for f, eps in SHOWS.items() for e in eps]))
+    for folder in SHOWS:
+        make_nfo(folder)
+
+
+# -- first-run setup -------------------------------------------------------------------------
+
+
+def client(kind: str):
+    """FrameTxt's own client for a server, signed in: reads the libraries and the pictures."""
+    from app.plex.client import PlexClient
+    from app.servers import emby, jellyfin, tofa
+    from app.servers.plex import PlexServerClient
+
+    url = URLS[kind]
+    if kind == "plex":
+        return PlexServerClient(PlexClient(url, PLEX_TOKEN, "frametxt-testenv"))
+    if kind == "tofa":
+        return tofa.TofaClient(url, tofa_key())
+    module, cls = (jellyfin, jellyfin.JellyfinClient) if kind == "jellyfin" else (emby, emby.EmbyClient)
+    return cls(url, module.sign_in_with_password(url, "frametxt-testenv", USER, PASSWORD).token, "frametxt-testenv")
+
+
+def tofa_key() -> str:
+    if not requests.get(f"{URLS['tofa']}/api/v1/auth/status", timeout=10).json().get("claimed"):
+        raise Skip("not claimed yet: open it in the browser and sign in with a tofa.tv account (README.md, Tofa)")
+    if not TOFA_KEY:
+        raise Skip("no API key: make one in Tofa and put TOFA_API_KEY=... in testenv/.env (README.md, Tofa)")
+    return TOFA_KEY
+
+
+def setup_jellyfin(url: str) -> None:
+    if requests.get(f"{url}/System/Info/Public", timeout=10).json().get("StartupWizardCompleted"):
+        return
+    until("Jellyfin's first-run setup", lambda: requests.get(f"{url}/Startup/User", timeout=10).status_code == 200)
+    ok(requests.post(f"{url}/Startup/Configuration", timeout=30,
+                     json={"ServerName": "Test Jellyfin", "UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"}))
+    ok(requests.post(f"{url}/Startup/User", json={"Name": USER, "Password": PASSWORD}, timeout=30))
+    ok(requests.post(f"{url}/Startup/RemoteAccess", json={"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False}, timeout=30))
+    ok(requests.post(f"{url}/Startup/Complete", timeout=30))
+
+
+def setup_emby(url: str) -> None:
+    if requests.get(f"{url}/Startup/User", timeout=10).status_code != 200:
+        return  # done before: only the first run answers without signing in
+    ok(requests.post(f"{url}/Startup/Configuration", json={"UICulture": "en-US"}, timeout=30))
+    ok(requests.post(f"{url}/Startup/User", json={"Name": USER, "Password": PASSWORD}, timeout=30))
+    ok(requests.post(f"{url}/Startup/Complete", timeout=30))
+    from app.servers import emby
+
+    try:
+        emby.sign_in_with_password(url, "frametxt-testenv", USER, PASSWORD)
+    except emby.JellyfinError:  # this Emby made the user without its password
+        signed = emby.sign_in_with_password(url, "frametxt-testenv", USER, "")
+        ok(requests.post(f"{url}/Users/{signed.user_id}/Password", json={"CurrentPw": "", "NewPw": PASSWORD},
+                         headers={"X-Emby-Token": signed.token}, timeout=30))
+
+
+def add_library(kind: str, server) -> None:
+    if server.tv_libraries():
+        return
+    url = URLS[kind]
+    if kind == "jellyfin":
+        ok(server.session.post(f"{url}/Library/VirtualFolders", timeout=60, json={"LibraryOptions": {}},
+                               params={"name": "TV", "collectionType": "tvshows", "paths": str(MEDIA), "refreshLibrary": "true"}))
+    elif kind == "emby":
+        ok(server.session.post(f"{url}/Library/VirtualFolders", timeout=60, json={
+            "Name": "TV", "CollectionType": "tvshows", "RefreshLibrary": True, "Paths": [str(MEDIA)],
+            "LibraryOptions": {"PathInfos": [{"Path": str(MEDIA)}]}}))
+    elif kind == "plex":
+        ok(server.plex.session.post(f"{url}/library/sections", timeout=60, params={
+            "name": "TV", "type": "show", "agent": "tv.plex.agents.none", "scanner": "Plex TV Series", "language": "en-US", "location": str(MEDIA)}))
+    else:
+        raise Skip(f"add a TV library in Tofa for the folder {MEDIA}, then run setup again")
+
+
+def scanned(server) -> int:
+    return sum(1 for lib in server.tv_libraries() for _ in server.episodes(lib.key))
+
+
+def setup_one(kind: str) -> str:
+    url = URLS[kind]
+    probe = {"plex": "/identity", "tofa": "/api/v1/auth/status"}.get(kind, "/System/Info/Public")
+    until(f"{kind} to start", lambda: requests.get(url + probe, timeout=5).status_code == 200, 120)
+    if kind == "jellyfin":
+        setup_jellyfin(url)
+    elif kind == "emby":
+        setup_emby(url)
+    server = until(f"{kind} to accept a sign-in", lambda: _signed_in(kind))
+    add_library(kind, server)
+    seen = 0
+
+    def all_there() -> bool:
+        nonlocal seen
+        seen = scanned(server)
+        return seen >= EPISODES
+
+    try:
+        until("the scan", all_there, 120)
+    except Failed as exc:
+        raise Failed(f"found {seen} of {EPISODES} episodes: {exc}") from exc
+    made = plex_pictures(server) if kind == "plex" else 0
+    return f"{server.identity().version}, {seen} episodes" + (f" ({made} without a picture from Plex got a sample one)" if made else "")
+
+
+def plex_pictures(server) -> int:
+    """Plex makes its pictures from the video, but only once it has downloaded a decoder from plex.tv. When that
+    didn't work it lists pictures that aren't there, so those episodes get one here."""
+    eps = [ep.remote_id for lib in server.tv_libraries() for ep in server.episodes(lib.key)]
+
+    def missing() -> list[str]:
+        return [e for e in eps if shown(server, e) is None]
+
+    try:
+        until("Plex's pictures", lambda: not missing(), 15)
+    except Failed:
+        pass
+    left = missing()
+    for remote_id in left:
+        out = io.BytesIO()
+        scene(random.Random(f"plex {remote_id}")).save(out, "JPEG", quality=92)
+        server.upload_thumb(remote_id, out.getvalue())
+    return len(left)
+
+
+def _signed_in(kind: str):
+    from app.servers.base import ServerError
+
+    try:
+        server = client(kind)
+        server.identity()
+        server.tv_libraries()
+        return server
+    except ServerError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+# -- checks ----------------------------------------------------------------------------------
+
+
+class FrameTxt:
+    """A FrameTxt with an empty database, spoken to over its API like the web page does."""
+
+    def __init__(self, port: int, tmp: str) -> None:
+        self.url, self.log = f"http://127.0.0.1:{port}/api", Path(tmp) / "server.log"
+        env = {**os.environ, "FRAMETXT_CONFIG": f"{tmp}/config", "FRAMETXT_ASSETS": f"{tmp}/assets", "FRAMETXT_MEDIA": "/media",
+               "FRAMETXT_SYNC_HOURS": "0", "FRAMETXT_UPDATE_CHECK": "0"}
+        with self.log.open("w") as out:
+            self.proc = subprocess.Popen(
+                ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), "--no-access-log"],
+                cwd="/app", env=env, stdout=out, stderr=subprocess.STDOUT)
+        self.session = requests.Session()
+        self.session.headers["X-FrameTxt"] = "1"
+        until("FrameTxt to start", lambda: requests.get(f"{self.url}/health", timeout=3).ok, 60, 0.3)
+        self.post("/auth/setup", {"username": USER, "password": "a-long-test-password-7"})
+
+    def call(self, method: str, path: str, body=None, **kw):
+        return ok(self.session.request(method, self.url + path, json=body, timeout=90, **kw))
+
+    def get(self, path: str):
+        return self.call("GET", path).json()
+
+    def post(self, path: str, body=None):
+        return self.call("POST", path, body if body is not None else {}).json()
+
+    def connect(self, kind: str, extra: bool = False) -> None:
+        body = {"base_url": URLS[kind], "extra": extra}
+        if kind == "plex":
+            self.post("/plex/manual", {**body, "token": PLEX_TOKEN})
+        elif kind == "tofa":
+            self.post("/servers/tofa/api-key", {**body, "api_key": tofa_key()})
+        else:
+            self.post(f"/servers/{kind}/password", {**body, "username": USER, "password": PASSWORD})
+
+    def libraries_on(self) -> None:
+        libs = self.get("/libraries")["libraries"]
+        if not libs:
+            raise Failed("FrameTxt found no TV library")
+        self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": True} for lib in libs]})
+
+    def sync(self) -> None:
+        job = self.post("/sync")["job"]["id"]
+
+        def done():
+            now = self.get("/sync")["job"]
+            return now if now["id"] >= job and now["status"] not in ("queued", "running") else None
+
+        now = until("the sync", done, 90, 0.5)
+        if now["status"] != "succeeded":
+            raise Failed(f"sync {now['status']}: {now['error']}")
+
+    def episodes(self) -> list[dict]:
+        out = []
+        for show in self.get("/shows")["shows"]:
+            for season in self.get(f"/shows/{show['id']}")["seasons"]:
+                out += [{**ep, "show": show["title"]} for ep in season["episodes"]]
+        return out
+
+    def card(self, card_id: int) -> dict:
+        return self.get(f"/cards/{card_id}")
+
+    def wait_card(self, card_id: int, *wanted: str) -> dict:
+        def there():
+            detail = self.card(card_id)
+            if detail["last_error"]:
+                raise Failed(f"the card's job failed: {detail['last_error']}")
+            return detail if detail["card"]["status"] in wanted else None
+
+        try:
+            return until(f"the card to be {' / '.join(wanted)}", there, 90, 0.5)
+        except Failed as exc:
+            raise Failed(f"{exc} (it is {self.card(card_id)['card']['status']})") from exc
+
+    def lay_out(self, episode_id: int) -> int:
+        out = self.post(f"/episodes/{episode_id}/layout")
+        self.wait_card(out["card_id"], "needs_review")
+        return out["card_id"]
+
+    def render(self, card_id: int) -> bytes:
+        return self.call("GET", f"/cards/{card_id}/render").content
+
+    def close(self) -> None:
+        self.proc.terminate()
+        self.proc.wait(20)
+
+
+def difference(a: bytes, b: bytes) -> float:
+    """How different two pictures look, 0 (the same) to 255."""
+    one, two = (Image.open(io.BytesIO(x)).convert("RGB").resize((480, 270)) for x in (a, b))
+    return sum(ImageStat.Stat(ImageChops.difference(one, two)).mean) / 3
+
+
+SAME = 3.0  # JPEG and resizing on the server stay well under this
+
+
+def shown(server, remote_id: str) -> bytes | None:
+    from app.servers.base import ServerError
+
+    ref = server.episode_thumb(remote_id)
+    try:
+        return server.image(ref).content if ref else None
+    except ServerError as exc:
+        if exc.kind == "not_found":  # Plex lists a picture before it has made one
+            return None
+        raise
+
+
+def find(server, show: str, season: int, number: int) -> str:
+    for lib in server.tv_libraries():
+        titles = {s.remote_id: s.title for s in server.shows(lib.key)}
+        for ep in server.episodes(lib.key):
+            if titles.get(ep.show_remote_id, "").startswith(show) and (ep.season, ep.number) == (season, number):
+                return ep.remote_id
+    raise Failed(f"{show} S{season:02d}E{number:02d} isn't on {server.label}")
+
+
+def expect_shows(server, remote_id: str, want: bytes | None, what: str) -> None:
+    """The server shows `want` (None: no picture), given a few seconds to get there."""
+    def right() -> bool:
+        now = shown(server, remote_id)
+        return now is None if want is None else now is not None and difference(now, want) <= SAME
+
+    try:
+        until("the picture", right, 15, 0.5)
+        return
+    except Failed:
+        now = shown(server, remote_id)
+    if want is None:
+        if now is not None:
+            raise Failed(f"{what}: there was no picture before, but {server.label} shows one now")
+        return
+    if now is None:
+        raise Failed(f"{what}: {server.label} shows no picture")
+    raise Failed(f"{what}: {server.label} shows a different picture (difference {difference(now, want):.1f})")
+
+
+def pick(app: FrameTxt, show: str, season: int, number: int) -> dict:
+    eps = app.episodes()
+    if len(eps) < EPISODES:
+        raise Failed(f"FrameTxt synced {len(eps)} of {EPISODES} episodes")
+    return next(e for e in eps if e["show"].startswith(show) and (e["season"], e["number"]) == (season, number))
+
+
+def check_one(kind: str, port: int, step) -> None:
+    step("sign in")
+    server = client(kind)
+    remote = find(server, "Harbor Lights", 1, 2)
+    before = shown(server, remote)
+    with tempfile.TemporaryDirectory() as tmp:
+        app = FrameTxt(port, tmp)
+        try:
+            step("connect")
+            app.connect(kind)
+            app.libraries_on()
+            step("sync")
+            app.sync()
+            app.post("/settings/media/detect")
+            step("lay out a card")
+            ep = pick(app, "Harbor Lights", 1, 2)
+            card = app.lay_out(ep["id"])
+            render = app.render(card)
+            app.post(f"/cards/{card}/approve")
+            step("send")
+            app.post(f"/cards/{card}/apply")
+            try:
+                app.wait_card(card, "applied")
+                expect_shows(server, remote, render, "after sending")
+                step("sync again, card still there")
+                app.sync()
+                app.wait_card(card, "applied")
+                expect_shows(server, remote, render, "after another sync")
+                step("notice a replaced picture")
+                other = io.BytesIO()
+                scene(random.Random("someone else's picture")).save(other, "JPEG", quality=92)
+                server.upload_thumb(remote, other.getvalue())
+                until("the server to show the other picture", lambda: difference(shown(server, remote) or render, other.getvalue()) <= SAME, 20)
+                app.sync()
+                app.wait_card(card, "stale")
+            except Exception:
+                _put_back(app, card)
+                raise
+            step("restore")
+            app.post(f"/cards/{card}/restore")
+            until("restore", lambda: app.card(card)["card"]["applied_version_id"] is None, 60, 0.5)
+            expect_shows(server, remote, before, "after restoring")
+        except Exception:
+            _keep_log(app, kind)
+            raise
+        finally:
+            app.close()
+
+
+def check_together(kinds: list[str], port: int, step) -> None:
+    """One main server and the rest as other servers: one send reaches them all, one restore puts them all back."""
+    clients = {k: client(k) for k in kinds}
+    remotes = {k: find(c, "Copper Canyon", 1, 1) for k, c in clients.items()}
+    before = {k: shown(c, remotes[k]) for k, c in clients.items()}
+    with tempfile.TemporaryDirectory() as tmp:
+        app = FrameTxt(port, tmp)
+        try:
+            step(f"connect {kinds[0]}, add {', '.join(kinds[1:])}")
+            app.connect(kinds[0])
+            for kind in kinds[1:]:
+                app.connect(kind, extra=True)
+            app.libraries_on()
+            step("sync")
+            app.sync()
+            app.post("/settings/media/detect")
+            step("lay out a card")
+            card = app.lay_out(pick(app, "Copper Canyon", 1, 1)["id"])
+            render = app.render(card)
+            app.post(f"/cards/{card}/approve")
+            step("send to all")
+            app.post(f"/cards/{card}/apply")
+            try:
+                app.wait_card(card, "applied")
+                for kind, c in clients.items():
+                    until(f"{kind} to show the card", lambda c=c, kind=kind: difference(shown(c, remotes[kind]) or before[kind] or b"", render) <= SAME, 30)
+            except Exception:
+                _put_back(app, card)
+                raise
+            step("restore all")
+            app.post(f"/cards/{card}/restore")
+            until("restore", lambda: not app.card(card)["card"]["restorable"], 60, 0.5)
+            for kind, c in clients.items():
+                expect_shows(c, remotes[kind], before[kind], "after restoring")
+        except Exception:
+            _keep_log(app, "together")
+            raise
+        finally:
+            app.close()
+
+
+def _put_back(app: FrameTxt, card: int) -> None:
+    """After a failed check: leave the server as it was if possible. The check's own error is what gets reported."""
+    try:
+        app.post(f"/cards/{card}/restore")
+        until("restore", lambda: not app.card(card)["card"]["restorable"], 30, 0.5)
+    except (Failed, requests.RequestException):
+        pass
+
+
+def _keep_log(app: FrameTxt, name: str) -> None:
+    logs = Path("/testenv/data/logs")
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / f"{name}.log").write_bytes(app.log.read_bytes())
+
+
+# -- running them ----------------------------------------------------------------------------
+
+
+class Step:
+    last = "start"
+
+    def __call__(self, what: str) -> None:
+        self.last = what
+
+
+def report(name: str, fn) -> str:
+    """Runs one job and prints how it went: "ok", "skipped" or "failed"."""
+    step, start = Step(), time.monotonic()
+    try:
+        note = fn(step) or ""
+        result = "ok"
+    except Skip as exc:
+        result, note = "skipped", str(exc)
+    except Exception as exc:  # any surprise is a failed check, and the others still run
+        result, note = "failed", f"at \"{step.last}\": {exc if isinstance(exc, Failed) else repr(exc)}"
+    print(f"{result.upper():8} {name:9} {time.monotonic() - start:4.0f} s  {note}", flush=True)
+    return result
+
+
+def main() -> int:
+    command, kinds = (sys.argv[1] if len(sys.argv) > 1 else "status"), sys.argv[2:] or list(URLS)
+    if command not in ("setup", "check", "status") or any(k not in URLS for k in kinds):
+        print(__doc__, f"\nServers: {', '.join(URLS)}")
+        return 2
+    if command == "setup":
+        make_media()
+        jobs = {k: (lambda step, k=k: setup_one(k)) for k in kinds}
+    elif command == "check":
+        jobs = {k: (lambda step, k=k, port=8800 + i: check_one(k, port, step)) for i, k in enumerate(kinds)}
+    else:
+        jobs = {k: (lambda step, k=k: f"{client(k).identity().version}, {scanned(client(k))} episodes") for k in kinds}
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        results = dict(zip(jobs, pool.map(lambda j: report(*j), jobs.items()), strict=True))
+    if command == "check":
+        up = [k for k, r in results.items() if r != "skipped"]
+        if len(up) > 1:
+            results["together"] = report("together", lambda step: check_together(up, 8810, step))
+    return 1 if "failed" in results.values() else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
