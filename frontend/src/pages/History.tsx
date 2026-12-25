@@ -83,6 +83,8 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: "Signed a browser out", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "single_sign_on_saved":
       return { title: `Saved ${d.name} as your sign-in provider`, note: d.issuer };
+    case "password_reset":
+      return { title: "Password reset from the command line", note: d.unlinked ? "Every browser was signed out, and the link with your sign-in provider ended" : "Every browser was signed out" };
     case "single_sign_on_unlinked":
       return {
         title: `Ended the link with your account at ${d.name}`,

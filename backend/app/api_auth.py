@@ -153,13 +153,14 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
 
 def confirm_password(request: Request, db: Session, password: str) -> User:
     """The owner, once they typed their password again: for changes to how people sign in. Someone let in by
-    "Skip sign-in at home" has to know it too. Wrong ones count as guesses, like on the sign-in page."""
+    "Skip sign-in at home" has to know it too. Wrong ones count as guesses, like on the sign-in page. Nobody else
+    writes from then on (`auth.still_holds`), so commit soon."""
     user = db.get(User, _visitor(request).user_id)
     spot = where(request)
     wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
     if wait:
         raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
-    if not auth.verify_password(user.password_hash, password):
+    if not auth.verify_password(user.password_hash, password) or not auth.still_holds(db, user):
         auth.record_failure(spot.ip, user.username)
         raise HTTPException(403, "Your current password isn't right.")
     return user

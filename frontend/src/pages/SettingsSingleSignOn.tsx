@@ -1,11 +1,9 @@
 // Settings → Sign-in and security → Single sign-on (OIDC): the section on that page, and its setup page.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError } from "../api";
+import { api, ApiError, type SignedInBrowser } from "../api";
 import { isElsewhere, Link, navigate, useSearch, useShownAgain } from "../router";
 import { formatDate } from "../time";
-import { Banner, Button, caps, copyText, cx, PageHeader, Spinner } from "../ui";
-import { Dialog } from "./SettingsBackups";
-import type { Browser } from "./SettingsSecurity";
+import { Banner, Button, caps, copyText, cx, Dialog, PageHeader, Spinner } from "../ui";
 import { inputClass, PasswordInput } from "./SignIn";
 
 type SingleSignOn = {
@@ -62,9 +60,9 @@ function tidy(address: string): string {
   }
 }
 
-/** Saving goes on at FrameTxt's address when it's another one, with `?moved=yes` if that address is new, else
- *  `?moved=no`. Still elsewhere on arrival means that address sent the browser back. */
-const ARRIVED = "moved";
+/** Saving goes on at FrameTxt's address when it's another one, with `?moved=yes` if it took the place of
+ *  a saved one, else `?moved=no`. Still elsewhere on arrival means that address sent the browser back. */
+const MOVED_PARAM = "moved";
 
 /** What's left to do after FrameTxt's address changed. */
 function MovedNote({ name, sentBackBy }: { name: string; sentBackBy: string | null }) {
@@ -85,17 +83,18 @@ function listed(names: string[]): string {
   return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : (all[0] ?? "");
 }
 
-function DisconnectDialog({ name, onClose, onDone }: { name: string; onClose: () => void; onDone: (now: SingleSignOn) => void }) {
-  const [others, setOthers] = useState<string[] | null>(null); // the browsers that will be signed out
+/** Ends the link and forgets the provider. Without a link there are only details to remove. */
+function DisconnectDialog({ name, linked, onClose, onDone }: { name: string; linked: boolean; onClose: () => void; onDone: (now: SingleSignOn) => void }) {
+  const [others, setOthers] = useState<string[] | "unknown" | null>(null); // the browsers that will be signed out
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api
-      .get<{ sessions: Browser[] }>("/api/auth/account")
+      .get<{ sessions: SignedInBrowser[] }>("/api/auth/account")
       .then((r) => setOthers(r.sessions.filter((s) => s.signed_in_with === "provider" && !s.current).map((s) => s.browser)))
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't look up which browsers signed in with it."));
+      .catch(() => setOthers("unknown"));
   }, []);
 
   const go = async (e: FormEvent) => {
@@ -110,9 +109,15 @@ function DisconnectDialog({ name, onClose, onDone }: { name: string; onClose: ()
     }
   };
 
+  let signedOut = "No other browser is signed in with it.";
+  if (!others) signedOut = "Looking up which browsers signed in with it…";
+  else if (others === "unknown") signedOut = "Any other browser that signed in with it will be signed out. FrameTxt couldn't look up which ones.";
+  else if (others.length) signedOut = `${listed(others)} signed in with it and will be signed out.`;
+  const action = linked ? "Disconnect" : "Remove";
+
   return (
     <Dialog
-      title={`Disconnect ${name}?`}
+      title={`${action} ${name}?`}
       onClose={onClose}
       busy={busy}
       buttons={
@@ -121,14 +126,13 @@ function DisconnectDialog({ name, onClose, onDone }: { name: string; onClose: ()
             Cancel
           </Button>
           <Button type="submit" form="sso-disconnect" busy={busy} disabled={!password || !others} className="bg-failed! font-bold text-ground! hover:brightness-110">
-            Disconnect
+            {action}
           </Button>
         </>
       }
     >
       <p className="text-[15px] leading-[22px] text-muted">
-        {!others ? "Looking up which browsers signed in with it…" : others.length ? `${listed(others)} signed in with it and will be signed out.` : "No other browser is signed in with it."}{" "}
-        This browser stays signed in, and your password keeps working. To use {name} again, you'll type its details in again.
+        {signedOut} This browser stays signed in, and your password keeps working. To use {name} again, you'll type its details in again.
       </p>
       <form id="sso-disconnect" onSubmit={go} className="flex">
         <Field id="sso-disconnect-password" label="Your FrameTxt password">
@@ -147,8 +151,8 @@ function DisconnectDialog({ name, onClose, onDone }: { name: string; onClose: ()
 export function SingleSignOnSection({ onChanged }: { onChanged: () => void }) {
   const { sso, setSso, loadError } = useSingleSignOn();
   const [disconnecting, setDisconnecting] = useState(false);
-  const arrived = useSearch().get(ARRIVED);
-  const sentBack = !!arrived && !!sso && isElsewhere(sso.address);
+  const movedParam = useSearch().get(MOVED_PARAM);
+  const sentBack = !!movedParam && !!sso && isElsewhere(sso.address);
 
   return (
     <div className="flex flex-col gap-3">
@@ -183,13 +187,14 @@ export function SingleSignOnSection({ onChanged }: { onChanged: () => void }) {
                 {sso.saved && sso.insecure && <span className="text-xs leading-[18px] text-stale">{INSECURE}</span>}
               </div>
               <Button onClick={() => navigate(SETUP_PAGE)}>{sso.linked ? "Change" : sso.saved ? "Finish setup" : "Set up"}</Button>
-              {sso.linked && <Button onClick={() => setDisconnecting(true)}>Disconnect</Button>}
+              {sso.saved && <Button onClick={() => setDisconnecting(true)}>{sso.linked ? "Disconnect" : "Remove"}</Button>}
             </>
           )}
         </div>
         {disconnecting && sso && (
           <DisconnectDialog
             name={sso.name}
+            linked={!!sso.linked}
             onClose={() => setDisconnecting(false)}
             onDone={(now) => {
               setSso(now);
@@ -198,7 +203,7 @@ export function SingleSignOnSection({ onChanged }: { onChanged: () => void }) {
             }}
           />
         )}
-        {sso?.linked && (arrived === "yes" || sentBack) && (
+        {sso?.linked && (movedParam === "yes" || sentBack) && (
           <div className="flex flex-col gap-1.5 border-t border-line px-4 py-3.5 md:px-5">
             <MovedNote name={sso.name} sentBackBy={sentBack ? sso.address : null} />
             <span className="font-mono text-xs break-all">{sso.address + sso.return_path}</span>
@@ -255,6 +260,7 @@ export function SingleSignOnSetup() {
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const [justMoved, setJustMoved] = useState(false); // another address was saved, and nothing has worked there yet
   const search = useSearch();
   const problem = search.get("problem");
 
@@ -268,11 +274,11 @@ export function SingleSignOnSetup() {
   const address = tidy(form.address);
   const returnAddress = address + (sso?.return_path ?? "");
   const elsewhere = isElsewhere(address); // the provider sends the browser back there
-  const moves = !!address && !!sso?.saved && address !== sso.address;
-  const sentBack = search.has(ARRIVED) && !!sso?.saved && !moves && elsewhere;
-  const moved = moves || (!!sso?.saved && search.get(ARRIVED) === "yes");
+  const addressChanged = justMoved || (!!address && !!sso?.saved && address !== sso.address);
+  const sentBack = search.has(MOVED_PARAM) && !!sso?.saved && !addressChanged && elsewhere;
+  const showMovedNote = addressChanged || sentBack || (!!sso?.saved && search.get(MOVED_PARAM) === "yes");
   const staysLinked = !!sso?.linked && form.issuer.trim() === sso.issuer && form.client_id.trim() === sso.client_id;
-  const goesThere = elsewhere && (moves || !staysLinked); // else there's nothing to do there
+  const goesThere = elsewhere && (addressChanged || !staysLinked); // else there's nothing to do there
 
   const copy = async () => {
     setCopied((await copyText(returnAddress)) ? "yes" : "no");
@@ -299,13 +305,14 @@ export function SingleSignOnSetup() {
     try {
       const saved = await api.put<SingleSignOn>(ROUTE, form);
       setSso(saved); // whatever happens next, the old link may be gone
-      const arriving = `?${ARRIVED}=${moves ? "yes" : "no"}`;
+      setJustMoved(addressChanged);
+      const movedParam = `?${MOVED_PARAM}=${addressChanged ? "yes" : "no"}`;
       if (goesThere) {
-        window.location.assign(saved.address + (saved.linked ? SECURITY_PAGE : SETUP_PAGE) + arriving);
+        window.location.assign(saved.address + (saved.linked ? SECURITY_PAGE : SETUP_PAGE) + movedParam);
         setBusy(null); // if nothing answers there, the address can be corrected here
         return;
       }
-      if (saved.linked) return navigate(SECURITY_PAGE + (moves ? arriving : ""));
+      if (saved.linked) return navigate(SECURITY_PAGE + (addressChanged ? movedParam : ""));
       const { url } = await api.post<{ url: string }>(`${ROUTE}/link`, { password: form.password });
       window.location.assign(url); // the provider sends the browser back to Settings
     } catch (err) {
@@ -345,7 +352,7 @@ export function SingleSignOnSetup() {
                   <span aria-live="polite">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}</span>
                 </button>
               </div>
-              {(moved || sentBack) && <MovedNote name={form.name.trim()} sentBackBy={sentBack ? address : null} />}
+              {showMovedNote && <MovedNote name={form.name.trim()} sentBackBy={sentBack ? address : null} />}
             </div>
           </Step>
 

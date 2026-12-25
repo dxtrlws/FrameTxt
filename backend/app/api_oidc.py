@@ -77,7 +77,7 @@ def save(body: Details, request: Request, db: Session = Depends(get_db)) -> dict
     if not secret and oidc.client_secret(db) is None:
         raise HTTPException(422, "Fill in the client secret.")
     before = oidc.saved(db)
-    if before is not None and (before.issuer, before.client_id) != (provider.issuer, provider.client_id):
+    if before is not None and not before.same_app(provider):
         _end_link(request, db, user, before)  # who it is at one provider says nothing about another
     oidc.save(db, provider, secret or None)  # empty keeps the saved one
     events.log(db, "user", "single_sign_on_saved", user.id, name=provider.name, issuer=provider.issuer)
@@ -86,18 +86,20 @@ def save(body: Details, request: Request, db: Session = Depends(get_db)) -> dict
 
 
 def _end_link(request: Request, db: Session, user: User, provider: oidc.Provider) -> None:
-    """Ends the link, if there is one, and signs out the browsers that came in with it, except this one."""
-    if oidc_flow.unlink(db, user.id):
-        n = auth.end_other_sessions(db, user.id, request.state.visitor.session_id, signed_in_with="provider")
+    """Ends the link, if there is one, and signs out the browsers that came in with it, except this one. Without a
+    link there can still be one: the browser that ended the last link stayed signed in."""
+    unlinked = oidc_flow.unlink(db, user.id)
+    n = auth.end_other_sessions(db, user.id, request.state.visitor.session_id, signed_in_with="provider")
+    if unlinked or n:
         events.log(db, "user", "single_sign_on_unlinked", user.id, name=provider.name, issuer=provider.issuer, signed_out=n)
 
 
-class DisconnectBody(BaseModel):
+class PasswordOnly(BaseModel):
     password: str = Field(max_length=1000)
 
 
 @router.post("/disconnect")
-def disconnect(body: DisconnectBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def disconnect(body: PasswordOnly, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Ends the link and forgets the provider's details."""
     user = confirm_password(request, db, body.password)
     provider = oidc.saved(db)
@@ -127,10 +129,6 @@ def test(body: TestBody) -> dict[str, Any]:
     return {"host": oidc.host_of(issuer), "insecure": oidc.is_insecure(issuer)}
 
 
-class LinkBody(BaseModel):
-    password: str = Field(max_length=1000)
-
-
 def _send_there(request: Request, response: Response, url: str, browser: str) -> dict[str, str]:
     response.set_cookie(
         oidc_flow.COOKIE, browser, max_age=int(oidc_flow.LIFETIME.total_seconds()), httponly=True, samesite="lax",
@@ -140,7 +138,7 @@ def _send_there(request: Request, response: Response, url: str, browser: str) ->
 
 
 @router.post("/link")
-def start_linking(body: LinkBody, request: Request, response: Response) -> dict[str, str]:
+def start_linking(body: PasswordOnly, request: Request, response: Response) -> dict[str, str]:
     """Where to send the owner's browser to sign in at the saved provider. `come_back` finishes it."""
     started_at = utcnow()
     with session_scope() as db:
@@ -262,7 +260,7 @@ def _take_attempt(request: Request, state: str, error: str) -> tuple[oidc_flow.A
 def _check_unchanged(db: Session, provider: oidc.Provider) -> None:
     """The provider may have taken a while to answer: its details can't have changed since it was asked."""
     now = oidc.saved(db)
-    if now is None or (now.issuer, now.client_id) != (provider.issuer, provider.client_id):
+    if now is None or not now.same_app(provider):
         raise oidc.ProviderError("That sign-in can't be finished.", "the provider's details changed meanwhile", "expired")
 
 

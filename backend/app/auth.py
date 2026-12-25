@@ -34,6 +34,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from . import settings_store
+from .db import write_alone
 from .models import AuthSession, User, utcnow
 
 ENFORCE = True  # the tests turn this off for everything but test_auth.py
@@ -113,12 +114,23 @@ def find_user(db: Session, username: str) -> User | None:
     return db.scalars(select(User).where(func.lower(User.username) == username.strip().lower())).first()
 
 
+def still_holds(db: Session, user: User) -> bool:
+    """Call once the user's password was checked, before changing anything: checking takes a moment, and the password
+    may have been changed or reset meanwhile. From here on nobody else writes until this session commits."""
+    checked = user.password_hash
+    db.rollback()  # nothing's been changed yet; this ends the reading
+    write_alone(db)
+    db.refresh(user)
+    return user.password_hash == checked
+
+
 def check_login(db: Session, username: str, password: str) -> User | None:
+    """The user, if that's their password. Nobody else writes from then on, so commit soon."""
     user = find_user(db, username) if len(password) <= MAX_PASSWORD else None
     if user is None:
         verify_password(_DUMMY, password[:MAX_PASSWORD])
         return None
-    if not verify_password(user.password_hash, password):
+    if not verify_password(user.password_hash, password) or not still_holds(db, user):
         return None
     if _hasher.check_needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)

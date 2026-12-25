@@ -1,4 +1,4 @@
-import { connect, makeAccount, PASSWORD, providerButton, signOutButton } from "./steps/account.mjs";
+import { CLIENT_ID, connect, fillInProvider, makeAccount, PASSWORD, providerButton, signOutButton } from "./steps/account.mjs";
 
 /** The owner renames the provider, sees what changing the client ID would do, and disconnects. */
 export default async function disconnectProvider({ page, base, provider, expect }) {
@@ -18,11 +18,11 @@ export default async function disconnectProvider({ page, base, provider, expect 
   // Changing the name only saves; changing the client ID says what it ends.
   await page.getByRole("button", { name: "Change", exact: true }).first().click(); // the other is Home network's
   const warning = page.getByText("This ends the link with dexter@example.com");
-  await expect(page.getByLabel("Client ID")).toHaveValue("k3Jx9vQ2");
+  await expect(page.getByLabel("Client ID")).toHaveValue(CLIENT_ID);
   await page.getByLabel("Client ID").fill("another-app");
   await expect(warning).toBeVisible();
   await expect(page.getByRole("button", { name: "Save and connect" })).toBeVisible();
-  await page.getByLabel("Client ID").fill("k3Jx9vQ2");
+  await page.getByLabel("Client ID").fill(CLIENT_ID);
   await expect(warning).toHaveCount(0);
   await page.getByLabel("Name on the button").fill("Home ID");
   await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
@@ -52,4 +52,20 @@ export default async function disconnectProvider({ page, base, provider, expect 
   await page.goto(setup); // still signed in, and nothing is left of the old details
   await expect(page.getByLabel("FrameTxt's address")).toHaveValue(base);
   await expect(page.getByLabel("Client ID")).toHaveValue("");
+
+  // Details that were saved but never connected can go too, also when it can't be looked up who's signed in.
+  await fillInProvider({ page, provider });
+  await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
+  await page.route("**/api/auth/oidc/link", (route) => route.abort());
+  await page.getByRole("button", { name: "Save and connect" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.goto(`${base}/settings/security`);
+  await page.getByRole("button", { name: "Remove", exact: true }).waitFor();
+  await page.route("**/api/auth/account", (route) => route.abort());
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  const remove = page.getByRole("alertdialog", { name: "Remove Pocket ID?" });
+  await expect(remove).toContainText("Any other browser that signed in with it will be signed out.");
+  await remove.getByLabel("Your FrameTxt password").fill(PASSWORD);
+  await remove.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("Sign in with your own provider")).toBeVisible();
 }

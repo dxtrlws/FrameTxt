@@ -80,6 +80,11 @@ export default async function anotherAddress({ page, base, provider, expect }) {
   await expect(reminder).toBeVisible();
   await expect(page.getByText("Your account stays connected.")).toBeVisible();
   await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
+  await page.route(`${other}/**`, (route) => route.fulfill({ status: 204 })); // nothing opens there at first
+  await there.click();
+  await expect(there).toBeEnabled();
+  await expect(reminder).toBeVisible(); // saved by now, and still to do
+  await page.unroute(`${other}/**`);
   await there.click();
   await expect(page).toHaveURL(`${other}/settings/security?moved=yes`);
   await signInWithPassword(page);

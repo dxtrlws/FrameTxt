@@ -151,6 +151,10 @@ class Provider:
         """Always from the saved address: a request's own headers can say anything."""
         return self.address + RETURN_PATH
 
+    def same_app(self, other: Provider) -> bool:
+        """Whether an account linked at one still counts at the other: some providers give each app its own IDs."""
+        return (self.issuer, self.client_id) == (other.issuer, other.client_id)
+
 
 def saved(db: Session) -> Provider | None:
     issuer = settings_store.get(db, ISSUER_KEY)
@@ -172,9 +176,14 @@ def client_secret(db: Session) -> str | None:
         return None
 
 
+def end_attempts(db: Session) -> None:
+    """No sign-in under way can finish any more."""
+    db.execute(delete(SignInAttempt))
+
+
 def save(db: Session, provider: Provider, client_secret: str | None) -> None:
     """`client_secret` None keeps the saved one. A sign-in under way with the old details can't finish."""
-    db.execute(delete(SignInAttempt))
+    end_attempts(db)
     settings_store.put(db, NAME_KEY, provider.name)
     settings_store.put(db, ISSUER_KEY, provider.issuer)
     settings_store.put(db, CLIENT_ID_KEY, provider.client_id)
@@ -185,7 +194,7 @@ def save(db: Session, provider: Provider, client_secret: str | None) -> None:
 
 def forget(db: Session) -> None:
     """The provider's details, secret included, and every sign-in under way."""
-    db.execute(delete(SignInAttempt))
+    end_attempts(db)
     for key in (NAME_KEY, ISSUER_KEY, CLIENT_ID_KEY, CLIENT_SECRET_KEY, ADDRESS_KEY):
         settings_store.delete(db, key)
 

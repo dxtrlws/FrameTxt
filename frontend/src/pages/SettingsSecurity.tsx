@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, timeAgo } from "../api";
+import { api, ApiError, timeAgo, type SignedInBrowser } from "../api";
 import { formatDate, formatWhen } from "../time";
 import { Banner, Button, caps, cx, Spinner, Toggle } from "../ui";
 import { SingleSignOnSection } from "./SettingsSingleSignOn";
@@ -8,25 +8,9 @@ import { PasswordInput } from "./SignIn";
 type Account = {
   username: string;
   password_changed_at: string | null;
-  sessions: Browser[];
+  sessions: SignedInBrowser[];
   keep_days: number;
   idle_hours: number;
-};
-
-export type Browser = {
-  id: number;
-  browser: string;
-  device: "phone" | "tablet" | "computer";
-  ip: string | null;
-  home: boolean;
-  created_at: string;
-  last_seen_at: string;
-  expires_at: string;
-  persistent: boolean;
-  signed_in_with: "password" | "provider";
-  current: boolean;
-  /** Signed in from outside the home network and not yet confirmed with "Yes, it was me". */
-  new: boolean;
 };
 
 type SignIn = {
@@ -355,7 +339,7 @@ function Place({ home, ip }: { home: boolean; ip: string | null }) {
   );
 }
 
-function DeviceIcon({ kind }: { kind: Browser["device"] }) {
+function DeviceIcon({ kind }: { kind: SignedInBrowser["device"] }) {
   return (
     <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -388,7 +372,7 @@ function HeadsUp({
   onNotMe,
   setMessage,
 }: {
-  browser: Browser;
+  browser: SignedInBrowser;
   signIns: SignIn[];
   onDone: () => void;
   onNotMe: () => void;

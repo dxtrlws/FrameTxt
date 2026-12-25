@@ -840,3 +840,20 @@ export type KometaSettings = {
 /** Kometa only works with Plex: its settings show when a Plex server gets cards. */
 export const hasPlex = (status: Status | null) =>
   !!status && (status.server?.kind === "plex" || status.extras.some((e) => e.kind === "plex"));
+
+/** A browser that's signed in to FrameTxt (`/api/auth/account`). */
+export type SignedInBrowser = {
+  id: number;
+  browser: string;
+  device: "phone" | "tablet" | "computer";
+  ip: string | null;
+  home: boolean;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  persistent: boolean;
+  signed_in_with: "password" | "provider";
+  current: boolean;
+  /** Signed in from outside the home network and not yet confirmed with "Yes, it was me". */
+  new: boolean;
+};

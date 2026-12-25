@@ -200,8 +200,8 @@ encrypted with `secret.key`.
 ### Signing in
 
 - FrameTxt has one account, made in the first setup step. Passwords are stored only as Argon2id hashes.
-- **Forgot the password?** `docker exec -it frametxt frametxt reset-password` sets a new one and signs out
-  every browser.
+- **Forgot the password?** `docker exec -it frametxt frametxt reset-password` sets a new one, signs out
+  every browser, and ends the link with your sign-in provider if you use one (its details stay, so you only connect again).
 - **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
   and (off by default) **Skip sign-in at home** for browsers on your home network. A browser that signs in from
   outside your home network for the first time puts a dot on that page until you say it was you (or sign it out),

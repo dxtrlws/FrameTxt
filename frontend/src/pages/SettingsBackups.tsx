@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, fmt } from "../api";
 import { formatDateTime, formatWhen } from "../time";
-import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
+import { Banner, Button, cx, Dialog, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
 import { formatBytes } from "./SettingsStorage";
 
@@ -66,30 +66,6 @@ function Row({ title, note, action, first }: { title: string; note: ReactNode; a
 }
 
 const smallButton = "rounded-full bg-raised px-3 py-1.5 text-[13px] font-semibold text-text hover:bg-hover disabled:opacity-50";
-
-/** A centred window. Escape and a click outside close it unless `busy`. */
-export function Dialog({ title, onClose, busy, children, buttons }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode; buttons: ReactNode }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, busy]);
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 sm:p-8" onClick={() => !busy && onClose()}>
-      <div
-        role="alertdialog"
-        aria-modal
-        aria-label={title}
-        className="flex max-h-full w-[560px] max-w-full flex-col gap-4 overflow-y-auto rounded-2xl border border-line bg-surface p-7 shadow-[0_24px_64px_rgba(0,0,0,0.5)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="font-display text-[26px] leading-8 font-extrabold tracking-[-0.02em]">{title}</h2>
-        {children}
-        <div className="flex flex-wrap items-center justify-end gap-3 pt-2">{buttons}</div>
-      </div>
-    </div>
-  );
-}
 
 function Box({ label, children }: { label: string; children: ReactNode }) {
   return (

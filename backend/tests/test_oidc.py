@@ -1367,3 +1367,34 @@ def test_a_database_backup_brings_the_link_back(provider):
     with TestClient(main.app, cookies=cookies) as c:  # FrameTxt started again
         assert c.get(URL).json() == before and before["linked"]
         _by_provider(c, provider)
+
+
+def test_a_browser_that_stayed_goes_when_another_disconnects(connected, provider):
+    phone = _by_provider(connected, provider)
+    _change(client_id="another-app")(phone, provider)  # ends the link; the phone is the browser in use
+    assert signed_in(phone)
+    assert disconnect(connected).status_code == 200
+    assert signed_in(connected) and not signed_in(phone)
+
+
+@pytest.mark.parametrize(("act", "status"), [
+    (lambda c: browser(c).post("/api/auth/login", json={"username": "dexter", "password": PASSWORD}, headers=H), 401),
+    (disconnect, 403),
+    (lambda c: c.post("/api/auth/password", json={"current": PASSWORD, "new": "another-harbour-43"}, headers=H), 403),
+], ids=["sign in", "disconnect", "change the password"])
+def test_a_password_reset_while_the_old_one_is_checked_wins(connected, monkeypatch, act, status):
+    from app import auth, cli
+
+    honest, reset = auth.verify_password, []
+
+    def meanwhile(stored, typed):
+        right = honest(stored, typed)
+        if not reset:
+            reset.append(cli.reset_password(None, "a-reset-password-7"))
+        return right
+
+    monkeypatch.setattr(auth, "verify_password", meanwhile)
+    assert act(connected).status_code == status and reset == [0]
+    body = {"username": "dexter", "password": "a-reset-password-7"}
+    assert connected.post("/api/auth/login", json=body, headers=H).status_code == 200
+    assert connected.get(URL).json()["saved"] is True and len(_sessions(connected)) == 1
