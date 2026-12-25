@@ -8,7 +8,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
-## 2.4.0 · Not out yet
+## 2.4.0 · Dec 25, 2026
 
 ### New
 - **Sign in with your own provider.** Connect Pocket ID, Authentik, Authelia, Keycloak or another OIDC provider in
