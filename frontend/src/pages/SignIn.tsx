@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, type AuthStatus } from "../api";
-import { navigate, useSearch, useShownAgain } from "../router";
+import { isElsewhere, navigate, useSearch, useShownAgain } from "../router";
 import { Button, Logo } from "../ui";
 
 export const RESET_COMMAND = "frametxt reset-password";
@@ -63,8 +63,26 @@ function providerProblem(code: string | undefined, name: string): string {
 }
 
 // `/?sign-in=start` signs in with the provider right away: where the button goes from another address. With
-// `&keep=no`, "Keep me signed in" was off there. Any other `sign-in` is a code from PROBLEMS.
+// `&keep=no`, "Keep me signed in" was off there. Any other `sign-in` is a code from PROBLEMS. Another website can link
+// to it too; all that does is what the button does, and only the owner's account there gets in.
 const START = "start";
+
+/** "Keep me signed in" as it was in this tab when it left for the provider, for coming back without getting in. */
+const KEEP = "frametxt:keep";
+function keptChoice(): boolean {
+  try {
+    return sessionStorage.getItem(KEEP) !== "no";
+  } catch {
+    return true;
+  }
+}
+function rememberChoice(keep: boolean) {
+  try {
+    sessionStorage.setItem(KEEP, keep ? "yes" : "no");
+  } catch {
+    // storage is blocked: the box is ticked again after a problem
+  }
+}
 
 /** The host is enough to know it by, unless only http:// or https:// is different. */
 function shortAddress(address: string): string {
@@ -76,30 +94,37 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const search = useSearch();
-  const back = search.get("sign-in"); // back from the provider without getting in, or START
-  const [remember, setRemember] = useState(search.get("keep") !== "no");
+  const asked = search.get("sign-in");
+  const starting = asked === START;
+  // The provider only sends browsers back to FrameTxt's own address, so signing in with it has to start there.
+  const elsewhere = !!provider && isElsewhere(provider.address);
+  const [remember, setRemember] = useState(starting ? search.get("keep") !== "no" : !asked || keptChoice());
   const [busy, setBusy] = useState<"password" | "provider" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(back === START ? null : back);
-  // The provider only sends browsers back to FrameTxt's own address, so signing in with it has to start there.
-  const elsewhere = !!provider && provider.address !== window.location.origin;
+  const [problem, setProblem] = useState<string | null>(starting ? null : asked);
+  const started = useRef(false);
 
   useEffect(() => {
-    if (!back) return;
+    if (!asked) return;
     navigate(window.location.pathname, true); // so it isn't said, or done, again later
-    if (back === START && provider && !elsewhere) void withProvider(); // never from elsewhere: it could go round in circles
+    if (!starting || !provider || started.current) return;
+    started.current = true;
+    if (elsewhere) setError(`${shortAddress(provider.address)} sent you back here. Use your password, then correct FrameTxt's address in Settings.`);
+    else void withProvider();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [back]);
+  }, [asked]);
   useShownAgain(() => setBusy(null)); // Back from the provider's page
 
   const withProvider = async () => {
-    setBusy("provider");
     setError(null);
     setProblem(null);
     if (provider && elsewhere) {
+      // Not busy: if nothing answers there, the password has to work here.
       window.location.assign(`${provider.address}/?sign-in=${START}${remember ? "" : "&keep=no"}`);
       return;
     }
+    setBusy("provider");
+    rememberChoice(remember);
     try {
       const { url } = await api.post<{ url: string }>("/api/auth/oidc/start", { remember });
       window.location.assign(url);

@@ -1,6 +1,7 @@
 // Steps that journeys share: the owner's account and the sign-in provider.
 
 export const PASSWORD = "harbour-lights-42";
+export const CLIENT_ID = "k3Jx9vQ2";
 
 export const signInButton = (page) => page.getByRole("button", { name: "Sign in", exact: true });
 export const signOutButton = (page) => page.getByRole("button", { name: "Sign out" }).last();
@@ -28,7 +29,7 @@ export async function connect({ page, base, provider, expect }) {
 export async function fillInProvider({ page, provider }) {
   await page.getByLabel("Name on the button").fill("Pocket ID");
   await page.getByLabel("Issuer address").fill(provider);
-  await page.getByLabel("Client ID").fill("k3Jx9vQ2");
+  await page.getByLabel("Client ID").fill(CLIENT_ID);
   await page.getByLabel("Client secret").fill("client-secret-7f3a9c");
 }
 

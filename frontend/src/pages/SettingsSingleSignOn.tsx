@@ -1,7 +1,7 @@
 // Settings → Sign-in and security → Single sign-on (OIDC): the section on that page, and its setup page.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../api";
-import { Link, navigate, useSearch, useShownAgain } from "../router";
+import { isElsewhere, Link, navigate, useSearch, useShownAgain } from "../router";
 import { formatDate } from "../time";
 import { Banner, Button, caps, copyText, cx, PageHeader, Spinner } from "../ui";
 import { inputClass, PasswordInput } from "./SignIn";
@@ -60,8 +60,23 @@ function tidy(address: string): string {
   }
 }
 
+/** Saving another address for FrameTxt goes on at that address, with `?moved=yes`. */
+const MOVED = "?moved=yes";
+
+/** What's left to do after FrameTxt's address changed. */
+function MovedNote({ name, sentBackBy }: { name: string; sentBackBy: string | null }) {
+  return (
+    <span className="text-xs leading-[17px] text-stale">
+      {sentBackBy
+        ? `${sentBackBy} sent you back here. Set FrameTxt's address to the one your browser shows.`
+        : `Add this new return address at ${name || "your provider"} too. Single sign-on won't work without it.`}
+    </span>
+  );
+}
+
 export function SingleSignOnSection() {
   const { sso, loadError } = useSingleSignOn();
+  const moved = useSearch().has("moved");
 
   return (
     <div className="flex flex-col gap-3">
@@ -99,6 +114,12 @@ export function SingleSignOnSection() {
             </>
           )}
         </div>
+        {sso?.linked && moved && (
+          <div className="flex flex-col gap-1.5 border-t border-line px-4 py-3.5 md:px-5">
+            <MovedNote name={sso.name} sentBackBy={isElsewhere(sso.address) ? sso.address : null} />
+            <span className="font-mono text-xs break-all">{sso.address + sso.return_path}</span>
+          </div>
+        )}
         {sso?.linked &&
           [
             ["Issuer address", sso.issuer],
@@ -150,7 +171,8 @@ export function SingleSignOnSetup() {
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
-  const problem = useSearch().get("problem");
+  const search = useSearch();
+  const problem = search.get("problem");
 
   useShownAgain(() => setBusy(null)); // Back from the provider's page
 
@@ -161,8 +183,10 @@ export function SingleSignOnSetup() {
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
   const address = tidy(form.address);
   const returnAddress = address + (sso?.return_path ?? "");
-  const elsewhere = !!address && address !== window.location.origin; // the provider sends the browser back there
-  const moved = !!sso?.saved && address !== sso.address;
+  const elsewhere = isElsewhere(address); // the provider sends the browser back there
+  const sentBack = search.has("moved") && !!sso?.saved && address === sso.address && elsewhere;
+  const moved = !!address && !!sso?.saved && (address !== sso.address || search.has("moved"));
+  const staysLinked = !!sso?.linked && form.issuer.trim().replace(/\/+$/, "") === sso.issuer.replace(/\/+$/, "");
 
   const copy = async () => {
     setCopied((await copyText(returnAddress)) ? "yes" : "no");
@@ -188,8 +212,9 @@ export function SingleSignOnSetup() {
     navigate(SETUP_PAGE, true, true); // the problem from last time is over
     try {
       const saved = await api.put<SingleSignOn>(ROUTE, form);
-      if (saved.address !== window.location.origin) {
-        window.location.assign(saved.address + SETUP_PAGE);
+      if (isElsewhere(saved.address)) {
+        window.location.assign(saved.address + (saved.linked ? SECURITY_PAGE : SETUP_PAGE) + MOVED);
+        setBusy(null); // if nothing answers there, the address can be corrected here
         return;
       }
       const { url } = await api.post<{ url: string }>(`${ROUTE}/link`, { password: form.password });
@@ -231,7 +256,7 @@ export function SingleSignOnSetup() {
                   <span aria-live="polite">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}</span>
                 </button>
               </div>
-              {moved && <span className="leading-[17px] text-stale">Add this new return address at your provider too, or signing in with it stops working.</span>}
+              {moved && <MovedNote name={form.name.trim()} sentBackBy={sentBack ? address : null} />}
             </div>
           </Step>
 
@@ -283,7 +308,9 @@ export function SingleSignOnSetup() {
             number={3}
             title="Connect your account"
             hint={
-              elsewhere
+              elsewhere && staysLinked
+                ? `Your account stays connected. Signing in with it goes on at ${address}.`
+                : elsewhere
                 ? `Connecting has to be finished at ${address}. You'll type your password again there.`
                 : `You'll sign in at ${form.name.trim() || "your provider"} once. No other account there will be able to open FrameTxt.`
             }

@@ -40,6 +40,15 @@ export function useSearch(): URLSearchParams {
   return new URLSearchParams(search);
 }
 
+/** Whether a full address (https://frametxt.example.com) is another one than FrameTxt is open at now. */
+export function isElsewhere(address: string): boolean {
+  try {
+    return new URL(address).origin !== window.location.origin;
+  } catch {
+    return false; // not an address, or not yet
+  }
+}
+
 /** Runs when the browser shows this page again as it was left (Back from another site). */
 export function useShownAgain(run: () => void) {
   useEffect(() => {

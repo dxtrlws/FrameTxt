@@ -74,7 +74,7 @@ export function App() {
     return () => window.clearTimeout(timer.current);
   }, [status, running, refresh, signedIn]);
 
-  // What went wrong at the sign-in provider is for the sign-in page; someone who's in anyway doesn't need it.
+  // What went wrong at the sign-in provider, or going there, is for the sign-in page; someone who's in anyway doesn't need it.
   const search = useSearch();
   useEffect(() => {
     if (signedIn && search.has("sign-in")) navigate(path, true);

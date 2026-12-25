@@ -1,4 +1,4 @@
-import { fillInProvider, makeAccount, PASSWORD, providerButton, saveAndLink, signInWithPassword, signOutButton } from "./steps/account.mjs";
+import { CLIENT_ID, fillInProvider, makeAccount, PASSWORD, providerButton, saveAndLink, signInWithPassword, signOutButton } from "./steps/account.mjs";
 
 /** FrameTxt opened at another address than the one single sign-on works at: finishing setup, signing in, and moving it. */
 export default async function anotherAddress({ page, base, provider, expect }) {
@@ -14,12 +14,14 @@ export default async function anotherAddress({ page, base, provider, expect }) {
   await page.getByRole("button", { name: "Test" }).click();
   await expect(page.getByRole("status")).toContainText("Your client ID and secret are checked when you connect.");
   await expect(there).toHaveCount(0);
+  await page.getByLabel("FrameTxt's address").fill("https://");
+  await expect(there).toHaveCount(0); // not an address yet
   await page.getByLabel("FrameTxt's address").fill(base);
   await expect(page.getByText(`finished at ${base}`)).toBeVisible();
   await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
   await there.click();
-  await expect(page).toHaveURL(`${base}${setup}`);
-  await expect(page.getByLabel("Client ID")).toHaveValue("k3Jx9vQ2");
+  await expect(page).toHaveURL(`${base}${setup}?moved=yes`);
+  await expect(page.getByLabel("Client ID")).toHaveValue(CLIENT_ID);
   await expect(page.getByLabel("Your FrameTxt password")).toHaveValue("");
   await expect(there).toHaveCount(0);
   await saveAndLink({ page, expect });
@@ -42,23 +44,45 @@ export default async function anotherAddress({ page, base, provider, expect }) {
   const session = (await page.context().cookies(base)).find((c) => c.name === "frametxt_session");
   expect(session.expires).toBe(-1); // until the browser closes
 
-  // A link that starts signing in does nothing at the wrong address, or it could go round in circles.
-  await page.goto(`${other}/?sign-in=start`);
+  // The choice is still there after coming back without signing in.
+  await signOutButton(page).click();
+  await page.goto(other);
+  await page.getByLabel("Keep me signed in").uncheck();
+  await providerButton(page).click();
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page.getByRole("alert")).toContainText("You didn't finish signing in");
+  await expect(page.getByLabel("Keep me signed in")).not.toBeChecked();
+
+  // FrameTxt's address sends the browser back here (a proxy that redirects, say): it stops and says so.
+  await page.route(`${base}/**`, (route) => route.fulfill({ status: 302, headers: { location: `${other}/?sign-in=start` } }));
+  await page.goto(other);
+  await providerButton(page).click();
+  await expect(page.getByRole("alert")).toContainText("sent you back here");
   await expect(page).toHaveURL(`${other}/`);
-  await expect(providerButton(page)).toBeEnabled();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.unroute(`${base}/**`);
+
+  // Nothing opens at FrameTxt's address (204 leaves the browser here, as Stop does): the password still works.
+  await page.route(`${base}/**`, (route) => route.fulfill({ status: 204 }));
+  await providerButton(page).click();
+  await signInWithPassword(page);
+  await page.unroute(`${base}/**`);
+  await page.goto(other);
+  await signOutButton(page).click();
 
   // Moving FrameTxt: the link stays, and the provider has to know the new return address.
   await page.goto(`${base}${setup}`);
-  const reminder = page.getByText("Add this new return address at your provider");
+  await signInWithPassword(page);
+  const reminder = page.getByText("Add this new return address at Pocket ID");
   await expect(page.getByLabel("FrameTxt's address")).toHaveValue(base);
   await expect(reminder).toHaveCount(0);
   await page.getByLabel("FrameTxt's address").fill(other);
   await expect(reminder).toBeVisible();
+  await expect(page.getByText("Your account stays connected.")).toBeVisible();
   await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
   await there.click();
-  await expect(page).toHaveURL(`${other}${setup}`);
+  await expect(page).toHaveURL(`${other}/settings/security?moved=yes`);
   await signInWithPassword(page);
-  await page.goto(`${other}/settings/security`);
   await expect(page.getByText("Pocket ID · connected")).toBeVisible();
+  await expect(reminder).toBeVisible();
+  await expect(page.getByText(`${other}/api/auth/oidc/callback`)).toBeVisible();
 }
