@@ -1,3 +1,4 @@
 # Git-ignored files that new worktrees get a copy of (gitignore patterns). CLAUDE.md points at these notes.
 docs/STATUS.md
+docs/local/
 docs/*-Plan.md

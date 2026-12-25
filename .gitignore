@@ -27,4 +27,5 @@ docker-compose.override.yml
 # Local notes, kept out of the repo
 docs/SecurityAudit-*.md
 docs/STATUS.md
+docs/local/
 docs/*-Plan.md
