@@ -1,7 +1,8 @@
 // Settings → Sign-in and security → Single sign-on (OIDC): the section on that page, and its setup page.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../api";
-import { Link, navigate } from "../router";
+import { Link, navigate, useSearch } from "../router";
+import { formatDate } from "../time";
 import { Banner, Button, caps, copyText, cx, PageHeader, Spinner } from "../ui";
 import { inputClass, PasswordInput } from "./SignIn";
 
@@ -15,12 +16,24 @@ type SingleSignOn = {
   return_path: string;
   /** The issuer is http:// (only allowed on a private address). */
   insecure: boolean;
+  /** The owner's account at the provider; the label is an email or username there, when it has one. */
+  linked: { label: string | null; since: string } | null;
 };
 
 const ROUTE = "/api/auth/oidc";
 const SECURITY_PAGE = "/settings/security";
 export const SETUP_PAGE = `${SECURITY_PAGE}/single-sign-on`;
 const INSECURE = "This address isn't encrypted (http://). Only use it on a network you trust.";
+
+/** What went wrong at the provider: it sends the browser back with only a short code (`come_back` in api_oidc.py). */
+const PROBLEMS = new Map<string, (name: string) => string>([
+  ["cancelled", (name) => `You didn't finish signing in at ${name}.`],
+  ["expired", () => "That sign-in took too long, was already used, or came back to another browser or address."],
+  ["signed_out", () => "You were signed out of FrameTxt before it finished."],
+  ["details", (name) => `${name} didn't accept the client ID or client secret.`],
+  ["untrusted", (name) => `FrameTxt couldn't check the answer from ${name}, so it didn't use it.`],
+  ["provider", (name) => `Signing in at ${name} didn't work, and the log says why.`],
+]);
 
 function useSingleSignOn() {
   const [sso, setSso] = useState<SingleSignOn | null>(null);
@@ -51,33 +64,49 @@ export function SingleSignOnSection() {
   return (
     <div className="flex flex-col gap-3">
       <span className={caps}>Single sign-on (OIDC)</span>
-      <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-surface px-4 py-4 md:flex-nowrap md:px-5">
-        <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="8" cy="15" r="4" />
-            <path d="M11 12l8-8M16 7l3 3" />
-          </svg>
-        </span>
-        {loadError ? (
-          <p role="alert" className="flex-1 text-sm text-failed">
-            {loadError}
-          </p>
-        ) : !sso ? (
-          <Spinner className="text-muted" />
-        ) : (
-          <>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[15px] font-semibold">{sso.saved ? sso.name : "Sign in with your own provider"}</span>
-              <span className="text-xs leading-[18px] break-words text-muted">
-                {sso.saved
-                  ? "Its details are saved, but your account there isn't linked yet. You still sign in with your password."
-                  : "Works with Pocket ID, Authentik, Authelia, Keycloak, Google and others. Your password keeps working."}
-              </span>
-              {sso.saved && sso.insecure && <span className="text-xs leading-[18px] text-stale">{INSECURE}</span>}
+      <div className="flex flex-col rounded-2xl bg-surface">
+        <div className="flex flex-wrap items-center gap-4 px-4 py-4 md:flex-nowrap md:px-5">
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="8" cy="15" r="4" />
+              <path d="M11 12l8-8M16 7l3 3" />
+            </svg>
+          </span>
+          {loadError ? (
+            <p role="alert" className="flex-1 text-sm text-failed">
+              {loadError}
+            </p>
+          ) : !sso ? (
+            <Spinner className="text-muted" />
+          ) : (
+            <>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-[15px] font-semibold break-words">
+                  {sso.linked ? `${sso.name} · connected` : sso.saved ? sso.name : "Sign in with your own provider"}
+                </span>
+                <span className="text-xs leading-[18px] break-words text-muted">
+                  {sso.linked
+                    ? `Linked to ${sso.linked.label ?? "your account there"} on ${formatDate(sso.linked.since)}. You still sign in with your password.`
+                    : sso.saved
+                    ? "Its details are saved, but your account there isn't linked yet. You still sign in with your password."
+                    : "Works with Pocket ID, Authentik, Authelia, Keycloak, Google and others. Your password keeps working."}
+                </span>
+                {sso.saved && sso.insecure && <span className="text-xs leading-[18px] text-stale">{INSECURE}</span>}
+              </div>
+              <Button onClick={() => navigate(SETUP_PAGE)}>{sso.linked ? "Change" : sso.saved ? "Finish setup" : "Set up"}</Button>
+            </>
+          )}
+        </div>
+        {sso?.linked &&
+          [
+            ["Issuer address", sso.issuer],
+            ["FrameTxt's address", sso.address],
+          ].map(([label, address]) => (
+            <div key={label} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-3.5 md:px-5">
+              <span className="w-[120px] shrink-0 text-xs text-muted">{label}</span>
+              <span className="min-w-0 font-mono text-xs break-all">{address}</span>
             </div>
-            <Button onClick={() => navigate(SETUP_PAGE)}>{sso.saved ? "Change" : "Set up"}</Button>
-          </>
-        )}
+          ))}
       </div>
     </div>
   );
@@ -115,10 +144,18 @@ const mono = cx(inputClass, "font-mono text-[13px]");
 export function SingleSignOnSetup() {
   const { sso, loadError } = useSingleSignOn();
   const [form, setForm] = useState({ address: "", name: "", issuer: "", client_id: "", client_secret: "", password: "" });
-  const [busy, setBusy] = useState<"test" | "save" | null>(null);
+  const [busy, setBusy] = useState<"test" | "connect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const problem = useSearch().get("problem");
+
+  useEffect(() => {
+    // Back from the provider's page: the browser may show this one as it was left.
+    const back = (e: PageTransitionEvent) => e.persisted && setBusy(null);
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
+  }, []);
 
   useEffect(() => {
     if (sso) setForm((f) => ({ ...f, address: sso.address || window.location.origin, name: sso.name, issuer: sso.issuer, client_id: sso.client_id }));
@@ -144,15 +181,17 @@ export function SingleSignOnSetup() {
     setBusy(null);
   };
 
-  const save = async (e: FormEvent) => {
+  const connect = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy("save");
+    setBusy("connect");
     setError(null);
+    navigate(SETUP_PAGE, true); // the problem from last time is over
     try {
       await api.put<SingleSignOn>(ROUTE, form);
-      navigate(SECURITY_PAGE);
+      const { url } = await api.post<{ url: string }>(`${ROUTE}/link`, { password: form.password });
+      window.location.assign(url); // the provider sends the browser back to Settings
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't save.");
+      setError(err instanceof ApiError ? err.message : "Couldn't connect.");
       setBusy(null);
     }
   };
@@ -172,7 +211,8 @@ export function SingleSignOnSetup() {
           <Spinner className="text-muted" />
         )
       ) : (
-        <form onSubmit={save} className="flex flex-col gap-5">
+        <form onSubmit={connect} className="flex flex-col gap-5">
+          {problem && <Banner tone="error" title={(PROBLEMS.get(problem) ?? PROBLEMS.get("provider")!)(sso.name || "your provider")} />}
           <Step number={1} title="Add FrameTxt to your provider" hint="Make a new OIDC app there and give it this return address.">
             <Field id="sso-address" label="FrameTxt's address" help="The address you open FrameTxt at. Single sign-on only works there.">
               <input id="sso-address" value={form.address} onChange={(e) => set("address")(e.target.value)} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} className={mono} />
@@ -234,13 +274,13 @@ export function SingleSignOnSetup() {
             </div>
           </Step>
 
-          <Step number={3} title="Save" hint="This only saves the details. The sign-in page doesn't change yet.">
+          <Step number={3} title="Connect your account" hint={`You'll sign in at ${form.name.trim() || "your provider"} once. Only that account will be linked.`}>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <Field id="sso-password" label="Your FrameTxt password">
                 <PasswordInput id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />
               </Field>
-              <Button type="submit" variant="primary" busy={busy === "save"} disabled={!!busy || !ready}>
-                Save
+              <Button type="submit" variant="primary" busy={busy === "connect"} disabled={!!busy || !ready}>
+                Save and connect
               </Button>
             </div>
             {error && (

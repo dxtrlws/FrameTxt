@@ -22,6 +22,7 @@ from . import (
     events,
     health,
     local_thumbs,
+    oidc,
     updates,
     worker,
 )
@@ -123,7 +124,10 @@ app.include_router(notify_router)
 # -- signing in and browser hardening --------------------------------------------------
 
 # Open without signing in. Everything else under /api needs a signed-in browser.
-OPEN = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", "/api/plex/webhook", "/api/servers/webhook"}
+OPEN = {
+    "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", oidc.RETURN_PATH,
+    "/api/plex/webhook", "/api/servers/webhook",
+}
 # Media servers can't add a header; webhooks have their own secret code instead.
 NO_CSRF_HEADER = {"/api/plex/webhook", "/api/servers/webhook"}
 SAFE = {"GET", "HEAD", "OPTIONS"}

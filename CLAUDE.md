@@ -81,7 +81,12 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
   - `oidc.py` + `api_oidc.py`: Settings → Sign-in and security → Single sign-on, the one sign-in provider (words in
     `GLOSSARY.md`, decisions in issue #99). Settings under `oidc.`, never in the settings file. Changes need the password
     (`api_auth.confirm_password`). `check_issuer` allows `http://` only on private addresses; provider errors are
-    `ProviderError` (plain message to the page, reason to the log). Tests use `tests/fakeoidc.py`.
+    `ProviderError` (plain message to the page, reason to the log, short code when the browser comes back, turned into
+    a sentence by `PROBLEMS` in `SettingsSingleSignOn.tsx`). Tests use `tests/fakeoidc.py`.
+  - `oidc_flow.py`: the trip to the provider and back (code flow with PKCE). An attempt (`sign_in_attempt`) is used up
+    and committed before the provider is asked anything, and every check on the ID token is in `_signed_claims` /
+    `_checked`. `linked_identity` is the owner's one identity: issuer and subject, the label is only shown. Never log a
+    code, a token or the provider's own words. `/api/auth/oidc/callback` is open, and only ever goes on to Settings.
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting
     (`notify.targets`); `notify.send(event, …)` sends in a thread to each, only for events that are on. Problems use
     `problem(key)` / `fixed(key)` (once each); new cards from a sync wait for the last layout (`note_ready`,

@@ -406,3 +406,30 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     # False while a browser that signed in from outside the home network waits for "Yes, it was me".
     confirmed: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+
+
+class LinkedIdentity(Base):
+    """The owner's one account at the sign-in provider: issuer and subject together say who it is. The label
+    (an email or username there) is only for showing."""
+
+    __tablename__ = "linked_identity"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), unique=True, nullable=False)
+    issuer: Mapped[str] = mapped_column(String(500), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(200))
+    linked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class SignInAttempt(Base):
+    """A browser sent to the sign-in provider that isn't back yet (oidc_flow.py). `user_id` is the owner whose
+    password was checked. Only the SHA-256 of the state and of the browser's cookie is stored."""
+
+    __tablename__ = "sign_in_attempt"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    browser_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(64), nullable=False)
+    verifier: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

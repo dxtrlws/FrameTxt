@@ -30,9 +30,18 @@ def _set_cookie(request: Request, response: Response, token: str, persistent: bo
         max_age=int(auth.LONG.total_seconds()) if persistent else None,
         httponly=True,
         samesite="lax",
-        secure=auth.is_https(request.url.scheme, request.client.host if request.client else None, request.headers),
+        secure=over_https(request),
         path="/",
     )
+
+
+def over_https(request: Request) -> bool:
+    return auth.is_https(request.url.scheme, request.client.host if request.client else None, request.headers)
+
+
+def who_is_here(request: Request, db: Session) -> auth.Visitor | None:
+    """Who's signed in, on a route that's open to everyone (`main.guard` doesn't look there)."""
+    return auth.identify(db, request.cookies.get(auth.COOKIE), _where(request))
 
 
 def _visitor(request: Request) -> auth.Visitor:
@@ -45,7 +54,7 @@ def _visitor(request: Request) -> auth.Visitor:
 @router.get("/status")
 def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     user = auth.owner(db)
-    who = auth.identify(db, request.cookies.get(auth.COOKIE), _where(request)) if user else None
+    who = who_is_here(request, db) if user else None
     return {
         "setup_needed": user is None,
         "signed_in": who is not None,

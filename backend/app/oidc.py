@@ -14,10 +14,12 @@ from dataclasses import dataclass
 from urllib.parse import SplitResult, urlsplit
 
 import requests
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 from urllib3.exceptions import HTTPError
 
 from . import auth, crypto, settings_store
+from .models import SignInAttempt
 
 log = logging.getLogger("frametxt.oidc")
 
@@ -30,7 +32,6 @@ ADDRESS_KEY = "oidc.address"  # FrameTxt's own address, where the provider sends
 
 RETURN_PATH = "/api/auth/oidc/callback"
 
-
 TIMEOUT = 10.0
 MAX_ANSWER = 512 * 1024  # a discovery document is a few kilobytes
 
@@ -40,10 +41,13 @@ class BadDetails(ValueError):
 
 
 class ProviderError(Exception):
-    """The provider can't be used right now. The message is for the page; the technical reason is in the log."""
+    """The provider can't be used right now, or a sign-in there didn't work out. The message is for the page; the
+    technical reason is in the log. `code` stands for the sentence shown when the browser comes back from the
+    provider (PROBLEMS in SettingsSingleSignOn.tsx). `why` never holds a secret, a code or a token."""
 
-    def __init__(self, message: str, why: object) -> None:
+    def __init__(self, message: str, why: object, code: str = "provider") -> None:
         super().__init__(message)
+        self.code = code
         log.warning("Single sign-on: %s (%s)", message, why)
 
 
@@ -149,16 +153,17 @@ def saved(db: Session) -> Provider | None:
     )
 
 
-def has_secret(db: Session) -> bool:
-    """Whether there's one that can be read: after secret.key was replaced, it has to be typed again."""
+def client_secret(db: Session) -> str | None:
+    """None when there's none, or none that can be read: after secret.key was replaced, it has to be typed again."""
     try:
-        return bool(settings_store.get(db, CLIENT_SECRET_KEY))
+        return settings_store.get(db, CLIENT_SECRET_KEY) or None
     except crypto.SecretUnreadable:
-        return False
+        return None
 
 
 def save(db: Session, provider: Provider, client_secret: str | None) -> None:
-    """`client_secret` None keeps the saved one."""
+    """`client_secret` None keeps the saved one. A sign-in under way with the old details can't finish."""
+    db.execute(delete(SignInAttempt))
     settings_store.put(db, NAME_KEY, provider.name)
     settings_store.put(db, ISSUER_KEY, provider.issuer)
     settings_store.put(db, CLIENT_ID_KEY, provider.client_id)
@@ -175,6 +180,7 @@ class Endpoints:
     authorize: str
     token: str
     keys: str
+    secret_in_form: bool  # how the token endpoint wants the client secret: in the form, or as HTTP Basic
 
 
 def host_of(issuer: str) -> str:
@@ -185,10 +191,13 @@ def _not_a_provider(host: str, why: object) -> ProviderError:
     return ProviderError(f"What's at {host} doesn't answer like a sign-in provider. Check the issuer address.", why)
 
 
-def _fetch(url: str, host: str) -> object:
-    """The JSON at `url`. Redirects aren't followed: only the address the owner typed is trusted."""
+def ask(url: str, host: str, *, form: dict[str, str] | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes]:
+    """The provider's answer; `form` is posted. Redirects aren't followed: only the address the owner typed is trusted."""
     try:
-        with requests.get(url, headers={"Accept": "application/json"}, timeout=TIMEOUT, allow_redirects=False, stream=True) as resp:
+        with requests.request(
+            "GET" if form is None else "POST", url, data=form, headers={"Accept": "application/json", **(headers or {})},
+            timeout=TIMEOUT, allow_redirects=False, stream=True,
+        ) as resp:
             status = resp.status_code
             body = b""
             for chunk in resp.iter_content(65536):
@@ -201,6 +210,12 @@ def _fetch(url: str, host: str) -> object:
         raise ProviderError(f"Couldn't reach {host}. Check the address, and that the provider is running.", exc) from exc
     if 300 <= status < 400:
         raise ProviderError(f"{host} sends FrameTxt to another address. Enter that address instead.", f"{url}: {status}")
+    return status, body
+
+
+def fetch(url: str, host: str) -> object:
+    """The JSON at `url`."""
+    status, body = ask(url, host)
     try:
         if status != 200:
             raise ValueError(f"status {status}")
@@ -221,7 +236,7 @@ def _endpoint(issuer: str, url: object) -> str | None:
 def discover(issuer: str) -> Endpoints:
     """Where the provider signs people in, from its discovery document. Call it with no database transaction open."""
     host = host_of(issuer)
-    doc = _fetch(issuer.rstrip("/") + "/.well-known/openid-configuration", host)
+    doc = fetch(issuer.rstrip("/") + "/.well-known/openid-configuration", host)
     if not isinstance(doc, dict) or not isinstance(doc.get("issuer"), str):
         raise _not_a_provider(host, "no issuer in the discovery document")
     if doc["issuer"] != issuer:
@@ -233,4 +248,6 @@ def discover(issuer: str) -> Endpoints:
     missing = [f for f, url in found.items() if url is None]
     if missing:
         raise _not_a_provider(host, f"missing or unsafe in the discovery document: {', '.join(missing)}")
-    return Endpoints(found["authorization_endpoint"], found["token_endpoint"], found["jwks_uri"])
+    ways = doc.get("token_endpoint_auth_methods_supported")
+    in_form = isinstance(ways, list) and "client_secret_post" in ways  # Basic is what the standard assumes otherwise
+    return Endpoints(found["authorization_endpoint"], found["token_endpoint"], found["jwks_uri"], in_form)
