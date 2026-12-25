@@ -20,10 +20,20 @@ export async function connect({ page, base, provider, expect }) {
   await page.goto(`${base}/settings/security`);
   await page.getByRole("button", { name: "Set up" }).click();
   await expect(page.getByLabel("FrameTxt's address")).toHaveValue(base);
+  await fillInProvider({ page, provider });
+  await saveAndLink({ page, expect });
+}
+
+/** Types the provider's details in on the setup page. */
+export async function fillInProvider({ page, provider }) {
   await page.getByLabel("Name on the button").fill("Pocket ID");
   await page.getByLabel("Issuer address").fill(provider);
   await page.getByLabel("Client ID").fill("k3Jx9vQ2");
   await page.getByLabel("Client secret").fill("client-secret-7f3a9c");
+}
+
+/** Step 3 of the setup page, and the visit to the provider. */
+export async function saveAndLink({ page, expect }) {
   await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save and connect" }).click();
   await page.getByRole("link", { name: "Continue as Dexter" }).click();

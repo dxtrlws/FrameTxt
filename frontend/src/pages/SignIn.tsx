@@ -62,17 +62,33 @@ function providerProblem(code: string | undefined, name: string): string {
   return (PROBLEMS.get(code ?? "") ?? PROBLEMS.get("provider")!)(name);
 }
 
+// `/?sign-in=start` signs in with the provider right away: where the button goes from another address. With
+// `&keep=no`, "Keep me signed in" was off there. Any other `sign-in` is a code from PROBLEMS.
+const START = "start";
+
+/** The host is enough to know it by, unless only http:// or https:// is different. */
+function shortAddress(address: string): string {
+  const { host } = new URL(address);
+  return host === window.location.host ? address : host;
+}
+
 export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provider"]; onSignedIn: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [remember, setRemember] = useState(true);
+  const search = useSearch();
+  const back = search.get("sign-in"); // back from the provider without getting in, or START
+  const [remember, setRemember] = useState(search.get("keep") !== "no");
   const [busy, setBusy] = useState<"password" | "provider" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const back = useSearch().get("sign-in"); // back from the provider without getting in
-  const [problem, setProblem] = useState<string | null>(back);
+  const [problem, setProblem] = useState<string | null>(back === START ? null : back);
+  // The provider only sends browsers back to FrameTxt's own address, so signing in with it has to start there.
+  const elsewhere = !!provider && provider.address !== window.location.origin;
 
   useEffect(() => {
-    if (back) navigate(window.location.pathname, true); // so it isn't said again later
+    if (!back) return;
+    navigate(window.location.pathname, true); // so it isn't said, or done, again later
+    if (back === START && provider && !elsewhere) void withProvider(); // never from elsewhere: it could go round in circles
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [back]);
   useShownAgain(() => setBusy(null)); // Back from the provider's page
 
@@ -80,6 +96,10 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
     setBusy("provider");
     setError(null);
     setProblem(null);
+    if (provider && elsewhere) {
+      window.location.assign(`${provider.address}/?sign-in=${START}${remember ? "" : "&keep=no"}`);
+      return;
+    }
     try {
       const { url } = await api.post<{ url: string }>("/api/auth/oidc/start", { remember });
       window.location.assign(url);
@@ -133,9 +153,16 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
         )}
         {provider && (
           <>
-            <Button type="button" variant={providerFirst ? "primary" : "secondary"} busy={busy === "provider"} disabled={!!busy} onClick={() => void withProvider()} className="min-w-0">
-              <span className="truncate">Sign in with {provider.name}</span>
-            </Button>
+            <div className="flex flex-col gap-3">
+              <Button type="button" variant={providerFirst ? "primary" : "secondary"} busy={busy === "provider"} disabled={!!busy} onClick={() => void withProvider()} className="min-w-0">
+                <span className="truncate">Sign in with {provider.name}</span>
+              </Button>
+              {elsewhere && (
+                <p className="text-center text-xs text-muted">
+                  Continues at <span className="font-mono break-all text-text">{shortAddress(provider.address)}</span>
+                </p>
+              )}
+            </div>
             <div className="flex items-center gap-3 text-xs text-muted">
               <span className="h-px flex-1 bg-line" />
               or use your password

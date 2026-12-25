@@ -91,6 +91,8 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     log a code, a token or the provider's own words (a refused account's label is the exception: History names it).
     `/api/auth/oidc/callback` is open, and only ever goes on to Settings or the sign-in page. Both ways in start their
     session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was.
+    It only works at the saved `oidc.address`: at another one the sign-in page goes to `<address>/?sign-in=start`
+    (which starts right away) and setup saves, then goes on there. Never build an address from the request.
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting
     (`notify.targets`); `notify.send(event, …)` sends in a thread to each, only for events that are on. Problems use
     `problem(key)` / `fixed(key)` (once each); new cards from a sync wait for the last layout (`note_ready`,

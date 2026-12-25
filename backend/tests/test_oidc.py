@@ -933,6 +933,16 @@ def test_the_button_shows_only_once_an_account_is_linked(ready, provider):
     assert visitor.get("/api/auth/status").json()["provider"] == shown
 
 
+def test_moving_frametxt_keeps_the_link_and_only_the_saved_address_counts(connected, provider):
+    assert save(connected, issuer=provider.issuer, client_secret="", address="https://frames.example.org").status_code == 200
+    assert connected.get(URL).json()["linked"]["label"]
+    visitor = browser(connected)
+    visitor.headers.update({"Host": "evil.example", "X-Forwarded-Host": "evil.example", "Origin": "https://evil.example"})
+    assert visitor.get("/api/auth/status").json()["provider"]["address"] == "https://frames.example.org"
+    asked = dict(parse_qsl(urlsplit(go(visitor)).query))
+    assert asked["redirect_uri"] == "https://frames.example.org/api/auth/oidc/callback"
+
+
 def test_starting_needs_frametxts_own_request_header(connected):
     assert browser(connected).post(f"{URL}/start", json={}).status_code == 403
 

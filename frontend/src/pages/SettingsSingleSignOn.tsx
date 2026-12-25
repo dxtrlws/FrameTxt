@@ -159,7 +159,10 @@ export function SingleSignOnSetup() {
   }, [sso]);
 
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
-  const returnAddress = tidy(form.address) + (sso?.return_path ?? "");
+  const address = tidy(form.address);
+  const returnAddress = address + (sso?.return_path ?? "");
+  const elsewhere = !!address && address !== window.location.origin; // the provider sends the browser back there
+  const moved = !!sso?.saved && address !== sso.address;
 
   const copy = async () => {
     setCopied((await copyText(returnAddress)) ? "yes" : "no");
@@ -171,7 +174,7 @@ export function SingleSignOnSetup() {
     setTest(null);
     try {
       const r = await api.post<{ host: string }>(`${ROUTE}/test`, { issuer: form.issuer });
-      setTest({ ok: true, text: `Found the provider at ${r.host}` });
+      setTest({ ok: true, text: `Found the provider at ${r.host}. Your client ID and secret are checked when you connect.` });
     } catch (err) {
       setTest({ ok: false, text: err instanceof ApiError ? err.message : "Couldn't test it." });
     }
@@ -184,7 +187,11 @@ export function SingleSignOnSetup() {
     setError(null);
     navigate(SETUP_PAGE, true, true); // the problem from last time is over
     try {
-      await api.put<SingleSignOn>(ROUTE, form);
+      const saved = await api.put<SingleSignOn>(ROUTE, form);
+      if (saved.address !== window.location.origin) {
+        window.location.assign(saved.address + SETUP_PAGE);
+        return;
+      }
       const { url } = await api.post<{ url: string }>(`${ROUTE}/link`, { password: form.password });
       window.location.assign(url); // the provider sends the browser back to Settings
     } catch (err) {
@@ -224,6 +231,7 @@ export function SingleSignOnSetup() {
                   <span aria-live="polite">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}</span>
                 </button>
               </div>
+              {moved && <span className="leading-[17px] text-stale">Add this new return address at your provider too, or signing in with it stops working.</span>}
             </div>
           </Step>
 
@@ -271,13 +279,21 @@ export function SingleSignOnSetup() {
             </div>
           </Step>
 
-          <Step number={3} title="Connect your account" hint={`You'll sign in at ${form.name.trim() || "your provider"} once. No other account there will be able to open FrameTxt.`}>
+          <Step
+            number={3}
+            title="Connect your account"
+            hint={
+              elsewhere
+                ? `Connecting has to be finished at ${address}. You'll type your password again there.`
+                : `You'll sign in at ${form.name.trim() || "your provider"} once. No other account there will be able to open FrameTxt.`
+            }
+          >
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <Field id="sso-password" label="Your FrameTxt password">
                 <PasswordInput id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />
               </Field>
               <Button type="submit" variant="primary" busy={busy === "connect"} disabled={!!busy || !ready}>
-                Save and connect
+                {elsewhere ? "Save and continue there" : "Save and connect"}
               </Button>
             </div>
             {error && (
