@@ -65,11 +65,3 @@ _Avoid_: Identity provider, IdP, SSO server
 **Linked identity**:
 The one account at the **sign-in provider** that opens the **owner** account. Any other account there is refused.
 _Avoid_: Connected user, OIDC user, external account
-
-**Sign-in provider**:
-The outside service that vouches for the **owner**, so they can sign in without FrameTxt's password.
-_Avoid_: Identity provider, IdP, SSO server
-
-**Linked identity**:
-The one account at the **sign-in provider** that opens the **owner** account. Any other account there is refused.
-_Avoid_: Connected user, OIDC user, external account

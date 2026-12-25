@@ -8,6 +8,8 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -167,6 +169,13 @@ def _secure(path: str, response):
     if response.headers.get("content-type", "").startswith("application/json"):
         response.headers.setdefault("Cache-Control", "no-store")  # account details and keys stay out of caches
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_request_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's own answer without `input`, which repeats what was sent: passwords and keys too."""
+    errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
 @app.exception_handler(ServerError)

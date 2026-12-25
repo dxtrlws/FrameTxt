@@ -17,6 +17,27 @@ export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
 
+/** The small capitals above a section in Settings. */
+export const caps = "font-sans text-[11px] font-semibold tracking-[0.12em] uppercase text-muted";
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Over plain http (most home setups) the clipboard API isn't there; the old way still works.
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
 export function LogoMark({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size * 0.74} viewBox="0 0 30 22" fill="none" aria-hidden>

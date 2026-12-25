@@ -288,11 +288,7 @@ def home(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 def _shared(net) -> bool:
-    """100.64.0.0/10 (used by Tailscale and some ISPs) isn't "private" to Python, but is local."""
-    import ipaddress
-
-    cgnat = ipaddress.ip_network("100.64.0.0/10")
-    return net.version == 4 and net.subnet_of(cgnat)
+    return net.version == 4 and net.subnet_of(auth.SHARED)
 
 
 class HomeBody(BaseModel):

@@ -253,6 +253,7 @@ def note_blocked(ip: str | None) -> bool:
 # -- where a browser is ---------------------------------------------------------------
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+SHARED = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and some ISPs: local, though not "private" to Python
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip")
 
 

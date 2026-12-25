@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo } from "../api";
 import { formatDate, formatWhen } from "../time";
-import { Banner, Button, cx, Spinner, Toggle } from "../ui";
+import { Banner, Button, caps, cx, Spinner, Toggle } from "../ui";
 import { SingleSignOnSection } from "./SettingsSingleSignOn";
 import { PasswordInput } from "./SignIn";
 
@@ -48,8 +48,6 @@ type Home = {
 };
 
 type Message = { tone: "error" | "info"; text: string } | null;
-
-const caps = "font-sans text-[11px] font-semibold tracking-[0.12em] uppercase text-muted";
 
 export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void> | void }) {
   const [account, setAccount] = useState<Account | null>(null);

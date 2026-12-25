@@ -112,6 +112,28 @@ def test_the_client_secret_never_comes_back(client):
         assert SECRET not in str(conn.exec_driver_sql("SELECT * FROM setting").all())
 
 
+@pytest.mark.parametrize("wrong", ["a field missing", "too long"])
+def test_a_refused_request_doesnt_repeat_what_was_typed(client, wrong):
+    body = details(client_secret=SECRET * 100) if wrong == "too long" else details()
+    if wrong == "a field missing":
+        del body["name"]
+    r = client.put(URL, json=body, headers=H)
+    assert r.status_code == 422
+    assert SECRET not in r.text and PASSWORD not in r.text
+
+
+def test_a_secret_that_cant_be_read_has_to_be_typed_again(client):
+    from app import crypto
+    from app.config import get_settings
+
+    save(client)
+    get_settings().secret_key_path.unlink()  # someone replaced secret.key
+    crypto._fernet.cache_clear()
+    assert client.get(URL).json()["has_secret"] is False
+    assert save(client, client_secret="").status_code == 422
+    assert save(client).json()["has_secret"] is True
+
+
 def test_a_client_secret_is_required_once(client):
     r = save(client, client_secret="  ")
     assert r.status_code == 422 and "client secret" in r.json()["detail"]
@@ -131,7 +153,8 @@ def test_empty_details_are_refused(client, field):
     ("https://FrameTxt.example.com/", "https://frametxt.example.com"),
     (" http://192.168.1.5:8789 ", "http://192.168.1.5:8789"),
     ("https://frametxt.example.com:443", "https://frametxt.example.com"),
-    ("http://[fd00::5]:8789", "http://[fd00::5]:8789"),
+    ("http://[FD00:0:0::5]:8789", "http://[fd00::5]:8789"),
+    ("https://bücher.example", "https://xn--bcher-kva.example"),
 ])
 def test_frametxts_address_is_tidied(client, typed, kept):
     r = client.put(URL, json=details(address=typed), headers={**H, "Host": "evil.example", "X-Forwarded-Host": "evil.example"})
@@ -142,7 +165,7 @@ def test_frametxts_address_is_tidied(client, typed, kept):
 @pytest.mark.parametrize("address", [
     "", "frametxt.example.com", "ftp://frametxt.example.com", "https://", "https://frametxt.example.com/library",
     "https://frametxt.example.com?x=1", "https://dexter:pw@frametxt.example.com", "https://frametxt.example.com:notaport",
-    "https://frame txt.example.com", "javascript:alert(1)",
+    "https://frame txt.example.com", "javascript:alert(1)", "https://frametxt..example.com",
 ])
 def test_an_address_the_provider_cant_return_to_is_refused(client, address):
     r = save(client, address=address)
@@ -180,7 +203,9 @@ def test_http_by_name_is_allowed_only_when_every_address_is_close_by(client, nam
     assert client.get(URL).json()["issuer"] == "http://pocket-id:1411"
 
 
-@pytest.mark.parametrize("issuer", ["http://93.184.215.14", "http://[2606:2800:21f:cb07::1]", "http://[::ffff:93.184.215.14]"])
+@pytest.mark.parametrize("issuer", ["http://93.184.215.14", "http://[2606:2800:21f:cb07::1]", "http://[::ffff:93.184.215.14]",
+    "http://[2002:5db8:d70e::1]", "http://[2001:0:5db8:d70e::1]",  # a public IPv4 address inside an IPv6 one
+])
 def test_http_on_a_public_address_is_refused(client, issuer):
     r = save(client, issuer=issuer)
     assert r.status_code == 422 and "https://" in r.json()["detail"]
@@ -189,6 +214,7 @@ def test_http_on_a_public_address_is_refused(client, issuer):
 @pytest.mark.parametrize("issuer", [
     "", "id.example.com", "ftp://id.example.com", "https://", "https://id.example.com?x=1", "https://id.example.com#x",
     "https://user:pw@id.example.com", "https://id.example.com:notaport", "file:///etc/passwd",
+    "https://id..example.com", "https://" + "a" * 64 + ".example.com",
 ])
 def test_an_issuer_that_isnt_one_is_refused(client, issuer):
     r = save(client, issuer=issuer)
@@ -304,18 +330,33 @@ def test_the_same_rules_for_addresses_apply_to_test(client):
     assert try_it(client, "id.example.com").status_code == 422
 
 
-def test_a_slow_provider_doesnt_hold_the_database(client, provider):
-    """While FrameTxt waits for the provider, others can still write."""
-    from app import settings_store
-    from app.db import session_scope
+def _connections_in_use():
+    from app.db import get_engine
 
-    wrote = []
+    return get_engine().pool.checkedout()
+
+
+def test_the_database_is_free_while_waiting_for_the_provider(client, provider):
+    in_use = []
 
     def slow(_req):
-        with session_scope() as db:
-            settings_store.put(db, "stills.prefer", "frame")
-        wrote.append(True)
+        in_use.append(_connections_in_use())
         return 200, provider.discovery()
 
     provider.http.routes[("GET", "/.well-known/openid-configuration")] = slow
-    assert try_it(client, provider.issuer).status_code == 200 and wrote
+    assert try_it(client, provider.issuer).status_code == 200
+    assert in_use == [0]
+
+
+def test_the_database_is_free_while_looking_up_a_name(client, monkeypatch):
+    from app import oidc
+
+    in_use = []
+    monkeypatch.setattr(oidc, "_lookup", lambda _host: in_use.append(_connections_in_use()) or ["172.18.0.4"])
+    assert save(client, issuer="http://pocket-id:1411").status_code == 200
+    assert in_use and set(in_use) == {0}
+
+
+def test_an_answer_nested_too_deep_is_refused(client, provider):
+    provider.instead = b"[" * 200_000
+    fails(client, provider.issuer, "doesn't answer like a sign-in provider")

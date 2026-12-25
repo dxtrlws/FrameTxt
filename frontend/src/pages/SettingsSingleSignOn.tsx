@@ -2,8 +2,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Link, navigate } from "../router";
-import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
-import { copyText } from "./SettingsAbout";
+import { Banner, Button, caps, copyText, cx, PageHeader, Spinner } from "../ui";
 import { inputClass, PasswordInput } from "./SignIn";
 
 type SingleSignOn = {
@@ -13,7 +12,6 @@ type SingleSignOn = {
   client_id: string;
   has_secret: boolean;
   address: string;
-  return_address: string;
   return_path: string;
   /** The issuer is http:// (only allowed on a private address). */
   insecure: boolean;
@@ -24,19 +22,35 @@ const SECURITY_PAGE = "/settings/security";
 export const SETUP_PAGE = `${SECURITY_PAGE}/single-sign-on`;
 const INSECURE = "This address isn't encrypted (http://). Only use it on a network you trust.";
 
-export function SingleSignOnSection() {
+function useSingleSignOn() {
   const [sso, setSso] = useState<SingleSignOn | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
     api
       .get<SingleSignOn>(ROUTE)
       .then(setSso)
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't load this."));
+      .catch((err) => setLoadError(err instanceof ApiError ? err.message : "Couldn't load this."));
   }, []);
+  return { sso, loadError };
+}
+
+/** The address as the server keeps it (lower case, no usual port), so the return address is right to copy. */
+function tidy(address: string): string {
+  const typed = address.trim().replace(/\/+$/, "");
+  try {
+    const url = new URL(typed);
+    return url.pathname === "/" && /^https?:$/.test(url.protocol) ? url.origin : typed;
+  } catch {
+    return typed;
+  }
+}
+
+export function SingleSignOnSection() {
+  const { sso, loadError } = useSingleSignOn();
 
   return (
     <div className="flex flex-col gap-3">
-      <span className="font-sans text-[11px] font-semibold tracking-[0.12em] uppercase text-muted">Single sign-on (OIDC)</span>
+      <span className={caps}>Single sign-on (OIDC)</span>
       <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-surface px-4 py-4 md:flex-nowrap md:px-5">
         <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -44,9 +58,9 @@ export function SingleSignOnSection() {
             <path d="M11 12l8-8M16 7l3 3" />
           </svg>
         </span>
-        {error ? (
+        {loadError ? (
           <p role="alert" className="flex-1 text-sm text-failed">
-            {error}
+            {loadError}
           </p>
         ) : !sso ? (
           <Spinner className="text-muted" />
@@ -56,9 +70,10 @@ export function SingleSignOnSection() {
               <span className="text-[15px] font-semibold">{sso.saved ? sso.name : "Sign in with your own provider"}</span>
               <span className="text-xs leading-[18px] break-words text-muted">
                 {sso.saved
-                  ? "Its details are saved, but no account is connected yet. You still sign in with your password."
+                  ? "Its details are saved, but your account there isn't linked yet. You still sign in with your password."
                   : "Works with Pocket ID, Authentik, Authelia, Keycloak, Google and others. Your password keeps working."}
               </span>
+              {sso.saved && sso.insecure && <span className="text-xs leading-[18px] text-stale">{INSECURE}</span>}
             </div>
             <Button onClick={() => navigate(SETUP_PAGE)}>{sso.saved ? "Change" : "Set up"}</Button>
           </>
@@ -98,25 +113,19 @@ function Field({ id, label, help, children }: { id: string; label: string; help?
 const mono = cx(inputClass, "font-mono text-[13px]");
 
 export function SingleSignOnSetup() {
-  const [sso, setSso] = useState<SingleSignOn | null>(null);
+  const { sso, loadError } = useSingleSignOn();
   const [form, setForm] = useState({ address: "", name: "", issuer: "", client_id: "", client_secret: "", password: "" });
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [test, setTest] = useState<{ ok: boolean; text: string; insecure?: boolean } | null>(null);
+  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
 
   useEffect(() => {
-    api
-      .get<SingleSignOn>(ROUTE)
-      .then((r) => {
-        setSso(r);
-        setForm((f) => ({ ...f, address: r.address || window.location.origin, name: r.name, issuer: r.issuer, client_id: r.client_id }));
-      })
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't load this."));
-  }, []);
+    if (sso) setForm((f) => ({ ...f, address: sso.address || window.location.origin, name: sso.name, issuer: sso.issuer, client_id: sso.client_id }));
+  }, [sso]);
 
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
-  const returnAddress = form.address.trim().replace(/\/+$/, "") + (sso?.return_path ?? "");
+  const returnAddress = tidy(form.address) + (sso?.return_path ?? "");
 
   const copy = async () => {
     setCopied((await copyText(returnAddress)) ? "yes" : "no");
@@ -127,8 +136,8 @@ export function SingleSignOnSetup() {
     setBusy("test");
     setTest(null);
     try {
-      const r = await api.post<{ host: string; insecure: boolean }>(`${ROUTE}/test`, { issuer: form.issuer });
-      setTest({ ok: true, text: `Found the provider at ${r.host}`, insecure: r.insecure });
+      const r = await api.post<{ host: string }>(`${ROUTE}/test`, { issuer: form.issuer });
+      setTest({ ok: true, text: `Found the provider at ${r.host}` });
     } catch (err) {
       setTest({ ok: false, text: err instanceof ApiError ? err.message : "Couldn't test it." });
     }
@@ -157,8 +166,8 @@ export function SingleSignOnSetup() {
       </Link>
       <PageHeader title="Single sign-on" subtitle="Sign in to FrameTxt with your own provider. Your password keeps working." />
       {!sso ? (
-        error ? (
-          <Banner tone="error" title={error} />
+        loadError ? (
+          <Banner tone="error" title={loadError} />
         ) : (
           <Spinner className="text-muted" />
         )
@@ -217,7 +226,7 @@ export function SingleSignOnSetup() {
                     <span className="min-w-0 break-words">{test.text}</span>
                   </span>
                 )}
-                {(test ? test.insecure : sso.insecure && form.issuer === sso.issuer) && <span className="text-stale">{INSECURE}</span>}
+                {/^\s*http:\/\//i.test(form.issuer) && <span className="text-stale">{INSECURE}</span>}
               </div>
               <Button type="button" onClick={() => void runTest()} busy={busy === "test"} disabled={!!busy || !form.issuer.trim()}>
                 Test
