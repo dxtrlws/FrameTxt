@@ -73,6 +73,8 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: d.new ? "Signed in from a new browser" : "Signed in", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "sign_in_failed":
       return { title: "Wrong password", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "sign_in_refused":
+      return { title: `Refused ${d.username || "an account"} from your sign-in provider`, note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "sign_in_blocked":
       return { title: "Made to wait after too many wrong tries", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "confirmed_browser":

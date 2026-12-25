@@ -2,8 +2,9 @@
 //
 //   npm run test:browser           (first time: npx playwright install chromium)
 //
-// Each .mjs file in journeys/ is one journey: a function that gets { page, base, expect } and throws when something isn't right.
-// Every journey has its own FrameTxt (backend/tests/browser_server.py) with an empty data folder and no account yet.
+// Each .mjs file in journeys/ is one journey: a function that gets { page, base, provider, expect } and throws when something isn't right.
+// Every journey has its own FrameTxt (backend/tests/browser_server.py) with an empty data folder and no account yet, and
+// its own fake sign-in provider. Steps that journeys share are in journeys/steps/.
 // Nothing outside this machine is contacted. A failed journey leaves a screenshot in frontend/journey-failures/.
 //
 // Python: as for the pixel test (python.mjs).
@@ -25,7 +26,7 @@ const WAIT = 10_000; // for a click, or for the page to show something
 const failures = path.join(frontend, "journey-failures");
 let running = null; // the FrameTxt of the journey under way, for an interrupt
 
-/** Starts FrameTxt; resolves to its address, its log, and how to stop it. */
+/** Starts FrameTxt; resolves to its address, the fake provider's, its log, and how to stop it. */
 async function startServer(data, web) {
   const child = spawn(python(), [path.join(backend, "tests", "browser_server.py"), data, web], { cwd: backend });
   let log = "";
@@ -41,18 +42,18 @@ async function startServer(data, web) {
   child.stderr.on("data", (d) => (log += d));
   let timer;
   try {
-    const base = await new Promise((resolve, reject) => {
+    const addresses = await new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error("FrameTxt didn't start in time")), START_TIMEOUT);
       child.once("error", reject);
       child.once("close", () => reject(new Error("FrameTxt stopped while starting; its log is above (a missing module: set FRAMETXT_PYTHON)")));
       let out = "";
       child.stdout.on("data", (d) => {
         out += d;
-        const ready = out.match(/^READY (\S+)\s/m);
-        if (ready) resolve(ready[1]);
+        const ready = out.match(/^READY (\S+) (\S+)\s/m);
+        if (ready) resolve({ base: ready[1], provider: ready[2] });
       });
     });
-    return { base, stop, log: () => log };
+    return { ...addresses, stop, log: () => log };
   } catch (e) {
     console.log(log);
     if (child.pid) await stop();
@@ -72,7 +73,7 @@ async function run(name, journey, browser, tmp, web) {
     const crashes = [];
     page.on("pageerror", (e) => crashes.push(e));
     try {
-      await journey({ page, base: server.base, expect: expect.configure({ timeout: WAIT }) });
+      await journey({ page, base: server.base, provider: server.provider, expect: expect.configure({ timeout: WAIT }) });
       if (crashes.length) throw crashes[0];
     } catch (e) {
       mkdirSync(failures, { recursive: true });

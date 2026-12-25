@@ -78,7 +78,14 @@ export const api = {
 
 // -- shapes returned by the backend ---------------------------------------------
 
-export type AuthStatus = { setup_needed: boolean; signed_in: boolean; username: string | null; at_home: boolean };
+export type AuthStatus = {
+  setup_needed: boolean;
+  signed_in: boolean;
+  username: string | null;
+  at_home: boolean;
+  /** The sign-in provider, once the owner's account there is linked, and FrameTxt's address it works at. */
+  provider: { name: string; address: string } | null;
+};
 
 export type Job = {
   id: number;

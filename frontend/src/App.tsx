@@ -86,7 +86,7 @@ export function App() {
   if (authState?.setup_needed) {
     return <Setup status={null} onChanged={refresh} accountOnly onAccountMade={checkAuth} />;
   }
-  if (authState && !authState.signed_in) return <SignIn onSignedIn={checkAuth} />;
+  if (authState && !authState.signed_in) return <SignIn provider={authState.provider} onSignedIn={checkAuth} />;
 
   if (!status) {
     return (

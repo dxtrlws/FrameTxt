@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, events, notify, settings_store
+from . import auth, events, notify, oidc, oidc_flow, settings_store
 from .db import get_db
 from .models import AuthSession, Event, User, utcnow
 
@@ -23,7 +23,7 @@ def _where(request: Request) -> auth.Where:
     return auth.where(request.client.host if request.client else None, request.headers)
 
 
-def _set_cookie(request: Request, response: Response, token: str, persistent: bool) -> None:
+def set_cookie(request: Request, response: Response, token: str, persistent: bool) -> None:
     response.set_cookie(
         auth.COOKIE,
         token,
@@ -55,11 +55,15 @@ def _visitor(request: Request) -> auth.Visitor:
 def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     user = auth.owner(db)
     who = who_is_here(request, db) if user else None
+    provider = oidc.saved(db)
+    linked = oidc_flow.linked(db, provider) is not None
     return {
         "setup_needed": user is None,
         "signed_in": who is not None,
         "username": who.username if who else None,
         "at_home": who is not None and who.session_id is None,
+        # For the sign-in page's button. Anyone can read this, so nothing else about the provider.
+        "provider": {"name": provider.name, "address": provider.address} if linked else None,
     }
 
 
@@ -88,8 +92,31 @@ def setup(body: Credentials, request: Request, response: Response, db: Session =
     token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=request.headers.get("user-agent"), ip=spot.ip)
     events.log(db, "user", "account_created", user.id, username=username, ip=spot.ip)
     db.commit()
-    _set_cookie(request, response, token, body.remember)
+    set_cookie(request, response, token, body.remember)
     return {"username": user.username}
+
+
+def let_in(request: Request, db: Session, user: User, *, persistent: bool, signed_in_with: auth.SignedInWith) -> str:
+    """Start (and commit) a session for the owner, however they proved who they are: the value for `set_cookie`."""
+    spot, agent = _where(request), request.headers.get("user-agent")
+    auth.clean_expired(db)
+    confirmed = not auth.needs_confirming(db, user.id, spot, agent)
+    token, _ = auth.start_session(db, user, persistent=persistent, user_agent=agent, ip=spot.ip, confirmed=confirmed,
+                                  signed_in_with=signed_in_with)
+    events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(agent), new=not confirmed,
+               signed_in_with=signed_in_with)
+    db.commit()
+    if not confirmed:
+        notify.send("new_browser", "Was this you?",
+                    f"{auth.describe_agent(agent)} signed in from {spot.ip}, outside your home network.",
+                    page="/settings/security", link_label="Open Sign-in and security", tone="warning")
+    return token
+
+
+def note_refused(request: Request, db: Session, name: str | None) -> None:
+    """Someone signed in at the provider with an account that isn't the owner's. `name` is only what it's called there."""
+    events.log(db, "user", "sign_in_refused", None, username=(name or "")[:64], ip=_where(request).ip,
+               browser=auth.describe_agent(request.headers.get("user-agent")))
 
 
 @router.post("/login")
@@ -111,16 +138,8 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
         db.commit()
         raise HTTPException(401, "Wrong username or password.")
     auth.clear_failures(spot.ip, body.username)
-    auth.clean_expired(db)
-    confirmed = not auth.needs_confirming(db, user.id, spot, agent)
-    token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=agent, ip=spot.ip, confirmed=confirmed)
-    events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(agent), new=not confirmed)
-    db.commit()
-    if not confirmed:
-        notify.send("new_browser", "Was this you?",
-                    f"{auth.describe_agent(agent)} signed in from {spot.ip}, outside your home network.",
-                    page="/settings/security", link_label="Open Sign-in and security", tone="warning")
-    _set_cookie(request, response, token, body.remember)
+    token = let_in(request, db, user, persistent=body.remember, signed_in_with="password")
+    set_cookie(request, response, token, body.remember)
     return {"username": user.username}
 
 
@@ -187,6 +206,7 @@ def account(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
                 "last_seen_at": auth.iso(s.last_seen_at),
                 "expires_at": auth.iso(s.expires_at),
                 "persistent": s.persistent,
+                "signed_in_with": s.signed_in_with,
                 "current": s.id == who.session_id,
                 # "New" until confirmed; a browser can't vouch for itself, so it's never "New" to itself
                 "new": not s.confirmed and s.id != who.session_id,

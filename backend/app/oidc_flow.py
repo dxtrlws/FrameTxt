@@ -1,4 +1,5 @@
-"""Single sign-on: sending a browser to the sign-in provider, and checking who comes back.
+"""Single sign-on: sending a browser to the sign-in provider, and checking who comes back. It's the same trip for
+linking the owner's account and for signing in.
 
 The authorization code flow with PKCE, a state and a nonce. Each attempt is a row that works once, for ten minutes,
 in the browser that started it (a cookie). FrameTxt then swaps the code for an ID token itself, checks the token's
@@ -30,6 +31,7 @@ COOKIE = "frametxt_sign_in"  # which browser an attempt belongs to
 LIFETIME = timedelta(minutes=10)
 # Public-key signatures only: "none" is no signature, and with HS256 anyone who has the client secret could sign.
 ALGORITHMS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "Ed25519")
+SIGNING_IN = "in."  # how the state of a sign-in starts
 LEEWAY = 60  # seconds the provider's clock may differ
 # The errors a token endpoint can give (RFC 6749, 5.2). Anything else isn't repeated, not even in the log.
 TOKEN_ERRORS = ("invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope")
@@ -37,7 +39,8 @@ TOKEN_ERRORS = ("invalid_request", "invalid_client", "invalid_grant", "unauthori
 
 @dataclass(frozen=True)
 class Attempt:
-    user_id: int
+    user_id: int | None  # whose account to link; None: signing in
+    persistent: bool
     started_at: datetime
     nonce: str
     verifier: str
@@ -53,13 +56,16 @@ class Identity:
 # -- going there ----------------------------------------------------------------------
 
 
-def start(db: Session, provider: Provider, endpoints: Endpoints, user_id: int, started_at: datetime) -> tuple[str, str]:
-    """A new attempt: the provider's address to send the browser to, and the value for its cookie. `started_at` is
-    from before the password was checked (see `still_allowed`)."""
+def start(db: Session, provider: Provider, endpoints: Endpoints, started_at: datetime, *,
+          user_id: int | None = None, persistent: bool = False) -> tuple[str, str]:
+    """A new attempt: the provider's address to send the browser to, and the value for its cookie. With `user_id` it
+    links that owner's account, and `started_at` is from before their password was checked (see `still_allowed`)."""
     state, browser, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(4))
+    if user_id is None:
+        state = SIGNING_IN + state
     db.execute(delete(SignInAttempt).where(SignInAttempt.expires_at <= utcnow()))
     db.add(SignInAttempt(
-        user_id=user_id, state_hash=digest(state), browser_hash=digest(browser), nonce=nonce, verifier=verifier,
+        user_id=user_id, persistent=persistent, state_hash=digest(state), browser_hash=digest(browser), nonce=nonce, verifier=verifier,
         expires_at=started_at + LIFETIME,
     ))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -80,11 +86,16 @@ def take(db: Session, state: str, browser: str) -> Attempt | None:
     row = db.execute(
         delete(SignInAttempt)
         .where(SignInAttempt.state_hash == digest(state), SignInAttempt.browser_hash == digest(browser))
-        .returning(SignInAttempt.user_id, SignInAttempt.nonce, SignInAttempt.verifier, SignInAttempt.expires_at)
+        .returning(SignInAttempt.user_id, SignInAttempt.persistent, SignInAttempt.nonce, SignInAttempt.verifier, SignInAttempt.expires_at)
     ).first()
     if row is None or row.expires_at <= utcnow():
         return None
-    return Attempt(row.user_id, row.expires_at - LIFETIME, row.nonce, row.verifier)
+    return Attempt(row.user_id, row.persistent, row.expires_at - LIFETIME, row.nonce, row.verifier)
+
+
+def is_signing_in(state: str) -> bool:
+    """Which page a browser belongs on, also when its attempt is gone. Never proof of anything: anyone can write it."""
+    return state.startswith(SIGNING_IN)
 
 
 def still_allowed(db: Session, attempt: Attempt) -> bool:

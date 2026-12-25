@@ -1,19 +1,29 @@
-"""Settings → Sign-in and security → Single sign-on (OIDC): the sign-in provider's details, and linking the
-owner's account there."""
+"""Settings → Sign-in and security → Single sign-on (OIDC): the sign-in provider's details, linking the
+owner's account there, and signing in with it."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from threading import BoundedSemaphore
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import auth, events, oidc, oidc_flow
-from .api_auth import confirm_password, over_https, who_is_here
+from .api_auth import (
+    confirm_password,
+    let_in,
+    note_refused,
+    over_https,
+    set_cookie,
+    who_is_here,
+)
 from .db import get_db, session_scope
-from .models import utcnow
+from .models import User, utcnow
 
 router = APIRouter(prefix="/api/auth/oidc", max_body_size=64 * 1024)
 
@@ -92,6 +102,14 @@ class LinkBody(BaseModel):
     password: str = Field(max_length=1000)
 
 
+def _send_there(request: Request, response: Response, url: str, browser: str) -> dict[str, str]:
+    response.set_cookie(
+        oidc_flow.COOKIE, browser, max_age=int(oidc_flow.LIFETIME.total_seconds()), httponly=True, samesite="lax",
+        secure=over_https(request), path=oidc.RETURN_PATH,
+    )
+    return {"url": url}
+
+
 @router.post("/link")
 def start_linking(body: LinkBody, request: Request, response: Response) -> dict[str, str]:
     """Where to send the owner's browser to sign in at the saved provider. `come_back` finishes it."""
@@ -106,25 +124,68 @@ def start_linking(body: LinkBody, request: Request, response: Response) -> dict[
     except oidc.ProviderError as exc:
         raise HTTPException(502, str(exc)) from exc
     with session_scope() as db:
-        url, browser = oidc_flow.start(db, provider, endpoints, user.id, started_at)
-    response.set_cookie(
-        oidc_flow.COOKIE, browser, max_age=int(oidc_flow.LIFETIME.total_seconds()), httponly=True, samesite="lax",
-        secure=over_https(request), path=oidc.RETURN_PATH,
-    )
-    return {"url": url}
+        url, browser = oidc_flow.start(db, provider, endpoints, started_at, user_id=user.id)
+    return _send_there(request, response, url, browser)
+
+
+# Anyone can start a sign-in, and each waits for the provider: a few at a time, so they can't take every thread.
+_WAITING = BoundedSemaphore(4)
+
+
+@contextmanager
+def _one_of_a_few() -> Iterator[None]:
+    if not _WAITING.acquire(blocking=False):
+        raise oidc.ProviderError("Too many sign-ins at once.", "each one waits for the provider", "busy")
+    try:
+        yield
+    finally:
+        _WAITING.release()
+
+
+class StartBody(BaseModel):
+    remember: bool = True
+
+
+@router.post("/start", response_model=None)
+def start_signing_in(body: StartBody, request: Request, response: Response) -> dict[str, str] | JSONResponse:
+    """Where to send a browser that wants to sign in. Open to everyone, so a problem is only a short code, like the
+    ones `come_back` sends: the details name the provider's address."""
+    with session_scope() as db:
+        provider = oidc.saved(db)
+        if provider is None or oidc_flow.linked(db, provider) is None:
+            raise HTTPException(409, "There's no provider to sign in with.")
+    try:
+        with _one_of_a_few():
+            endpoints = oidc.discover(provider.issuer)
+    except oidc.ProviderError as exc:
+        return JSONResponse(status_code=502, content={"detail": "Signing in with the provider didn't work.", "kind": exc.code})
+    with session_scope() as db:
+        url, browser = oidc_flow.start(db, provider, endpoints, utcnow(), persistent=body.remember)
+    return _send_there(request, response, url, browser)
 
 
 @router.get("/callback")
 def come_back(request: Request, state: str = "", code: str = "", error: str = "") -> RedirectResponse:
     """The provider sends the browser here. Open without signing in, so everything it brings is checked, and it only
     ever goes on to a page of FrameTxt; a problem goes along as a short code, never in the provider's words."""
+    token, persistent = None, False
+    signing_in = oidc_flow.is_signing_in(state)
     try:
-        _finish_linking(request, state, code, error)
-        page = SECURITY_PAGE
+        attempt, provider, secret = _take_attempt(request, state, error)
+        if attempt.user_id is None:
+            with _one_of_a_few():
+                identity = oidc_flow.identify(provider, secret, attempt, code)
+            token, persistent = _sign_in(request, provider, identity, attempt), attempt.persistent
+            page = "/"
+        else:
+            _link(request, provider, oidc_flow.identify(provider, secret, attempt, code), attempt)
+            page = SECURITY_PAGE
     except oidc.ProviderError as exc:
-        page = f"{SETUP_PAGE}?problem={exc.code}"
+        page = f"/?sign-in={exc.code}" if signing_in else f"{SETUP_PAGE}?problem={exc.code}"
     response = RedirectResponse(page, status_code=303, headers={"Cache-Control": "no-store"})
     response.delete_cookie(oidc_flow.COOKIE, path=oidc.RETURN_PATH)
+    if token is not None:
+        set_cookie(request, response, token, persistent)
     return response
 
 
@@ -138,11 +199,12 @@ def _not_the_owner() -> oidc.ProviderError:
     return oidc.ProviderError("The account wasn't linked.", "the owner who started it was signed out, or the password changed", "signed_out")
 
 
-def _finish_linking(request: Request, state: str, code: str, error: str) -> None:
+def _take_attempt(request: Request, state: str, error: str) -> tuple[oidc_flow.Attempt, oidc.Provider, str]:
+    """The attempt this browser is back from, used up now, once it's worth asking the provider who signed in."""
     with session_scope() as db:
         attempt = oidc_flow.take(db, state, request.cookies.get(oidc_flow.COOKIE, ""))
         provider, secret = oidc.saved(db), oidc.client_secret(db)
-        allowed = attempt is not None and _is_the_owner(request, db, attempt)
+        allowed = attempt is not None and (attempt.user_id is None or _is_the_owner(request, db, attempt))
     if attempt is None or provider is None:
         raise oidc.ProviderError("That sign-in can't be finished.", "too late, already used, or started in another browser", "expired")
     if error:
@@ -152,13 +214,35 @@ def _finish_linking(request: Request, state: str, code: str, error: str) -> None
     if not allowed:
         raise _not_the_owner()
     if secret is None:
-        raise oidc.ProviderError("The account wasn't linked.", "no client secret that can be read", "secret")
-    identity = oidc_flow.identify(provider, secret, attempt, code)
+        raise oidc.ProviderError("The provider can't be asked who signed in.", "no client secret that can be read", "secret")
+    return attempt, provider, secret
+
+
+def _check_unchanged(db: Session, provider: oidc.Provider) -> None:
+    """The provider may have taken a while to answer: its details can't have changed since it was asked."""
+    now = oidc.saved(db)
+    if now is None or (now.issuer, now.client_id) != (provider.issuer, provider.client_id):
+        raise oidc.ProviderError("That sign-in can't be finished.", "the provider's details changed meanwhile", "expired")
+
+
+def _link(request: Request, provider: oidc.Provider, identity: oidc_flow.Identity, attempt: oidc_flow.Attempt) -> None:
     with session_scope() as db:
-        now = oidc.saved(db)
-        if now is None or (now.issuer, now.client_id) != (provider.issuer, provider.client_id):
-            raise oidc.ProviderError("The account wasn't linked.", "the provider's details changed meanwhile", "expired")
-        if not _is_the_owner(request, db, attempt):  # the provider may have taken a while to answer
+        _check_unchanged(db, provider)
+        if not _is_the_owner(request, db, attempt):
             raise _not_the_owner()
         oidc_flow.link(db, attempt.user_id, identity)
         events.log(db, "user", "single_sign_on_linked", attempt.user_id, name=provider.name, issuer=provider.issuer)
+
+
+def _sign_in(request: Request, provider: oidc.Provider, identity: oidc_flow.Identity, attempt: oidc_flow.Attempt) -> str:
+    """A session for the owner, if it's their linked identity that signed in: the value for its cookie."""
+    with session_scope() as db:
+        _check_unchanged(db, provider)
+        linked = oidc_flow.linked(db, provider)
+        if linked is None:
+            raise oidc.ProviderError("That sign-in can't be finished.", "no account is linked any more", "expired")
+        if linked.subject == identity.subject:
+            user = db.get(User, linked.user_id)
+            return let_in(request, db, user, persistent=attempt.persistent, signed_in_with="provider")
+        note_refused(request, db, identity.label)
+    raise oidc.ProviderError("Another account was refused.", "it isn't the linked one", "refused")

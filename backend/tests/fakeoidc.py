@@ -12,6 +12,7 @@ import secrets
 import time
 from collections.abc import Callable
 from functools import lru_cache
+from html import escape
 from urllib.parse import parse_qs, parse_qsl, unquote_plus, urlencode, urlsplit
 
 from fakehttp import FakeHTTP
@@ -29,8 +30,10 @@ def rsa_key(kid: str) -> RSAKey:
 
 
 class FakeProvider:
-    def __init__(self) -> None:
+    def __init__(self, host: str = "127.0.0.1") -> None:
+        self.host = host  # the name it goes by; "localhost" makes it another site than 127.0.0.1 to a browser
         self.http = FakeHTTP({
+            ("GET", "/authorize"): self._page,
             ("GET", "/.well-known/openid-configuration"): lambda _req: (self.status, self.discovery()),
             ("GET", "/.well-known/jwks.json"): lambda _req: (200, self._keys()),
             ("POST", "/api/oidc/token"): self._token,
@@ -44,11 +47,11 @@ class FakeProvider:
         self.published: list[list[object]] = [[self.key]]  # what each request for the keys gets; the last one repeats
         self.forge: Callable[[dict], object] | None = None  # makes the ID token from the claims instead
         self.token_answer: tuple[int, object] | None = None  # sent in place of the tokens
-        self._codes: dict[str, dict[str, str]] = {}
+        self._codes: dict[str, dict] = {}
 
     @property
     def issuer(self) -> str:
-        return self.http.url
+        return self.http.url.replace("127.0.0.1", self.host)
 
     def discovery(self) -> object:
         if self.instead is not None:
@@ -68,12 +71,24 @@ class FakeProvider:
         now = self.published.pop(0) if len(self.published) > 1 else self.published[0]
         return {"keys": [k.as_dict(private=False) if hasattr(k, "as_dict") else k for k in now]}
 
-    def sign_in(self, url: str) -> str:
+    def _page(self, req: dict) -> tuple[int, bytes]:
+        """The provider's own page, for a real browser: whom to sign in as."""
+        url = f"{self.issuer}/authorize?{urlencode(req['query'])}"
+        cancel = f"{req['query']['redirect_uri']}?{urlencode({'error': 'access_denied', 'state': req['query']['state']})}"
+        ways = {
+            "Continue as Dexter": self.sign_in(url),
+            "Continue as Sam": self.sign_in(url, {**self.account, "sub": "user-2", "email": "sam@example.com"}),
+            "Cancel": cancel,
+        }
+        links = "".join(f'<p><a href="{escape(to)}">{name}</a></p>' for name, to in ways.items())
+        return 200, f"<!doctype html><title>Pocket ID</title><h1>Pocket ID</h1>{links}".encode()
+
+    def sign_in(self, url: str, account: dict[str, object] | None = None) -> str:
         """Someone signs in on the provider's page at `url`: the address their browser is sent back to."""
         asked = dict(parse_qsl(urlsplit(url).query))
         assert asked["response_type"] == "code" and "openid" in asked["scope"].split()
         code = secrets.token_urlsafe(16)
-        self._codes[code] = asked
+        self._codes[code] = {**asked, "account": dict(account or self.account)}
         return f"{asked['redirect_uri']}?{urlencode({'code': code, 'state': asked['state']})}"
 
     def forget_codes(self) -> None:
@@ -100,7 +115,7 @@ class FakeProvider:
         ):
             return 400, {"error": "invalid_grant", "error_description": f"code {form.get('code')} is no good"}
         now = int(time.time())
-        claims = {"iss": self.issuer, "aud": CLIENT_ID, "iat": now, "exp": now + 3600, "nonce": asked["nonce"], **self.account, **self.claims}
+        claims = {"iss": self.issuer, "aud": CLIENT_ID, "iat": now, "exp": now + 3600, "nonce": asked["nonce"], **asked["account"], **self.claims}
         claims = {k: v for k, v in claims.items() if v is not None}
         token = self.forge(claims) if self.forge else self.signed(claims)
         return 200, {"access_token": "access-token-5d1e", "token_type": "Bearer", "id_token": token}

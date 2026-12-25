@@ -40,6 +40,16 @@ export function useSearch(): URLSearchParams {
   return new URLSearchParams(search);
 }
 
+/** Runs when the browser shows this page again as it was left (Back from another site). */
+export function useShownAgain(run: () => void) {
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => e.persisted && run();
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
 export function Link({ href, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
   const handle = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);

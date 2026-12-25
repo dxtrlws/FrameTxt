@@ -126,8 +126,8 @@ app.include_router(notify_router)
 
 # Open without signing in. Everything else under /api needs a signed-in browser.
 OPEN = {
-    "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", oidc.RETURN_PATH,
-    "/api/plex/webhook", "/api/servers/webhook",
+    "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout",
+    "/api/auth/oidc/start", oidc.RETURN_PATH, "/api/plex/webhook", "/api/servers/webhook",
 }
 # Media servers can't add a header; webhooks have their own secret code instead.
 NO_CSRF_HEADER = {"/api/plex/webhook", "/api/servers/webhook"}

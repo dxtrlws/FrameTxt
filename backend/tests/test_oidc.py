@@ -5,7 +5,7 @@ import base64
 import hmac
 import json
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pytest
@@ -434,7 +434,7 @@ def test_starting_needs_saved_details(client):
 def test_starting_while_the_provider_is_down_says_so(ready, provider):
     provider.status = 503
     r = ready.post(f"{URL}/link", json={"password": PASSWORD}, headers=H)
-    assert r.status_code == 502 and "doesn't answer like a sign-in provider" in r.json()["detail"]
+    assert r.status_code == 502 and "Couldn't reach" in r.json()["detail"]
 
 
 def test_what_the_provider_is_asked(ready, provider):
@@ -753,7 +753,7 @@ def test_a_token_endpoint_that_doesnt_help(ready, provider, answer, code):
 def test_the_provider_going_down_meanwhile(ready, provider):
     back = provider.sign_in(start(ready))
     provider.status = 503
-    assert come_back(ready, back) == problem("provider")
+    assert come_back(ready, back) == problem("unreachable")
 
 
 def test_a_secret_that_cant_be_read_meanwhile(ready, provider):
@@ -864,3 +864,229 @@ def test_the_database_is_free_during_the_whole_exchange(ready, provider):
         provider.http.routes[route] = lambda req, answer=answer: in_use.append(_connections_in_use()) or answer(req)
     assert come_back(ready, provider.sign_in(start(ready))) == LINKED
     assert in_use == [0] * 4  # the document twice, the token, the keys
+
+
+# -- signing in with it --------------------------------------------------------------------------------
+
+AWAY = "203.0.113.9"
+
+
+def refused_with(code):
+    return f"/?sign-in={code}"
+
+
+def browser(client, ip=AWAY):
+    """Somebody's browser that isn't signed in."""
+    return TestClient(client.app, client=(ip, 5000), headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"})
+
+
+def go(visitor, remember=True):
+    """Press "Sign in with Pocket ID": the provider's address the browser is sent to."""
+    r = visitor.post(f"{URL}/start", json={"remember": remember}, headers=H)
+    assert r.status_code == 200, r.text
+    return r.json()["url"]
+
+
+def signed_in(visitor):
+    return visitor.get("/api/auth/status").json()["signed_in"]
+
+
+def _sessions(client):
+    return client.get("/api/auth/account").json()["sessions"]
+
+
+@pytest.fixture
+def connected(ready, provider):
+    """The owner's account at the provider is linked."""
+    assert come_back(ready, provider.sign_in(start(ready))) == LINKED
+    return ready
+
+
+@pytest.fixture
+def messages(connected, notifications_stay_here):
+    service = {"kind": "ntfy", "fields": {"topic": "frametxt-test"}}
+    assert connected.post("/api/settings/notifications/services", json=service, headers=H).status_code == 200
+    return notifications_stay_here
+
+
+def test_the_owner_signs_in_with_the_provider(connected, provider):
+    visitor = browser(connected)
+    assert visitor.get("/api/status").status_code == 401
+    assert come_back(visitor, provider.sign_in(go(visitor))) == "/"
+    assert signed_in(visitor) and visitor.get("/api/status").status_code == 200
+
+
+def test_the_button_shows_only_once_an_account_is_linked(ready, provider):
+    visitor = browser(ready)
+    assert visitor.get("/api/auth/status").json()["provider"] is None
+    assert visitor.post(f"{URL}/start", json={}, headers=H).status_code == 409
+    come_back(ready, provider.sign_in(start(ready)))
+    shown = {"name": "Pocket ID", "address": "https://frametxt.example.com"}
+    assert visitor.get("/api/auth/status").json() == {
+        "setup_needed": False, "signed_in": False, "username": None, "at_home": False, "provider": shown,
+    }
+    provider.status = 503
+    assert visitor.get("/api/auth/status").json()["provider"] == shown
+
+
+def test_starting_needs_frametxts_own_request_header(connected):
+    assert browser(connected).post(f"{URL}/start", json={}).status_code == 403
+
+
+@pytest.mark.parametrize("remember", [True, False])
+def test_a_session_lasts_as_long_as_with_the_password(connected, provider, remember):
+    def cookie(response):
+        sent = next(c for c in response.headers.get_list("set-cookie") if c.startswith("frametxt_session="))
+        return [part.strip().lower() for part in sent.split(";")[1:]]
+
+    def lasts(visitor):
+        s = next(s for s in _sessions(visitor) if s["current"])
+        return s["persistent"], datetime.fromisoformat(s["expires_at"]) - datetime.fromisoformat(s["created_at"])
+
+    one, other = browser(connected), browser(connected)
+    back = provider.sign_in(go(one, remember)).removeprefix("https://frametxt.example.com")
+    with_provider = cookie(one.get(back, follow_redirects=False))
+    body = {"username": "dexter", "password": PASSWORD, "remember": remember}
+    assert with_provider == cookie(other.post("/api/auth/login", json=body, headers=H))
+    assert any(part.startswith("max-age") for part in with_provider) is remember
+    assert lasts(one) == lasts(other)
+
+
+def test_each_session_knows_how_it_signed_in(connected, provider):
+    visitor = browser(connected)
+    come_back(visitor, provider.sign_in(go(visitor)))
+    assert {s["current"]: s["signed_in_with"] for s in _sessions(visitor)} == {True: "provider", False: "password"}
+
+
+@pytest.mark.parametrize("sub", ["somebody-else", "USER-1", "user-1 "])
+def test_another_account_is_refused_even_with_the_owners_name(connected, provider, sub):
+    provider.account["sub"] = sub  # the same email, username and name
+    visitor = browser(connected)
+    assert come_back(visitor, provider.sign_in(go(visitor))) == refused_with("refused")
+    assert not signed_in(visitor) and len(_sessions(connected)) == 1
+
+
+def test_the_owner_still_gets_in_under_another_name(connected, provider):
+    provider.account = {"sub": "user-1", "email": "new@example.com", "preferred_username": "dex"}
+    visitor = browser(connected)
+    assert come_back(visitor, provider.sign_in(go(visitor))) == "/"
+
+
+def test_a_refused_account_goes_into_history_without_a_message(connected, provider, messages):
+    provider.account = {"sub": "user-2", "email": "sam@example.com"}
+    visitor = browser(connected)
+    come_back(visitor, provider.sign_in(go(visitor)))
+    event = next(e for e in connected.get("/api/events").json()["events"] if e["action"] == "sign_in_refused")
+    assert event["details"]["username"] == "sam@example.com" and event["details"]["ip"] == AWAY
+    assert messages == []
+
+
+def test_a_new_browser_outside_home_is_asked_about(connected, provider, messages):
+    visitor = browser(connected)
+    come_back(visitor, provider.sign_in(go(visitor)))
+    assert [s["new"] for s in _sessions(connected) if s["ip"] == AWAY] == [True]
+    (sent,) = messages
+    assert sent[1] == "Was this you?" and AWAY in sent[2]
+    at_home = browser(connected, ip="192.168.1.20")
+    come_back(at_home, provider.sign_in(go(at_home)))
+    assert len(messages) == 1
+
+
+def test_signing_out_ends_only_frametxts_session(connected, provider):
+    visitor = browser(connected)
+    come_back(visitor, provider.sign_in(go(visitor)))
+    asked = len(provider.http.requests)
+    assert visitor.post("/api/auth/logout", headers=H).json() == {"ok": True}
+    assert not signed_in(visitor) and signed_in(connected) and len(provider.http.requests) == asked
+
+
+# -- when signing in doesn't work out ------------------------------------------------------------------
+
+
+def test_a_provider_that_is_down_says_so_without_its_address(connected, provider):
+    provider.http.__exit__()
+    r = browser(connected).post(f"{URL}/start", json={}, headers=H)
+    assert r.status_code == 502 and r.json()["kind"] == "unreachable"
+    assert "127.0.0.1" not in r.text
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])  # what a reverse proxy answers for it
+def test_a_provider_down_behind_a_proxy(connected, provider, status):
+    visitor = browser(connected)
+    back = provider.sign_in(go(visitor))
+    provider.status = status
+    assert visitor.post(f"{URL}/start", json={}, headers=H).json()["kind"] == "unreachable"
+    assert come_back(visitor, back) == refused_with("unreachable")
+
+
+@pytest.mark.parametrize(("error", "code"), [("access_denied", "cancelled"), ("server_error", "provider")])
+def test_cancelling_goes_back_to_the_sign_in_page(connected, error, code):
+    visitor = browser(connected)
+    state = dict(parse_qsl(urlsplit(go(visitor)).query))["state"]
+    back = f"https://frametxt.example.com/api/auth/oidc/callback?{urlencode({'error': error, 'state': state})}"
+    assert come_back(visitor, back) == refused_with(code)
+    assert not signed_in(visitor)
+
+
+def test_a_sign_in_works_once_and_only_in_its_own_browser(connected, provider):
+    visitor, other = browser(connected), browser(connected)
+    back = provider.sign_in(go(visitor))
+    cookies = dict(visitor.cookies)
+    assert come_back(other, back) == refused_with("expired") and not signed_in(other)
+    assert come_back(visitor, back) == "/"
+    visitor.post("/api/auth/logout", headers=H)
+    visitor.cookies.update(cookies)
+    assert come_back(visitor, back) == refused_with("expired") and not signed_in(visitor)
+
+
+def test_a_sign_in_that_took_too_long(connected, provider, monkeypatch):
+    from app import oidc_flow
+    from app.models import utcnow
+
+    visitor = browser(connected)
+    back = provider.sign_in(go(visitor))
+    monkeypatch.setattr(oidc_flow, "utcnow", lambda: utcnow() + timedelta(minutes=11))
+    assert come_back(visitor, back) == refused_with("expired") and not signed_in(visitor)
+
+
+@pytest.mark.parametrize("claims", [{"nonce": "another-one"}, {"aud": "another-app"}, {"exp_in": -3600}], ids=str)
+def test_the_same_tokens_are_refused_when_signing_in(connected, provider, claims):
+    provider.claims = _expires(claims)
+    visitor = browser(connected)
+    assert come_back(visitor, provider.sign_in(go(visitor))) == refused_with("untrusted") and not signed_in(visitor)
+
+
+def test_a_sign_in_never_changes_who_is_linked(connected, provider):
+    """Anyone can start one; also when it comes back in the owner's own browser."""
+    back = provider.sign_in(go(connected), {"sub": "user-2"})
+    assert come_back(connected, back) == refused_with("refused")
+    assert _identity() == [(provider.issuer, "user-1", "dexter@example.com")]
+
+
+def test_linking_doesnt_sign_a_browser_in(connected, provider):
+    back = provider.sign_in(start(connected))
+    connected.post("/api/auth/logout", headers=H)
+    assert come_back(connected, back) == problem("signed_out") and not signed_in(connected)
+
+
+def test_a_link_gone_meanwhile_lets_nobody_in(connected, provider):
+    from app.db import get_engine
+
+    visitor = browser(connected)
+    back = provider.sign_in(go(visitor))
+    with get_engine().begin() as conn:
+        conn.exec_driver_sql("DELETE FROM linked_identity")
+    assert come_back(visitor, back) == refused_with("expired") and not signed_in(visitor)
+
+
+def test_a_flood_of_sign_ins_doesnt_tie_up_frametxt(connected, monkeypatch):
+    """Anyone can press the button, and each press waits for the provider: only a few at a time."""
+    from threading import BoundedSemaphore
+
+    from app import api_oidc
+
+    monkeypatch.setattr(api_oidc, "_WAITING", BoundedSemaphore(1))
+    with api_oidc._WAITING:
+        r = browser(connected).post(f"{URL}/start", json={}, headers=H)
+    assert r.status_code == 502 and r.json()["kind"] == "busy"
+    go(browser(connected))

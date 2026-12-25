@@ -3,7 +3,8 @@
     python tests/browser_server.py DATA_DIR STATIC_DIR
 
 The real app with the built web UI, on a free port of this machine, with its data in DATA_DIR and the sign-in guard on.
-Prints "READY <address>" once it answers, and stops when its standard input closes, so it never outlives the tests.
+Next to it runs a fake sign-in provider (fakeoidc.py); a GET of its /stop takes it down. Prints "READY <FrameTxt's address>
+<the provider's>" once both answer, and stops when its standard input closes, so it never outlives the tests.
 
 Its Python code can't reach anything but this machine (a program it starts, like ffmpeg, isn't stopped). A media server
 and a library are already there (no account yet), because the pages with Sign out only open once both are."""
@@ -65,15 +66,20 @@ def main(data: Path, static: Path) -> None:
     _past_setup()
 
     import uvicorn
+    from fakeoidc import FakeProvider
 
     from app.main import app
+
+    provider = FakeProvider("localhost")  # to a browser another site than 127.0.0.1, as a real one is
+    provider.http.routes["GET", "/stop"] = lambda _req: threading.Thread(target=provider.http.__exit__).start() or (200, {})
+    provider.http.__enter__()
 
     sock = socket.create_server(("127.0.0.1", 0))
 
     class Server(uvicorn.Server):
         async def startup(self, sockets=None) -> None:
             await super().startup(sockets)
-            print(f"READY http://127.0.0.1:{sock.getsockname()[1]}", flush=True)
+            print(f"READY http://127.0.0.1:{sock.getsockname()[1]} {provider.issuer}", flush=True)
 
     # asyncio's own loop: uvloop opens connections without telling `_stay_here`
     server = Server(uvicorn.Config(app, access_log=False, proxy_headers=False, loop="asyncio"))

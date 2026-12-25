@@ -31,7 +31,7 @@ def _setup(client, username="dexter", password=PASSWORD):
 
 def test_locked_until_the_account_is_made(client):
     assert client.get("/api/health").status_code == 200
-    assert client.get("/api/auth/status").json() == {"setup_needed": True, "signed_in": False, "username": None, "at_home": False}
+    assert client.get("/api/auth/status").json() == {"setup_needed": True, "signed_in": False, "username": None, "at_home": False, "provider": None}
     res = client.get("/api/status")
     assert res.status_code == 401 and res.json()["kind"] == "auth"
     assert client.get("/api/docs").status_code == 401  # the API docs need signing in too

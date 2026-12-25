@@ -1,0 +1,38 @@
+// Steps that journeys share: the owner's account and the sign-in provider.
+
+export const PASSWORD = "harbour-lights-42";
+
+export const signInButton = (page) => page.getByRole("button", { name: "Sign in", exact: true });
+export const signOutButton = (page) => page.getByRole("button", { name: "Sign out" }).last();
+export const providerButton = (page) => page.getByRole("button", { name: "Sign in with Pocket ID" });
+
+export async function makeAccount({ page, base }) {
+  await page.goto(base);
+  await page.getByLabel("Username").fill("dexter");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Password again").fill(PASSWORD);
+  await page.getByRole("button", { name: "Make account" }).click();
+  await signOutButton(page).waitFor();
+}
+
+/** Sets the provider up in Settings and links Dexter's account there. */
+export async function connect({ page, base, provider, expect }) {
+  await page.goto(`${base}/settings/security`);
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(page.getByLabel("FrameTxt's address")).toHaveValue(base);
+  await page.getByLabel("Name on the button").fill("Pocket ID");
+  await page.getByLabel("Issuer address").fill(provider);
+  await page.getByLabel("Client ID").fill("k3Jx9vQ2");
+  await page.getByLabel("Client secret").fill("client-secret-7f3a9c");
+  await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Save and connect" }).click();
+  await page.getByRole("link", { name: "Continue as Dexter" }).click();
+  await expect(page.getByText("Pocket ID · connected")).toBeVisible();
+}
+
+export async function signInWithPassword(page) {
+  await page.getByLabel("Username").fill("dexter");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await signInButton(page).click();
+  await signOutButton(page).waitFor();
+}

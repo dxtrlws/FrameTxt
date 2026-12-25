@@ -406,6 +406,7 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     # False while a browser that signed in from outside the home network waits for "Yes, it was me".
     confirmed: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+    signed_in_with: Mapped[str] = mapped_column(String(10), default="password", server_default="password", nullable=False)  # or "provider"
 
 
 class LinkedIdentity(Base):
@@ -423,11 +424,12 @@ class LinkedIdentity(Base):
 
 class SignInAttempt(Base):
     """A browser sent to the sign-in provider that isn't back yet (oidc_flow.py). `user_id` is the owner whose
-    password was checked. Only the SHA-256 of the state and of the browser's cookie is stored."""
+    password was checked, to link their account; None for signing in, with the "Keep me signed in" choice. Only the SHA-256 of the state and of the browser's cookie is stored."""
 
     __tablename__ = "sign_in_attempt"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    persistent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     state_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     browser_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     nonce: Mapped[str] = mapped_column(String(64), nullable=False)

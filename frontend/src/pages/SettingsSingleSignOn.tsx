@@ -1,7 +1,7 @@
 // Settings → Sign-in and security → Single sign-on (OIDC): the section on that page, and its setup page.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../api";
-import { Link, navigate, useSearch } from "../router";
+import { Link, navigate, useSearch, useShownAgain } from "../router";
 import { formatDate } from "../time";
 import { Banner, Button, caps, copyText, cx, PageHeader, Spinner } from "../ui";
 import { inputClass, PasswordInput } from "./SignIn";
@@ -33,6 +33,7 @@ const PROBLEMS = new Map<string, (name: string) => string>([
   ["details", (name) => `${name} didn't accept the client ID or client secret.`],
   ["secret", () => "FrameTxt can't read the saved client secret, so type it again."],
   ["untrusted", (name) => `FrameTxt couldn't check the answer from ${name}, so it didn't use it.`],
+  ["unreachable", (name) => `FrameTxt couldn't reach ${name}.`],
   ["provider", (name) => `Signing in at ${name} didn't work, and the log says why.`],
 ]);
 
@@ -87,7 +88,7 @@ export function SingleSignOnSection() {
                 </span>
                 <span className="text-xs leading-[18px] break-words text-muted">
                   {sso.linked
-                    ? `Linked to ${sso.linked.label ?? "your account there"} on ${formatDate(sso.linked.since)}. You still sign in with your password.`
+                    ? `Only ${sso.linked.label ?? "your account there"} can sign in with it. Linked ${formatDate(sso.linked.since)}.`
                     : sso.saved
                     ? "Its details are saved, but your account there isn't linked yet. You still sign in with your password."
                     : "Works with Pocket ID, Authentik, Authelia, Keycloak, Google and others. Your password keeps working."}
@@ -151,12 +152,7 @@ export function SingleSignOnSetup() {
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const problem = useSearch().get("problem");
 
-  useEffect(() => {
-    // Back from the provider's page: the browser may show this one as it was left.
-    const back = (e: PageTransitionEvent) => e.persisted && setBusy(null);
-    window.addEventListener("pageshow", back);
-    return () => window.removeEventListener("pageshow", back);
-  }, []);
+  useShownAgain(() => setBusy(null)); // Back from the provider's page
 
   useEffect(() => {
     if (sso) setForm((f) => ({ ...f, address: sso.address || window.location.origin, name: sso.name, issuer: sso.issuer, client_id: sso.client_id }));
@@ -275,7 +271,7 @@ export function SingleSignOnSetup() {
             </div>
           </Step>
 
-          <Step number={3} title="Connect your account" hint={`You'll sign in at ${form.name.trim() || "your provider"} once. Only that account will be linked.`}>
+          <Step number={3} title="Connect your account" hint={`You'll sign in at ${form.name.trim() || "your provider"} once. Only that account will be able to open FrameTxt.`}>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <Field id="sso-password" label="Your FrameTxt password">
                 <PasswordInput id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />

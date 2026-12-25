@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -42,6 +43,7 @@ CSRF_HEADER = "x-frametxt"
 LONG = timedelta(days=30)  # "Keep me signed in"
 SHORT = timedelta(hours=12)  # otherwise: until the browser closes, or 12 hours without use
 TOUCH_EVERY = timedelta(minutes=5)
+SignedInWith = Literal["password", "provider"]
 
 MIN_PASSWORD = 10
 MAX_PASSWORD = 256  # hashing very long input is slow on purpose; no one needs more
@@ -131,7 +133,8 @@ def digest(token: str) -> str:
 
 
 def start_session(
-    db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None, confirmed: bool = True
+    db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None, confirmed: bool = True,
+    signed_in_with: SignedInWith = "password",
 ) -> tuple[str, AuthSession]:
     token = secrets.token_urlsafe(32)
     now = utcnow()
@@ -145,6 +148,7 @@ def start_session(
         last_seen_at=now,
         expires_at=now + (LONG if persistent else SHORT),
         confirmed=confirmed,
+        signed_in_with=signed_in_with,
     )
     db.add(row)
     db.flush()

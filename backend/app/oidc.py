@@ -37,9 +37,11 @@ TIMEOUT = 10.0
 MAX_ANSWER = 512 * 1024  # a discovery document is a few kilobytes
 
 
-# What went wrong while the browser was at the provider. The page has a sentence for each (PROBLEMS in
-# SettingsSingleSignOn.tsx).
-Problem = Literal["cancelled", "expired", "signed_out", "details", "secret", "untrusted", "provider"]
+# What went wrong with a sign-in at the provider. The pages have a sentence for each (PROBLEMS in
+# SettingsSingleSignOn.tsx for linking, in SignIn.tsx for signing in).
+Problem = Literal[
+    "busy", "cancelled", "expired", "signed_out", "refused", "details", "secret", "untrusted", "unreachable", "provider"
+]
 
 
 class BadDetails(ValueError):
@@ -193,6 +195,10 @@ def host_of(issuer: str) -> str:
     return urlsplit(issuer).netloc
 
 
+def _unreachable(host: str, why: object) -> ProviderError:
+    return ProviderError(f"Couldn't reach {host}. Check the address, and that the provider is running.", why, "unreachable")
+
+
 def _not_a_provider(host: str, why: object) -> ProviderError:
     return ProviderError(f"What's at {host} doesn't answer like a sign-in provider. Check the issuer address.", why)
 
@@ -213,7 +219,9 @@ def ask(url: str, host: str, *, form: dict[str, str] | None = None, headers: dic
     except requests.exceptions.SSLError as exc:
         raise ProviderError(f"FrameTxt doesn't trust the certificate at {host}.", exc) from exc
     except (requests.RequestException, HTTPError) as exc:  # a few of urllib3's own errors come through as they are
-        raise ProviderError(f"Couldn't reach {host}. Check the address, and that the provider is running.", exc) from exc
+        raise _unreachable(host, exc) from exc
+    if status in (502, 503, 504):  # a reverse proxy answering for a provider that's down
+        raise _unreachable(host, f"{url}: {status}")
     if 300 <= status < 400:
         raise ProviderError(f"{host} sends FrameTxt to another address. Enter that address instead.", f"{url}: {status}")
     return status, body

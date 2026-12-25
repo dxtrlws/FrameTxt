@@ -241,6 +241,7 @@ def test_upgrading_keeps_cards(tmp_path, start):
     if "auth_session" in tables:
         assert con.execute("select username, password_hash from app_user").fetchall() == [("owner", "x")]
         assert con.execute("select user_id, token_hash, expires_at from auth_session").fetchall() == [(user, "t" * 64, "2027-01-01 00:00:00")]
+        assert con.execute("select signed_in_with from auth_session").fetchall() == [("password",)]
     for table in ("linked_identity", "sign_in_attempt"):
         assert con.execute(f"select count(*) from {table}").fetchone() == (0,)
         assert [r[2] for r in con.execute(f"pragma foreign_key_list({table})")] == ["app_user"]

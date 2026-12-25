@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
-import { api, ApiError } from "../api";
+import { useEffect, useState, type FormEvent } from "react";
+import { api, ApiError, type AuthStatus } from "../api";
+import { navigate, useSearch, useShownAgain } from "../router";
 import { Button, Logo } from "../ui";
 
 export const RESET_COMMAND = "frametxt reset-password";
@@ -44,20 +45,56 @@ export function PasswordInput({
   );
 }
 
+const alertClass = "rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text";
 export const inputClass = "w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-sm text-text outline-none focus:border-accent";
 
-export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+/** Why signing in at the provider didn't work, by the short code the server gives (`Problem` in oidc.py). */
+const PROBLEMS = new Map<string, (name: string) => string>([
+  ["unreachable", (name) => `Couldn't reach ${name}. Use your password instead.`],
+  ["cancelled", (name) => `You didn't finish signing in at ${name}.`],
+  ["expired", () => "That sign-in took too long, was already used, or came back to another browser or address."],
+  ["refused", (name) => `That ${name} account can't open FrameTxt.`],
+  ["busy", () => "Too many sign-ins at once. Try again in a moment."],
+  ["provider", (name) => `Signing in with ${name} didn't work. Use your password instead.`],
+]);
+
+function providerProblem(code: string | undefined, name: string): string {
+  return (PROBLEMS.get(code ?? "") ?? PROBLEMS.get("provider")!)(name);
+}
+
+export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provider"]; onSignedIn: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"password" | "provider" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const back = useSearch().get("sign-in"); // back from the provider without getting in
+  const [problem, setProblem] = useState<string | null>(back);
+
+  useEffect(() => {
+    if (back) navigate(window.location.pathname, true); // so it isn't said again later
+  }, [back]);
+  useShownAgain(() => setBusy(null)); // Back from the provider's page
+
+  const withProvider = async () => {
+    setBusy("provider");
+    setError(null);
+    setProblem(null);
+    try {
+      const { url } = await api.post<{ url: string }>("/api/auth/oidc/start", { remember });
+      window.location.assign(url);
+    } catch (err) {
+      setProblem((err instanceof ApiError && err.kind) || "provider");
+      setBusy(null);
+    }
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!username || !password) return;
-    setBusy(true);
+    setBusy("password");
     setError(null);
+    setProblem(null);
     try {
       await api.post("/api/auth/login", { username, password, remember });
       onSignedIn();
@@ -65,8 +102,17 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
       setError(err instanceof ApiError ? err.message : "Couldn't sign in.");
       setPassword("");
     }
-    setBusy(false);
+    setBusy(null);
   };
+
+  const keep = (
+    <label className="flex items-center gap-2.5 text-sm text-text">
+      <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-[var(--color-accent)]" />
+      Keep me signed in for 30 days
+    </label>
+  );
+  // The usual way in stands out; after a problem there, the one that always works.
+  const providerFirst = !!provider && !problem && !error;
 
   return (
     <div
@@ -79,6 +125,23 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
         className="flex w-full max-w-[400px] flex-col gap-5 rounded-2xl border border-line bg-surface p-9 shadow-[0_30px_80px_rgba(0,0,0,0.45)]"
       >
         <h1 className="font-display text-2xl leading-7 font-extrabold tracking-[-0.03em]">Sign in</h1>
+        {provider && (
+          <>
+            {problem && (
+              <p role="alert" className={alertClass}>
+                {providerProblem(problem, provider.name)}
+              </p>
+            )}
+            <Button type="button" variant={providerFirst ? "primary" : "secondary"} busy={busy === "provider"} disabled={!!busy} onClick={() => void withProvider()} className="min-w-0">
+              <span className="truncate">Sign in with {provider.name}</span>
+            </Button>
+            <div className="flex items-center gap-3 text-xs text-muted">
+              <span className="h-px flex-1 bg-line" />
+              or use your password
+              <span className="h-px flex-1 bg-line" />
+            </div>
+          </>
+        )}
         <div className="flex flex-col gap-3.5">
           <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="signin-user">
             Username
@@ -89,7 +152,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
-              autoFocus
+              autoFocus={!providerFirst} // on a phone the keyboard would cover the button
               className={inputClass}
             />
           </label>
@@ -97,22 +160,20 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
             <label htmlFor="signin-password">Password</label>
             <PasswordInput id="signin-password" value={password} onChange={setPassword} autoComplete="current-password" invalid={!!error} />
           </div>
-          <label className="flex items-center gap-2.5 text-sm text-text">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-[var(--color-accent)]" />
-            Keep me signed in for 30 days
-          </label>
+          {!provider && keep}
         </div>
         {error && (
-          <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text">
+          <p role="alert" className={alertClass}>
             {error}
           </p>
         )}
-        <Button type="submit" variant="primary" busy={busy} disabled={!username || !password}>
+        <Button type="submit" variant={providerFirst ? "secondary" : "primary"} busy={busy === "password"} disabled={!!busy || !username || !password}>
           Sign in
         </Button>
+        {provider && <div className="border-t border-line pt-5">{keep}</div>}
       </form>
       <p className="max-w-[400px] text-center text-xs leading-[18px] text-muted">
-        Forgot it? Run <code className="font-mono text-text">{RESET_COMMAND}</code> in the container.
+        Forgot your password? Run <code className="font-mono text-text">{RESET_COMMAND}</code> in the container.
       </p>
     </div>
   );
