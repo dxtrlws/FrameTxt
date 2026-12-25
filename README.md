@@ -201,7 +201,8 @@ encrypted with `secret.key`.
 
 - FrameTxt has one account, made in the first setup step. Passwords are stored only as Argon2id hashes.
 - **Forgot the password?** `docker exec -it frametxt frametxt reset-password` sets a new one, signs out
-  every browser, and ends the link with your sign-in provider if you use one (its details stay, so you only connect again).
+  every browser, and ends the link with your sign-in provider if you use one. On Unraid the container is `FrameTxt`:
+  `docker exec -it FrameTxt frametxt reset-password`.
 - **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
   and (off by default) **Skip sign-in at home** for browsers on your home network. A browser that signs in from
   outside your home network for the first time puts a dot on that page until you say it was you (or sign it out),
@@ -219,9 +220,9 @@ provider lets them in. **Your FrameTxt password always keeps working**, so a pro
 
 With Pocket ID as the example (other providers ask for the same things):
 
-1. In FrameTxt, open it at the address you always use, such as `https://frametxt.example.com`, and go to
-   **Settings → Sign-in and security → Single sign-on → Set up**. Copy the **Return address** it shows. Use FrameTxt's
-   real address, not `localhost`: single sign-on only works at the address you enter here.
+1. Open FrameTxt at the address you always use, such as `https://frametxt.example.com` (not `localhost`), and go to
+   **Settings → Sign-in and security → Single sign-on → Set up**. Check **FrameTxt's address**, because single sign-on
+   only works there, then copy the **Return address**.
 2. In Pocket ID, as an admin, add a client: name it FrameTxt, paste the return address as its **Callback URL**, and
    keep it a confidential client (one with a secret, not a public one). You can turn PKCE on; FrameTxt always uses it.
    Generate a client secret if it doesn't show one, and copy it: you only see it once. Under **Who can sign in**, allow a
@@ -238,8 +239,8 @@ Good to know:
 - **Disconnect** (same page) forgets the provider's details and signs out the other browsers that came in with it.
 - **`frametxt reset-password`** also ends the link and signs out every browser. The provider's details stay, so you only
   connect again.
-- **The settings file** (Settings → Backups and data) leaves single sign-on out, so loading one never changes who can
-  sign in. Database backups do include it.
+- **The settings file** (Settings → Backups and data) leaves single sign-on out, so loading one never changes your provider
+  or the linked account. Database backups do include it.
 - **An `http://` provider** only works on your own network, and what you send it isn't encrypted.
 
 #### A provider with a certificate from your own authority
@@ -249,16 +250,16 @@ list with the public authorities and yours, not just yours, or TMDB and everythi
 
 1. Copy your authority's root certificate (PEM, starting with `-----BEGIN CERTIFICATE-----`) into the `/config` folder as
    `private-ca.crt`.
-2. Make the list:
+2. Make the list (on Unraid the container is `FrameTxt`, so start with `docker exec FrameTxt`):
 
    ```bash
    docker exec frametxt frametxt-entrypoint sh -c 'cat "$(python -m certifi)" /config/private-ca.crt > /config/ca-bundle.pem'
    ```
 
-3. Only then add the variable `REQUESTS_CA_BUNDLE` = `/config/ca-bundle.pem` (under `environment` in
-   `docker-compose.yml`, or as a new variable on Unraid) and run `docker compose up -d`.
+3. Only then add the variable `REQUESTS_CA_BUNDLE` = `/config/ca-bundle.pem`: under `environment` in
+   `docker-compose.yml`, then run `docker compose up -d`. On Unraid, add it as a new variable and click Apply.
 
-FrameTxt then uses that list for everything it connects to. Repeat step 2 now and then after an update, then restart
+FrameTxt then uses that list for everything it connects to, except email notifications. Repeat step 2 now and then after an update, then restart
 FrameTxt, so the public authorities stay current.
 
 ### Update
