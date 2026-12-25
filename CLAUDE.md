@@ -89,7 +89,8 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     and in rows. An attempt (`sign_in_attempt`) is used up and committed before the provider is asked anything, and every
     check on the ID token is in `_signed_claims` / `_checked`. Linking also ends when the password changes meanwhile
     (`still_allowed`). `linked_identity` is the owner's one identity: issuer and subject, the label is only shown. Never
-    log a code, a token or the provider's own words (a refused account's label is the exception: History names it).
+    log a code, a token or the provider's own words (except a refused account's label, which History names, and an issuer
+    that doesn't match the saved one).
     `/api/auth/oidc/callback` is open, and only ever goes on to Settings or the sign-in page. Both ways in start their
     session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was, and the
     session and its `signed_in` / `sign_in_refused` event keep the provider's name as it was then (`provider_name`, `provider`). Refusals have lines of

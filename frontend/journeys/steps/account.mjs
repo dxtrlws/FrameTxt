@@ -47,3 +47,18 @@ export async function signInWithPassword(page) {
   await signInButton(page).click();
   await signOutButton(page).waitFor();
 }
+
+/** Another browser, which FrameTxt calls "Safari on iPhone". Close its context when done. */
+export async function openPhone(page) {
+  const context = await page.context().browser().newContext({
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+  });
+  return context.newPage();
+}
+
+export async function signInWithProvider(page, base) {
+  await page.goto(base);
+  await providerButton(page).click();
+  await page.getByRole("link", { name: "Continue as Dexter" }).click();
+  await signOutButton(page).waitFor();
+}

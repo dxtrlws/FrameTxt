@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo, type SignedInBrowser, type SignedInWith } from "../api";
 import { formatDate, formatWhen } from "../time";
 import { Banner, Button, caps, cx, Spinner, Toggle } from "../ui";
-import { SingleSignOnSection } from "./SettingsSingleSignOn";
+import { SingleSignOnSection, useSingleSignOn } from "./SettingsSingleSignOn";
 import { PasswordInput } from "./SignIn";
 
 type Account = {
@@ -43,6 +43,9 @@ export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void
   const [signIns, setSignIns] = useState<SignIn[] | null>(null);
   const [message, setMessage] = useState<Message>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const singleSignOn = useSingleSignOn();
+  const [disconnecting, setDisconnecting] = useState<"asked" | "not me" | null>(null); // from its button, or from HeadsUp
+  const linkedTo = singleSignOn.sso?.linked ? singleSignOn.sso.name : null;
 
   const load = () => {
     api.get<Account>("/api/auth/account").then(setAccount).catch(() => undefined);
@@ -70,13 +73,24 @@ export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void
             key={s.id}
             browser={s}
             signIns={signIns ?? []}
+            linkedTo={linkedTo}
             onDone={load}
-            onNotMe={() => setPasswordOpen(true)}
+            onChangePassword={() => setPasswordOpen(true)}
+            onDisconnect={() => setDisconnecting("not me")}
             setMessage={setMessage}
           />
         ))}
       <AccountSection account={account} onChanged={load} setMessage={setMessage} open={passwordOpen} setOpen={setPasswordOpen} />
-      <SingleSignOnSection onChanged={load} />
+      <SingleSignOnSection
+        state={singleSignOn}
+        disconnecting={!!disconnecting}
+        setDisconnecting={(open) => setDisconnecting(open ? "asked" : null)}
+        onDisconnected={(name) => {
+          if (disconnecting === "not me")
+            setMessage({ tone: "info", text: `${name} was disconnected. Check your account there too: someone else may be using it.` });
+          load();
+        }}
+      />
       <HomeSection home={home} setHome={setHome} setMessage={setMessage} />
       <SessionsSection account={account} onChanged={load} setMessage={setMessage} />
       <RecentSignIns signIns={signIns} />
@@ -382,14 +396,19 @@ function DeviceIcon({ kind }: { kind: SignedInBrowser["device"] }) {
 function HeadsUp({
   browser: b,
   signIns,
+  linkedTo,
   onDone,
-  onNotMe,
+  onChangePassword,
+  onDisconnect,
   setMessage,
 }: {
   browser: SignedInBrowser;
   signIns: SignIn[];
+  /** The provider's name while an account there can open FrameTxt. */
+  linkedTo: string | null;
   onDone: () => void;
-  onNotMe: () => void;
+  onChangePassword: () => void;
+  onDisconnect: () => void;
   setMessage: (m: Message) => void;
 }) {
   const [busy, setBusy] = useState<"yes" | "no" | null>(null);
@@ -397,6 +416,14 @@ function HeadsUp({
   const at = signIns.findIndex((r) => r.kind === "signed_in" && r.ip === b.ip && Math.abs(Date.parse(r.at) - Date.parse(b.created_at)) < 5_000);
   const before = at >= 0 ? signIns.slice(at + 1).find((r) => r.kind !== "refused") : undefined;
   const tries = before && before.kind === "wrong_password" && before.ip === b.ip ? before.tries : 0;
+
+  // How to close the way it came in. A new password wouldn't stop the provider, which may be disconnected already.
+  const [thenWhat, advice, goOn] =
+    b.signed_in_with === "password"
+      ? [" and change my password", " Change your password so it can't sign in again.", onChangePassword]
+      : linkedTo
+      ? [` and disconnect ${linkedTo}`, ` Disconnect ${linkedTo} so it can't sign in again.`, onDisconnect]
+      : ["", "", () => undefined];
 
   const yes = async () => {
     setBusy("yes");
@@ -413,8 +440,8 @@ function HeadsUp({
     setBusy("no");
     try {
       await api.del(`/api/auth/sessions/${b.id}`);
-      setMessage({ tone: "info", text: `${b.browser} was signed out. Change your password so it can't sign in again.` });
-      onNotMe();
+      setMessage({ tone: "info", text: `${b.browser} was signed out.${advice}` });
+      goOn();
       onDone();
     } catch (err) {
       setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Couldn't sign that browser out." });
@@ -427,7 +454,7 @@ function HeadsUp({
       <div className="flex flex-col gap-1">
         <span className="text-[15px] font-semibold">A new browser signed in from outside your home network</span>
         <span className="text-[13px] leading-5 text-soft">
-          {b.browser}, {formatWhenLower(b.created_at)}
+          {b.browser}, {formatWhenLower(b.created_at)} {withWhat(b.signed_in_with, b.provider)}
           {b.ip && (
             <>
               {" "}from <span className="font-mono text-xs">{b.ip}</span>
@@ -447,7 +474,7 @@ function HeadsUp({
           className="inline-flex items-center justify-center gap-2 rounded-full bg-failed/15 px-4 py-2.5 text-sm font-semibold text-failed transition-colors hover:bg-failed/25 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy === "no" && <Spinner />}
-          No: sign it out and change my password
+          No: sign it out{thenWhat}
         </button>
       </div>
     </section>

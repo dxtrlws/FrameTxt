@@ -74,7 +74,7 @@ function describe(e: EventRow): { title: string; note?: string } {
     case "sign_in_failed":
       return { title: "Wrong password", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "sign_in_refused":
-      return { title: `Refused ${d.username || "an account"} from your sign-in provider`, note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+      return { title: `Refused ${d.username || "an account"} from ${d.provider || "your sign-in provider"}`, note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "sign_in_blocked":
       return { title: "Made to wait after too many wrong tries", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "confirmed_browser":

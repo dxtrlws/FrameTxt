@@ -428,3 +428,14 @@ def test_a_new_browser_from_outside_sends_a_message(client, notifications_stay_h
     assert home.post(f"/api/auth/sessions/{phone['id']}/confirm").status_code == 200
     assert _login(_browser(client, "198.51.100.23", PHONE)).status_code == 200
     assert len(notifications_stay_here) == 1
+
+
+def test_signing_in_never_waits_for_a_name_lookup(client, monkeypatch):
+    """It would wait with the database locked: Docker Desktop's names are looked up when FrameTxt starts."""
+    from app import auth
+
+    _setup(client)
+    asked = []
+    monkeypatch.setattr(auth, "_resolve", lambda name: asked.append(name) or [])
+    assert _login(_browser(client, "198.51.100.23", PHONE)).status_code == 200
+    assert asked == []

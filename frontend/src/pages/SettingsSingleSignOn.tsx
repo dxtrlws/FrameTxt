@@ -37,7 +37,7 @@ const PROBLEMS = new Map<string, (name: string) => string>([
   ["provider", (name) => `Signing in at ${name} didn't work, and the log says why.`],
 ]);
 
-function useSingleSignOn() {
+export function useSingleSignOn() {
   const [sso, setSso] = useState<SingleSignOn | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
@@ -148,9 +148,17 @@ function DisconnectDialog({ name, linked, onClose, onDone }: { name: string; lin
   );
 }
 
-export function SingleSignOnSection({ onChanged }: { onChanged: () => void }) {
-  const { sso, setSso, loadError } = useSingleSignOn();
-  const [disconnecting, setDisconnecting] = useState(false);
+export function SingleSignOnSection({
+  state: { sso, setSso, loadError },
+  disconnecting,
+  setDisconnecting,
+  onDisconnected,
+}: {
+  state: ReturnType<typeof useSingleSignOn>;
+  disconnecting: boolean;
+  setDisconnecting: (open: boolean) => void;
+  onDisconnected: (name: string) => void;
+}) {
   const movedParam = useSearch().get(MOVED_PARAM);
   const sentBack = !!movedParam && !!sso && isElsewhere(sso.address);
 
@@ -199,7 +207,7 @@ export function SingleSignOnSection({ onChanged }: { onChanged: () => void }) {
             onDone={(now) => {
               setSso(now);
               setDisconnecting(false);
-              onChanged();
+              onDisconnected(sso.name);
             }}
           />
         )}

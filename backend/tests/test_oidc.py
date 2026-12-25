@@ -65,7 +65,7 @@ def test_details_are_saved_and_found_again(client):
     now = client.get(URL)
     assert now.json() == {
         "saved": True, "name": "Pocket ID", "issuer": "https://id.example.com", "client_id": "k3Jx9vQ2", "has_secret": True,
-        "address": "https://frametxt.example.com", "return_address": "https://frametxt.example.com/api/auth/oidc/callback",
+        "address": "https://frametxt.example.com",
         "return_path": "/api/auth/oidc/callback", "insecure": False, "linked": None,
     }
 
@@ -172,7 +172,7 @@ def test_empty_details_are_refused(client, field):
 def test_frametxts_address_is_tidied(client, typed, kept):
     r = client.put(URL, json=details(address=typed), headers={**H, "Host": "evil.example", "X-Forwarded-Host": "evil.example"})
     assert r.status_code == 200
-    assert r.json()["address"] == kept and r.json()["return_address"] == kept + "/api/auth/oidc/callback"
+    assert r.json()["address"] == kept
 
 
 @pytest.mark.parametrize("address", [
@@ -296,7 +296,7 @@ def try_it(client, issuer):
 def test_finds_the_provider(client, provider):
     r = try_it(client, provider.issuer)
     assert r.status_code == 200
-    assert r.json() == {"host": provider.issuer.removeprefix("http://"), "insecure": True}
+    assert r.json() == {"host": provider.issuer.removeprefix("http://")}
     assert client.get(URL).json()["saved"] is False  # only looks
 
 

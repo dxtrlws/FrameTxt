@@ -1,4 +1,4 @@
-import { CLIENT_ID, connect, fillInProvider, makeAccount, PASSWORD, providerButton, signOutButton } from "./steps/account.mjs";
+import { CLIENT_ID, connect, fillInProvider, makeAccount, openPhone, PASSWORD, signInWithProvider } from "./steps/account.mjs";
 
 /** The owner renames the provider, sees what changing the client ID would do, and disconnects. */
 export default async function disconnectProvider({ page, base, provider, expect }) {
@@ -6,14 +6,8 @@ export default async function disconnectProvider({ page, base, provider, expect 
   await makeAccount({ page, base });
   await connect({ page, base, provider, expect });
 
-  const phoneContext = await page.context().browser().newContext({
-    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
-  });
-  const phone = await phoneContext.newPage();
-  await phone.goto(base);
-  await providerButton(phone).click();
-  await phone.getByRole("link", { name: "Continue as Dexter" }).click();
-  await signOutButton(phone).waitFor();
+  const phone = await openPhone(page);
+  await signInWithProvider(phone, base);
 
   // Both lists say how each browser got in.
   await page.reload();
@@ -38,7 +32,7 @@ export default async function disconnectProvider({ page, base, provider, expect 
   await expect(page.getByText("Home ID · connected")).toBeVisible();
 
   // Disconnect names the phone, wants the password, and only signs the phone out.
-  await page.getByRole("button", { name: "Disconnect" }).click();
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click(); // not the one in "Was this you?"
   const dialog = page.getByRole("alertdialog", { name: "Disconnect Home ID?" });
   await expect(dialog).toContainText("Safari on iPhone signed in with it and will be signed out.");
   await expect(dialog).toContainText("This browser stays signed in");
@@ -55,7 +49,7 @@ export default async function disconnectProvider({ page, base, provider, expect 
   await phone.reload();
   await phone.getByLabel("Username").waitFor();
   await expect(phone.getByRole("button", { name: /Sign in with/ })).toHaveCount(0);
-  await phoneContext.close();
+  await phone.context().close();
 
   await page.goto(setup); // still signed in, and nothing is left of the old details
   await expect(page.getByLabel("FrameTxt's address")).toHaveValue(base);

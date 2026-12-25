@@ -43,7 +43,6 @@ def _info(db: Session) -> dict[str, Any]:
         "client_id": p.client_id if p else "",
         "has_secret": oidc.client_secret(db) is not None,
         "address": p.address if p else "",
-        "return_address": p.return_address if p else "",
         "return_path": oidc.RETURN_PATH,
         "insecure": p is not None and oidc.is_insecure(p.issuer),
         "linked": {"label": identity.label, "since": auth.iso(identity.linked_at)} if identity else None,
@@ -126,7 +125,7 @@ def test(body: TestBody) -> dict[str, Any]:
         raise HTTPException(422, str(exc)) from exc
     except oidc.ProviderError as exc:
         raise HTTPException(502, str(exc)) from exc
-    return {"host": oidc.host_of(issuer), "insecure": oidc.is_insecure(issuer)}
+    return {"host": oidc.host_of(issuer)}
 
 
 def _send_there(request: Request, response: Response, url: str, browser: str) -> dict[str, str]:

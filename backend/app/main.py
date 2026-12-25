@@ -72,6 +72,7 @@ async def lifespan(_app: FastAPI):
         changelog.note_fresh_install(db)
         if done and done["action"] == "restore":
             events.log(db, "settings", "database_restored", None, name=done["name"], saved=done["saved"])
+    auth.docker_desktop_networks()  # remembered from here on
     recover_interrupted_jobs()
     worker.recover()
     local_thumbs.recover_interrupted()

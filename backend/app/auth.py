@@ -37,7 +37,7 @@ from . import settings_store
 from .db import write_alone
 from .models import AuthSession, User, utcnow
 
-ENFORCE = True  # the tests turn this off for everything but test_auth.py
+ENFORCE = True  # the tests turn this off for everything but test_auth.py and test_oidc.py
 
 COOKIE = "frametxt_session"
 CSRF_HEADER = "x-frametxt"
@@ -429,8 +429,9 @@ def _kernel_release() -> str:
 def docker_desktop_networks() -> tuple[Network, ...]:
     """Docker Desktop's VM network, found from the names it gives containers (so a changed range is found too),
     and its default range when the kernel is Docker Desktop's (LinuxKit) even if the names don't answer. Like
-    `container_gateways`, an address there proves nothing about where a browser is. Looked up once: the range
-    only changes when Docker Desktop restarts, which restarts the container too."""
+    `container_gateways`, an address there proves nothing about where a browser is. Looked up once, when FrameTxt
+    starts (a sign-in would wait for DNS with the database locked): the range only changes when Docker Desktop
+    restarts, which restarts the container too."""
     nets: set[Network] = {
         ipaddress.ip_network(f"{addr}/24", strict=False) for name in DOCKER_DESKTOP_NAMES for addr in _resolve(name)
     }
