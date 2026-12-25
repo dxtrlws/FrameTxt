@@ -29,7 +29,24 @@ shows with the card. Then it syncs again (the card must still count as sent), re
 server with the rest as other servers, sends one card to all of them and restores it.
 
 It uses its own empty FrameTxt, so the one in your browser stays as it is. If a check fails, FrameTxt's log is in
-`data/logs/`. A server that isn't ready says `SKIPPED`, which is not a pass.
+`data/logs/`. A server that isn't running or ready says `SKIPPED`, which is not a pass. One you ask for by name has to be
+running.
+
+## Check an update
+
+```bash
+testenv/upgrade.sh          # the latest release to this checkout
+testenv/upgrade.sh 2.3.1    # from that release
+```
+
+It makes an account on the published version, starts this checkout on the same data, and checks that the browser is still
+signed in, the password works and the database is updated. There are no shows or cards in it.
+
+## Keep a copy to try
+
+`testenv/copy.sh` runs this checkout at <http://localhost:8790>, with your own servers if you connect them. Run it again
+after changing code: it replaces the copy and keeps its database and pictures. The options are at the top of the script.
+It uses the same port as the FrameTxt below, so stop one first or set `COPY_PORT`.
 
 ## Try it by hand
 

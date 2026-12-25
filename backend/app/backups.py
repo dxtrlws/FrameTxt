@@ -1,5 +1,5 @@
 """Copies of the database in /config/backups: one before every update that changes the database, and
-one a day (Settings → Storage and stats lists them, and "Back up now" makes one).
+one a day (Settings → Backups and data lists them, and "Back up now" makes one).
 
 Copies use SQLite's own backup, so they are whole and consistent while FrameTxt is running.
 Files are named `frametxt-<kind>-<when>[-<revision>].db`:

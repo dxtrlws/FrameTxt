@@ -8,9 +8,7 @@ the minor version and `latest`.
 
 1. **On `main`, everything merged,** each feature branch reviewed (`code-review` skill) before it was. `git pull` and check
    `docs/STATUS.md` is current.
-2. **Checks pass locally:**
-   - the full tests and the ruff command from `CLAUDE.md`
-   - `cd frontend && npm ci && npm run typecheck && npm run build && npm run test:pixels && npm run test:browser`
+2. **Checks pass locally:** `scripts/check.sh`
 3. **Version:** set `__version__` in `backend/app/__init__.py` and `version` in `frontend/package.json`
    (and the two `version` lines at the top of `frontend/package-lock.json`) to the new version (e.g. `1.0.0`).
    **Changelog:** `backend/app/changelog.md` needs an entry for it, `## 1.0.0 · <date>`, short and plain. It's
@@ -18,7 +16,7 @@ the minor version and `latest`.
    (`test_shipped_changelog_has_this_version` fails without it). An entry for a version that isn't out yet stays
    hidden. Commit: `Release 1.0.0`.
 4. **Try the image:** `docker compose up -d --build` on a test machine; sign in, lay out a show, send
-   one card to Plex, restore it.
+   one card to Plex, restore it. `testenv/upgrade.sh` checks the update from the latest release.
 5. **Tag and push:** `git tag v1.0.0 && git push origin main v1.0.0`. Watch the "Release image" run in
    GitHub Actions.
 6. **First release only:** in GitHub → Packages → frametxt → Package settings, set the visibility to
@@ -29,7 +27,8 @@ the minor version and `latest`.
    each `- ` line under its `### New` / `### Fixed` / `### Changed` headings before they update (other headings,
    sub-points and paragraphs stay on GitHub), so keep those headings.
 8. **Check the published image:** `docker pull ghcr.io/dxtrlws/frametxt:1.0.0`, start it with the
-   compose file from `main`, and open the web UI.
+   compose file from `main`, and open the web UI. `testenv/upgrade.sh <version before> ghcr.io/dxtrlws/frametxt:1.0.0`
+   checks the update to it.
 
 ## Version numbers
 

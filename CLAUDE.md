@@ -36,77 +36,22 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     Settings → New episodes, "When a new episode arrives": off / review / send (`sync.auto_layout` + `library.auto_apply`).
     Sending without review (`worker._auto_apply`) is only for layouts a sync queued for new episodes (`auto`), never ones
     started by hand.
-  - `plex_apply.py`: send a card to Plex (backup original → upload → lock), restore (re-upload original → unlock), and
-    `check_applied` after each sync (cards changed in Plex go back to review as stale; one replaced again after being
-    sent again is `taken_over`: out of Review, not checked or sent in bulk, only sent again one by one). `what_replaced`
-    reads which Plex picture is selected (another app's upload, media folder, agent). Jobs `apply` / `restore` run in
-    `worker.py` next to `layout`. API in `api_plex.py`.
-  - `kometa.py` + `api_kometa.py`: Settings → Media server → Kometa and labels (Plex only, off by default). A send takes
-    the `Overlay` label off and adds `FrameTxt` (`card.label_changes`, `episode_link.label_changes`), Restore undoes it,
-    and the change check keeps a card Kometa drew its badges on as sent (`kometa_redrawn`). docs/Kometa-Plan.md.
-  - `aura.py` + `api_aura.py`: Settings → AURA (off by default; off changes nothing). Reads which episodes have an artist's
-    title card from AURA (read only; API as in its v1.2.0 source) after each sync, into `artist_card` and `show.aura_sets`.
-    Ask everything through `Cover`: *covered* = the server really shows the artist's card, not `episode.own_card` (someone
-    picked or worked on FrameTxt's) and not `show.aura_off`; *waiting* = the show has a set, no card yet, still in the wait
-    since `first_seen_at`. Bulk layouts, approvals and sends leave both alone (`worker._layout_skip`); one by hand works and
-    sets `own_card`. An artist's card over a sent one: status `artist` (FrameTxt's kept, out of Review), or `stale` for a
-    pick in Ask me each time and whenever FrameTxt's was picked before. *To pick* (`Cover.to_pick`, `artist_pick` in the
-    API) = in Review while the server shows the artist's, whatever `own_card` says: only `/api/cards/{id}/pick` (or a send
-    of that one card) settles it. Approve answers 409, everything done in bulk skips it (`Cover.hands_off`; a send queued
-    earlier or tried again stops too), and editing or laying out isn't picking. `aura.arrived` looks once more right before
-    a send without review; if AURA can't be read then, the card waits in Review. AURA not answering keeps what was last known and never fails a sync.
-    Other servers (`servers/links.py`, link state `artist`): AURA doesn't say where it put a card, so the server's picture
-    is compared with the artist's image and FrameTxt's card (`_is_artists`, `plex_apply.part_diff`). Only the main server
-    decides *covered*; another one showing the artist's card never sends a card to Review, and only a send of that one
-    card by hand goes over it. When it can't be told, everything stays as it was. That send backs the artist's card up
-    in place of an older original (`in_original`, None when AURA couldn't be asked; nothing is sent when it can't be), and
-    Restore brings it back (on Tofa uploaded again unless it shows by itself; it can be tried again while another
-    server still has FrameTxt's, whatever its status: `worker.restorable`). A show that ignores AURA gets the same backup; its Use AURA again
-    offers to put the artist's cards back (`worker.over_artists`). Episodes AURA has a card for are looked at where nothing was sent too, for
-    the show page's badges (`artist_there`, `main_artist_state`); a long look says how far it is (`aura.show_progress`).
-    Frontend: `artist.tsx` (shared bits), `PickCard.tsx` (the choice, in place of the editor), `SettingsAura.tsx`,
-    `ArtistCard.tsx` (the card's page while its status is `artist`), `MatchArtist.tsx` (`/shows/:id/match`: `ai/style_ai.match_style`, always one AI request, only on the button).
-  - `local_thumbs.py`: Settings → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is
-    also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file
-    FrameTxt didn't write is copied into `/assets` first and put back; one changed since is left alone. Problems never
-    fail the Plex job (`episode.local_thumb_error`). Needs `/media` mounted read-write.
+  - Sending to Plex, Jellyfin, Emby and Tofa: `plex_apply.py`, `servers/`, `kometa.py`, `local_thumbs.py`. Read
+    `docs/dev/media-servers.md` before changing how a card is sent, restored or checked.
+  - Artists' cards: `aura.py`. Read `docs/dev/aura.md` before changing it, and before adding anything done in bulk (lay
+    out, approve, send) or a card status: those must leave artists' cards alone.
   - `imaging/check.py`: the layout rules (margins, top limit, width: 40%, up to 50% for a long title, faces) and contrast.
     A hand edit is checked against them and always saved; the editor only shows what it breaks.
-  - API routers: `api.py`, `api_layout.py`, `api_settings.py`, `api_style.py`, `api_cards.py` (editor drafts, checks,
-    versions, approve, review list, fonts/stills/art for the browser preview), `api_storage.py`.
-  - `auth.py` + `api_auth.py` + `cli.py`: sign-in (one owner account, Argon2id, session cookie, home-network
-    bypass, `frametxt reset-password`). `main.guard` locks every /api route except `OPEN`; changes need the
-    `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
-    Tests run with `auth.ENFORCE` off except `test_auth.py` and `test_oidc.py`.
-  - `oidc.py` + `api_oidc.py`: Settings → Sign-in and security → Single sign-on, the one sign-in provider (words in
-    `GLOSSARY.md`, decisions in issue #99). Settings under `oidc.`, never in the settings file (nor is
-    anything under `auth.`: `data_io._left_out`). Changes need the password
-    (`api_auth.confirm_password`). `check_issuer` allows `http://` only on private addresses; provider errors are
-    `ProviderError` (plain message to the page, reason to the log, short code when the browser comes back, turned into
-    a sentence by `PROBLEMS` in `SettingsSingleSignOn.tsx` or `SignIn.tsx`). Tests use `tests/fakeoidc.py`.
-  - `oidc_flow.py`: the trip to the provider and back (code flow with PKCE), for linking (`attempt.user_id` set) and
-    signing in. Anyone can start a sign-in (`/api/auth/oidc/start` is open), so those are limited per address, at once,
-    and in rows. An attempt (`sign_in_attempt`) is used up and committed before the provider is asked anything, and every
-    check on the ID token is in `_signed_claims` / `_checked`. Linking also ends when the password changes meanwhile
-    (`still_allowed`). `linked_identity` is the owner's one identity: issuer and subject, the label is only shown. Never
-    log a code, a token or the provider's own words (except a refused account's label, which History names, and an issuer
-    that doesn't match the saved one).
-    `/api/auth/oidc/callback` is open, and only ever goes on to Settings or the sign-in page. Both ways in start their
-    session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was, and the
-    session and its `signed_in` / `sign_in_refused` event keep the provider's name as it was then (`provider_name`, `provider`). Refusals have lines of
-    their own in Recent sign-ins (`_recent`), so strangers can't push real sign-ins out.
-    Single sign-on only works at the saved `oidc.address`: at another one the sign-in page goes to `<address>/?sign-in=start`
-    (which starts right away) and setup saves, then goes on there. Never build an address from the request.
-    What ends the link: Disconnect (forgets the details too), another issuer or client ID, and `reset-password` (keeps the
-    details). The first two sign out the browsers that came in with it, except the one in use. Whatever starts a session
-    or a link after looking something up does it under `db.write_alone` (after a password check: `auth.still_holds`).
+  - API routers: `api.py` and one `api_<area>.py` per area. The docstring at the top says which pages use it.
+  - Sign-in: `auth.py`, `oidc.py`, `oidc_flow.py`, `cli.py`. Read `docs/dev/sign-in.md` before changing them, and before
+    adding anything that changes how people sign in.
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting
     (`notify.targets`); `notify.send(event, …)` sends in a thread to each, only for events that are on. Problems use
     `problem(key)` / `fixed(key)` (once each); new cards from a sync wait for the last layout (`note_ready`,
     `flush_ready`). Tests patch `notify.deliver` (`conftest.notifications_stay_here`).
-  - `backups.py`: copies of the database in `/config/backups` (SQLite backup API): one at start-up before migrations
-    when the database is behind (`update`), one a day (`daily`, `BackupScheduler`), and "Back up now" (`manual`) in
-    Settings → Storage and stats; the newest 5 / 7 / 5 are kept. Restoring is by hand (stop, copy, start).
+  - `backups.py`: copies of the database in `/config/backups`, before an update, daily and by hand (its docstring has the
+    kinds). `api_data.py` + `data_io.py`: Settings → Backups and data (going back to a backup, the settings file, Restore
+    all, Start over).
   - `applog.py` + `api_logs.py`: the app log (Settings → Logs, `/settings/logs`; old `/logs` links redirect). Everything logged goes to `docker logs` and
     `/config/logs/frametxt.log` (2 MB × 5, no request lines); every `events.log` is also a log line with its details.
     History is the short record; log *why* there (e.g. `check_applied` logs each card's path and picture difference).
@@ -132,26 +77,19 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 
 ## Commands
 
-- Tests (full, in Docker): `docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx pytest-xdist && pytest -q -n auto"`
-  (`-e PUID=` keeps it root so pip can install; `docker/entrypoint.sh` otherwise drops to `PUID:PGID`. Not
-  `docker compose run`: the compose file makes the container read-only, so pip can't install there.)
-- Backend tests without FastAPI installed skip the API/pipeline tests (`test_api.py`, `test_pipeline.py`, `test_imports.py`).
-  Run the full suite before saying something works.
-- Lint: `ruff check backend/app backend/tests` (rules in `ruff.toml`)
-- Frontend: `cd frontend && npm run typecheck && npm run build`
+- Every check GitHub runs: `scripts/check.sh`, or some of them: `scripts/check.sh lint backend` (lint, backend, typecheck,
+  build, pixels, browser). One line each, output only on failure. Run them all before saying something works.
+  - First time: `npx playwright install chromium` in `frontend/`. Python is `backend/.venv` or `FRAMETXT_PYTHON`; without
+    FastAPI in it the API and pipeline tests are skipped.
+  - `pixels`: the browser preview against the server's picture. `npm run test:pixels -- --images` keeps pictures in
+    `frontend/pixel-diffs/`.
+  - `browser`: the journeys in `frontend/journeys/` (sign-in only so far), each on its own empty FrameTxt with a fake
+    sign-in provider (`backend/tests/browser_server.py`). A failed one leaves a screenshot in `frontend/journey-failures/`.
+- Backend tests in Docker: `docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx pytest-xdist && pytest -q -n auto"`
+  (`-e PUID=` keeps it root so pip can install. Not `docker compose run`: that container is read-only.)
+- Real servers and a real sign-in provider, an update from a published version (`testenv/upgrade.sh`), and a copy to try by
+  hand that keeps its data (`testenv/copy.sh`): `testenv/README.md`.
 - Release: `docs/RELEASE.md`; pushing a `v*.*.*` tag publishes the image (ask Dexter first).
-- Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
-  `npx playwright install chromium`; `--images` keeps pictures in `frontend/pixel-diffs/`). Uses `backend/.venv`
-  or `FRAMETXT_PYTHON`.
-- Browser tests (sign-in only so far): `cd frontend && npm run test:browser` (same first-time step and Python). It builds
-  the web UI and runs each journey in `frontend/journeys/` in headless Chromium on its own empty FrameTxt
-  (`backend/tests/browser_server.py`: sign-in guard on, a fake sign-in provider next to it, can't reach anything but
-  this machine). Shared steps are in `frontend/journeys/steps/`. A failed one leaves a screenshot in
-  `frontend/journey-failures/`.
-- Real Plex, Jellyfin, Emby, Tofa and Dex to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
-  or `plex_apply.py`, in `testenv/`: `docker compose build frametxt && docker compose run --rm tools check` (it tests
-  the built image, so build first). It sends a card to each server and restores it. Dex, a real sign-in provider for
-  single sign-on, is there too: tried by hand, with the steps in that README.
 - Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.
 
 ## Conventions
@@ -177,7 +115,8 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
 - Migrations run with foreign keys off (`migrations/env.py`): a batch table rebuild with them on deletes every row
   pointing at that table. A new migration needs `test_upgrading_keeps_cards` to cover its revision.
-- A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out.
+- A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out. Changes need the
+  `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
 - UI copy: short, plain English, no jargon.
 - Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
 - Git: work on a feature branch. When it's finished, run the `code-review` skill on it and fix what it finds, then Dexter

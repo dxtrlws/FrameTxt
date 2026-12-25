@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import os
 import random
+import socket
 import subprocess
 import sys
 import tempfile
@@ -653,6 +654,15 @@ def _keep_log(app: FrameTxt, name: str) -> None:
 # -- running them ----------------------------------------------------------------------------
 
 
+def running(kind: str) -> bool:
+    """Whether the server's container is up: Docker only knows the names of the ones that are."""
+    try:
+        socket.gethostbyname(kind)
+    except OSError:
+        return False
+    return True
+
+
 class Step:
     last = "start"
 
@@ -670,12 +680,13 @@ def report(name: str, fn) -> str:
         result, note = "skipped", str(exc)
     except Exception as exc:  # any surprise is a failed check, and the others still run
         result, note = "failed", f"at \"{step.last}\": {exc if isinstance(exc, Failed) else repr(exc)}"
-    print(f"{result.upper():8} {name:9} {time.monotonic() - start:4.0f} s  {note}", flush=True)
+    print(f"{result.upper():8} {name:9} {time.monotonic() - start:4.0f} s  {note}\n", end="", flush=True)
     return result
 
 
 def main() -> int:
-    command, kinds = (sys.argv[1] if len(sys.argv) > 1 else "status"), sys.argv[2:] or list(URLS)
+    command, named = (sys.argv[1] if len(sys.argv) > 1 else "status"), sys.argv[2:]
+    kinds = named or list(URLS)
     if command not in ("setup", "tofa", "check", "status") or any(k not in URLS for k in kinds):
         print(__doc__, f"\nServers: {', '.join(URLS)}")
         return 2
@@ -688,12 +699,21 @@ def main() -> int:
         jobs = {k: (lambda step, k=k, port=8800 + i: check_one(k, port, step)) for i, k in enumerate(kinds)}
     else:
         jobs = {k: (lambda step, k=k: f"{client(k).identity().version}, {scanned(client(k))} episodes") for k in kinds}
+
+    def job(kind: str, step) -> str | None:
+        if not running(kind):
+            # One asked for by name has to be there; without names it's every server that is.
+            raise (Failed if named else Skip)(f"not running: `docker compose up -d {kind}`")
+        return jobs[kind](step)
+
     with ThreadPoolExecutor(len(jobs)) as pool:
-        results = dict(zip(jobs, pool.map(lambda j: report(*j), jobs.items()), strict=True))
+        results = dict(zip(jobs, pool.map(lambda k: report(k, lambda step: job(k, step)), jobs), strict=True))
     if command == "check":
         up = [k for k, r in results.items() if r != "skipped"]
         if len(up) > 1:
             results["together"] = report("together", lambda step: check_together(up, 8810, step))
+    if "ok" not in results.values():
+        return 1  # nothing was tried, so nothing passed
     return 1 if "failed" in results.values() else 0
 
 
