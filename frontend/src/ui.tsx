@@ -17,6 +17,27 @@ export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
 
+/** The small capitals above a section in Settings. */
+export const caps = "font-sans text-[11px] font-semibold tracking-[0.12em] uppercase text-muted";
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Over plain http (most home setups) the clipboard API isn't there; the old way still works.
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
 export function LogoMark({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size * 0.74} viewBox="0 0 30 22" fill="none" aria-hidden>
@@ -58,6 +79,30 @@ export function Button({ variant = "secondary", busy, className, children, disab
       {busy && <Spinner />}
       {children}
     </button>
+  );
+}
+
+/** A centred window. Escape and a click outside close it unless `busy`. */
+export function Dialog({ title, onClose, busy, children, buttons }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode; buttons: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, busy]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 sm:p-8" onClick={() => !busy && onClose()}>
+      <div
+        role="alertdialog"
+        aria-modal
+        aria-label={title}
+        className="flex max-h-full w-[560px] max-w-full flex-col gap-4 overflow-y-auto rounded-2xl border border-line bg-surface p-7 shadow-[0_24px_64px_rgba(0,0,0,0.5)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="font-display text-[26px] leading-8 font-extrabold tracking-[-0.02em]">{title}</h2>
+        {children}
+        <div className="flex flex-wrap items-center justify-end gap-3 pt-2">{buttons}</div>
+      </div>
+    </div>
   );
 }
 

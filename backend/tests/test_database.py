@@ -137,7 +137,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -237,3 +237,13 @@ def test_upgrading_keeps_cards(tmp_path, start):
     assert con.execute("select distinct in_original from episode_link").fetchall() == [(0,)]
     # 0019: not known whether an original from before was an app's upload
     assert con.execute("select original_uploaded from episode where id = ?", (ep,)).fetchone() == (None,)
+    # 0020: the owner and the signed-in browsers are as they were, and nobody is linked at a sign-in provider yet
+    if "auth_session" in tables:
+        assert con.execute("select username, password_hash from app_user").fetchall() == [("owner", "x")]
+        assert con.execute("select user_id, token_hash, expires_at from auth_session").fetchall() == [(user, "t" * 64, "2027-01-01 00:00:00")]
+        assert con.execute("select signed_in_with from auth_session").fetchall() == [("password",)]
+        # 0021: and none of them came in through a provider with a name
+        assert con.execute("select provider_name from auth_session").fetchall() == [(None,)]
+    for table in ("linked_identity", "sign_in_attempt"):
+        assert con.execute(f"select count(*) from {table}").fetchone() == (0,)
+        assert [r[2] for r in con.execute(f"pragma foreign_key_list({table})")] == ["app_user"]

@@ -16,6 +16,7 @@ import { HealthDot, HealthSettings } from "./SettingsHealth";
 import { LocalThumbsSettings } from "./SettingsLocalThumbs";
 import { PlexSettings } from "./SettingsPlex";
 import { SecuritySettings } from "./SettingsSecurity";
+import { SETUP_PAGE, SingleSignOnSetup } from "./SettingsSingleSignOn";
 import { StorageSettings } from "./SettingsStorage";
 import { DefaultTitleStyle } from "./SettingsTitleStyle";
 
@@ -352,12 +353,14 @@ export function Settings(props: Props) {
       )}
       {section && (
         <div className="flex min-w-0 max-w-[920px] flex-1 flex-col gap-6 px-4 py-5 md:gap-7 md:px-8 md:py-8 xl:px-10 xl:py-9">
-          {!split && (
+          {!split && path !== SETUP_PAGE && (
             <Link href="/settings" className="-mb-2 self-start text-sm font-semibold text-muted hover:text-text">
               ‹ Settings
             </Link>
           )}
-          {away ? null : OWN_HEADER.has(section.slug) ? (
+          {away ? null : path === SETUP_PAGE ? (
+            <SingleSignOnSetup />
+          ) : OWN_HEADER.has(section.slug) ? (
             section.page(props)
           ) : (
             <>

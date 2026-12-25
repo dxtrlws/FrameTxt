@@ -78,7 +78,14 @@ export const api = {
 
 // -- shapes returned by the backend ---------------------------------------------
 
-export type AuthStatus = { setup_needed: boolean; signed_in: boolean; username: string | null; at_home: boolean };
+export type AuthStatus = {
+  setup_needed: boolean;
+  signed_in: boolean;
+  username: string | null;
+  at_home: boolean;
+  /** The sign-in provider, once the owner's account there is linked, and FrameTxt's address it works at. */
+  provider: { name: string; address: string } | null;
+};
 
 export type Job = {
   id: number;
@@ -833,3 +840,24 @@ export type KometaSettings = {
 /** Kometa only works with Plex: its settings show when a Plex server gets cards. */
 export const hasPlex = (status: Status | null) =>
   !!status && (status.server?.kind === "plex" || status.extras.some((e) => e.kind === "plex"));
+
+export type SignedInWith = "password" | "provider";
+
+/** A browser that's signed in to FrameTxt (`/api/auth/account`). */
+export type SignedInBrowser = {
+  id: number;
+  browser: string;
+  device: "phone" | "tablet" | "computer";
+  ip: string | null;
+  home: boolean;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  persistent: boolean;
+  signed_in_with: SignedInWith;
+  /** The sign-in provider's name when this browser came in through it. */
+  provider: string | null;
+  current: boolean;
+  /** Signed in from outside the home network and not yet confirmed with "Yes, it was me". */
+  new: boolean;
+};

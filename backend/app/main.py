@@ -8,6 +8,8 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -20,6 +22,7 @@ from . import (
     events,
     health,
     local_thumbs,
+    oidc,
     updates,
     worker,
 )
@@ -27,6 +30,7 @@ from .api import router
 from .api_about import router as about_router
 from .api_aura import router as aura_router
 from .api_auth import router as auth_router
+from .api_auth import who_is_here
 from .api_bulk import router as bulk_router
 from .api_cards import router as cards_router
 from .api_data import router as data_router
@@ -34,6 +38,7 @@ from .api_kometa import router as kometa_router
 from .api_layout import router as layout_router
 from .api_logs import router as logs_router
 from .api_notify import router as notify_router
+from .api_oidc import router as oidc_router
 from .api_plex import router as plex_router
 from .api_schedules import router as schedules_router
 from .api_servers import router as servers_router
@@ -67,6 +72,7 @@ async def lifespan(_app: FastAPI):
         changelog.note_fresh_install(db)
         if done and done["action"] == "restore":
             events.log(db, "settings", "database_restored", None, name=done["name"], saved=done["saved"])
+    auth.docker_desktop_networks()  # remembered from here on
     recover_interrupted_jobs()
     worker.recover()
     local_thumbs.recover_interrupted()
@@ -96,6 +102,7 @@ app = FastAPI(
     max_body_size=MAX_BODY,
 )
 app.include_router(auth_router)
+app.include_router(oidc_router)
 app.include_router(bulk_router)
 app.include_router(router)
 app.include_router(settings_router)
@@ -119,7 +126,10 @@ app.include_router(notify_router)
 # -- signing in and browser hardening --------------------------------------------------
 
 # Open without signing in. Everything else under /api needs a signed-in browser.
-OPEN = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout", "/api/plex/webhook", "/api/servers/webhook"}
+OPEN = {
+    "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout",
+    "/api/auth/oidc/start", oidc.RETURN_PATH, "/api/plex/webhook", "/api/servers/webhook",
+}
 # Media servers can't add a header; webhooks have their own secret code instead.
 NO_CSRF_HEADER = {"/api/plex/webhook", "/api/servers/webhook"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -140,7 +150,7 @@ SECURITY_HEADERS = {
 
 def _who(request: Request) -> auth.Visitor | None:
     with session_scope() as db:
-        return auth.identify(db, request.cookies.get(auth.COOKIE), auth.where(request.client.host if request.client else None, request.headers))
+        return who_is_here(request, db)
 
 
 @app.middleware("http")
@@ -165,6 +175,13 @@ def _secure(path: str, response):
     if response.headers.get("content-type", "").startswith("application/json"):
         response.headers.setdefault("Cache-Control", "no-store")  # account details and keys stay out of caches
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_request_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's own answer without `input`, which repeats what was sent: passwords and keys too."""
+    errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
 @app.exception_handler(ServerError)

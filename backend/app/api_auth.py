@@ -12,27 +12,36 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, events, notify, settings_store
+from . import auth, events, notify, oidc, oidc_flow, settings_store
 from .db import get_db
 from .models import AuthSession, Event, User, utcnow
 
 router = APIRouter(prefix="/api/auth", max_body_size=64 * 1024)  # signed out: a username and a password
 
 
-def _where(request: Request) -> auth.Where:
+def where(request: Request) -> auth.Where:
     return auth.where(request.client.host if request.client else None, request.headers)
 
 
-def _set_cookie(request: Request, response: Response, token: str, persistent: bool) -> None:
+def set_cookie(request: Request, response: Response, token: str, persistent: bool) -> None:
     response.set_cookie(
         auth.COOKIE,
         token,
         max_age=int(auth.LONG.total_seconds()) if persistent else None,
         httponly=True,
         samesite="lax",
-        secure=auth.is_https(request.url.scheme, request.client.host if request.client else None, request.headers),
+        secure=over_https(request),
         path="/",
     )
+
+
+def over_https(request: Request) -> bool:
+    return auth.is_https(request.url.scheme, request.client.host if request.client else None, request.headers)
+
+
+def who_is_here(request: Request, db: Session) -> auth.Visitor | None:
+    """Who's signed in. A route behind `main.guard` has it in `request.state.visitor` already; an open one asks here."""
+    return auth.identify(db, request.cookies.get(auth.COOKIE), where(request))
 
 
 def _visitor(request: Request) -> auth.Visitor:
@@ -45,12 +54,16 @@ def _visitor(request: Request) -> auth.Visitor:
 @router.get("/status")
 def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     user = auth.owner(db)
-    who = auth.identify(db, request.cookies.get(auth.COOKIE), _where(request)) if user else None
+    who = who_is_here(request, db) if user else None
+    provider = oidc.saved(db)
+    linked = oidc_flow.linked(db, provider) is not None
     return {
         "setup_needed": user is None,
         "signed_in": who is not None,
         "username": who.username if who else None,
         "at_home": who is not None and who.session_id is None,
+        # For the sign-in page's button. Anyone can read this, so nothing else about the provider.
+        "provider": {"name": provider.name, "address": provider.address} if linked else None,
     }
 
 
@@ -75,17 +88,44 @@ def setup(body: Credentials, request: Request, response: Response, db: Session =
         db.flush()
     except IntegrityError as exc:
         raise HTTPException(409, "FrameTxt already has an account. Sign in instead.") from exc
-    spot = _where(request)
+    spot = where(request)
     token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=request.headers.get("user-agent"), ip=spot.ip)
     events.log(db, "user", "account_created", user.id, username=username, ip=spot.ip)
     db.commit()
-    _set_cookie(request, response, token, body.remember)
+    set_cookie(request, response, token, body.remember)
     return {"username": user.username}
+
+
+def let_in(request: Request, db: Session, user: User, *, persistent: bool, signed_in_with: auth.SignedInWith,
+           provider_name: str | None = None) -> str:
+    """Start (and commit) a session for the owner, however they proved who they are: the value for `set_cookie`.
+    The provider's name is kept as it is now: it can be renamed or disconnected later."""
+    spot, agent = where(request), request.headers.get("user-agent")
+    auth.clean_expired(db)
+    confirmed = not auth.needs_confirming(db, user.id, spot, agent)
+    token, _ = auth.start_session(db, user, persistent=persistent, user_agent=agent, ip=spot.ip, confirmed=confirmed,
+                                  signed_in_with=signed_in_with, provider_name=provider_name)
+    events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(agent), new=not confirmed,
+               signed_in_with=signed_in_with, provider=provider_name)
+    db.commit()
+    if not confirmed:
+        notify.send("new_browser", "Was this you?",
+                    f"{auth.describe_agent(agent)} signed in from {spot.ip}, outside your home network.",
+                    page="/settings/security", link_label="Open Sign-in and security", tone="warning")
+    return token
+
+
+def note_refused(request: Request, db: Session, identity: oidc_flow.Identity, provider_name: str) -> None:
+    """Someone signed in at the provider with an account that isn't the owner's. The label is only what it's called
+    there, so a digest of its ID tells two that look the same apart."""
+    events.log(db, "user", "sign_in_refused", None, username=(identity.label or "")[:64], ip=where(request).ip,
+               browser=auth.describe_agent(request.headers.get("user-agent")), provider=provider_name,
+               account=auth.digest(identity.subject)[:12])
 
 
 @router.post("/login")
 def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
-    spot = _where(request)
+    spot = where(request)
     agent = request.headers.get("user-agent")
     wait = auth.wait_seconds(spot.ip, body.username, at_home=auth.trusted_home(db, spot))
     if wait:
@@ -102,16 +142,8 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
         db.commit()
         raise HTTPException(401, "Wrong username or password.")
     auth.clear_failures(spot.ip, body.username)
-    auth.clean_expired(db)
-    confirmed = not auth.needs_confirming(db, user.id, spot, agent)
-    token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=agent, ip=spot.ip, confirmed=confirmed)
-    events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(agent), new=not confirmed)
-    db.commit()
-    if not confirmed:
-        notify.send("new_browser", "Was this you?",
-                    f"{auth.describe_agent(agent)} signed in from {spot.ip}, outside your home network.",
-                    page="/settings/security", link_label="Open Sign-in and security", tone="warning")
-    _set_cookie(request, response, token, body.remember)
+    token = let_in(request, db, user, persistent=body.remember, signed_in_with="password")
+    set_cookie(request, response, token, body.remember)
     return {"username": user.username}
 
 
@@ -123,6 +155,21 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
     return {"ok": True}
 
 
+def confirm_password(request: Request, db: Session, password: str) -> User:
+    """The owner, once they typed their password again: for changes to how people sign in. Someone let in by
+    "Skip sign-in at home" has to know it too. Wrong ones count as guesses, like on the sign-in page. Nobody else
+    writes from then on (`auth.still_holds`), so commit soon."""
+    user = db.get(User, _visitor(request).user_id)
+    spot = where(request)
+    wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
+    if wait:
+        raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
+    if not auth.verify_password(user.password_hash, password) or not auth.still_holds(db, user):
+        auth.record_failure(spot.ip, user.username)
+        raise HTTPException(403, "Your current password isn't right.")
+    return user
+
+
 class PasswordBody(BaseModel):
     current: str = Field(max_length=1000)
     new: str = Field(max_length=1000)
@@ -132,14 +179,8 @@ class PasswordBody(BaseModel):
 def change_password(body: PasswordBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Change the password; every other browser is signed out."""
     who = _visitor(request)
-    user = db.get(User, who.user_id)
-    spot = _where(request)
-    wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
-    if wait:
-        raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
-    if not auth.verify_password(user.password_hash, body.current):
-        auth.record_failure(spot.ip, user.username)
-        raise HTTPException(403, "Your current password isn't right.")
+    user = confirm_password(request, db, body.current)
+    spot = where(request)
     problem = auth.password_problem(body.new, user.username)
     if problem:
         raise HTTPException(422, problem)
@@ -170,6 +211,8 @@ def account(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
                 "last_seen_at": auth.iso(s.last_seen_at),
                 "expires_at": auth.iso(s.expires_at),
                 "persistent": s.persistent,
+                "signed_in_with": s.signed_in_with,
+                "provider": s.provider_name,
                 "current": s.id == who.session_id,
                 # "New" until confirmed; a browser can't vouch for itself, so it's never "New" to itself
                 "new": not s.confirmed and s.id != who.session_id,
@@ -208,46 +251,62 @@ def confirm_session(session_id: int, request: Request, db: Session = Depends(get
     return {"ok": True}
 
 
-SIGN_IN_ACTIONS = ("signed_in", "sign_in_failed", "sign_in_blocked", "account_created")
+SIGN_IN_KINDS = {"signed_in": "signed_in", "sign_in_failed": "wrong_password", "sign_in_blocked": "made_to_wait",
+                 "account_created": "account_created"}
+REFUSED_KINDS = {"sign_in_refused": "refused"}
+RUNS = ("wrong_password", "refused")  # several in a row are one line
 RECENT_DAYS = 30
+
+
+def _recent(db: Session, kinds: dict[str, str], lines: int) -> list[tuple[Event, int]]:
+    """The newest events of these kinds, one per line, and how many tries each line stands for."""
+    found = db.scalars(
+        select(Event)
+        .where(Event.entity_type == "user", Event.action.in_(kinds), Event.ts >= utcnow() - timedelta(days=RECENT_DAYS))
+        .order_by(Event.ts.desc(), Event.id.desc())
+        .limit(500)
+    )
+    out: list[tuple[Event, int]] = []
+    last_run = None
+    for e in found:
+        d = e.details or {}
+        who = d.get("account") or str(d.get("username") or "").lower()
+        run = (e.action, d.get("ip"), who, d.get("provider")) if kinds[e.action] in RUNS else None
+        if run and run == last_run:
+            out[-1] = (out[-1][0], out[-1][1] + 1)
+            continue
+        if len(out) >= lines:
+            break
+        last_run = run
+        out.append((e, 1))
+    return out
 
 
 @router.get("/sign-ins")
 def recent_sign_ins(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """The last 30 days of sign-ins, wrong passwords (a run of them from one address is one line) and
-    addresses made to wait, newest first."""
-    who = _visitor(request)
-    found = db.scalars(
-        select(Event)
-        .where(Event.entity_type == "user", Event.action.in_(SIGN_IN_ACTIONS), Event.ts >= utcnow() - timedelta(days=RECENT_DAYS))
-        .order_by(Event.ts.desc(), Event.id.desc())
-        .limit(500)
-    )
+    """The last 30 days of sign-ins, wrong passwords and refused accounts (a run of the same from one address is
+    one line), and addresses made to wait, newest first."""
+    owner = _visitor(request).username.lower()
+    # Anyone with an account at the provider can be refused as often as they like: those have lines of their own, so
+    # they can't push the rest out or split a run of wrong passwords.
+    lines = _recent(db, SIGN_IN_KINDS, 50) + _recent(db, REFUSED_KINDS, 20)
     rows: list[dict[str, Any]] = []
-    for e in found:
+    for e, tries in sorted(lines, key=lambda line: (line[0].ts, line[0].id), reverse=True):
         d = e.details or {}
         name = str(d.get("username") or "")
-        last = rows[-1] if rows else None
-        if (e.action == "sign_in_failed" and last and last["kind"] == "wrong_password" and last["ip"] == d.get("ip")
-                and last["_name"] == name.lower()):
-            last["tries"] += 1
-            continue
-        if len(rows) >= 50:
-            break
+        refused = e.action in REFUSED_KINDS
         rows.append({
             "at": auth.iso(e.ts),
-            "kind": {"signed_in": "signed_in", "sign_in_failed": "wrong_password", "sign_in_blocked": "made_to_wait",
-                     "account_created": "account_created"}[e.action],
-            "tries": 1,
+            "kind": (SIGN_IN_KINDS | REFUSED_KINDS)[e.action],
+            "tries": tries,
             "browser": d.get("browser"),
             "ip": d.get("ip"),
             "home": auth.at_home(db, d.get("ip")),
-            # The name tried, when it isn't the owner's (a guesser trying "admin")
-            "username": name if name and name.lower() != who.username.lower() else None,
-            "_name": name.lower(),
+            # The name tried, when it isn't the owner's (a guesser trying "admin"); a refused account's always
+            "username": name if name and (refused or name.lower() != owner) else None,
+            "signed_in_with": d.get("signed_in_with"),  # only on `signed_in`; None from before single sign-on
+            "provider": d.get("provider"),  # what it was called then
         })
-    for r in rows:
-        r.pop("_name")
     return {"days": RECENT_DAYS, "sign_ins": rows}
 
 
@@ -262,7 +321,7 @@ def sign_out_others(request: Request, db: Session = Depends(get_db)) -> dict[str
 
 def _home_info(request: Request, db: Session) -> dict[str, Any]:
     on, nets = auth.home_settings(db)
-    spot = _where(request)
+    spot = where(request)
     return {
         "skip_at_home": on,
         "home_networks": nets,
@@ -280,11 +339,7 @@ def home(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 def _shared(net) -> bool:
-    """100.64.0.0/10 (used by Tailscale and some ISPs) isn't "private" to Python, but is local."""
-    import ipaddress
-
-    cgnat = ipaddress.ip_network("100.64.0.0/10")
-    return net.version == 4 and net.subnet_of(cgnat)
+    return net.version == 4 and net.subnet_of(auth.SHARED)
 
 
 class HomeBody(BaseModel):

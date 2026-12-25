@@ -31,7 +31,7 @@ def _setup(client, username="dexter", password=PASSWORD):
 
 def test_locked_until_the_account_is_made(client):
     assert client.get("/api/health").status_code == 200
-    assert client.get("/api/auth/status").json() == {"setup_needed": True, "signed_in": False, "username": None, "at_home": False}
+    assert client.get("/api/auth/status").json() == {"setup_needed": True, "signed_in": False, "username": None, "at_home": False, "provider": None}
     res = client.get("/api/status")
     assert res.status_code == 401 and res.json()["kind"] == "auth"
     assert client.get("/api/docs").status_code == 401  # the API docs need signing in too
@@ -428,3 +428,14 @@ def test_a_new_browser_from_outside_sends_a_message(client, notifications_stay_h
     assert home.post(f"/api/auth/sessions/{phone['id']}/confirm").status_code == 200
     assert _login(_browser(client, "198.51.100.23", PHONE)).status_code == 200
     assert len(notifications_stay_here) == 1
+
+
+def test_signing_in_never_waits_for_a_name_lookup(client, monkeypatch):
+    """It would wait with the database locked: Docker Desktop's names are looked up when FrameTxt starts."""
+    from app import auth
+
+    _setup(client)
+    asked = []
+    monkeypatch.setattr(auth, "_resolve", lambda name: asked.append(name) or [])
+    assert _login(_browser(client, "198.51.100.23", PHONE)).status_code == 200
+    assert asked == []

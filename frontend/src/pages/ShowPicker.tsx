@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, fmt } from "../api";
-import { Button, cx } from "../ui";
+import { Button, cx, Dialog } from "../ui";
 import { server } from "../server";
-import { Dialog } from "./SettingsBackups";
 
 /** What each action would do to the ticked shows (POST /api/shows/bulk/count). */
 export type BulkCount = {

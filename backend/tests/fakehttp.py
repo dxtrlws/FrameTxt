@@ -44,6 +44,8 @@ class FakeHTTP:
                 data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
                 self.send_response(status)
                 kind = "image/png" if data.startswith(bytes([0x89]) + b"PNG") else "image/jpeg"
+                if data.startswith(b"<!doctype html>"):
+                    kind = "text/html; charset=utf-8"
                 self.send_header("Content-Type", kind if isinstance(payload, bytes) else "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()

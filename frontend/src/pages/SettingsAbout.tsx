@@ -11,7 +11,7 @@ import {
   type UpdateState,
 } from "../api";
 import { Link } from "../router";
-import { Banner, Button, cx, Spinner, Toggle } from "../ui";
+import { Banner, Button, copyText, cx, Spinner, Toggle } from "../ui";
 import { ChangelogDialog, headline, Inline, sectionColor, YouHaveThis } from "../WhatsNew";
 import { ShortcutsDialog } from "../Shortcuts";
 import { formatBytes } from "./SettingsStorage";
@@ -144,24 +144,6 @@ function reportText(info: AboutInfo): string {
   const u = info.update;
   lines.push("", `Update check: ${u.on ? "on" : "off"}${u.latest ? ` · latest ${u.latest}` : ""}${u.error ? ` · ${u.error}` : ""}`);
   return lines.join("\n");
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Over plain http (most home setups) the clipboard API isn't there; the old way still works.
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  }
 }
 
 // -- the page ------------------------------------------------------------------------------

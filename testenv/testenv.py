@@ -221,7 +221,12 @@ def finish_tofa(api: str, token: str) -> int:
 
 
 def setup_jellyfin(url: str) -> None:
-    if requests.get(f"{url}/System/Info/Public", timeout=10).json().get("StartupWizardCompleted"):
+    def started() -> dict | None:
+        """While it starts, a stand-in server answers first and then goes away for a moment."""
+        info = requests.get(f"{url}/System/Info/Public", timeout=10).json()
+        return info if "StartupWizardCompleted" in info else None
+
+    if until("Jellyfin to finish starting", started)["StartupWizardCompleted"]:
         return
     until("Jellyfin's first-run setup", lambda: requests.get(f"{url}/Startup/User", timeout=10).status_code == 200)
     ok(requests.post(f"{url}/Startup/Configuration", timeout=30,

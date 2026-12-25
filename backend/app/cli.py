@@ -1,7 +1,7 @@
 """Command line for the container: `frametxt reset-password` (or `python -m app.cli reset-password`).
 
 Run it with `docker exec -it frametxt frametxt reset-password` when the password is forgotten.
-It sets a new password and signs out every browser.
+It sets a new password, signs out every browser, and ends the link with the sign-in provider (its details stay).
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import argparse
 import getpass
 import sys
 
-from . import auth, events
+from . import auth, events, oidc, oidc_flow
 from .db import init_engine, run_migrations, session_scope
 
 
@@ -40,15 +40,19 @@ def reset_password(username: str | None, password: str | None) -> int:
 
         user.password_changed_at = utcnow()
         n = auth.end_other_sessions(db, user.id, None)
-        events.log(db, "user", "password_reset", user.id, signed_out=n, by="command line")
+        provider = oidc.saved(db)
+        unlinked = oidc_flow.unlink(db, user.id)
+        events.log(db, "user", "password_reset", user.id, signed_out=n, by="command line", unlinked=unlinked)
     print(f"Password changed for {name}. Every browser has been signed out.")
+    if unlinked and provider is not None:
+        print(f"{provider.name} can't open FrameTxt any more. To use it again, connect it in Settings > Sign-in and security.")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="frametxt", description="FrameTxt command line")
     sub = parser.add_subparsers(dest="command", required=True)
-    reset = sub.add_parser("reset-password", help="Set a new password and sign out every browser")
+    reset = sub.add_parser("reset-password", help="Set a new password, sign out every browser and end the link with the sign-in provider")
     reset.add_argument("--username", help="The account (default: the owner)")
     reset.add_argument("--password-stdin", action="store_true", help="Read the new password from standard input")
     args = parser.parse_args(argv)

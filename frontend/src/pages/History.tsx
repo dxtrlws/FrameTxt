@@ -73,12 +73,27 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: d.new ? "Signed in from a new browser" : "Signed in", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "sign_in_failed":
       return { title: "Wrong password", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "sign_in_refused":
+      return { title: `Refused ${d.username || "an account"} from ${d.provider || "your sign-in provider"}`, note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "sign_in_blocked":
       return { title: "Made to wait after too many wrong tries", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "confirmed_browser":
       return { title: "Said a new browser was you", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "signed_out_browser":
       return { title: "Signed a browser out", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "single_sign_on_saved":
+      return { title: `Saved ${d.name} as your sign-in provider`, note: d.issuer };
+    case "password_reset":
+      return { title: "Password reset from the command line", note: d.unlinked ? "Every browser was signed out, and the link with your sign-in provider ended" : "Every browser was signed out" };
+    case "single_sign_on_unlinked":
+      return {
+        title: `Ended the link with your account at ${d.name}`,
+        note: d.signed_out ? `${d.signed_out} ${d.signed_out === 1 ? "browser" : "browsers"} signed out` : undefined,
+      };
+    case "single_sign_on_disconnected":
+      return { title: `Disconnected ${d.name}`, note: d.issuer };
+    case "single_sign_on_linked":
+      return { title: `Linked your account at ${d.name}`, note: d.issuer };
     case "library_settings_changed":
       return {
         title: `Changed ${d.title}`,

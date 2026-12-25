@@ -1,4 +1,4 @@
-# Real media servers to test FrameTxt with. See README.md in this folder.
+# Real media servers, and a real sign-in provider, to test FrameTxt with. See README.md in this folder.
 # Everything lives in this project's own volumes and in testenv/data, away from your real servers.
 # The servers have known passwords, so their ports only open on this machine unless TESTENV_BIND says otherwise.
 name: frametxt-testenv
@@ -8,7 +8,9 @@ services:
   frametxt:
     image: frametxt:testenv
     build: ..
-    ports: ["${TESTENV_BIND:-127.0.0.1}:${FRAMETXT_TEST_PORT:-8790}:8789"]
+    ports:
+      - "${TESTENV_BIND:-127.0.0.1}:${FRAMETXT_TEST_PORT:-8790}:8789"
+      - "${TESTENV_BIND:-127.0.0.1}:${DEX_TEST_PORT:-5556}:${DEX_TEST_PORT:-5556}"  # Dex, below
     environment:
       - PUID=
       - FRAMETXT_UPDATE_CHECK=0
@@ -17,6 +19,18 @@ services:
       - frametxt-config:/config
       - frametxt-assets:/assets
       - ./data/media:/media
+
+  # A sign-in provider for single sign-on. The browser and FrameTxt have to reach it at the same address, so it shares
+  # FrameTxt's network: http://localhost:5556/dex is Dex for both. That's also why its port is opened above.
+  dex:
+    image: ghcr.io/dexidp/dex:${DEX_TAG:-v2.46.1}
+    command: [dex, serve, /etc/dex/frametxt.yaml]
+    network_mode: service:frametxt
+    environment:
+      - DEX_TEST_PORT=${DEX_TEST_PORT:-5556}
+      - FRAMETXT_TEST_PORT=${FRAMETXT_TEST_PORT:-8790}
+    volumes:
+      - ./dex.yaml:/etc/dex/frametxt.yaml:ro
 
   jellyfin:
     image: jellyfin/jellyfin:${JELLYFIN_TAG:-latest}

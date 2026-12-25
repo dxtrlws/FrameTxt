@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -33,15 +34,17 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from . import settings_store
+from .db import write_alone
 from .models import AuthSession, User, utcnow
 
-ENFORCE = True  # the tests turn this off for everything but test_auth.py
+ENFORCE = True  # the tests turn this off for everything but test_auth.py and test_oidc.py
 
 COOKIE = "frametxt_session"
 CSRF_HEADER = "x-frametxt"
 LONG = timedelta(days=30)  # "Keep me signed in"
 SHORT = timedelta(hours=12)  # otherwise: until the browser closes, or 12 hours without use
 TOUCH_EVERY = timedelta(minutes=5)
+SignedInWith = Literal["password", "provider"]
 
 MIN_PASSWORD = 10
 MAX_PASSWORD = 256  # hashing very long input is slow on purpose; no one needs more
@@ -51,6 +54,7 @@ COMMON = {
     "iloveyou12", "administrator", "changeme123", "frametxt123", "plexplexplex", "welcome123",
 }
 
+PREFIX = "auth."
 SKIP_AT_HOME_KEY = "auth.skip_at_home"  # "1" or "0" (default)
 HOME_NETWORKS_KEY = "auth.home_networks"  # comma-separated networks
 # Docker's bridge networks live in 172.16.0.0/12 (172.17.0.0/16 by default), and its IPv6 networks in
@@ -111,12 +115,23 @@ def find_user(db: Session, username: str) -> User | None:
     return db.scalars(select(User).where(func.lower(User.username) == username.strip().lower())).first()
 
 
+def still_holds(db: Session, user: User) -> bool:
+    """Call once the user's password was checked, before changing anything: checking takes a moment, and the password
+    may have been changed or reset meanwhile. From here on nobody else writes until this session commits."""
+    checked = user.password_hash
+    db.rollback()  # nothing's been changed yet; this ends the reading
+    write_alone(db)
+    db.refresh(user)
+    return user.password_hash == checked
+
+
 def check_login(db: Session, username: str, password: str) -> User | None:
+    """The user, if that's their password. Nobody else writes from then on, so commit soon."""
     user = find_user(db, username) if len(password) <= MAX_PASSWORD else None
     if user is None:
         verify_password(_DUMMY, password[:MAX_PASSWORD])
         return None
-    if not verify_password(user.password_hash, password):
+    if not verify_password(user.password_hash, password) or not still_holds(db, user):
         return None
     if _hasher.check_needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
@@ -126,18 +141,19 @@ def check_login(db: Session, username: str, password: str) -> User | None:
 # -- sessions -------------------------------------------------------------------------
 
 
-def _digest(token: str) -> str:
+def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 def start_session(
-    db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None, confirmed: bool = True
+    db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None, confirmed: bool = True,
+    signed_in_with: SignedInWith = "password", provider_name: str | None = None,
 ) -> tuple[str, AuthSession]:
     token = secrets.token_urlsafe(32)
     now = utcnow()
     row = AuthSession(
         user_id=user.id,
-        token_hash=_digest(token),
+        token_hash=digest(token),
         persistent=persistent,
         user_agent=(user_agent or "")[:300] or None,
         ip=ip,
@@ -145,6 +161,8 @@ def start_session(
         last_seen_at=now,
         expires_at=now + (LONG if persistent else SHORT),
         confirmed=confirmed,
+        signed_in_with=signed_in_with,
+        provider_name=provider_name,
     )
     db.add(row)
     db.flush()
@@ -155,7 +173,7 @@ def find_session(db: Session, token: str | None) -> AuthSession | None:
     """The live session for a cookie token (and keeps it alive); None if unknown or expired."""
     if not token or len(token) > 200:
         return None
-    row = db.scalars(select(AuthSession).where(AuthSession.token_hash == _digest(token))).first()
+    row = db.scalars(select(AuthSession).where(AuthSession.token_hash == digest(token))).first()
     if row is None:
         return None
     now = utcnow()
@@ -170,11 +188,14 @@ def find_session(db: Session, token: str | None) -> AuthSession | None:
 
 def end_session(db: Session, token: str | None) -> None:
     if token:
-        db.execute(delete(AuthSession).where(AuthSession.token_hash == _digest(token)))
+        db.execute(delete(AuthSession).where(AuthSession.token_hash == digest(token)))
 
 
-def end_other_sessions(db: Session, user_id: int, keep_id: int | None) -> int:
+def end_other_sessions(db: Session, user_id: int, keep_id: int | None, *, signed_in_with: SignedInWith | None = None) -> int:
+    """Every session but `keep_id`; with `signed_in_with`, only those that came in that way. Returns how many."""
     stmt = delete(AuthSession).where(AuthSession.user_id == user_id)
+    if signed_in_with is not None:
+        stmt = stmt.where(AuthSession.signed_in_with == signed_in_with)
     if keep_id is not None:
         stmt = stmt.where(AuthSession.id != keep_id)
     return db.execute(stmt).rowcount or 0
@@ -233,16 +254,34 @@ def reset_limits() -> None:
     with _lock:
         _fails.clear()
         _blocked_noted.clear()
+        _starts.clear()
 
 
 _blocked_noted: dict[str, float] = {}
 
+STARTS = 30  # sign-ins with the provider one address can start in a window
+_starts: dict[str, list[float]] = {}
 
-def note_blocked(ip: str | None) -> bool:
-    """True the first time an address is made to wait in a window, so a guesser that keeps trying while
-    it waits adds one line to Recent sign-ins, not one per try."""
+
+def may_start(ip: str | None) -> bool:
+    """Whether an address can start another sign-in with the provider (and counts it). Anyone can press that button,
+    and each press asks the provider something and leaves a row in the database."""
     now = time.monotonic()
-    key = ip or "?"
+    with _lock:
+        for key in [k for k, times in _starts.items() if now - times[-1] >= WINDOW]:
+            del _starts[key]
+        times = [t for t in _starts.get(ip or "?", []) if now - t < WINDOW]
+        if len(times) >= STARTS:
+            return False
+        _starts[ip or "?"] = [*times, now]
+        return True
+
+
+def note_blocked(ip: str | None, what: str = "password") -> bool:
+    """True the first time an address is turned away for this in a window, so one that keeps trying adds one line to
+    Recent sign-ins or the log, not one per try."""
+    now = time.monotonic()
+    key = f"{what}:{ip or '?'}"
     with _lock:
         if now - _blocked_noted.get(key, -WINDOW) < WINDOW:
             return False
@@ -253,6 +292,7 @@ def note_blocked(ip: str | None) -> bool:
 # -- where a browser is ---------------------------------------------------------------
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+SHARED = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and some ISPs: local, though not "private" to Python
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip")
 
 
@@ -389,8 +429,9 @@ def _kernel_release() -> str:
 def docker_desktop_networks() -> tuple[Network, ...]:
     """Docker Desktop's VM network, found from the names it gives containers (so a changed range is found too),
     and its default range when the kernel is Docker Desktop's (LinuxKit) even if the names don't answer. Like
-    `container_gateways`, an address there proves nothing about where a browser is. Looked up once: the range
-    only changes when Docker Desktop restarts, which restarts the container too."""
+    `container_gateways`, an address there proves nothing about where a browser is. Looked up once, when FrameTxt
+    starts (a sign-in would wait for DNS with the database locked): the range only changes when Docker Desktop
+    restarts, which restarts the container too."""
     nets: set[Network] = {
         ipaddress.ip_network(f"{addr}/24", strict=False) for name in DOCKER_DESKTOP_NAMES for addr in _resolve(name)
     }

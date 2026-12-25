@@ -77,7 +77,29 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
   - `auth.py` + `api_auth.py` + `cli.py`: sign-in (one owner account, Argon2id, session cookie, home-network
     bypass, `frametxt reset-password`). `main.guard` locks every /api route except `OPEN`; changes need the
     `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
-    Tests run with `auth.ENFORCE` off except `test_auth.py`.
+    Tests run with `auth.ENFORCE` off except `test_auth.py` and `test_oidc.py`.
+  - `oidc.py` + `api_oidc.py`: Settings → Sign-in and security → Single sign-on, the one sign-in provider (words in
+    `GLOSSARY.md`, decisions in issue #99). Settings under `oidc.`, never in the settings file (nor is
+    anything under `auth.`: `data_io._left_out`). Changes need the password
+    (`api_auth.confirm_password`). `check_issuer` allows `http://` only on private addresses; provider errors are
+    `ProviderError` (plain message to the page, reason to the log, short code when the browser comes back, turned into
+    a sentence by `PROBLEMS` in `SettingsSingleSignOn.tsx` or `SignIn.tsx`). Tests use `tests/fakeoidc.py`.
+  - `oidc_flow.py`: the trip to the provider and back (code flow with PKCE), for linking (`attempt.user_id` set) and
+    signing in. Anyone can start a sign-in (`/api/auth/oidc/start` is open), so those are limited per address, at once,
+    and in rows. An attempt (`sign_in_attempt`) is used up and committed before the provider is asked anything, and every
+    check on the ID token is in `_signed_claims` / `_checked`. Linking also ends when the password changes meanwhile
+    (`still_allowed`). `linked_identity` is the owner's one identity: issuer and subject, the label is only shown. Never
+    log a code, a token or the provider's own words (except a refused account's label, which History names, and an issuer
+    that doesn't match the saved one).
+    `/api/auth/oidc/callback` is open, and only ever goes on to Settings or the sign-in page. Both ways in start their
+    session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was, and the
+    session and its `signed_in` / `sign_in_refused` event keep the provider's name as it was then (`provider_name`, `provider`). Refusals have lines of
+    their own in Recent sign-ins (`_recent`), so strangers can't push real sign-ins out.
+    Single sign-on only works at the saved `oidc.address`: at another one the sign-in page goes to `<address>/?sign-in=start`
+    (which starts right away) and setup saves, then goes on there. Never build an address from the request.
+    What ends the link: Disconnect (forgets the details too), another issuer or client ID, and `reset-password` (keeps the
+    details). The first two sign out the browsers that came in with it, except the one in use. Whatever starts a session
+    or a link after looking something up does it under `db.write_alone` (after a password check: `auth.still_holds`).
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting
     (`notify.targets`); `notify.send(event, …)` sends in a thread to each, only for events that are on. Problems use
     `problem(key)` / `fixed(key)` (once each); new cards from a sync wait for the last layout (`note_ready`,
@@ -121,9 +143,15 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 - Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
   `npx playwright install chromium`; `--images` keeps pictures in `frontend/pixel-diffs/`). Uses `backend/.venv`
   or `FRAMETXT_PYTHON`.
-- Real Plex, Jellyfin, Emby and Tofa to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
+- Browser tests (sign-in only so far): `cd frontend && npm run test:browser` (same first-time step and Python). It builds
+  the web UI and runs each journey in `frontend/journeys/` in headless Chromium on its own empty FrameTxt
+  (`backend/tests/browser_server.py`: sign-in guard on, a fake sign-in provider next to it, can't reach anything but
+  this machine). Shared steps are in `frontend/journeys/steps/`. A failed one leaves a screenshot in
+  `frontend/journey-failures/`.
+- Real Plex, Jellyfin, Emby, Tofa and Dex to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
   or `plex_apply.py`, in `testenv/`: `docker compose build frametxt && docker compose run --rm tools check` (it tests
-  the built image, so build first). It sends a card to each server and restores it.
+  the built image, so build first). It sends a card to each server and restores it. Dex, a real sign-in provider for
+  single sign-on, is there too: tried by hand, with the steps in that README.
 - Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.
 
 ## Conventions

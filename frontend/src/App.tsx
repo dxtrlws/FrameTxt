@@ -11,7 +11,7 @@ import { Settings } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
 import { SignIn } from "./pages/SignIn";
 import { ShowDetail } from "./pages/ShowDetail";
-import { navigate, usePath } from "./router";
+import { navigate, usePath, useSearch } from "./router";
 import { Banner, Button, Spinner } from "./ui";
 import { setServer } from "./server";
 import { setDisplay } from "./time";
@@ -39,7 +39,10 @@ export function App() {
 
   useEffect(() => {
     checkAuth();
-    const out = () => setAuthState((a) => (a ? { ...a, signed_in: false } : a));
+    const out = () => {
+      setAuthState((a) => (a ? { ...a, signed_in: false } : a));
+      void checkAuth(); // the provider may have been connected, or changed, since the page opened
+    };
     window.addEventListener(SIGNED_OUT_EVENT, out);
     return () => window.removeEventListener(SIGNED_OUT_EVENT, out);
   }, [checkAuth]);
@@ -71,6 +74,12 @@ export function App() {
     return () => window.clearTimeout(timer.current);
   }, [status, running, refresh, signedIn]);
 
+  // What went wrong at the sign-in provider, or going there, is for the sign-in page; someone who's in anyway doesn't need it.
+  const search = useSearch();
+  useEffect(() => {
+    if (signedIn && search.has("sign-in")) navigate(path, true);
+  }, [signedIn, search, path]);
+
   // Fonts, About and Logs moved into Settings; old links still work.
   useEffect(() => {
     if (path.startsWith("/fonts")) navigate("/settings/fonts", true);
@@ -86,7 +95,7 @@ export function App() {
   if (authState?.setup_needed) {
     return <Setup status={null} onChanged={refresh} accountOnly onAccountMade={checkAuth} />;
   }
-  if (authState && !authState.signed_in) return <SignIn onSignedIn={checkAuth} />;
+  if (authState && !authState.signed_in) return <SignIn provider={authState.provider} onSignedIn={checkAuth} />;
 
   if (!status) {
     return (

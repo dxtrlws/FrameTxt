@@ -1,40 +1,29 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, timeAgo } from "../api";
+import { api, ApiError, timeAgo, type SignedInBrowser, type SignedInWith } from "../api";
 import { formatDate, formatWhen } from "../time";
-import { Banner, Button, cx, Spinner, Toggle } from "../ui";
+import { Banner, Button, caps, cx, Spinner, Toggle } from "../ui";
+import { SingleSignOnSection, useSingleSignOn } from "./SettingsSingleSignOn";
 import { PasswordInput } from "./SignIn";
 
 type Account = {
   username: string;
   password_changed_at: string | null;
-  sessions: Browser[];
+  sessions: SignedInBrowser[];
   keep_days: number;
   idle_hours: number;
 };
 
-type Browser = {
-  id: number;
-  browser: string;
-  device: "phone" | "tablet" | "computer";
-  ip: string | null;
-  home: boolean;
-  created_at: string;
-  last_seen_at: string;
-  expires_at: string;
-  persistent: boolean;
-  current: boolean;
-  /** Signed in from outside the home network and not yet confirmed with "Yes, it was me". */
-  new: boolean;
-};
-
 type SignIn = {
   at: string;
-  kind: "signed_in" | "wrong_password" | "made_to_wait" | "account_created";
+  kind: "signed_in" | "wrong_password" | "made_to_wait" | "account_created" | "refused";
   tries: number;
   browser: string | null;
   ip: string | null;
   home: boolean;
   username: string | null;
+  /** Only on `signed_in`; null for one from before single sign-on. */
+  signed_in_with: SignedInWith | null;
+  provider: string | null;
 };
 
 type Home = {
@@ -48,14 +37,15 @@ type Home = {
 
 type Message = { tone: "error" | "info"; text: string } | null;
 
-const caps = "font-sans text-[11px] font-semibold tracking-[0.12em] uppercase text-muted";
-
 export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void> | void }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [home, setHome] = useState<Home | null>(null);
   const [signIns, setSignIns] = useState<SignIn[] | null>(null);
   const [message, setMessage] = useState<Message>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const singleSignOn = useSingleSignOn();
+  const [disconnecting, setDisconnecting] = useState<"asked" | "not me" | null>(null); // from its button, or from HeadsUp
+  const linkedTo = singleSignOn.sso?.linked ? singleSignOn.sso.name : null;
 
   const load = () => {
     api.get<Account>("/api/auth/account").then(setAccount).catch(() => undefined);
@@ -83,12 +73,24 @@ export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void
             key={s.id}
             browser={s}
             signIns={signIns ?? []}
+            linkedTo={linkedTo}
             onDone={load}
-            onNotMe={() => setPasswordOpen(true)}
+            onChangePassword={() => setPasswordOpen(true)}
+            onDisconnect={() => setDisconnecting("not me")}
             setMessage={setMessage}
           />
         ))}
       <AccountSection account={account} onChanged={load} setMessage={setMessage} open={passwordOpen} setOpen={setPasswordOpen} />
+      <SingleSignOnSection
+        state={singleSignOn}
+        disconnecting={!!disconnecting}
+        setDisconnecting={(open) => setDisconnecting(open ? "asked" : null)}
+        onDisconnected={(name) => {
+          if (disconnecting === "not me")
+            setMessage({ tone: "info", text: `${name} was disconnected. Check your account there too: someone else may be using it.` });
+          load();
+        }}
+      />
       <HomeSection home={home} setHome={setHome} setMessage={setMessage} />
       <SessionsSection account={account} onChanged={load} setMessage={setMessage} />
       <RecentSignIns signIns={signIns} />
@@ -312,8 +314,9 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
                 {s.new && <span className="rounded-full bg-stale/[0.18] px-2 py-0.5 text-[11px] font-bold text-stale">New</span>}
               </span>
               <Place home={s.home} ip={s.ip} />
-              <span className="text-xs text-muted">
-                {s.current ? `Signed in ${formatWhenLower(s.created_at)}` : s.new ? `First signed in ${formatWhenLower(s.created_at)}` : `Last used ${formatWhenLower(s.last_seen_at)}`}
+              <span className="text-xs text-muted [overflow-wrap:anywhere]">
+                Signed in {formatWhenLower(s.created_at)} {withWhat(s.signed_in_with, s.provider)}
+                {!s.current && !s.new && ` · last used ${formatWhenLower(s.last_seen_at)}`}
                 {" · "}
                 {s.persistent ? `stays signed in until ${formatDate(s.expires_at, true)}` : `signs out after ${account.idle_hours} hours without use`}
               </span>
@@ -336,6 +339,16 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
   );
 }
 
+/** The name the provider had then: it can be renamed or gone by now. */
+function providerName(name: string | null): string {
+  return name || "your sign-in provider";
+}
+
+/** How a browser got in. */
+function withWhat(way: SignedInWith, provider: string | null): string {
+  return way === "password" ? "with your password" : `with ${providerName(provider)}`;
+}
+
 /** "today, 2:14 AM" in the middle of a sentence; a plain date stays as it is. */
 function formatWhenLower(value: string): string {
   const s = formatWhen(value);
@@ -354,7 +367,7 @@ function Place({ home, ip }: { home: boolean; ip: string | null }) {
   );
 }
 
-function DeviceIcon({ kind }: { kind: Browser["device"] }) {
+function DeviceIcon({ kind }: { kind: SignedInBrowser["device"] }) {
   return (
     <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -383,21 +396,34 @@ function DeviceIcon({ kind }: { kind: Browser["device"] }) {
 function HeadsUp({
   browser: b,
   signIns,
+  linkedTo,
   onDone,
-  onNotMe,
+  onChangePassword,
+  onDisconnect,
   setMessage,
 }: {
-  browser: Browser;
+  browser: SignedInBrowser;
   signIns: SignIn[];
+  /** The provider's name while an account there can open FrameTxt. */
+  linkedTo: string | null;
   onDone: () => void;
-  onNotMe: () => void;
+  onChangePassword: () => void;
+  onDisconnect: () => void;
   setMessage: (m: Message) => void;
 }) {
   const [busy, setBusy] = useState<"yes" | "no" | null>(null);
   // Wrong passwords from the same address just before it got in (the list is newest first).
   const at = signIns.findIndex((r) => r.kind === "signed_in" && r.ip === b.ip && Math.abs(Date.parse(r.at) - Date.parse(b.created_at)) < 5_000);
-  const before = at >= 0 ? signIns[at + 1] : undefined;
+  const before = at >= 0 ? signIns.slice(at + 1).find((r) => r.kind !== "refused") : undefined;
   const tries = before && before.kind === "wrong_password" && before.ip === b.ip ? before.tries : 0;
+
+  // How to close the way it came in. A new password wouldn't stop the provider, which may be disconnected already.
+  const [thenWhat, advice, goOn] =
+    b.signed_in_with === "password"
+      ? [" and change my password", " Change your password so it can't sign in again.", onChangePassword]
+      : linkedTo
+      ? [` and disconnect ${linkedTo}`, ` Disconnect ${linkedTo} so it can't sign in again.`, onDisconnect]
+      : ["", "", () => undefined];
 
   const yes = async () => {
     setBusy("yes");
@@ -414,8 +440,8 @@ function HeadsUp({
     setBusy("no");
     try {
       await api.del(`/api/auth/sessions/${b.id}`);
-      setMessage({ tone: "info", text: `${b.browser} was signed out. Change your password so it can't sign in again.` });
-      onNotMe();
+      setMessage({ tone: "info", text: `${b.browser} was signed out.${advice}` });
+      goOn();
       onDone();
     } catch (err) {
       setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Couldn't sign that browser out." });
@@ -428,7 +454,7 @@ function HeadsUp({
       <div className="flex flex-col gap-1">
         <span className="text-[15px] font-semibold">A new browser signed in from outside your home network</span>
         <span className="text-[13px] leading-5 text-soft">
-          {b.browser}, {formatWhenLower(b.created_at)}
+          {b.browser}, {formatWhenLower(b.created_at)} {withWhat(b.signed_in_with, b.provider)}
           {b.ip && (
             <>
               {" "}from <span className="font-mono text-xs">{b.ip}</span>
@@ -448,19 +474,27 @@ function HeadsUp({
           className="inline-flex items-center justify-center gap-2 rounded-full bg-failed/15 px-4 py-2.5 text-sm font-semibold text-failed transition-colors hover:bg-failed/25 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy === "no" && <Spinner />}
-          No: sign it out and change my password
+          No: sign it out{thenWhat}
         </button>
       </div>
     </section>
   );
 }
 
-const SIGN_IN_WORDS: Record<SignIn["kind"], string> = {
-  signed_in: "Signed in",
-  wrong_password: "Wrong password",
-  made_to_wait: "Too many wrong tries, made to wait",
-  account_created: "Made the account",
-};
+function signInWords(r: SignIn): string {
+  switch (r.kind) {
+    case "signed_in":
+      return r.signed_in_with ? `Signed in ${withWhat(r.signed_in_with, r.provider)}` : "Signed in";
+    case "wrong_password":
+      return "Wrong password";
+    case "made_to_wait":
+      return "Too many wrong tries, made to wait";
+    case "account_created":
+      return "Made the account";
+    case "refused":
+      return `Refused ${r.username || "an account"}`;
+  }
+}
 
 function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
   if (signIns === null) return null;
@@ -468,27 +502,33 @@ function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <span className={caps}>Recent sign-ins</span>
-        <span className="text-xs text-muted">The last 30 days, including tries with the wrong password. Kept on this server only.</span>
+        <span className="text-xs text-muted">The last 30 days, including wrong passwords and accounts that were refused. Kept on this server only.</span>
       </div>
       <div className="flex flex-col rounded-2xl bg-surface py-1.5">
         {signIns.length === 0 && <p className="px-5 py-2.5 text-sm text-muted">No sign-ins in the last 30 days.</p>}
         {signIns.map((r, i) => {
-          const bad = r.kind === "wrong_password" || r.kind === "made_to_wait";
+          const bad = r.kind !== "signed_in" && r.kind !== "account_created";
           return (
             <div key={i} className="flex flex-col gap-1 px-4 py-2.5 md:flex-row md:items-center md:gap-4 md:px-5">
               <span className="shrink-0 text-[13px] text-muted md:w-[132px]">{formatWhen(r.at)}</span>
               <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] font-medium">
                 <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", bad ? "bg-failed" : "bg-approved")} />
-                <span>
-                  {SIGN_IN_WORDS[r.kind]}
-                  {r.kind === "wrong_password" && r.tries > 1 && `, ${r.tries} tries`}
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {signInWords(r)}
+                  {r.tries > 1 && `, ${r.tries} tries`}
                   <span className="font-normal text-muted">
-                    {r.browser && ` · ${r.browser}`}
-                    {r.username && ` · as “${r.username}”`}
+                    {r.kind === "refused" ? (
+                      ` · through ${providerName(r.provider)}`
+                    ) : (
+                      <>
+                        {r.browser && ` · ${r.browser}`}
+                        {r.username && ` · as “${r.username}”`}
+                      </>
+                    )}
                   </span>
                 </span>
               </span>
-              <span className="shrink-0 pl-[17px] text-[13px] text-muted md:w-[240px] md:pl-0 md:text-right">
+              <span className="shrink-0 pl-[17px] text-[13px] text-muted md:pl-0 md:text-right">
                 {r.home ? "Home" : "Outside"}
                 {r.ip && (
                   <>
