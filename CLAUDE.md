@@ -91,7 +91,8 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     log a code, a token or the provider's own words (a refused account's label is the exception: History names it).
     `/api/auth/oidc/callback` is open, and only ever goes on to Settings or the sign-in page. Both ways in start their
     session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was, and the
-    session and its `signed_in` / `sign_in_refused` event keep the provider's name as it was then (`provider_name`, `provider`).
+    session and its `signed_in` / `sign_in_refused` event keep the provider's name as it was then (`provider_name`, `provider`). Refusals have lines of
+    their own in Recent sign-ins (`_recent`), so strangers can't push real sign-ins out.
     Single sign-on only works at the saved `oidc.address`: at another one the sign-in page goes to `<address>/?sign-in=start`
     (which starts right away) and setup saves, then goes on there. Never build an address from the request.
     What ends the link: Disconnect (forgets the details too), another issuer or client ID, and `reset-password` (keeps the

@@ -21,7 +21,7 @@ type SignIn = {
   ip: string | null;
   home: boolean;
   username: string | null;
-  /** Null for one from before there was single sign-on. */
+  /** Only on `signed_in`; null for one from before single sign-on. */
   signed_in_with: SignedInWith | null;
   provider: string | null;
 };
@@ -300,7 +300,7 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
                 {s.new && <span className="rounded-full bg-stale/[0.18] px-2 py-0.5 text-[11px] font-bold text-stale">New</span>}
               </span>
               <Place home={s.home} ip={s.ip} />
-              <span className="text-xs text-muted">
+              <span className="text-xs text-muted [overflow-wrap:anywhere]">
                 Signed in {formatWhenLower(s.created_at)} {withWhat(s.signed_in_with, s.provider)}
                 {!s.current && !s.new && ` · last used ${formatWhenLower(s.last_seen_at)}`}
                 {" · "}
@@ -325,9 +325,14 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
   );
 }
 
-/** How a browser got in. The provider's name is the one it had then: it can be renamed or gone by now. */
+/** The name the provider had then: it can be renamed or gone by now. */
+function providerName(name: string | null): string {
+  return name || "your sign-in provider";
+}
+
+/** How a browser got in. */
 function withWhat(way: SignedInWith, provider: string | null): string {
-  return way === "password" ? "with your password" : `with ${provider || "your sign-in provider"}`;
+  return way === "password" ? "with your password" : `with ${providerName(provider)}`;
 }
 
 /** "today, 2:14 AM" in the middle of a sentence; a plain date stays as it is. */
@@ -486,7 +491,7 @@ function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
                   {r.tries > 1 && `, ${r.tries} tries`}
                   <span className="font-normal text-muted">
                     {r.kind === "refused" ? (
-                      ` · through ${r.provider || "your sign-in provider"}`
+                      ` · through ${providerName(r.provider)}`
                     ) : (
                       <>
                         {r.browser && ` · ${r.browser}`}
@@ -496,7 +501,7 @@ function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
                   </span>
                 </span>
               </span>
-              <span className="shrink-0 pl-[17px] text-[13px] text-muted md:w-[240px] md:pl-0 md:text-right">
+              <span className="shrink-0 pl-[17px] text-[13px] text-muted md:pl-0 md:text-right">
                 {r.home ? "Home" : "Outside"}
                 {r.ip && (
                   <>

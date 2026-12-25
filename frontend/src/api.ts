@@ -841,9 +841,9 @@ export type KometaSettings = {
 export const hasPlex = (status: Status | null) =>
   !!status && (status.server?.kind === "plex" || status.extras.some((e) => e.kind === "plex"));
 
-/** A browser that's signed in to FrameTxt (`/api/auth/account`). */
 export type SignedInWith = "password" | "provider";
 
+/** A browser that's signed in to FrameTxt (`/api/auth/account`). */
 export type SignedInBrowser = {
   id: number;
   browser: string;

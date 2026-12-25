@@ -115,10 +115,12 @@ def let_in(request: Request, db: Session, user: User, *, persistent: bool, signe
     return token
 
 
-def note_refused(request: Request, db: Session, name: str | None, provider_name: str) -> None:
-    """Someone signed in at the provider with an account that isn't the owner's. `name` is only what it's called there."""
-    events.log(db, "user", "sign_in_refused", None, username=(name or "")[:64], ip=where(request).ip,
-               browser=auth.describe_agent(request.headers.get("user-agent")), provider=provider_name)
+def note_refused(request: Request, db: Session, identity: oidc_flow.Identity, provider_name: str) -> None:
+    """Someone signed in at the provider with an account that isn't the owner's. The label is only what it's called
+    there, so a digest of its ID tells two that look the same apart."""
+    events.log(db, "user", "sign_in_refused", None, username=(identity.label or "")[:64], ip=where(request).ip,
+               browser=auth.describe_agent(request.headers.get("user-agent")), provider=provider_name,
+               account=auth.digest(identity.subject)[:12])
 
 
 @router.post("/login")
@@ -250,56 +252,59 @@ def confirm_session(session_id: int, request: Request, db: Session = Depends(get
 
 
 SIGN_IN_KINDS = {"signed_in": "signed_in", "sign_in_failed": "wrong_password", "sign_in_blocked": "made_to_wait",
-                 "account_created": "account_created", "sign_in_refused": "refused"}
+                 "account_created": "account_created"}
+REFUSED_KINDS = {"sign_in_refused": "refused"}
 RUNS = ("wrong_password", "refused")  # several in a row are one line
 RECENT_DAYS = 30
-RECENT_ROWS = 50
-REFUSED_ROWS = 20  # anyone with an account at the provider can add these, so they can't take every line
 
 
-def _recent(db: Session, actions: list[str]) -> list[Event]:
-    return list(db.scalars(
+def _recent(db: Session, kinds: dict[str, str], lines: int) -> list[tuple[Event, int]]:
+    """The newest events of these kinds, one per line, and how many tries each line stands for."""
+    found = db.scalars(
         select(Event)
-        .where(Event.entity_type == "user", Event.action.in_(actions), Event.ts >= utcnow() - timedelta(days=RECENT_DAYS))
+        .where(Event.entity_type == "user", Event.action.in_(kinds), Event.ts >= utcnow() - timedelta(days=RECENT_DAYS))
         .order_by(Event.ts.desc(), Event.id.desc())
         .limit(500)
-    ))
+    )
+    out: list[tuple[Event, int]] = []
+    last_run = None
+    for e in found:
+        d = e.details or {}
+        who = d.get("account") or str(d.get("username") or "").lower()
+        run = (e.action, d.get("ip"), who, d.get("provider")) if kinds[e.action] in RUNS else None
+        if run and run == last_run:
+            out[-1] = (out[-1][0], out[-1][1] + 1)
+            continue
+        if len(out) >= lines:
+            break
+        last_run = run
+        out.append((e, 1))
+    return out
 
 
 @router.get("/sign-ins")
 def recent_sign_ins(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """The last 30 days of sign-ins, wrong passwords and refused accounts (a run of the same from one address is
     one line), and addresses made to wait, newest first."""
-    who = _visitor(request)
-    # Refusals are looked up apart, so a lot of them can't push the rest out.
-    found = _recent(db, [a for a in SIGN_IN_KINDS if a != "sign_in_refused"]) + _recent(db, ["sign_in_refused"])
+    owner = _visitor(request).username.lower()
+    # Anyone with an account at the provider can be refused as often as they like: those have lines of their own, so
+    # they can't push the rest out or split a run of wrong passwords.
+    lines = _recent(db, SIGN_IN_KINDS, 50) + _recent(db, REFUSED_KINDS, 20)
     rows: list[dict[str, Any]] = []
-    refused, last_run = 0, None
-    for e in sorted(found, key=lambda e: (e.ts, e.id), reverse=True):
+    for e, tries in sorted(lines, key=lambda line: (line[0].ts, line[0].id), reverse=True):
         d = e.details or {}
-        kind = SIGN_IN_KINDS[e.action]
         name = str(d.get("username") or "")
-        run = (kind, d.get("ip"), name.lower(), d.get("provider")) if kind in RUNS else None
-        if run and run == last_run:
-            rows[-1]["tries"] += 1
-            continue
-        if kind == "refused":
-            if refused >= REFUSED_ROWS:
-                continue
-            refused += 1
-        if len(rows) >= RECENT_ROWS:
-            break
-        last_run = run
+        refused = e.action in REFUSED_KINDS
         rows.append({
             "at": auth.iso(e.ts),
-            "kind": kind,
-            "tries": 1,
+            "kind": (SIGN_IN_KINDS | REFUSED_KINDS)[e.action],
+            "tries": tries,
             "browser": d.get("browser"),
             "ip": d.get("ip"),
             "home": auth.at_home(db, d.get("ip")),
             # The name tried, when it isn't the owner's (a guesser trying "admin"); a refused account's always
-            "username": name if name and (kind == "refused" or name.lower() != who.username.lower()) else None,
-            "signed_in_with": d.get("signed_in_with"),  # None: from before there was another way in
+            "username": name if name and (refused or name.lower() != owner) else None,
+            "signed_in_with": d.get("signed_in_with"),  # only on `signed_in`; None from before single sign-on
             "provider": d.get("provider"),  # what it was called then
         })
     return {"days": RECENT_DAYS, "sign_ins": rows}

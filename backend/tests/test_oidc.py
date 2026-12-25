@@ -1097,25 +1097,45 @@ def test_a_refused_name_is_short_and_plain(connected, provider, email, shown):
     assert _sign_ins(connected)[0]["username"] == shown
 
 
-def test_many_refusals_dont_push_real_sign_ins_out(connected, provider):
+def _log_events(*actions_and_details):
     from app import events
     from app.db import session_scope
 
-    _enter(connected, provider)
     with session_scope() as db:
-        for i in range(600):  # two accounts taking turns, so no run of one
-            events.log(db, "user", "sign_in_refused", None, username=f"guest{i % 2}", ip=AWAY, provider="Pocket ID")
+        for action, more in actions_and_details:
+            events.log(db, "user", action, None, **{"ip": AWAY, **more})
+
+
+def test_refusals_take_no_lines_from_real_sign_ins(connected):
+    def real():
+        return [r for r in _sign_ins(connected) if r["kind"] != "refused"]
+
+    _log_events(*[("signed_in", {"browser": "Chrome on Mac"})] * 60)
+    before = real()
+    assert len(before) == 50
+    _log_events(*[("sign_in_refused", {"username": f"guest{i % 2}", "account": f"{i % 2}"}) for i in range(600)])
+    assert real() == before
     rows = _sign_ins(connected)
-    assert len(rows) <= 50 and [r["kind"] for r in rows[-2:]] == ["signed_in", "account_created"]
-    assert rows[0]["kind"] == "refused"
+    assert rows[0]["kind"] == "refused" and len(rows) == 70  # two accounts taking turns: no run, so they're capped
+
+
+def test_a_refusal_doesnt_split_a_run_of_wrong_passwords(connected):
+    wrong, refused = ("sign_in_failed", {"username": "dexter"}), ("sign_in_refused", {"username": "sam", "account": "a"})
+    _log_events(wrong, wrong, refused, wrong, wrong, refused, wrong)
+    assert [(r["kind"], r["tries"]) for r in _sign_ins(connected)[:2]] == [("wrong_password", 5), ("refused", 2)]
+
+
+@pytest.mark.parametrize("claims", [{}, {"name": "Sam"}, {"email": "s" * 80 + "@example.com"}])
+def test_two_accounts_that_look_the_same_are_two_lines(connected, provider, claims):
+    for sub in ("user-2", "user-3", "user-3"):
+        provider.account = {"sub": sub, **claims}
+        _enter(connected, provider)
+    assert [r["tries"] for r in _sign_ins(connected) if r["kind"] == "refused"] == [2, 1]
+    assert "user-3" not in connected.get("/api/events").text  # its ID there isn't kept as it is
 
 
 def test_sign_ins_from_before_the_update_dont_say_how(connected):
-    from app import events
-    from app.db import session_scope
-
-    with session_scope() as db:
-        events.log(db, "user", "signed_in", 1, ip=AWAY, browser="Firefox on Android", new=False)
+    _log_events(("signed_in", {"browser": "Firefox on Android", "new": False}))
     row = _sign_ins(connected)[0]
     assert (row["kind"], row["signed_in_with"], row["provider"], row["browser"]) == ("signed_in", None, None, "Firefox on Android")
 
