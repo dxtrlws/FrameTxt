@@ -1,0 +1,31 @@
+# Dex, a small real sign-in provider (OIDC). See README.md, Single sign-on. Dex fills in the getenv parts when it starts.
+# Everything here is public and only for testing.
+issuer: http://localhost:{{ getenv "DEX_TEST_PORT" "5556" }}/dex
+
+storage:
+  type: memory
+
+web:
+  http: 0.0.0.0:{{ getenv "DEX_TEST_PORT" "5556" }}
+
+oauth2:
+  skipApprovalScreen: true
+
+staticClients:
+  - id: frametxt
+    name: FrameTxt
+    secret: frametxt-test-secret
+    redirectURIs:
+      - http://localhost:{{ getenv "FRAMETXT_TEST_PORT" "8790" }}/api/auth/oidc/callback
+      - http://127.0.0.1:{{ getenv "FRAMETXT_TEST_PORT" "8790" }}/api/auth/oidc/callback
+
+enablePasswordDB: true
+staticPasswords:  # the password of both is frametxt-test
+  - email: owner@example.com
+    hash: $2y$10$cHfUtvkVofSTifJXJ0W8beHtUlu7NIXIejxgv.oQbHTxz1xW5BuhS
+    username: owner
+    userID: 5d0c1b1e-6c0f-4f57-9a43-2f1f0f6a0001
+  - email: guest@example.com
+    hash: $2y$10$cHfUtvkVofSTifJXJ0W8beHtUlu7NIXIejxgv.oQbHTxz1xW5BuhS
+    username: guest
+    userID: 5d0c1b1e-6c0f-4f57-9a43-2f1f0f6a0002

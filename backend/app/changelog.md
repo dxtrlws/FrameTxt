@@ -8,6 +8,14 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.4.0 · Not out yet
+
+### New
+- **Sign in with your own provider.** Connect Pocket ID, Authentik, Authelia, Keycloak or another OIDC provider in
+  Settings → Sign-in and security. Only the one account you link can open FrameTxt, and your password keeps working.
+- **See how each browser signed in.** Signed-in browsers and Recent sign-ins say whether it was with your provider or
+  your password, and which accounts were refused.
+
 ## 2.3.1 · Dec 24, 2026
 
 ### Fixed

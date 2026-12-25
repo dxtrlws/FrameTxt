@@ -205,11 +205,61 @@ encrypted with `secret.key`.
 - **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
   and (off by default) **Skip sign-in at home** for browsers on your home network. A browser that signs in from
   outside your home network for the first time puts a dot on that page until you say it was you (or sign it out),
-  and **Recent sign-ins** lists the last 30 days, wrong passwords included.
+  and **Recent sign-ins** lists the last 30 days, wrong passwords and refused accounts included.
 - **Behind a reverse proxy** (Nginx Proxy Manager, SWAG, Traefik, Caddy): set `FRAMETXT_TRUSTED_PROXIES` to the
   proxy's address so FrameTxt sees each browser's real address. Until then, no one coming through the proxy
   skips sign-in. Serve FrameTxt over HTTPS when it's reachable from outside your home. `docker-compose.yml` has
   the lines for a proxy in Docker, commented out: FrameTxt joins the proxy's network, trusts it, and drops `ports`.
+
+### Single sign-on (OIDC)
+
+If you sign in to your other apps through Pocket ID, Authentik, Authelia, Keycloak or another OIDC provider, FrameTxt can
+use it too. You link one account there, and only that one opens FrameTxt: everyone else is refused, even if your
+provider lets them in. **Your FrameTxt password always keeps working**, so a provider that's down never locks you out.
+
+With Pocket ID as the example (other providers ask for the same things):
+
+1. In FrameTxt, open it at the address you always use, such as `https://frametxt.example.com`, and go to
+   **Settings → Sign-in and security → Single sign-on → Set up**. Copy the **Return address** it shows. Use FrameTxt's
+   real address, not `localhost`: single sign-on only works at the address you enter here.
+2. In Pocket ID, as an admin, add a client: name it FrameTxt, paste the return address as its **Callback URL**, and
+   keep it a confidential client (one with a secret, not a public one). You can turn PKCE on; FrameTxt always uses it.
+   Generate a client secret if it doesn't show one, and copy it: you only see it once. Under **Who can sign in**, allow a
+   group you're in, or all users: newer versions of Pocket ID let nobody in until you do.
+3. Back in FrameTxt, fill in the name for the button (`Pocket ID`), the **issuer address** (Pocket ID's own address, such
+   as `https://id.example.com`), the **client ID** and the **client secret**. **Test** says whether FrameTxt can reach it.
+4. Type your FrameTxt password, choose **Save and connect**, and sign in at Pocket ID with the account you want to link.
+
+The sign-in page then has a **Sign in with Pocket ID** button above the password.
+
+Good to know:
+
+- **Something wrong?** Sign in with your password. Settings → Logs says why a sign-in with the provider failed.
+- **Disconnect** (same page) forgets the provider's details and signs out the other browsers that came in with it.
+- **`frametxt reset-password`** also ends the link and signs out every browser. The provider's details stay, so you only
+  connect again.
+- **The settings file** (Settings → Backups and data) leaves single sign-on out, so loading one never changes who can
+  sign in. Database backups do include it.
+- **An `http://` provider** only works on your own network, and what you send it isn't encrypted.
+
+#### A provider with a certificate from your own authority
+
+If your provider's certificate comes from a private certificate authority, FrameTxt says it doesn't trust it. Give it a
+list with the public authorities and yours, not just yours, or TMDB and everything else online stops working:
+
+1. Copy your authority's root certificate (PEM, starting with `-----BEGIN CERTIFICATE-----`) into the `/config` folder as
+   `private-ca.crt`.
+2. Make the list:
+
+   ```bash
+   docker exec frametxt frametxt-entrypoint sh -c 'cat "$(python -m certifi)" /config/private-ca.crt > /config/ca-bundle.pem'
+   ```
+
+3. Only then add the variable `REQUESTS_CA_BUNDLE` = `/config/ca-bundle.pem` (under `environment` in
+   `docker-compose.yml`, or as a new variable on Unraid) and run `docker compose up -d`.
+
+FrameTxt then uses that list for everything it connects to. Repeat step 2 now and then after an update, then restart
+FrameTxt, so the public authorities stay current.
 
 ### Update
 
@@ -231,12 +281,13 @@ Database changes apply themselves when the container starts.
 | `FRAMETXT_PLEX_TIMEOUT` | `15` | Seconds to wait for the media server |
 | `FRAMETXT_LOG_LEVEL` | `INFO` | `DEBUG` for more detail in `docker logs frametxt` |
 | `FRAMETXT_UPDATE_CHECK` | `1` | `0` stops the daily check for a new version (it can also be turned off in Settings → About) |
+| `REQUESTS_CA_BUNDLE` | | A file with the certificate authorities to trust, for a private one of your own (see Single sign-on) |
 | `PUID` / `PGID` | | The user and group FrameTxt runs as (1000 / 1000 in `docker-compose.yml`, 99 / 100 on Unraid); unset runs as root |
 | `TZ` | | Your time zone, for the times in `docker logs frametxt` (the History page uses your browser's own time zone) |
 
 Most of these are already in `docker-compose.yml` (the ones at their default are commented out: remove the `#`
-to change one) and in the Unraid template under **Show more settings**. Add `FRAMETXT_UPDATE_CHECK` yourself if you
-want it. On Unraid, change the port mapping instead of `FRAMETXT_PORT`.
+to change one) and in the Unraid template under **Show more settings**. Add `FRAMETXT_UPDATE_CHECK` or `REQUESTS_CA_BUNDLE`
+yourself if you want it. On Unraid, change the port mapping instead of `FRAMETXT_PORT`.
 
 ## Tests
 

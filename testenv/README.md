@@ -1,6 +1,7 @@
 # Test servers
 
-Real Plex, Jellyfin, Emby and Tofa servers in Docker, with sample shows, to check that FrameTxt works with each.
+Real Plex, Jellyfin, Emby and Tofa servers in Docker, with sample shows, to check that FrameTxt works with each. And
+Dex, a small real sign-in provider, to check single sign-on.
 The normal tests (`backend/tests`) use fake servers. This is for what fakes can't show: a new server version, a
 changed API, how a server really handles a picture.
 
@@ -41,6 +42,39 @@ FrameTxt is at <http://localhost:8790>. Make an account, then connect servers wi
 | Plex | <http://localhost:18400/web> | none | `http://172.31.79.10:32400`, any token (by hand) |
 | Tofa | <http://localhost:13333> | your tofa.tv account | `http://tofa:33333` and the API key |
 
+## Single sign-on
+
+[Dex](https://dexidp.io) runs at `http://localhost:5556/dex`, the same address for your browser and for FrameTxt.
+FrameTxt's settings open once it has a media server, so this needs one too. Jellyfin is enough:
+
+```bash
+docker compose up -d dex jellyfin                   # FrameTxt starts with Dex
+docker compose run --rm tools setup jellyfin
+```
+
+Open <http://localhost:8790> on this computer (Dex doesn't know any other address), make an account, and connect
+Jellyfin as in the table above. Then go to **Settings → Sign-in and security → Single sign-on → Set up**:
+
+| Field | Value |
+|---|---|
+| FrameTxt's address | `http://localhost:8790` (filled in already) |
+| Name on the button | `Dex` |
+| Issuer address | `http://localhost:5556/dex` |
+| Client ID | `frametxt` |
+| Client secret | `frametxt-test-secret` |
+
+Both accounts at Dex have the password `frametxt-test`: `owner@example.com` and `guest@example.com`.
+
+1. **Connect:** type your FrameTxt password, choose Save and connect, and sign in at Dex as `owner@example.com`.
+   Settings says "Dex · connected".
+2. **Sign in:** sign out, then Sign in with Dex as `owner@example.com`.
+3. **Refuse:** sign out, then Sign in with Dex as `guest@example.com`. The sign-in page says that account can't open
+   FrameTxt. After signing in with your password, Recent sign-ins has a "Refused guest@example.com" line.
+4. **Disconnect:** the Dex button is gone from the sign-in page, and your password still works.
+
+To see what happens when the provider is down: `docker compose stop dex`. The accounts are in `dex.yaml`; after changing
+it, or a port in `.env`, run `docker compose up -d --force-recreate dex`.
+
 ## Tofa
 
 Tofa has to be claimed with a tofa.tv account, once:
@@ -64,7 +98,8 @@ To use a key you made yourself (Tofa: Settings → API → API keys), copy `.env
   gives the episodes a sample picture instead and says so.
 - **Tofa's Restore** only takes away FrameTxt's own card. A picture another app uploaded since stays, so the check
   removes the one it uploaded itself.
-- **Not checked:** webhooks, AURA, Kometa, TMDB stills, AI placement, and files next to the video.
+- **Not checked by `tools check`:** single sign-on (by hand, above), webhooks,
+  AURA, Kometa, TMDB stills, AI placement, and files next to the video.
 - Passwords here are public. Keep the ports on your own machine (`TESTENV_BIND`).
 
 ## Stop

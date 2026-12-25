@@ -146,9 +146,10 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
   (`backend/tests/browser_server.py`: sign-in guard on, a fake sign-in provider next to it, can't reach anything but
   this machine). Shared steps are in `frontend/journeys/steps/`. A failed one leaves a screenshot in
   `frontend/journey-failures/`.
-- Real Plex, Jellyfin, Emby and Tofa to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
+- Real Plex, Jellyfin, Emby, Tofa and Dex to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
   or `plex_apply.py`, in `testenv/`: `docker compose build frametxt && docker compose run --rm tools check` (it tests
-  the built image, so build first). It sends a card to each server and restores it.
+  the built image, so build first). It sends a card to each server and restores it. Dex, a real sign-in provider for
+  single sign-on, is there too: tried by hand, with the steps in that README.
 - Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.
 
 ## Conventions
