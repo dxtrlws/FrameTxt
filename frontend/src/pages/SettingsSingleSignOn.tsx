@@ -271,7 +271,7 @@ export function SingleSignOnSetup() {
             </div>
           </Step>
 
-          <Step number={3} title="Connect your account" hint={`You'll sign in at ${form.name.trim() || "your provider"} once. Only that account will be able to open FrameTxt.`}>
+          <Step number={3} title="Connect your account" hint={`You'll sign in at ${form.name.trim() || "your provider"} once. No other account there will be able to open FrameTxt.`}>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <Field id="sso-password" label="Your FrameTxt password">
                 <PasswordInput id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />

@@ -423,8 +423,9 @@ class LinkedIdentity(Base):
 
 
 class SignInAttempt(Base):
-    """A browser sent to the sign-in provider that isn't back yet (oidc_flow.py). `user_id` is the owner whose
-    password was checked, to link their account; None for signing in, with the "Keep me signed in" choice. Only the SHA-256 of the state and of the browser's cookie is stored."""
+    """A browser sent to the sign-in provider that isn't back yet (oidc_flow.py). `user_id` is the owner whose password
+    was checked, to link their account; None for signing in, with the "Keep me signed in" choice. Only the SHA-256 of
+    the state and of the browser's cookie is stored."""
 
     __tablename__ = "sign_in_attempt"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -11,6 +11,7 @@ import logging
 import re
 import socket
 from dataclasses import dataclass
+from time import monotonic
 from typing import Literal
 from urllib.parse import SplitResult, urlsplit
 
@@ -33,12 +34,13 @@ ADDRESS_KEY = "oidc.address"  # FrameTxt's own address, where the provider sends
 
 RETURN_PATH = "/api/auth/oidc/callback"
 
-TIMEOUT = 10.0
+TIMEOUT = 10.0  # without hearing anything
+DEADLINE = 20.0  # for the whole answer
 MAX_ANSWER = 512 * 1024  # a discovery document is a few kilobytes
 
 
-# What went wrong with a sign-in at the provider. The pages have a sentence for each (PROBLEMS in
-# SettingsSingleSignOn.tsx for linking, in SignIn.tsx for signing in).
+# What went wrong with a sign-in at the provider. The pages turn it into a sentence (PROBLEMS in
+# SettingsSingleSignOn.tsx for linking, in SignIn.tsx for signing in); one they don't know gets the `provider` sentence.
 Problem = Literal[
     "busy", "cancelled", "expired", "signed_out", "refused", "details", "secret", "untrusted", "unreachable", "provider"
 ]
@@ -53,10 +55,11 @@ class ProviderError(Exception):
     reason are logged, so `why` never holds a secret, a code or a token. A page asking the API shows the message; a
     browser coming back from the provider only takes `code` along."""
 
-    def __init__(self, message: str, why: object, code: Problem = "provider") -> None:
+    def __init__(self, message: str, why: object, code: Problem = "provider", *, logged: bool = True) -> None:
         super().__init__(message)
         self.code = code
-        log.warning("Single sign-on: %s (%s)", message, why)
+        if logged:
+            log.warning("Single sign-on: %s (%s)", message, why)
 
 
 # -- addresses ------------------------------------------------------------------------
@@ -205,15 +208,18 @@ def _not_a_provider(host: str, why: object) -> ProviderError:
 
 def ask(url: str, host: str, *, form: dict[str, str] | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes]:
     """The provider's answer; `form` is posted. Redirects aren't followed: only the address the owner typed is trusted."""
+    give_up = monotonic() + DEADLINE
     try:
         with requests.request(
             "GET" if form is None else "POST", url, data=form, headers={"Accept": "application/json", **(headers or {})},
             timeout=TIMEOUT, allow_redirects=False, stream=True,
         ) as resp:
             status = resp.status_code
-            body = b""
-            for chunk in resp.iter_content(65536):
+            body = bytearray()
+            for chunk in resp.iter_content(1):  # a bigger piece would wait until it's full, however long that takes
                 body += chunk
+                if monotonic() > give_up:
+                    raise _unreachable(host, f"{url}: took longer than {DEADLINE:g} s")
                 if len(body) > MAX_ANSWER:
                     raise _not_a_provider(host, f"{url}: too long")
     except requests.exceptions.SSLError as exc:
@@ -224,7 +230,7 @@ def ask(url: str, host: str, *, form: dict[str, str] | None = None, headers: dic
         raise _unreachable(host, f"{url}: {status}")
     if 300 <= status < 400:
         raise ProviderError(f"{host} sends FrameTxt to another address. Enter that address instead.", f"{url}: {status}")
-    return status, body
+    return status, bytes(body)
 
 
 def fetch(url: str, host: str) -> object:

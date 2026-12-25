@@ -5,7 +5,10 @@ import base64
 import hmac
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Semaphore, Thread
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pytest
@@ -869,6 +872,7 @@ def test_the_database_is_free_during_the_whole_exchange(ready, provider):
 # -- signing in with it --------------------------------------------------------------------------------
 
 AWAY = "203.0.113.9"
+DOCUMENT = "/.well-known/openid-configuration"
 
 
 def refused_with(code):
@@ -1079,14 +1083,113 @@ def test_a_link_gone_meanwhile_lets_nobody_in(connected, provider):
     assert come_back(visitor, back) == refused_with("expired") and not signed_in(visitor)
 
 
-def test_a_flood_of_sign_ins_doesnt_tie_up_frametxt(connected, monkeypatch):
-    """Anyone can press the button, and each press waits for the provider: only a few at a time."""
-    from threading import BoundedSemaphore
+def test_a_flood_of_sign_ins_doesnt_tie_up_frametxt(connected, provider):
+    """Anyone can press the button, and each press waits for the provider: only a few at a time. The owner, already
+    back from the provider, isn't held up by them."""
+    owner, honest = browser(connected), provider.http.routes["GET", DOCUMENT]
+    back = provider.sign_in(go(owner))
+    waiting, answer = Semaphore(0), Event()
 
-    from app import api_oidc
+    def slow(req):
+        waiting.release()
+        answer.wait(10)
+        return honest(req)
 
-    monkeypatch.setattr(api_oidc, "_WAITING", BoundedSemaphore(1))
-    with api_oidc._WAITING:
-        r = browser(connected).post(f"{URL}/start", json={}, headers=H)
-    assert r.status_code == 502 and r.json()["kind"] == "busy"
-    go(browser(connected))
+    provider.http.routes["GET", DOCUMENT] = slow
+    with ThreadPoolExecutor(4) as pool:
+        pressed = [pool.submit(go, browser(connected, ip=f"203.0.113.{n}")) for n in range(1, 5)]
+        try:
+            assert all(waiting.acquire(timeout=10) for _ in pressed)
+            r = browser(connected).post(f"{URL}/start", json={}, headers=H)
+            assert r.status_code == 502 and r.json()["kind"] == "busy"
+            provider.http.routes["GET", DOCUMENT] = honest
+            assert come_back(owner, back) == "/"
+        finally:
+            answer.set()
+        assert all(p.result() for p in pressed)
+
+
+def test_a_sign_in_turned_away_as_busy_isnt_used_up(connected, provider):
+    owner, honest = browser(connected), provider.http.routes["GET", DOCUMENT]
+    back = provider.sign_in(go(owner))
+    others = [(b, provider.sign_in(go(b))) for b in (browser(connected, ip=f"203.0.113.{n}") for n in range(1, 5))]
+    waiting, answer = Semaphore(0), Event()
+
+    def slow(req):
+        waiting.release()
+        answer.wait(10)
+        return honest(req)
+
+    provider.http.routes["GET", DOCUMENT] = slow
+    cookies = dict(owner.cookies)
+    with ThreadPoolExecutor(4) as pool:
+        returning = [pool.submit(come_back, *other) for other in others]
+        try:
+            assert all(waiting.acquire(timeout=10) for _ in returning)
+            assert come_back(owner, back) == refused_with("busy")
+        finally:
+            answer.set()
+        assert [r.result() for r in returning] == ["/"] * 4
+    owner.cookies.update(cookies)
+    assert come_back(owner, back) == "/"
+
+
+def test_one_address_can_only_start_so_many(connected, provider):
+    from app import auth
+    from app.db import get_engine
+
+    stranger = browser(connected)
+    for _ in range(auth.STARTS):
+        go(stranger)
+    asked = len(provider.http.requests)
+    assert stranger.post(f"{URL}/start", json={}, headers=H).json()["kind"] == "busy"
+    assert len(provider.http.requests) == asked
+    go(browser(connected, ip="198.51.100.7"))  # another address isn't held up
+    with get_engine().connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM sign_in_attempt").scalar() == auth.STARTS + 1
+
+
+def test_only_so_many_sign_ins_are_remembered(connected, provider, monkeypatch):
+    from app import oidc_flow
+
+    monkeypatch.setattr(oidc_flow, "MAX_WAITING", 3)
+    link = provider.sign_in(start(connected))
+    visitors = [browser(connected) for _ in range(4)]
+    backs = [provider.sign_in(go(v)) for v in visitors]
+    assert [come_back(v, b) for v, b in zip(visitors, backs, strict=True)] == [refused_with("expired"), "/", "/", "/"]
+    assert come_back(connected, link) == LINKED  # the owner's linking isn't counted
+
+
+def test_made_up_returns_dont_fill_the_log(connected):
+    before = _log_file().count("can't be finished")
+    for n in range(20):
+        come_back(browser(connected), f"https://frametxt.example.com/api/auth/oidc/callback?state=in.{n}")
+    assert _log_file().count("can't be finished") == before + 1
+
+
+def test_a_provider_that_trickles_is_given_up_on(connected, monkeypatch):
+    from app import oidc
+
+    class Trickle(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            for _ in range(100):
+                try:
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(0.05)
+
+        def log_message(self, *_a):
+            pass
+
+    monkeypatch.setattr(oidc, "DEADLINE", 0.5)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Trickle) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        began = time.monotonic()
+        fails(connected, f"http://127.0.0.1:{server.server_address[1]}", "Couldn't reach")
+        assert time.monotonic() - began < 3
+        server.shutdown()

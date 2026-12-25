@@ -29,6 +29,7 @@ from .oidc import Endpoints, Provider, ProviderError
 
 COOKIE = "frametxt_sign_in"  # which browser an attempt belongs to
 LIFETIME = timedelta(minutes=10)
+MAX_WAITING = 500  # sign-ins under way at once; anyone can start one, so the oldest make room
 # Public-key signatures only: "none" is no signature, and with HS256 anyone who has the client secret could sign.
 ALGORITHMS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "Ed25519")
 SIGNING_IN = "in."  # how the state of a sign-in starts
@@ -68,6 +69,10 @@ def start(db: Session, provider: Provider, endpoints: Endpoints, started_at: dat
         user_id=user_id, persistent=persistent, state_hash=digest(state), browser_hash=digest(browser), nonce=nonce, verifier=verifier,
         expires_at=started_at + LIFETIME,
     ))
+    db.flush()
+    signing_in = SignInAttempt.user_id.is_(None)
+    newest = select(SignInAttempt.id).where(signing_in).order_by(SignInAttempt.id.desc()).limit(MAX_WAITING)
+    db.execute(delete(SignInAttempt).where(signing_in, SignInAttempt.id.not_in(newest)))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     query = urlencode({
         "response_type": "code", "client_id": provider.client_id, "redirect_uri": provider.return_address,

@@ -4,7 +4,7 @@ owner's account there, and signing in with it."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from threading import BoundedSemaphore
 from typing import Any
 
@@ -20,6 +20,7 @@ from .api_auth import (
     note_refused,
     over_https,
     set_cookie,
+    where,
     who_is_here,
 )
 from .db import get_db, session_scope
@@ -129,17 +130,24 @@ def start_linking(body: LinkBody, request: Request, response: Response) -> dict[
 
 
 # Anyone can start a sign-in, and each waits for the provider: a few at a time, so they can't take every thread.
-_WAITING = BoundedSemaphore(4)
+# Coming back has its own places, so pressing the button a lot can't hold up someone who's already been there.
+_STARTING = BoundedSemaphore(4)
+_RETURNING = BoundedSemaphore(4)
+
+
+def _turned_away(request: Request, message: str, why: str, code: oidc.Problem) -> oidc.ProviderError:
+    """For what strangers can cause as often as they like: in the log once per address, not once per try."""
+    return oidc.ProviderError(message, why, code, logged=auth.note_blocked(where(request).ip, code))
 
 
 @contextmanager
-def _one_of_a_few() -> Iterator[None]:
-    if not _WAITING.acquire(blocking=False):
-        raise oidc.ProviderError("Too many sign-ins at once.", "each one waits for the provider", "busy")
+def _one_of_a_few(request: Request, places: BoundedSemaphore) -> Iterator[None]:
+    if not places.acquire(blocking=False):
+        raise _turned_away(request, "Too many sign-ins at once.", "each one waits for the provider", "busy")
     try:
         yield
     finally:
-        _WAITING.release()
+        places.release()
 
 
 class StartBody(BaseModel):
@@ -155,7 +163,9 @@ def start_signing_in(body: StartBody, request: Request, response: Response) -> d
         if provider is None or oidc_flow.linked(db, provider) is None:
             raise HTTPException(409, "There's no provider to sign in with.")
     try:
-        with _one_of_a_few():
+        if not auth.may_start(where(request).ip):
+            raise _turned_away(request, "Too many sign-ins from one address.", f"more than {auth.STARTS}", "busy")
+        with _one_of_a_few(request, _STARTING):
             endpoints = oidc.discover(provider.issuer)
     except oidc.ProviderError as exc:
         return JSONResponse(status_code=502, content={"detail": "Signing in with the provider didn't work.", "kind": exc.code})
@@ -168,22 +178,25 @@ def start_signing_in(body: StartBody, request: Request, response: Response) -> d
 def come_back(request: Request, state: str = "", code: str = "", error: str = "") -> RedirectResponse:
     """The provider sends the browser here. Open without signing in, so everything it brings is checked, and it only
     ever goes on to a page of FrameTxt; a problem goes along as a short code, never in the provider's words."""
-    token, persistent = None, False
+    token, persistent, busy = None, False, False
     signing_in = oidc_flow.is_signing_in(state)
     try:
-        attempt, provider, secret = _take_attempt(request, state, error)
+        # The place comes before the attempt is used up, so someone turned away can try again.
+        with _one_of_a_few(request, _RETURNING) if signing_in else nullcontext():
+            attempt, provider, secret = _take_attempt(request, state, error)
+            identity = oidc_flow.identify(provider, secret, attempt, code)
         if attempt.user_id is None:
-            with _one_of_a_few():
-                identity = oidc_flow.identify(provider, secret, attempt, code)
             token, persistent = _sign_in(request, provider, identity, attempt), attempt.persistent
             page = "/"
         else:
-            _link(request, provider, oidc_flow.identify(provider, secret, attempt, code), attempt)
+            _link(request, provider, identity, attempt)
             page = SECURITY_PAGE
     except oidc.ProviderError as exc:
         page = f"/?sign-in={exc.code}" if signing_in else f"{SETUP_PAGE}?problem={exc.code}"
+        busy = exc.code == "busy"
     response = RedirectResponse(page, status_code=303, headers={"Cache-Control": "no-store"})
-    response.delete_cookie(oidc_flow.COOKIE, path=oidc.RETURN_PATH)
+    if not busy:  # else the attempt is still good
+        response.delete_cookie(oidc_flow.COOKIE, path=oidc.RETURN_PATH)
     if token is not None:
         set_cookie(request, response, token, persistent)
     return response
@@ -206,7 +219,7 @@ def _take_attempt(request: Request, state: str, error: str) -> tuple[oidc_flow.A
         provider, secret = oidc.saved(db), oidc.client_secret(db)
         allowed = attempt is not None and (attempt.user_id is None or _is_the_owner(request, db, attempt))
     if attempt is None or provider is None:
-        raise oidc.ProviderError("That sign-in can't be finished.", "too late, already used, or started in another browser", "expired")
+        raise _turned_away(request, "That sign-in can't be finished.", "too late, already used, or started in another browser", "expired")
     if error:
         cancelled = error == "access_denied"
         raise oidc.ProviderError("The provider didn't sign anyone in.", "cancelled or refused there" if cancelled else "it reported an error",

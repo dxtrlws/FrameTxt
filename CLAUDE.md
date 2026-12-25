@@ -84,12 +84,13 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     `ProviderError` (plain message to the page, reason to the log, short code when the browser comes back, turned into
     a sentence by `PROBLEMS` in `SettingsSingleSignOn.tsx` or `SignIn.tsx`). Tests use `tests/fakeoidc.py`.
   - `oidc_flow.py`: the trip to the provider and back (code flow with PKCE), for linking (`attempt.user_id` set) and
-    signing in (anyone can start one: `/api/auth/oidc/start` is open, a few at a time). An attempt (`sign_in_attempt`) is used up
-    and committed before the provider is asked anything, and every check on the ID token is in `_signed_claims` /
-    `_checked`. Linking also ends when the password changes meanwhile (`still_allowed`). `linked_identity` is the owner's one identity: issuer and
-    subject, the label is only shown. Never log a code, a token or the provider's own words (a refused account's label is
-    the exception: History names it). `/api/auth/oidc/callback` is open, and only ever goes on to Settings or the sign-in
-    page. Both ways in start their session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was.
+    signing in. Anyone can start a sign-in (`/api/auth/oidc/start` is open), so those are limited per address, at once,
+    and in rows. An attempt (`sign_in_attempt`) is used up and committed before the provider is asked anything, and every
+    check on the ID token is in `_signed_claims` / `_checked`. Linking also ends when the password changes meanwhile
+    (`still_allowed`). `linked_identity` is the owner's one identity: issuer and subject, the label is only shown. Never
+    log a code, a token or the provider's own words (a refused account's label is the exception: History names it).
+    `/api/auth/oidc/callback` is open, and only ever goes on to Settings or the sign-in page. Both ways in start their
+    session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was.
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting
     (`notify.targets`); `notify.send(event, …)` sends in a thread to each, only for events that are on. Problems use
     `problem(key)` / `fixed(key)` (once each); new cards from a sync wait for the last layout (`note_ready`,
@@ -136,8 +137,8 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 - Browser tests (sign-in only so far): `cd frontend && npm run test:browser` (same first-time step and Python). It builds
   the web UI and runs each journey in `frontend/journeys/` in headless Chromium on its own empty FrameTxt
   (`backend/tests/browser_server.py`: sign-in guard on, a fake sign-in provider next to it, can't reach anything but
-  this machine). Shared steps are in `frontend/journeys/steps/`. A failed one leaves a
-  screenshot in `frontend/journey-failures/`.
+  this machine). Shared steps are in `frontend/journeys/steps/`. A failed one leaves a screenshot in
+  `frontend/journey-failures/`.
 - Real Plex, Jellyfin, Emby and Tofa to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
   or `plex_apply.py`, in `testenv/`: `docker compose build frametxt && docker compose run --rm tools check` (it tests
   the built image, so build first). It sends a card to each server and restores it.

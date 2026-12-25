@@ -237,16 +237,34 @@ def reset_limits() -> None:
     with _lock:
         _fails.clear()
         _blocked_noted.clear()
+        _starts.clear()
 
 
 _blocked_noted: dict[str, float] = {}
 
+STARTS = 30  # sign-ins with the provider one address can start in a window
+_starts: dict[str, list[float]] = {}
 
-def note_blocked(ip: str | None) -> bool:
-    """True the first time an address is made to wait in a window, so a guesser that keeps trying while
-    it waits adds one line to Recent sign-ins, not one per try."""
+
+def may_start(ip: str | None) -> bool:
+    """Whether an address can start another sign-in with the provider (and counts it). Anyone can press that button,
+    and each press asks the provider something and leaves a row in the database."""
     now = time.monotonic()
-    key = ip or "?"
+    with _lock:
+        for key in [k for k, times in _starts.items() if now - times[-1] >= WINDOW]:
+            del _starts[key]
+        times = [t for t in _starts.get(ip or "?", []) if now - t < WINDOW]
+        if len(times) >= STARTS:
+            return False
+        _starts[ip or "?"] = [*times, now]
+        return True
+
+
+def note_blocked(ip: str | None, what: str = "password") -> bool:
+    """True the first time an address is turned away for this in a window, so one that keeps trying adds one line to
+    Recent sign-ins or the log, not one per try."""
+    now = time.monotonic()
+    key = f"{what}:{ip or '?'}"
     with _lock:
         if now - _blocked_noted.get(key, -WINDOW) < WINDOW:
             return False

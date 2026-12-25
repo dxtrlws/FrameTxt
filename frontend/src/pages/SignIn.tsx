@@ -52,7 +52,7 @@ export const inputClass = "w-full rounded-lg border border-line bg-raised px-3 p
 const PROBLEMS = new Map<string, (name: string) => string>([
   ["unreachable", (name) => `Couldn't reach ${name}. Use your password instead.`],
   ["cancelled", (name) => `You didn't finish signing in at ${name}.`],
-  ["expired", () => "That sign-in took too long, was already used, or came back to another browser or address."],
+  ["expired", () => "That sign-in took too long or was already used. Try again."],
   ["refused", (name) => `That ${name} account can't open FrameTxt.`],
   ["busy", () => "Too many sign-ins at once. Try again in a moment."],
   ["provider", (name) => `Signing in with ${name} didn't work. Use your password instead.`],
@@ -84,7 +84,8 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
       const { url } = await api.post<{ url: string }>("/api/auth/oidc/start", { remember });
       window.location.assign(url);
     } catch (err) {
-      setProblem((err instanceof ApiError && err.kind) || "provider");
+      if (err instanceof ApiError && err.kind === "offline") setError(err.message); // FrameTxt itself, not the provider
+      else setProblem((err instanceof ApiError && err.kind) || "provider");
       setBusy(null);
     }
   };
@@ -125,13 +126,13 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
         className="flex w-full max-w-[400px] flex-col gap-5 rounded-2xl border border-line bg-surface p-9 shadow-[0_30px_80px_rgba(0,0,0,0.45)]"
       >
         <h1 className="font-display text-2xl leading-7 font-extrabold tracking-[-0.03em]">Sign in</h1>
+        {problem && (
+          <p role="alert" className={alertClass}>
+            {providerProblem(problem, provider?.name ?? "your provider")}
+          </p>
+        )}
         {provider && (
           <>
-            {problem && (
-              <p role="alert" className={alertClass}>
-                {providerProblem(problem, provider.name)}
-              </p>
-            )}
             <Button type="button" variant={providerFirst ? "primary" : "secondary"} busy={busy === "provider"} disabled={!!busy} onClick={() => void withProvider()} className="min-w-0">
               <span className="truncate">Sign in with {provider.name}</span>
             </Button>

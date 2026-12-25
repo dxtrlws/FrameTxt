@@ -19,7 +19,7 @@ from .models import AuthSession, Event, User, utcnow
 router = APIRouter(prefix="/api/auth", max_body_size=64 * 1024)  # signed out: a username and a password
 
 
-def _where(request: Request) -> auth.Where:
+def where(request: Request) -> auth.Where:
     return auth.where(request.client.host if request.client else None, request.headers)
 
 
@@ -41,7 +41,7 @@ def over_https(request: Request) -> bool:
 
 def who_is_here(request: Request, db: Session) -> auth.Visitor | None:
     """Who's signed in. A route behind `main.guard` has it in `request.state.visitor` already; an open one asks here."""
-    return auth.identify(db, request.cookies.get(auth.COOKIE), _where(request))
+    return auth.identify(db, request.cookies.get(auth.COOKIE), where(request))
 
 
 def _visitor(request: Request) -> auth.Visitor:
@@ -88,7 +88,7 @@ def setup(body: Credentials, request: Request, response: Response, db: Session =
         db.flush()
     except IntegrityError as exc:
         raise HTTPException(409, "FrameTxt already has an account. Sign in instead.") from exc
-    spot = _where(request)
+    spot = where(request)
     token, _ = auth.start_session(db, user, persistent=body.remember, user_agent=request.headers.get("user-agent"), ip=spot.ip)
     events.log(db, "user", "account_created", user.id, username=username, ip=spot.ip)
     db.commit()
@@ -98,7 +98,7 @@ def setup(body: Credentials, request: Request, response: Response, db: Session =
 
 def let_in(request: Request, db: Session, user: User, *, persistent: bool, signed_in_with: auth.SignedInWith) -> str:
     """Start (and commit) a session for the owner, however they proved who they are: the value for `set_cookie`."""
-    spot, agent = _where(request), request.headers.get("user-agent")
+    spot, agent = where(request), request.headers.get("user-agent")
     auth.clean_expired(db)
     confirmed = not auth.needs_confirming(db, user.id, spot, agent)
     token, _ = auth.start_session(db, user, persistent=persistent, user_agent=agent, ip=spot.ip, confirmed=confirmed,
@@ -115,13 +115,13 @@ def let_in(request: Request, db: Session, user: User, *, persistent: bool, signe
 
 def note_refused(request: Request, db: Session, name: str | None) -> None:
     """Someone signed in at the provider with an account that isn't the owner's. `name` is only what it's called there."""
-    events.log(db, "user", "sign_in_refused", None, username=(name or "")[:64], ip=_where(request).ip,
+    events.log(db, "user", "sign_in_refused", None, username=(name or "")[:64], ip=where(request).ip,
                browser=auth.describe_agent(request.headers.get("user-agent")))
 
 
 @router.post("/login")
 def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
-    spot = _where(request)
+    spot = where(request)
     agent = request.headers.get("user-agent")
     wait = auth.wait_seconds(spot.ip, body.username, at_home=auth.trusted_home(db, spot))
     if wait:
@@ -155,7 +155,7 @@ def confirm_password(request: Request, db: Session, password: str) -> User:
     """The owner, once they typed their password again: for changes to how people sign in. Someone let in by
     "Skip sign-in at home" has to know it too. Wrong ones count as guesses, like on the sign-in page."""
     user = db.get(User, _visitor(request).user_id)
-    spot = _where(request)
+    spot = where(request)
     wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
     if wait:
         raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
@@ -175,7 +175,7 @@ def change_password(body: PasswordBody, request: Request, db: Session = Depends(
     """Change the password; every other browser is signed out."""
     who = _visitor(request)
     user = confirm_password(request, db, body.current)
-    spot = _where(request)
+    spot = where(request)
     problem = auth.password_problem(body.new, user.username)
     if problem:
         raise HTTPException(422, problem)
@@ -299,7 +299,7 @@ def sign_out_others(request: Request, db: Session = Depends(get_db)) -> dict[str
 
 def _home_info(request: Request, db: Session) -> dict[str, Any]:
     on, nets = auth.home_settings(db)
-    spot = _where(request)
+    spot = where(request)
     return {
         "skip_at_home": on,
         "home_networks": nets,
