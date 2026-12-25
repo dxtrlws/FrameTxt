@@ -5,8 +5,8 @@
 The real app with the built web UI, on a free port of this machine, with its data in DATA_DIR and the sign-in guard on.
 Prints "READY <address>" once it answers, and stops when its standard input closes, so it never outlives the tests.
 
-It can't reach anything but this machine. A media server and a library are already there (no account yet), because the
-pages with Sign out only open once both are."""
+Its Python code can't reach anything but this machine (a program it starts, like ffmpeg, isn't stopped). A media server
+and a library are already there (no account yet), because the pages with Sign out only open once both are."""
 
 from __future__ import annotations
 
@@ -16,11 +16,13 @@ import sys
 import threading
 from pathlib import Path
 
+from quiet import QUIET
+
 HERE = ("127.0.0.1", "::1", "localhost")
 
 
 def _stay_here(event: str, args: tuple) -> None:
-    if event == "socket.getaddrinfo":
+    if event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"):
         host = args[0]
     elif event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
         host = args[1][0] if isinstance(args[1], tuple) else None  # else a socket file, or already connected
@@ -38,8 +40,7 @@ def _settings(data: Path, static: Path) -> None:
             del os.environ[name]
     os.environ.update({
         "FRAMETXT_CONFIG": str(data / "config"), "FRAMETXT_ASSETS": str(data / "assets"), "FRAMETXT_MEDIA": str(data / "media"),
-        "FRAMETXT_STATIC": str(static), "FRAMETXT_SYNC_HOURS": "0", "FRAMETXT_WORKERS": "0", "FRAMETXT_UPDATE_CHECK": "0",
-        "FRAMETXT_HEALTH_CHECK": "0", "FRAMETXT_RESTART": "0",
+        "FRAMETXT_STATIC": str(static), **QUIET,
     })
 
 
@@ -74,10 +75,12 @@ def main(data: Path, static: Path) -> None:
             await super().startup(sockets)
             print(f"READY http://127.0.0.1:{sock.getsockname()[1]}", flush=True)
 
-    server = Server(uvicorn.Config(app, access_log=False, proxy_headers=False))
+    # asyncio's own loop: uvloop opens connections without telling `_stay_here`
+    server = Server(uvicorn.Config(app, access_log=False, proxy_headers=False, loop="asyncio"))
 
     def stop_with_the_tests() -> None:
-        sys.stdin.buffer.read()
+        while os.read(0, 4096):  # not sys.stdin: Python can't shut down while a thread waits in it
+            pass
         server.should_exit = True
 
     threading.Thread(target=stop_with_the_tests, daemon=True).start()

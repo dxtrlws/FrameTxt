@@ -8,6 +8,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from quiet import QUIET  # noqa: E402
+
 
 @pytest.fixture(autouse=True)
 def frametxt_dirs(tmp_path, monkeypatch):
@@ -15,11 +17,8 @@ def frametxt_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMETXT_CONFIG", str(tmp_path / "config"))
     monkeypatch.setenv("FRAMETXT_ASSETS", str(tmp_path / "assets"))
     monkeypatch.setenv("FRAMETXT_STATIC", str(tmp_path / "static"))
-    monkeypatch.setenv("FRAMETXT_SYNC_HOURS", "0")
-    monkeypatch.setenv("FRAMETXT_WORKERS", "0")  # tests run jobs themselves
-    monkeypatch.setenv("FRAMETXT_UPDATE_CHECK", "0")  # never ask GitHub; test_about turns it back on
-    monkeypatch.setenv("FRAMETXT_HEALTH_CHECK", "0")  # no half-hourly health check thread
-    monkeypatch.setenv("FRAMETXT_RESTART", "0")  # going back to a backup never restarts the test run
+    for name, value in QUIET.items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setenv("FRAMETXT_FACE_MODEL", str(tmp_path / "no-face-model.onnx"))
     from app.config import get_settings
 

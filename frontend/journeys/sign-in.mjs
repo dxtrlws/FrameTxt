@@ -1,9 +1,7 @@
-import { expect } from "playwright/test";
-
 const PASSWORD = "harbour-lights-42";
 
 /** The owner makes their account, signs out, mistypes the password, and gets back in. */
-export default async function signIn({ page, base }) {
+export default async function signIn({ page, base, expect }) {
   const locked = async () => expect((await page.request.get(`${base}/api/status`)).status()).toBe(401);
 
   await page.goto(base);

@@ -2,7 +2,7 @@
 //
 //   npm run test:browser           (first time: npx playwright install chromium)
 //
-// Each file in journeys/ is one journey: a function that gets { page, base } and throws when something isn't right.
+// Each .mjs file in journeys/ is one journey: a function that gets { page, base, expect } and throws when something isn't right.
 // Every journey has its own FrameTxt (backend/tests/browser_server.py) with an empty data folder and no account yet.
 // Nothing outside this machine is contacted. A failed journey leaves a screenshot in frontend/journey-failures/.
 //
@@ -14,19 +14,23 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { expect } from "playwright/test";
 import { build } from "vite";
 import { backend, frontend, python } from "./python.mjs";
 
 const HERE = ["127.0.0.1", "localhost"];
 const START_TIMEOUT = 60_000;
 const STOP_TIMEOUT = 10_000;
+const WAIT = 10_000; // for a click, or for the page to show something
 const failures = path.join(frontend, "journey-failures");
+let running = null; // the FrameTxt of the journey under way, for an interrupt
 
 /** Starts FrameTxt; resolves to its address, its log, and how to stop it. */
 async function startServer(data, web) {
   const child = spawn(python(), [path.join(backend, "tests", "browser_server.py"), data, web], { cwd: backend });
   let log = "";
   const exited = new Promise((resolve) => child.once("close", resolve));
+  running = { child, exited };
   const stop = async () => {
     child.stdin.end(); // it stops by itself then
     const timer = setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT);
@@ -40,7 +44,7 @@ async function startServer(data, web) {
     const base = await new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error("FrameTxt didn't start in time")), START_TIMEOUT);
       child.once("error", reject);
-      child.once("close", () => reject(new Error("FrameTxt stopped while starting (set FRAMETXT_PYTHON?)")));
+      child.once("close", () => reject(new Error("FrameTxt stopped while starting; its log is above (a missing module: set FRAMETXT_PYTHON)")));
       let out = "";
       child.stdout.on("data", (d) => {
         out += d;
@@ -64,15 +68,20 @@ async function run(name, journey, browser, tmp, web) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.route((url) => !HERE.includes(url.hostname), (route) => route.abort());
     const page = await context.newPage();
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(WAIT);
     const crashes = [];
     page.on("pageerror", (e) => crashes.push(e));
     try {
-      await journey({ page, base: server.base });
+      await journey({ page, base: server.base, expect: expect.configure({ timeout: WAIT }) });
       if (crashes.length) throw crashes[0];
     } catch (e) {
       mkdirSync(failures, { recursive: true });
-      await page.screenshot({ path: path.join(failures, `${name}.png`), fullPage: true }).catch(() => {});
+      const picture = path.join(failures, `${name}.png`);
+      await page.screenshot({ path: picture, fullPage: true }).then(
+        () => console.log(`Screenshot: ${picture}`),
+        (why) => console.log(`No screenshot: ${why.message}`),
+      );
+      for (const crash of crashes) if (crash !== e) console.log(`The page crashed: ${crash.stack}`);
       console.log(`FrameTxt's log:\n${server.log()}`);
       throw e;
     } finally {
@@ -85,10 +94,12 @@ async function run(name, journey, browser, tmp, web) {
 
 const tmp = mkdtempSync(path.join(tmpdir(), "frametxt-browser-"));
 const clean = () => rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    clean(); // the server and Chromium stop with this process
-    process.exit(1);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.once(signal, async () => {
+    running?.child.kill("SIGKILL");
+    await running?.exited; // or it makes its folder again
+    clean();
+    process.exit(1); // Chromium stops with this process
   });
 }
 
@@ -99,11 +110,16 @@ try {
   const web = path.join(tmp, "web");
   await build({ root: frontend, logLevel: "error", build: { outDir: web } });
   // Chromium's own lookups too, like the page's preconnect to Google Fonts.
-  browser = await chromium.launch({ args: ["--no-proxy-server", `--host-resolver-rules=MAP * ~NOTFOUND, ${HERE.map((h) => `EXCLUDE ${h}`).join(", ")}`] });
-  for (const file of readdirSync(path.join(frontend, "journeys")).sort()) {
+  browser = await chromium.launch({
+    handleSIGINT: false, // or Playwright ends this process before it has cleaned up
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+    args: ["--no-proxy-server", `--host-resolver-rules=MAP * ~NOTFOUND, ${HERE.map((h) => `EXCLUDE ${h}`).join(", ")}`],
+  });
+  for (const file of readdirSync(path.join(frontend, "journeys")).filter((f) => f.endsWith(".mjs")).sort()) {
     const name = path.basename(file, ".mjs");
-    const { default: journey } = await import(pathToFileURL(path.join(frontend, "journeys", file)).href);
     try {
+      const { default: journey } = await import(pathToFileURL(path.join(frontend, "journeys", file)).href);
       await run(name, journey, browser, tmp, web);
       console.log(` ok  ${name}`);
     } catch (e) {
@@ -111,7 +127,7 @@ try {
       console.log(`FAIL ${name}\n${e.stack}`);
     }
   }
-  console.log(failed ? `\n${failed} failed (screenshots in frontend/journey-failures/)` : "\nEvery journey works.");
+  console.log(failed ? `\n${failed} failed.` : "\nEvery journey works.");
 } finally {
   await browser?.close();
   clean();
