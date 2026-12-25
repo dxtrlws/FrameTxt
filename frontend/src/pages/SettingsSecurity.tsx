@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo } from "../api";
 import { formatDate, formatWhen } from "../time";
 import { Banner, Button, cx, Spinner, Toggle } from "../ui";
+import { SingleSignOnSection } from "./SettingsSingleSignOn";
 import { PasswordInput } from "./SignIn";
 
 type Account = {
@@ -89,6 +90,7 @@ export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void
           />
         ))}
       <AccountSection account={account} onChanged={load} setMessage={setMessage} open={passwordOpen} setOpen={setPasswordOpen} />
+      <SingleSignOnSection />
       <HomeSection home={home} setHome={setHome} setMessage={setMessage} />
       <SessionsSection account={account} onChanged={load} setMessage={setMessage} />
       <RecentSignIns signIns={signIns} />

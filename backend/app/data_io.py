@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, crypto, settings_store
+from . import __version__, crypto, oidc, settings_store
 from .models import AIModel, Card, CardVersion, Setting, Show
 from .models import Theme as ThemeRow
 
@@ -35,6 +35,13 @@ STATE_KEYS = {
     "updates.last",
     "whats_new.seen",
 }
+
+
+def _left_out(key: str) -> bool:
+    """Never in a settings file, whichever way: FrameTxt's own records, and single sign-on (importing a file
+    must not change who can sign in)."""
+    return key in STATE_KEYS or key.startswith(oidc.PREFIX)
+
 
 # Kept encrypted; only ever imported from the file's "secrets".
 SECRET_KEYS = {settings_store.TMDB_KEY, settings_store.ACCOUNT_TOKEN_KEY, settings_store.WEBHOOK_CODE_KEY, settings_store.AURA_KEY}
@@ -88,7 +95,7 @@ def export(db: Session, *, with_keys: bool = False) -> dict[str, Any]:
     settings: dict[str, str | None] = {}
     secrets: dict[str, str] = {}
     for row in db.scalars(select(Setting).order_by(Setting.key)):
-        if row.key in STATE_KEYS:
+        if _left_out(row.key):
             continue
         if row.encrypted:
             if with_keys and row.value is not None:
@@ -172,7 +179,7 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
     """What importing `data` would change, without changing anything."""
     settings = []
     for key, value in sorted((data.get("settings") or {}).items()):
-        if key in STATE_KEYS or not isinstance(key, str) or (value is not None and not isinstance(value, str)):
+        if not isinstance(key, str) or _left_out(key) or (value is not None and not isinstance(value, str)):
             continue
         row = db.get(Setting, key)
         if key in SECRET_KEYS or (row is not None and row.encrypted):
@@ -182,7 +189,7 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
             settings.append({"key": key, "label": label(key), "from": _short(now), "to": _short(value)})
     secrets = []
     for key, value in sorted((data.get("secrets") or {}).items()):
-        if key in STATE_KEYS or not isinstance(value, str):
+        if _left_out(key) or not isinstance(value, str):
             continue
         if settings_store.get(db, key) != value:
             secrets.append({"key": key, "label": label(key)})

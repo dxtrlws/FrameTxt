@@ -1,0 +1,222 @@
+"""Single sign-on: the one sign-in provider the owner can connect with OIDC (Settings → Sign-in and security).
+
+The details are settings under `oidc.`, the client secret encrypted. The settings file leaves all of them out
+(data_io.py), so importing one can't change how people sign in."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import logging
+import re
+import socket
+from dataclasses import dataclass
+from urllib.parse import SplitResult, urlsplit
+
+import requests
+from sqlalchemy.orm import Session
+
+from . import settings_store
+from .models import Setting
+
+log = logging.getLogger("frametxt.oidc")
+
+PREFIX = "oidc."
+NAME_KEY = "oidc.name"  # on the sign-in button
+ISSUER_KEY = "oidc.issuer"
+CLIENT_ID_KEY = "oidc.client_id"
+CLIENT_SECRET_KEY = "oidc.client_secret"  # secret
+ADDRESS_KEY = "oidc.address"  # FrameTxt's own address, where the provider sends the browser back
+
+RETURN_PATH = "/api/auth/oidc/callback"
+
+
+TIMEOUT = 10.0
+MAX_ANSWER = 512 * 1024  # a discovery document is a few kilobytes
+
+
+class BadDetails(ValueError):
+    """Something typed in Settings can't be used; the message says what, in plain words."""
+
+
+class ProviderError(Exception):
+    """The provider can't be used right now. The message is for the page; the technical reason is in the log."""
+
+    def __init__(self, message: str, why: object) -> None:
+        super().__init__(message)
+        log.warning("Single sign-on: %s (%s)", message, why)
+
+
+# -- addresses ------------------------------------------------------------------------
+
+_SHARED = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and some ISPs: local, though not "private" to Python
+
+
+def _split(url: str) -> SplitResult | None:
+    """A web address with a host and nothing hidden in it (a username, a query), or None."""
+    if not url or re.search(r"[\s\x00-\x1f\\]", url):
+        return None
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises when it isn't a number
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    if "@" in parts.netloc or "?" in url or "#" in url:
+        return None
+    return parts
+
+
+def clean_address(typed: str) -> str:
+    """FrameTxt's own address as scheme://host[:port], or BadDetails."""
+    parts = _split(typed.strip())
+    if parts is None or parts.path not in ("", "/"):
+        raise BadDetails("FrameTxt's address should look like https://frametxt.example.com, with nothing after it.")
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    usual = {"http": 80, "https": 443}[parts.scheme]
+    return f"{parts.scheme}://{host}" + (f":{parts.port}" if parts.port not in (None, usual) else "")
+
+
+def _lookup(host: str) -> list[str]:
+    try:
+        return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
+    except (OSError, UnicodeError):
+        return []
+
+
+def _close_by(host: str) -> bool:
+    """Whether every address the host has is on this machine or a private network."""
+    try:
+        found = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            found = [ipaddress.ip_address(a.split("%")[0]) for a in _lookup(host)]
+        except ValueError:
+            return False
+    plain = [getattr(a, "ipv4_mapped", None) or a for a in found]
+    return bool(plain) and all(a.is_private or a.is_loopback or (a.version == 4 and a in _SHARED) for a in plain)
+
+
+def is_insecure(issuer: str) -> bool:
+    return urlsplit(issuer).scheme == "http"
+
+
+def check_issuer(typed: str) -> str:
+    """The issuer address exactly as typed (providers compare it letter by letter), or BadDetails.
+    May ask DNS, so call it with no database transaction open."""
+    issuer = typed.strip()
+    parts = _split(issuer)
+    if parts is None:
+        raise BadDetails("The issuer address should look like https://id.example.com.")
+    if parts.scheme == "http" and not _close_by(parts.hostname):
+        raise BadDetails("Use an https:// issuer address. http:// only works for a provider on your own network.")
+    return issuer
+
+
+# -- the saved details ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    issuer: str
+    client_id: str
+    address: str
+
+    @property
+    def return_address(self) -> str:
+        """Always from the saved address: a request's own headers can say anything."""
+        return self.address + RETURN_PATH
+
+
+def saved(db: Session) -> Provider | None:
+    issuer = settings_store.get(db, ISSUER_KEY)
+    if not issuer:
+        return None
+    return Provider(
+        name=settings_store.get(db, NAME_KEY) or "",
+        issuer=issuer,
+        client_id=settings_store.get(db, CLIENT_ID_KEY) or "",
+        address=settings_store.get(db, ADDRESS_KEY) or "",
+    )
+
+
+def has_secret(db: Session) -> bool:
+    return db.get(Setting, CLIENT_SECRET_KEY) is not None
+
+
+def save(db: Session, provider: Provider, client_secret: str | None) -> None:
+    """`client_secret` None keeps the saved one."""
+    settings_store.put(db, NAME_KEY, provider.name)
+    settings_store.put(db, ISSUER_KEY, provider.issuer)
+    settings_store.put(db, CLIENT_ID_KEY, provider.client_id)
+    settings_store.put(db, ADDRESS_KEY, provider.address)
+    if client_secret is not None:
+        settings_store.put(db, CLIENT_SECRET_KEY, client_secret, secret=True)
+
+
+# -- asking the provider --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Endpoints:
+    authorize: str
+    token: str
+    keys: str
+
+
+def host_of(issuer: str) -> str:
+    return urlsplit(issuer).netloc
+
+
+def _fetch(url: str, host: str) -> object:
+    """The JSON at `url`. Redirects aren't followed: only the address the owner typed is trusted."""
+    try:
+        with requests.get(url, headers={"Accept": "application/json"}, timeout=TIMEOUT, allow_redirects=False, stream=True) as resp:
+            status = resp.status_code
+            body = b""
+            for chunk in resp.iter_content(65536):
+                body += chunk
+                if len(body) > MAX_ANSWER:
+                    raise ProviderError(f"What's at {host} doesn't answer like a sign-in provider. Check the issuer address.", f"{url}: too long")
+    except requests.exceptions.SSLError as exc:
+        raise ProviderError(f"FrameTxt doesn't trust the certificate at {host}.", exc) from exc
+    except requests.RequestException as exc:
+        raise ProviderError(f"Couldn't reach {host}. Check the address, and that the provider is running.", exc) from exc
+    if 300 <= status < 400:
+        raise ProviderError(f"{host} sends FrameTxt to another address. Enter that address instead.", f"{url}: {status}")
+    try:
+        if status != 200:
+            raise ValueError(f"status {status}")
+        return json.loads(body)
+    except ValueError as exc:
+        raise ProviderError(f"What's at {host} doesn't answer like a sign-in provider. Check the issuer address.", f"{url}: {exc}") from exc
+
+
+def _endpoint(issuer: str, url: object) -> str | None:
+    """An address from the provider's document, held to the same rule as the issuer: encrypted, or plain only
+    when the issuer is too and it's close by."""
+    parts = _split(url.split("?")[0]) if isinstance(url, str) else None
+    if parts is None or (parts.scheme == "http" and not (is_insecure(issuer) and _close_by(parts.hostname))):
+        return None
+    return url
+
+
+def discover(issuer: str) -> Endpoints:
+    """Where the provider signs people in, from its discovery document. Call it with no database transaction open."""
+    host = host_of(issuer)
+    doc = _fetch(issuer.rstrip("/") + "/.well-known/openid-configuration", host)
+    odd = f"What's at {host} doesn't answer like a sign-in provider. Check the issuer address."
+    if not isinstance(doc, dict) or not isinstance(doc.get("issuer"), str):
+        raise ProviderError(odd, "no issuer in the discovery document")
+    if doc["issuer"] != issuer:
+        raise ProviderError(
+            f"The provider at {host} uses a different issuer address. Copy it exactly as your provider shows it, "
+            "with or without a / at the end.", f"typed {issuer!r}, provider says {doc['issuer'][:300]!r}",
+        )
+    found = {f: _endpoint(issuer, doc.get(f)) for f in ("authorization_endpoint", "token_endpoint", "jwks_uri")}
+    missing = [f for f, url in found.items() if url is None]
+    if missing:
+        raise ProviderError(odd, f"missing or unsafe in the discovery document: {', '.join(missing)}")
+    return Endpoints(found["authorization_endpoint"], found["token_endpoint"], found["jwks_uri"])

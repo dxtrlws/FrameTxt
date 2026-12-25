@@ -34,6 +34,7 @@ from .api_kometa import router as kometa_router
 from .api_layout import router as layout_router
 from .api_logs import router as logs_router
 from .api_notify import router as notify_router
+from .api_oidc import router as oidc_router
 from .api_plex import router as plex_router
 from .api_schedules import router as schedules_router
 from .api_servers import router as servers_router
@@ -96,6 +97,7 @@ app = FastAPI(
     max_body_size=MAX_BODY,
 )
 app.include_router(auth_router)
+app.include_router(oidc_router)
 app.include_router(bulk_router)
 app.include_router(router)
 app.include_router(settings_router)

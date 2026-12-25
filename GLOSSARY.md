@@ -51,3 +51,25 @@ _Avoid_: Conflict, changed
 **Original**:
 The picture a server was **showing** right before **FrameTxt's card** went there, which Restore brings back. It can be an **artist's card**.
 _Avoid_: Backup, default picture
+
+### Signing in
+
+**Owner**:
+The one person a FrameTxt belongs to, and the only one who can sign in to it. There is one owner account, however many ways there are to sign in to it.
+_Avoid_: User, admin, member
+
+**Sign-in provider**:
+The outside service that vouches for the **owner**, so they can sign in without FrameTxt's password.
+_Avoid_: Identity provider, IdP, SSO server
+
+**Linked identity**:
+The one account at the **sign-in provider** that opens the **owner** account. Any other account there is refused.
+_Avoid_: Connected user, OIDC user, external account
+
+**Sign-in provider**:
+The outside service that vouches for the **owner**, so they can sign in without FrameTxt's password.
+_Avoid_: Identity provider, IdP, SSO server
+
+**Linked identity**:
+The one account at the **sign-in provider** that opens the **owner** account. Any other account there is refused.
+_Avoid_: Connected user, OIDC user, external account

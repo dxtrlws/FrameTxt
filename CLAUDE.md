@@ -77,7 +77,11 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
   - `auth.py` + `api_auth.py` + `cli.py`: sign-in (one owner account, Argon2id, session cookie, home-network
     bypass, `frametxt reset-password`). `main.guard` locks every /api route except `OPEN`; changes need the
     `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
-    Tests run with `auth.ENFORCE` off except `test_auth.py`.
+    Tests run with `auth.ENFORCE` off except `test_auth.py` and `test_oidc.py`.
+  - `oidc.py` + `api_oidc.py`: Settings → Sign-in and security → Single sign-on, the one sign-in provider (words in
+    `GLOSSARY.md`, decisions in issue #99). Settings under `oidc.`, never in the settings file. Changes need the password
+    (`api_auth.confirm_password`). `check_issuer` allows `http://` only on private addresses; provider errors are
+    `ProviderError` (plain message to the page, reason to the log). Tests use `tests/fakeoidc.py`.
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting
     (`notify.targets`); `notify.send(event, …)` sends in a thread to each, only for events that are on. Problems use
     `problem(key)` / `fixed(key)` (once each); new cards from a sync wait for the last layout (`note_ready`,

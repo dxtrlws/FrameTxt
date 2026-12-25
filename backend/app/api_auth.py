@@ -123,6 +123,20 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
     return {"ok": True}
 
 
+def confirm_password(request: Request, db: Session, password: str) -> User:
+    """The owner, once they typed their password again: for changes to how people sign in. Someone let in by
+    "Skip sign-in at home" has to know it too. Wrong ones count as guesses, like on the sign-in page."""
+    user = db.get(User, _visitor(request).user_id)
+    spot = _where(request)
+    wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
+    if wait:
+        raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
+    if not auth.verify_password(user.password_hash, password):
+        auth.record_failure(spot.ip, user.username)
+        raise HTTPException(403, "Your current password isn't right.")
+    return user
+
+
 class PasswordBody(BaseModel):
     current: str = Field(max_length=1000)
     new: str = Field(max_length=1000)
@@ -132,14 +146,8 @@ class PasswordBody(BaseModel):
 def change_password(body: PasswordBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Change the password; every other browser is signed out."""
     who = _visitor(request)
-    user = db.get(User, who.user_id)
+    user = confirm_password(request, db, body.current)
     spot = _where(request)
-    wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
-    if wait:
-        raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
-    if not auth.verify_password(user.password_hash, body.current):
-        auth.record_failure(spot.ip, user.username)
-        raise HTTPException(403, "Your current password isn't right.")
     problem = auth.password_problem(body.new, user.username)
     if problem:
         raise HTTPException(422, problem)
