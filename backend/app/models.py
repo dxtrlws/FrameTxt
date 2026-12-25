@@ -407,6 +407,7 @@ class AuthSession(Base):
     # False while a browser that signed in from outside the home network waits for "Yes, it was me".
     confirmed: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     signed_in_with: Mapped[str] = mapped_column(String(10), default="password", server_default="password", nullable=False)  # or "provider"
+    provider_name: Mapped[str | None] = mapped_column(String(200))  # the provider's, as it was called then
 
 
 class LinkedIdentity(Base):

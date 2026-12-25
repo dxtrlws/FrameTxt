@@ -96,15 +96,17 @@ def setup(body: Credentials, request: Request, response: Response, db: Session =
     return {"username": user.username}
 
 
-def let_in(request: Request, db: Session, user: User, *, persistent: bool, signed_in_with: auth.SignedInWith) -> str:
-    """Start (and commit) a session for the owner, however they proved who they are: the value for `set_cookie`."""
+def let_in(request: Request, db: Session, user: User, *, persistent: bool, signed_in_with: auth.SignedInWith,
+           provider_name: str | None = None) -> str:
+    """Start (and commit) a session for the owner, however they proved who they are: the value for `set_cookie`.
+    The provider's name is kept as it is now: it can be renamed or disconnected later."""
     spot, agent = where(request), request.headers.get("user-agent")
     auth.clean_expired(db)
     confirmed = not auth.needs_confirming(db, user.id, spot, agent)
     token, _ = auth.start_session(db, user, persistent=persistent, user_agent=agent, ip=spot.ip, confirmed=confirmed,
-                                  signed_in_with=signed_in_with)
+                                  signed_in_with=signed_in_with, provider_name=provider_name)
     events.log(db, "user", "signed_in", user.id, ip=spot.ip, browser=auth.describe_agent(agent), new=not confirmed,
-               signed_in_with=signed_in_with)
+               signed_in_with=signed_in_with, provider=provider_name)
     db.commit()
     if not confirmed:
         notify.send("new_browser", "Was this you?",
@@ -113,10 +115,10 @@ def let_in(request: Request, db: Session, user: User, *, persistent: bool, signe
     return token
 
 
-def note_refused(request: Request, db: Session, name: str | None) -> None:
+def note_refused(request: Request, db: Session, name: str | None, provider_name: str) -> None:
     """Someone signed in at the provider with an account that isn't the owner's. `name` is only what it's called there."""
     events.log(db, "user", "sign_in_refused", None, username=(name or "")[:64], ip=where(request).ip,
-               browser=auth.describe_agent(request.headers.get("user-agent")))
+               browser=auth.describe_agent(request.headers.get("user-agent")), provider=provider_name)
 
 
 @router.post("/login")
@@ -208,6 +210,7 @@ def account(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
                 "expires_at": auth.iso(s.expires_at),
                 "persistent": s.persistent,
                 "signed_in_with": s.signed_in_with,
+                "provider": s.provider_name,
                 "current": s.id == who.session_id,
                 # "New" until confirmed; a browser can't vouch for itself, so it's never "New" to itself
                 "new": not s.confirmed and s.id != who.session_id,
@@ -246,46 +249,59 @@ def confirm_session(session_id: int, request: Request, db: Session = Depends(get
     return {"ok": True}
 
 
-SIGN_IN_ACTIONS = ("signed_in", "sign_in_failed", "sign_in_blocked", "account_created")
+SIGN_IN_KINDS = {"signed_in": "signed_in", "sign_in_failed": "wrong_password", "sign_in_blocked": "made_to_wait",
+                 "account_created": "account_created", "sign_in_refused": "refused"}
+RUNS = ("wrong_password", "refused")  # several in a row are one line
 RECENT_DAYS = 30
+RECENT_ROWS = 50
+REFUSED_ROWS = 20  # anyone with an account at the provider can add these, so they can't take every line
+
+
+def _recent(db: Session, actions: list[str]) -> list[Event]:
+    return list(db.scalars(
+        select(Event)
+        .where(Event.entity_type == "user", Event.action.in_(actions), Event.ts >= utcnow() - timedelta(days=RECENT_DAYS))
+        .order_by(Event.ts.desc(), Event.id.desc())
+        .limit(500)
+    ))
 
 
 @router.get("/sign-ins")
 def recent_sign_ins(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """The last 30 days of sign-ins, wrong passwords (a run of them from one address is one line) and
-    addresses made to wait, newest first."""
+    """The last 30 days of sign-ins, wrong passwords and refused accounts (a run of the same from one address is
+    one line), and addresses made to wait, newest first."""
     who = _visitor(request)
-    found = db.scalars(
-        select(Event)
-        .where(Event.entity_type == "user", Event.action.in_(SIGN_IN_ACTIONS), Event.ts >= utcnow() - timedelta(days=RECENT_DAYS))
-        .order_by(Event.ts.desc(), Event.id.desc())
-        .limit(500)
-    )
+    # Refusals are looked up apart, so a lot of them can't push the rest out.
+    found = _recent(db, [a for a in SIGN_IN_KINDS if a != "sign_in_refused"]) + _recent(db, ["sign_in_refused"])
     rows: list[dict[str, Any]] = []
-    for e in found:
+    refused, last_run = 0, None
+    for e in sorted(found, key=lambda e: (e.ts, e.id), reverse=True):
         d = e.details or {}
+        kind = SIGN_IN_KINDS[e.action]
         name = str(d.get("username") or "")
-        last = rows[-1] if rows else None
-        if (e.action == "sign_in_failed" and last and last["kind"] == "wrong_password" and last["ip"] == d.get("ip")
-                and last["_name"] == name.lower()):
-            last["tries"] += 1
+        run = (kind, d.get("ip"), name.lower(), d.get("provider")) if kind in RUNS else None
+        if run and run == last_run:
+            rows[-1]["tries"] += 1
             continue
-        if len(rows) >= 50:
+        if kind == "refused":
+            if refused >= REFUSED_ROWS:
+                continue
+            refused += 1
+        if len(rows) >= RECENT_ROWS:
             break
+        last_run = run
         rows.append({
             "at": auth.iso(e.ts),
-            "kind": {"signed_in": "signed_in", "sign_in_failed": "wrong_password", "sign_in_blocked": "made_to_wait",
-                     "account_created": "account_created"}[e.action],
+            "kind": kind,
             "tries": 1,
             "browser": d.get("browser"),
             "ip": d.get("ip"),
             "home": auth.at_home(db, d.get("ip")),
-            # The name tried, when it isn't the owner's (a guesser trying "admin")
-            "username": name if name and name.lower() != who.username.lower() else None,
-            "_name": name.lower(),
+            # The name tried, when it isn't the owner's (a guesser trying "admin"); a refused account's always
+            "username": name if name and (kind == "refused" or name.lower() != who.username.lower()) else None,
+            "signed_in_with": d.get("signed_in_with"),  # None: from before there was another way in
+            "provider": d.get("provider"),  # what it was called then
         })
-    for r in rows:
-        r.pop("_name")
     return {"days": RECENT_DAYS, "sign_ins": rows}
 
 

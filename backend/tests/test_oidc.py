@@ -1024,6 +1024,102 @@ def test_signing_out_ends_only_frametxts_session(connected, provider):
     assert not signed_in(visitor) and signed_in(connected) and len(provider.http.requests) == asked
 
 
+# -- how each browser signed in ------------------------------------------------------------------------
+
+
+def _sign_ins(client):
+    return client.get("/api/auth/sign-ins").json()["sign_ins"]
+
+
+def _ways(rows):
+    return [(r["signed_in_with"], r["provider"]) for r in rows]
+
+
+def _enter(connected, provider, ip=AWAY):
+    visitor = browser(connected, ip=ip)
+    come_back(visitor, provider.sign_in(go(visitor)))
+    return visitor
+
+
+def _refuse(connected, provider, email, ip=AWAY):
+    owner, provider.account = provider.account, {"sub": f"other-{email[:20]}", "email": email}
+    _enter(connected, provider, ip)
+    provider.account = owner
+
+
+def test_both_lists_name_the_provider(connected, provider):
+    visitor = _enter(connected, provider)
+    assert {s["current"]: (s["signed_in_with"], s["provider"]) for s in _sessions(visitor)} == {
+        True: ("provider", "Pocket ID"), False: ("password", None),
+    }
+    login = {"username": "dexter", "password": PASSWORD}
+    assert browser(connected).post("/api/auth/login", json=login, headers=H).status_code == 200
+    rows = _sign_ins(connected)
+    assert [r["kind"] for r in rows] == ["signed_in", "signed_in", "account_created"]
+    assert _ways(rows) == [("password", None), ("provider", "Pocket ID"), (None, None)]
+
+
+def test_both_lists_keep_the_name_it_had_then(connected, provider):
+    visitor = _enter(connected, provider)
+    _refuse(connected, provider, "sam@example.com")
+    assert save(connected, issuer=provider.issuer, client_secret="", name="Home ID").status_code == 200
+    _enter(connected, provider)
+    assert [r["provider"] for r in _sign_ins(visitor)] == ["Home ID", "Pocket ID", "Pocket ID", None]
+    assert sorted(s["provider"] or "" for s in _sessions(visitor)) == ["", "Home ID", "Pocket ID"]
+
+    assert visitor.post(f"{URL}/disconnect", json={"password": PASSWORD}, headers=H).status_code == 200
+    assert [r["provider"] for r in _sign_ins(visitor)] == ["Home ID", "Pocket ID", "Pocket ID", None]
+    assert next(s["provider"] for s in _sessions(visitor) if s["current"]) == "Pocket ID"
+
+
+def test_refused_accounts_are_in_recent_sign_ins(connected, provider, messages):
+    for _ in range(3):
+        _refuse(connected, provider, "sam@example.com")
+    _refuse(connected, provider, "sam@example.com", ip="203.0.113.99")  # another address
+    _refuse(connected, provider, "kim@example.com", ip="203.0.113.99")  # another account
+    rows = [r for r in _sign_ins(connected) if r["kind"] == "refused"]
+    assert [(r["username"], r["ip"], r["tries"], r["provider"]) for r in rows] == [
+        ("kim@example.com", "203.0.113.99", 1, "Pocket ID"),
+        ("sam@example.com", "203.0.113.99", 1, "Pocket ID"),
+        ("sam@example.com", AWAY, 3, "Pocket ID"),
+    ]
+    assert messages == []
+
+
+def test_a_refused_account_is_named_even_when_its_called_like_the_owner(connected, provider):
+    _refuse(connected, provider, "dexter")
+    assert _sign_ins(connected)[0]["username"] == "dexter"
+
+
+@pytest.mark.parametrize(("email", "shown"), [("s" * 300 + "@example.com", "s" * 64), ("<b>sam</b>", "<b>sam</b>"), ("sam\u202e\n", None)])
+def test_a_refused_name_is_short_and_plain(connected, provider, email, shown):
+    _refuse(connected, provider, email)
+    assert _sign_ins(connected)[0]["username"] == shown
+
+
+def test_many_refusals_dont_push_real_sign_ins_out(connected, provider):
+    from app import events
+    from app.db import session_scope
+
+    _enter(connected, provider)
+    with session_scope() as db:
+        for i in range(600):  # two accounts taking turns, so no run of one
+            events.log(db, "user", "sign_in_refused", None, username=f"guest{i % 2}", ip=AWAY, provider="Pocket ID")
+    rows = _sign_ins(connected)
+    assert len(rows) <= 50 and [r["kind"] for r in rows[-2:]] == ["signed_in", "account_created"]
+    assert rows[0]["kind"] == "refused"
+
+
+def test_sign_ins_from_before_the_update_dont_say_how(connected):
+    from app import events
+    from app.db import session_scope
+
+    with session_scope() as db:
+        events.log(db, "user", "signed_in", 1, ip=AWAY, browser="Firefox on Android", new=False)
+    row = _sign_ins(connected)[0]
+    assert (row["kind"], row["signed_in_with"], row["provider"], row["browser"]) == ("signed_in", None, None, "Firefox on Android")
+
+
 # -- when signing in doesn't work out ------------------------------------------------------------------
 
 

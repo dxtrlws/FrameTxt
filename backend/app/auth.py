@@ -146,7 +146,7 @@ def digest(token: str) -> str:
 
 def start_session(
     db: Session, user: User, *, persistent: bool, user_agent: str | None, ip: str | None, confirmed: bool = True,
-    signed_in_with: SignedInWith = "password",
+    signed_in_with: SignedInWith = "password", provider_name: str | None = None,
 ) -> tuple[str, AuthSession]:
     token = secrets.token_urlsafe(32)
     now = utcnow()
@@ -161,6 +161,7 @@ def start_session(
         expires_at=now + (LONG if persistent else SHORT),
         confirmed=confirmed,
         signed_in_with=signed_in_with,
+        provider_name=provider_name,
     )
     db.add(row)
     db.flush()

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, timeAgo, type SignedInBrowser } from "../api";
+import { api, ApiError, timeAgo, type SignedInBrowser, type SignedInWith } from "../api";
 import { formatDate, formatWhen } from "../time";
 import { Banner, Button, caps, cx, Spinner, Toggle } from "../ui";
 import { SingleSignOnSection } from "./SettingsSingleSignOn";
@@ -15,12 +15,15 @@ type Account = {
 
 type SignIn = {
   at: string;
-  kind: "signed_in" | "wrong_password" | "made_to_wait" | "account_created";
+  kind: "signed_in" | "wrong_password" | "made_to_wait" | "account_created" | "refused";
   tries: number;
   browser: string | null;
   ip: string | null;
   home: boolean;
   username: string | null;
+  /** Null for one from before there was single sign-on. */
+  signed_in_with: SignedInWith | null;
+  provider: string | null;
 };
 
 type Home = {
@@ -298,7 +301,8 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
               </span>
               <Place home={s.home} ip={s.ip} />
               <span className="text-xs text-muted">
-                {s.current ? `Signed in ${formatWhenLower(s.created_at)}` : s.new ? `First signed in ${formatWhenLower(s.created_at)}` : `Last used ${formatWhenLower(s.last_seen_at)}`}
+                Signed in {formatWhenLower(s.created_at)} {withWhat(s.signed_in_with, s.provider)}
+                {!s.current && !s.new && ` · last used ${formatWhenLower(s.last_seen_at)}`}
                 {" · "}
                 {s.persistent ? `stays signed in until ${formatDate(s.expires_at, true)}` : `signs out after ${account.idle_hours} hours without use`}
               </span>
@@ -319,6 +323,11 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
       </div>
     </div>
   );
+}
+
+/** How a browser got in. The provider's name is the one it had then: it can be renamed or gone by now. */
+function withWhat(way: SignedInWith, provider: string | null): string {
+  return way === "password" ? "with your password" : `with ${provider || "your sign-in provider"}`;
 }
 
 /** "today, 2:14 AM" in the middle of a sentence; a plain date stays as it is. */
@@ -381,7 +390,7 @@ function HeadsUp({
   const [busy, setBusy] = useState<"yes" | "no" | null>(null);
   // Wrong passwords from the same address just before it got in (the list is newest first).
   const at = signIns.findIndex((r) => r.kind === "signed_in" && r.ip === b.ip && Math.abs(Date.parse(r.at) - Date.parse(b.created_at)) < 5_000);
-  const before = at >= 0 ? signIns[at + 1] : undefined;
+  const before = at >= 0 ? signIns.slice(at + 1).find((r) => r.kind !== "refused") : undefined;
   const tries = before && before.kind === "wrong_password" && before.ip === b.ip ? before.tries : 0;
 
   const yes = async () => {
@@ -440,12 +449,20 @@ function HeadsUp({
   );
 }
 
-const SIGN_IN_WORDS: Record<SignIn["kind"], string> = {
-  signed_in: "Signed in",
-  wrong_password: "Wrong password",
-  made_to_wait: "Too many wrong tries, made to wait",
-  account_created: "Made the account",
-};
+function signInWords(r: SignIn): string {
+  switch (r.kind) {
+    case "signed_in":
+      return r.signed_in_with ? `Signed in ${withWhat(r.signed_in_with, r.provider)}` : "Signed in";
+    case "wrong_password":
+      return "Wrong password";
+    case "made_to_wait":
+      return "Too many wrong tries, made to wait";
+    case "account_created":
+      return "Made the account";
+    case "refused":
+      return `Refused ${r.username || "an account"}`;
+  }
+}
 
 function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
   if (signIns === null) return null;
@@ -453,23 +470,29 @@ function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <span className={caps}>Recent sign-ins</span>
-        <span className="text-xs text-muted">The last 30 days, including tries with the wrong password. Kept on this server only.</span>
+        <span className="text-xs text-muted">The last 30 days, including wrong passwords and accounts that were refused. Kept on this server only.</span>
       </div>
       <div className="flex flex-col rounded-2xl bg-surface py-1.5">
         {signIns.length === 0 && <p className="px-5 py-2.5 text-sm text-muted">No sign-ins in the last 30 days.</p>}
         {signIns.map((r, i) => {
-          const bad = r.kind === "wrong_password" || r.kind === "made_to_wait";
+          const bad = r.kind !== "signed_in" && r.kind !== "account_created";
           return (
             <div key={i} className="flex flex-col gap-1 px-4 py-2.5 md:flex-row md:items-center md:gap-4 md:px-5">
               <span className="shrink-0 text-[13px] text-muted md:w-[132px]">{formatWhen(r.at)}</span>
               <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] font-medium">
                 <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", bad ? "bg-failed" : "bg-approved")} />
-                <span>
-                  {SIGN_IN_WORDS[r.kind]}
-                  {r.kind === "wrong_password" && r.tries > 1 && `, ${r.tries} tries`}
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {signInWords(r)}
+                  {r.tries > 1 && `, ${r.tries} tries`}
                   <span className="font-normal text-muted">
-                    {r.browser && ` · ${r.browser}`}
-                    {r.username && ` · as “${r.username}”`}
+                    {r.kind === "refused" ? (
+                      ` · through ${r.provider || "your sign-in provider"}`
+                    ) : (
+                      <>
+                        {r.browser && ` · ${r.browser}`}
+                        {r.username && ` · as “${r.username}”`}
+                      </>
+                    )}
                   </span>
                 </span>
               </span>

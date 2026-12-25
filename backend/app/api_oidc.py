@@ -284,6 +284,7 @@ def _sign_in(request: Request, provider: oidc.Provider, identity: oidc_flow.Iden
             raise oidc.ProviderError("That sign-in can't be finished.", "no account is linked any more", "expired")
         if linked.subject == identity.subject:
             user = db.get(User, linked.user_id)
-            return let_in(request, db, user, persistent=attempt.persistent, signed_in_with="provider")
-        note_refused(request, db, identity.label)
+            return let_in(request, db, user, persistent=attempt.persistent, signed_in_with="provider",
+                          provider_name=provider.name)
+        note_refused(request, db, identity.label, provider.name)
     raise oidc.ProviderError("Another account was refused.", "it isn't the linked one", "refused")

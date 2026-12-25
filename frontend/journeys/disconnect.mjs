@@ -15,6 +15,13 @@ export default async function disconnectProvider({ page, base, provider, expect 
   await phone.getByRole("link", { name: "Continue as Dexter" }).click();
   await signOutButton(phone).waitFor();
 
+  // Both lists say how each browser got in.
+  await page.reload();
+  const listed = page.getByText("Safari on iPhone", { exact: true }).locator("../..");
+  await expect(listed).toContainText(/Signed in today, .* with Pocket ID · /);
+  await expect(page.getByText(/^Signed in today, .* with your password · /)).toBeVisible();
+  await expect(page.getByText("Signed in with Pocket ID · Safari on iPhone")).toBeVisible();
+
   // Changing the name only saves; changing the client ID says what it ends.
   await page.getByRole("button", { name: "Change", exact: true }).first().click(); // the other is Home network's
   const warning = page.getByText("This ends the link with dexter@example.com");
@@ -43,6 +50,7 @@ export default async function disconnectProvider({ page, base, provider, expect 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText("Sign in with your own provider")).toBeVisible();
   await expect(page.getByText("Safari on iPhone", { exact: true })).toHaveCount(0); // gone from the signed-in list too
+  await expect(page.getByText("Signed in with Pocket ID · Safari on iPhone")).toBeVisible(); // under the name it had then
 
   await phone.reload();
   await phone.getByLabel("Username").waitFor();

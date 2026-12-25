@@ -842,6 +842,8 @@ export const hasPlex = (status: Status | null) =>
   !!status && (status.server?.kind === "plex" || status.extras.some((e) => e.kind === "plex"));
 
 /** A browser that's signed in to FrameTxt (`/api/auth/account`). */
+export type SignedInWith = "password" | "provider";
+
 export type SignedInBrowser = {
   id: number;
   browser: string;
@@ -852,7 +854,9 @@ export type SignedInBrowser = {
   last_seen_at: string;
   expires_at: string;
   persistent: boolean;
-  signed_in_with: "password" | "provider";
+  signed_in_with: SignedInWith;
+  /** The sign-in provider's name when this browser came in through it. */
+  provider: string | null;
   current: boolean;
   /** Signed in from outside the home network and not yet confirmed with "Yes, it was me". */
   new: boolean;

@@ -32,4 +32,9 @@ export default async function singleSignOnProblems({ page, base, provider, expec
   await providerButton(page).click();
   await says("Couldn't reach Pocket ID. Use your password instead.");
   await signInWithPassword(page);
+
+  await page.goto(`${base}/settings/security`);
+  await expect(page.getByText("including wrong passwords and accounts that were refused")).toBeVisible();
+  await expect(page.getByText("Refused sam@example.com · through Pocket ID")).toBeVisible();
+  await expect(page.getByText(/^Signed in with your password · /)).toHaveCount(1);
 }
