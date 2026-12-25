@@ -130,6 +130,10 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
 - Preview-vs-render pixel test (the Phase 3 gate): `cd frontend && npm run test:pixels` (first time:
   `npx playwright install chromium`; `--images` keeps pictures in `frontend/pixel-diffs/`). Uses `backend/.venv`
   or `FRAMETXT_PYTHON`.
+- Browser tests (sign-in only so far): `cd frontend && npm run test:browser` (same first-time step and Python). It builds
+  the web UI and runs each journey in `frontend/journeys/` in headless Chromium on its own empty FrameTxt
+  (`backend/tests/browser_server.py`: sign-in guard on, can't reach anything but this machine). A failed one leaves a
+  screenshot in `frontend/journey-failures/`.
 - Real Plex, Jellyfin, Emby and Tofa to test against: `testenv/README.md`. After changing `servers/`, `plex/client.py`
   or `plex_apply.py`, in `testenv/`: `docker compose build frametxt && docker compose run --rm tools check` (it tests
   the built image, so build first). It sends a card to each server and restores it.

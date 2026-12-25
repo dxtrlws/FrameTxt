@@ -250,6 +250,7 @@ makes the container read-only.
 
 The tests use built-in fake Plex, Jellyfin, Emby and Tofa servers, so they never touch your real ones. The preview-vs-render
 pixel test runs on a development machine: `cd frontend && npx playwright install chromium && npm run test:pixels`.
+So do the browser tests, which use the web UI the way a person would: `npm run test:browser`.
 
 ## Develop without Docker
 

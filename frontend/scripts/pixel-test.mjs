@@ -14,9 +14,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { backend, frontend, python } from "./python.mjs";
 
 // Limits per case, against the lossless server render: mean difference per channel (0-255),
 // and the share of pixels off by more than 16 / 64 levels. Letters are supersampled on both
@@ -24,18 +24,7 @@ import { chromium } from "playwright";
 // at most 0.1 level further away than the server's own lossless render is (JPEG's own loss).
 const LIMITS = { mean: 0.25, over16: 0.004, over64: 0.0006, jpgExtra: 0.1 };
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const frontend = path.resolve(here, "..");
-const backend = path.resolve(frontend, "..", "backend");
 const keepImages = process.argv.includes("--images");
-
-function python() {
-  if (process.env.FRAMETXT_PYTHON) return process.env.FRAMETXT_PYTHON;
-  for (const p of [path.join(backend, ".venv", "Scripts", "python.exe"), path.join(backend, ".venv", "bin", "python")]) {
-    if (existsSync(p)) return p;
-  }
-  return process.platform === "win32" ? "python" : "python3";
-}
 
 const out = mkdtempSync(path.join(tmpdir(), "frametxt-pixels-"));
 try {
