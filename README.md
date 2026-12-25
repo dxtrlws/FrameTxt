@@ -56,6 +56,8 @@ and can always be put back.
   AI model, media folder, database, disk space) and says how to fix a problem. **Logs**, **Storage and stats**, and
   **About** (version, what's new, a diagnostics file for bug reports) are in Settings too. FrameTxt tells you when a new
   version is out; it never updates itself.
+- **Signing in:** one account with a password, and if you like, [single sign-on](#single-sign-on-oidc) with Pocket ID,
+  Authentik, Authelia, Keycloak or another OIDC provider. Your password keeps working.
 - **Your way:** dark or light theme, bigger text, less motion and stronger contrast (Settings → Appearance), with your
   own date and time format. It works on phones and tablets too.
 
@@ -293,6 +295,22 @@ yourself if you want it. On Unraid, change the port mapping instead of `FRAMETXT
 ## Tests
 
 ```bash
+scripts/check.sh                 # everything GitHub checks, one line each
+scripts/check.sh lint backend    # only these: lint, backend, typecheck, build, pixels, browser
+```
+
+This runs on macOS or Linux (on Windows, use WSL) and needs the setup under **Develop without Docker**, plus:
+
+```bash
+backend/.venv/bin/pip install ruff
+(cd frontend && npx playwright install chromium)    # for pixels and browser
+```
+
+`pixels` checks that the editor's preview matches the finished card, and `browser` uses the web UI the way a person would.
+
+The backend tests also run with only Docker:
+
+```bash
 docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx pytest-xdist && pytest -q -n auto"
 ```
 
@@ -300,9 +318,9 @@ This builds the source into its own `frametxt:test` image (your `latest` stays a
 root so `pip install` can add the test tools. It uses `docker run`, not `docker compose run`, because the compose file
 makes the container read-only.
 
-The tests use built-in fake Plex, Jellyfin, Emby and Tofa servers, so they never touch your real ones. The preview-vs-render
-pixel test runs on a development machine: `cd frontend && npx playwright install chromium && npm run test:pixels`.
-So do the browser tests, which use the web UI the way a person would: `npm run test:browser`.
+The tests use built-in fake Plex, Jellyfin, Emby and Tofa servers, so they never touch your real ones. To try FrameTxt with
+real ones in Docker, check an update from a published version, or keep a test copy, see
+[testenv/README.md](testenv/README.md).
 
 ## Develop without Docker
 
@@ -339,8 +357,10 @@ backend/fonts/        bundled title fonts (SIL OFL) + fonts fetched at build tim
 backend/app/migrations/  database schema versions (applied on start)
 backend/tests/        pytest suite with fake media servers
 frontend/src/         React + Tailwind web UI; src/card is the browser copy of the renderer
-docker/               Unraid template
-docs/                 release checklist, README screenshots
+docker/               container start script, Unraid template
+scripts/              check.sh, which runs every check
+testenv/              real media servers and a sign-in provider in Docker, to test with
+docs/                 developer notes (docs/dev), release checklist, README screenshots
 ```
 
 ## Credits
