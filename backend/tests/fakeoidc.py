@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import secrets
 import time
 from collections.abc import Callable
@@ -14,7 +15,7 @@ from functools import lru_cache
 from urllib.parse import parse_qs, parse_qsl, unquote_plus, urlencode, urlsplit
 
 from fakehttp import FakeHTTP
-from joserfc import jwt
+from joserfc import jws
 from joserfc.jwk import RSAKey
 
 CLIENT_ID = "k3Jx9vQ2"
@@ -75,6 +76,9 @@ class FakeProvider:
         self._codes[code] = asked
         return f"{asked['redirect_uri']}?{urlencode({'code': code, 'state': asked['state']})}"
 
+    def forget_codes(self) -> None:
+        self._codes.clear()
+
     def _client(self, req: dict, form: dict[str, str]) -> tuple[str, str]:
         kind, _, value = req["headers"].get("Authorization", "").partition(" ")
         if kind == "Basic":
@@ -103,7 +107,8 @@ class FakeProvider:
 
     def signed(self, claims: dict, key: RSAKey | None = None, **header: object) -> str:
         key = key or self.key
-        return jwt.encode({"alg": "RS256", "kid": key.kid, **header}, claims, key)
+        body = json.dumps(claims).encode()  # as JSON escapes, so any text can be in a claim
+        return jws.serialize_compact({"alg": "RS256", "kid": key.kid, **header}, body, key)
 
     def __enter__(self) -> FakeProvider:
         self.http.__enter__()

@@ -16,7 +16,7 @@ pytest.importorskip("argon2")
 
 from fakeoidc import CLIENT_ID, CLIENT_SECRET, FakeProvider, rsa_key  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from joserfc import jwt  # noqa: E402
+from joserfc import jws, jwt  # noqa: E402
 from joserfc.jwk import ECKey, OKPKey  # noqa: E402
 
 H = {"X-FrameTxt": "1"}
@@ -465,7 +465,7 @@ def test_the_client_secret_goes_the_way_the_provider_wants(ready, provider, ways
     provider.changes = {"token_endpoint_auth_methods_supported": ways}
     assert come_back(ready, provider.sign_in(start(ready))) == LINKED
     asked = next(r for r in provider.http.requests if r["method"] == "POST")
-    in_form = bool(ways) and "client_secret_post" in ways
+    in_form = ways == ["client_secret_post"]  # with both, Basic: some providers allow an app only that unless told otherwise
     assert (SECRET.encode() in asked["raw"]) is in_form and ("Authorization" in asked["headers"]) is not in_form
 
 
@@ -552,6 +552,30 @@ def test_signing_out_meanwhile_ends_in_no_link(ready, provider):
     assert linked(ready) is None
 
 
+def _change_password(client):
+    assert client.post("/api/auth/password", json={"current": PASSWORD, "new": "another-harbour-43"}, headers=H).status_code == 200
+
+
+def _sign_out(client):
+    assert client.post("/api/auth/logout", headers=H).status_code == 200
+
+
+def test_changing_the_password_ends_an_attempt(ready, provider):
+    back = provider.sign_in(start(ready))
+    _change_password(ready)  # this browser stays signed in
+    assert come_back(ready, back) == problem("signed_out")
+    assert _identity() == []
+
+
+@pytest.mark.parametrize("meanwhile", [_change_password, _sign_out])
+def test_so_does_doing_it_while_the_provider_answers(ready, provider, meanwhile):
+    back = provider.sign_in(start(ready))
+    honest = provider.signed
+    provider.forge = lambda claims: meanwhile(ready) or honest(claims)
+    assert come_back(ready, back) == problem("signed_out")
+    assert _identity() == []
+
+
 def test_somebody_elses_session_cant_finish_it(ready, provider):
     from app import auth
     from app.db import session_scope
@@ -602,7 +626,7 @@ FORGERIES = {
     "empty": lambda p, c: "",
     "a header that isn't one": lambda p, c: f"{_b64([1])}.{_b64(c)}.x",
     "a key name that isn't one": lambda p, c: f"{_b64({'alg': 'RS256', 'kid': ['key-1']})}.{_b64(c)}.x",
-    "claims that aren't": lambda p, c: p.signed(c).split(".")[0] + "." + _b64([1]) + ".x",
+    "claims that aren't": lambda p, c: jws.serialize_compact({"alg": "RS256", "kid": p.key.kid}, b"[1]", p.key),
 }
 
 
@@ -619,19 +643,22 @@ def test_a_shared_secret_the_provider_publishes_is_refused_too(ready, provider):
     assert come_back(ready, provider.sign_in(start(ready))) == problem("untrusted")
 
 
-NOW = int(time.time())
+def _expires(claims):
+    """`exp` as seconds from now, worked out when the test runs."""
+    return {**claims, "exp": int(time.time()) + claims["exp_in"], "exp_in": None} if "exp_in" in claims else claims
 
 
 @pytest.mark.parametrize("claims", [
     {"iss": "https://id.example.com"}, {"iss": None},
     {"aud": "another-app"}, {"aud": None}, {"aud": []}, {"aud": ["another-app"]}, {"aud": [CLIENT_ID, "another-app"]},
     {"aud": [CLIENT_ID, "another-app"], "azp": "another-app"}, {"azp": "another-app"},
-    {"exp": NOW - 3600}, {"exp": None}, {"exp": "tomorrow"}, {"exp": True},
+    {"exp_in": -3600}, {"exp": None}, {"exp": "tomorrow"}, {"exp": True},
     {"nonce": "another-one"}, {"nonce": None}, {"nonce": 7},
     {"sub": None}, {"sub": ""}, {"sub": 7}, {"sub": "x" * 256},
+    {"nonce": "\ud800"}, {"sub": "\ud800"},
 ])
 def test_a_token_for_something_else_is_refused(ready, provider, claims):
-    provider.claims = claims
+    provider.claims = _expires(claims)
     assert come_back(ready, provider.sign_in(start(ready))) == problem("untrusted")
     assert linked(ready) is None
 
@@ -646,9 +673,9 @@ def test_a_token_from_an_earlier_sign_in_is_refused(ready, provider):
     assert len(seen) == 2
 
 
-@pytest.mark.parametrize("claims", [{"aud": [CLIENT_ID]}, {"aud": [CLIENT_ID, "another-app"], "azp": CLIENT_ID}, {"exp": NOW - 30}])
+@pytest.mark.parametrize("claims", [{"aud": [CLIENT_ID]}, {"aud": [CLIENT_ID, "another-app"], "azp": CLIENT_ID}, {"exp_in": -30}])
 def test_what_honest_providers_also_send(ready, provider, claims):
-    provider.claims = claims
+    provider.claims = _expires(claims)
     assert come_back(ready, provider.sign_in(start(ready))) == LINKED
 
 
@@ -675,6 +702,8 @@ def test_a_key_the_provider_never_lists_is_refused(ready, provider):
 
 @pytest.mark.parametrize("others", [
     [{"kty": "AKP", "kid": "new-kind"}], [{"kty": "RSA", "kid": "half"}], ["not a key"], [{"kid": "no kind"}],
+    [{"kty": "EC", "kid": "odd-curve", "crv": "brainpoolP256r1", "x": "AA", "y": "AA"}],
+    [{"kty": "OKP", "kid": "odd-curve", "crv": "Ed1", "x": "AA"}],
     [{**rsa_key("for-encrypting").as_dict(private=False), "use": "enc"}],
 ])
 def test_keys_frametxt_cant_use_are_passed_over(ready, provider, others):
@@ -734,7 +763,7 @@ def test_a_secret_that_cant_be_read_meanwhile(ready, provider):
     back = provider.sign_in(start(ready))
     get_settings().secret_key_path.unlink()
     crypto._fernet.cache_clear()
-    assert come_back(ready, back) == problem("details")
+    assert come_back(ready, back) == problem("secret")
 
 
 # -- the link ------------------------------------------------------------------------------------------
@@ -790,7 +819,7 @@ def _log_file_without_requests():
 
 
 @pytest.mark.parametrize("how", ["linked", "refused", "bad token"])
-def test_secrets_codes_and_tokens_stay_out_of_the_log(ready, provider, caplog, how):
+def test_secrets_codes_and_tokens_stay_out_of_the_log(ready, provider, how):
     import logging
 
     logging.getLogger().setLevel(logging.DEBUG)
@@ -800,7 +829,7 @@ def test_secrets_codes_and_tokens_stay_out_of_the_log(ready, provider, caplog, h
         url = start(ready)
         back = provider.sign_in(url)
         if how == "refused":
-            provider._codes.clear()
+            provider.forget_codes()
         come_back(ready, back)
     finally:
         logging.getLogger().setLevel(logging.INFO)
@@ -810,6 +839,23 @@ def test_secrets_codes_and_tokens_stay_out_of_the_log(ready, provider, caplog, h
     assert "oidc" in text and "single_sign_on" in text
     for private in (SECRET, PASSWORD, "access-token-5d1e", asked["state"], asked["nonce"], brought["code"], sent["code_verifier"], *tokens):
         assert private not in text
+
+
+def test_a_database_error_doesnt_show_what_was_being_saved(client):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db import session_scope
+    from app.models import SignInAttempt, utcnow
+
+    with pytest.raises(IntegrityError) as failed, session_scope() as db:
+        db.add(SignInAttempt(user_id=999, state_hash="s", browser_hash="b", nonce="n", verifier="the-verifier", expires_at=utcnow()))
+    assert "the-verifier" not in str(failed.value)
+
+
+@pytest.mark.parametrize("path", ["/\ud800", "/a\x7fb"])
+def test_an_address_that_cant_be_one_is_refused(client, provider, path):
+    provider.changes = {"authorization_endpoint": provider.issuer + path}
+    fails(client, provider.issuer, "doesn't answer like a sign-in provider")
 
 
 def test_the_database_is_free_during_the_whole_exchange(ready, provider):

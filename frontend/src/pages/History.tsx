@@ -79,6 +79,10 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: "Said a new browser was you", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "signed_out_browser":
       return { title: "Signed a browser out", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
+    case "single_sign_on_saved":
+      return { title: `Saved ${d.name} as your sign-in provider`, note: d.issuer };
+    case "single_sign_on_linked":
+      return { title: `Linked your account at ${d.name}`, note: d.issuer };
     case "library_settings_changed":
       return {
         title: `Changed ${d.title}`,

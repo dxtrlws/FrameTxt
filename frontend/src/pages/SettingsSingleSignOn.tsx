@@ -29,8 +29,9 @@ const INSECURE = "This address isn't encrypted (http://). Only use it on a netwo
 const PROBLEMS = new Map<string, (name: string) => string>([
   ["cancelled", (name) => `You didn't finish signing in at ${name}.`],
   ["expired", () => "That sign-in took too long, was already used, or came back to another browser or address."],
-  ["signed_out", () => "You were signed out of FrameTxt before it finished."],
+  ["signed_out", () => "You were signed out of FrameTxt, or your password changed, before it finished."],
   ["details", (name) => `${name} didn't accept the client ID or client secret.`],
+  ["secret", () => "FrameTxt can't read the saved client secret, so type it again."],
   ["untrusted", (name) => `FrameTxt couldn't check the answer from ${name}, so it didn't use it.`],
   ["provider", (name) => `Signing in at ${name} didn't work, and the log says why.`],
 ]);
@@ -185,7 +186,7 @@ export function SingleSignOnSetup() {
     e.preventDefault();
     setBusy("connect");
     setError(null);
-    navigate(SETUP_PAGE, true); // the problem from last time is over
+    navigate(SETUP_PAGE, true, true); // the problem from last time is over
     try {
       await api.put<SingleSignOn>(ROUTE, form);
       const { url } = await api.post<{ url: string }>(`${ROUTE}/link`, { password: form.password });

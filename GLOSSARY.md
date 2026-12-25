@@ -65,3 +65,7 @@ _Avoid_: Identity provider, IdP, SSO server
 **Linked identity**:
 The one account at the **sign-in provider** that opens the **owner** account. Any other account there is refused.
 _Avoid_: Connected user, OIDC user, external account
+
+**Attempt**:
+One trip to the **sign-in provider** and back. It works once, for ten minutes, in the browser that started it.
+_Avoid_: Flow, handshake, login request

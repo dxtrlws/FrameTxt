@@ -30,6 +30,7 @@ from .api import router
 from .api_about import router as about_router
 from .api_aura import router as aura_router
 from .api_auth import router as auth_router
+from .api_auth import who_is_here
 from .api_bulk import router as bulk_router
 from .api_cards import router as cards_router
 from .api_data import router as data_router
@@ -148,7 +149,7 @@ SECURITY_HEADERS = {
 
 def _who(request: Request) -> auth.Visitor | None:
     with session_scope() as db:
-        return auth.identify(db, request.cookies.get(auth.COOKIE), auth.where(request.client.host if request.client else None, request.headers))
+        return who_is_here(request, db)
 
 
 @app.middleware("http")

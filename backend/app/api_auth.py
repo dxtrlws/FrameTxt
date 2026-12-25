@@ -40,7 +40,7 @@ def over_https(request: Request) -> bool:
 
 
 def who_is_here(request: Request, db: Session) -> auth.Visitor | None:
-    """Who's signed in, on a route that's open to everyone (`main.guard` doesn't look there)."""
+    """Who's signed in. A route behind `main.guard` has it in `request.state.visitor` already; an open one asks here."""
     return auth.identify(db, request.cookies.get(auth.COOKIE), _where(request))
 
 

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from . import auth, events, oidc, oidc_flow
 from .api_auth import confirm_password, over_https, who_is_here
 from .db import get_db, session_scope
+from .models import utcnow
 
 router = APIRouter(prefix="/api/auth/oidc", max_body_size=64 * 1024)
 
@@ -94,6 +95,7 @@ class LinkBody(BaseModel):
 @router.post("/link")
 def start_linking(body: LinkBody, request: Request, response: Response) -> dict[str, str]:
     """Where to send the owner's browser to sign in at the saved provider. `come_back` finishes it."""
+    started_at = utcnow()
     with session_scope() as db:
         user = confirm_password(request, db, body.password)
         provider = oidc.saved(db)
@@ -104,7 +106,7 @@ def start_linking(body: LinkBody, request: Request, response: Response) -> dict[
     except oidc.ProviderError as exc:
         raise HTTPException(502, str(exc)) from exc
     with session_scope() as db:
-        url, browser = oidc_flow.start(db, provider, endpoints, user.id)
+        url, browser = oidc_flow.start(db, provider, endpoints, user.id, started_at)
     response.set_cookie(
         oidc_flow.COOKIE, browser, max_age=int(oidc_flow.LIFETIME.total_seconds()), httponly=True, samesite="lax",
         secure=over_https(request), path=oidc.RETURN_PATH,
@@ -126,25 +128,37 @@ def come_back(request: Request, state: str = "", code: str = "", error: str = ""
     return response
 
 
+def _is_the_owner(request: Request, db: Session, attempt: oidc_flow.Attempt) -> bool:
+    """Whether this browser still belongs to the owner whose password was checked when the attempt started."""
+    who = who_is_here(request, db)
+    return who is not None and who.user_id == attempt.user_id and oidc_flow.still_allowed(db, attempt)
+
+
+def _not_the_owner() -> oidc.ProviderError:
+    return oidc.ProviderError("The account wasn't linked.", "the owner who started it was signed out, or the password changed", "signed_out")
+
+
 def _finish_linking(request: Request, state: str, code: str, error: str) -> None:
     with session_scope() as db:
         attempt = oidc_flow.take(db, state, request.cookies.get(oidc_flow.COOKIE, ""))
         provider, secret = oidc.saved(db), oidc.client_secret(db)
-        who = who_is_here(request, db)
+        allowed = attempt is not None and _is_the_owner(request, db, attempt)
     if attempt is None or provider is None:
         raise oidc.ProviderError("That sign-in can't be finished.", "too late, already used, or started in another browser", "expired")
     if error:
         cancelled = error == "access_denied"
         raise oidc.ProviderError("The provider didn't sign anyone in.", "cancelled or refused there" if cancelled else "it reported an error",
                                  "cancelled" if cancelled else "provider")
-    if who is None or who.user_id != attempt.user_id:
-        raise oidc.ProviderError("The account wasn't linked.", "the owner who started it isn't signed in", "signed_out")
+    if not allowed:
+        raise _not_the_owner()
     if secret is None:
-        raise oidc.ProviderError("The account wasn't linked.", "no client secret that can be read", "details")
+        raise oidc.ProviderError("The account wasn't linked.", "no client secret that can be read", "secret")
     identity = oidc_flow.identify(provider, secret, attempt, code)
     with session_scope() as db:
         now = oidc.saved(db)
         if now is None or (now.issuer, now.client_id) != (provider.issuer, provider.client_id):
             raise oidc.ProviderError("The account wasn't linked.", "the provider's details changed meanwhile", "expired")
+        if not _is_the_owner(request, db, attempt):  # the provider may have taken a while to answer
+            raise _not_the_owner()
         oidc_flow.link(db, attempt.user_id, identity)
         events.log(db, "user", "single_sign_on_linked", attempt.user_id, name=provider.name, issuer=provider.issuer)

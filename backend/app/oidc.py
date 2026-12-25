@@ -11,6 +11,7 @@ import logging
 import re
 import socket
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import SplitResult, urlsplit
 
 import requests
@@ -36,16 +37,21 @@ TIMEOUT = 10.0
 MAX_ANSWER = 512 * 1024  # a discovery document is a few kilobytes
 
 
+# What went wrong while the browser was at the provider. The page has a sentence for each (PROBLEMS in
+# SettingsSingleSignOn.tsx).
+Problem = Literal["cancelled", "expired", "signed_out", "details", "secret", "untrusted", "provider"]
+
+
 class BadDetails(ValueError):
     """Something typed in Settings can't be used; the message says what, in plain words."""
 
 
 class ProviderError(Exception):
-    """The provider can't be used right now, or a sign-in there didn't work out. The message is for the page; the
-    technical reason is in the log. `code` stands for the sentence shown when the browser comes back from the
-    provider (PROBLEMS in SettingsSingleSignOn.tsx). `why` never holds a secret, a code or a token."""
+    """The provider can't be used right now, or a sign-in there didn't work out. Both the message and the technical
+    reason are logged, so `why` never holds a secret, a code or a token. A page asking the API shows the message; a
+    browser coming back from the provider only takes `code` along."""
 
-    def __init__(self, message: str, why: object, code: str = "provider") -> None:
+    def __init__(self, message: str, why: object, code: Problem = "provider") -> None:
         super().__init__(message)
         self.code = code
         log.warning("Single sign-on: %s (%s)", message, why)
@@ -227,7 +233,7 @@ def fetch(url: str, host: str) -> object:
 def _endpoint(issuer: str, url: object) -> str | None:
     """An address from the provider's document, held to the same rule as the issuer: encrypted, or plain only
     when the issuer is too and it's close by."""
-    parts = _split(url.split("?")[0]) if isinstance(url, str) else None
+    parts = _split(url.split("?")[0]) if isinstance(url, str) and url.isprintable() else None
     if parts is None or (parts.scheme == "http" and not (is_insecure(issuer) and _close_by(parts.hostname))):
         return None
     return url
@@ -249,5 +255,6 @@ def discover(issuer: str) -> Endpoints:
     if missing:
         raise _not_a_provider(host, f"missing or unsafe in the discovery document: {', '.join(missing)}")
     ways = doc.get("token_endpoint_auth_methods_supported")
-    in_form = isinstance(ways, list) and "client_secret_post" in ways  # Basic is what the standard assumes otherwise
+    # Basic is the standard's default, and some providers accept only that unless the app was set up differently.
+    in_form = isinstance(ways, list) and "client_secret_post" in ways and "client_secret_basic" not in ways
     return Endpoints(found["authorization_endpoint"], found["token_endpoint"], found["jwks_uri"], in_form)

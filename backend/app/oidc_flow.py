@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import json
 import secrets
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from time import time
 from urllib.parse import quote_plus, urlencode
 
@@ -23,7 +22,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from . import oidc
-from .models import LinkedIdentity, SignInAttempt, utcnow
+from .auth import digest
+from .models import LinkedIdentity, SignInAttempt, User, utcnow
 from .oidc import Endpoints, Provider, ProviderError
 
 COOKIE = "frametxt_sign_in"  # which browser an attempt belongs to
@@ -38,6 +38,7 @@ TOKEN_ERRORS = ("invalid_request", "invalid_client", "invalid_grant", "unauthori
 @dataclass(frozen=True)
 class Attempt:
     user_id: int
+    started_at: datetime
     nonce: str
     verifier: str
 
@@ -49,20 +50,17 @@ class Identity:
     label: str | None
 
 
-def _digest(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
 # -- going there ----------------------------------------------------------------------
 
 
-def start(db: Session, provider: Provider, endpoints: Endpoints, user_id: int) -> tuple[str, str]:
-    """A new attempt: the provider's address to send the browser to, and the value for its cookie."""
+def start(db: Session, provider: Provider, endpoints: Endpoints, user_id: int, started_at: datetime) -> tuple[str, str]:
+    """A new attempt: the provider's address to send the browser to, and the value for its cookie. `started_at` is
+    from before the password was checked (see `still_allowed`)."""
     state, browser, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(4))
     db.execute(delete(SignInAttempt).where(SignInAttempt.expires_at <= utcnow()))
     db.add(SignInAttempt(
-        user_id=user_id, state_hash=_digest(state), browser_hash=_digest(browser), nonce=nonce, verifier=verifier,
-        expires_at=utcnow() + LIFETIME,
+        user_id=user_id, state_hash=digest(state), browser_hash=digest(browser), nonce=nonce, verifier=verifier,
+        expires_at=started_at + LIFETIME,
     ))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     query = urlencode({
@@ -81,12 +79,19 @@ def take(db: Session, state: str, browser: str) -> Attempt | None:
     Commit before asking the provider anything, so the same address opened twice can't finish twice."""
     row = db.execute(
         delete(SignInAttempt)
-        .where(SignInAttempt.state_hash == _digest(state), SignInAttempt.browser_hash == _digest(browser))
+        .where(SignInAttempt.state_hash == digest(state), SignInAttempt.browser_hash == digest(browser))
         .returning(SignInAttempt.user_id, SignInAttempt.nonce, SignInAttempt.verifier, SignInAttempt.expires_at)
     ).first()
     if row is None or row.expires_at <= utcnow():
         return None
-    return Attempt(row.user_id, row.nonce, row.verifier)
+    return Attempt(row.user_id, row.expires_at - LIFETIME, row.nonce, row.verifier)
+
+
+def still_allowed(db: Session, attempt: Attempt) -> bool:
+    """Whether the password that was checked is still the owner's. Changing it has to stop whoever knew the old one,
+    also in a browser that needs no session ("Skip sign-in at home")."""
+    user = db.get(User, attempt.user_id)
+    return user is not None and user.password_changed_at < attempt.started_at
 
 
 def identify(provider: Provider, client_secret: str, attempt: Attempt, code: str) -> Identity:
@@ -142,7 +147,7 @@ def _public_keys(endpoints: Endpoints, host: str) -> KeySet:
             continue
         try:
             key = import_key(data)
-        except (JoseError, ValueError, TypeError):
+        except (JoseError, ValueError, TypeError, KeyError):  # KeyError: a curve joserfc doesn't know
             continue
         if isinstance(key, (RSAKey, ECKey, OKPKey)) and key.get("use") != "enc":
             keys.append(key)
@@ -151,17 +156,17 @@ def _public_keys(endpoints: Endpoints, host: str) -> KeySet:
 
 def _signed_claims(provider: Provider, endpoints: Endpoints, token: str) -> dict[str, object]:
     host = oidc.host_of(provider.issuer)
-    for last_try in (False, True):
-        keys = _public_keys(endpoints, host)
+
+    def read() -> dict[str, object]:
+        return jwt.decode(token, _public_keys(endpoints, host), algorithms=ALGORITHMS).claims
+
+    try:
         try:
-            return jwt.decode(token, keys, algorithms=ALGORITHMS).claims
-        except InvalidKeyIdError as exc:
-            if last_try:
-                raise _untrusted("ID token: signed with a key the provider doesn't list") from exc
-            # The provider may have just changed its keys: look once more.
-        except (JoseError, ValueError, TypeError, RecursionError) as exc:
-            raise _untrusted(f"ID token: {type(exc).__name__}") from exc
-    raise AssertionError("unreachable")
+            return read()
+        except InvalidKeyIdError:
+            return read()  # the provider may have just changed its keys: fetch them once more
+    except (JoseError, ValueError, TypeError, RecursionError) as exc:
+        raise _untrusted(f"ID token: {type(exc).__name__}") from exc
 
 
 def _checked(provider: Provider, claims: dict[str, object], attempt: Attempt) -> dict[str, object]:
@@ -177,9 +182,9 @@ def _checked(provider: Provider, claims: dict[str, object], attempt: Attempt) ->
         raise _untrusted("ID token: given to another app")
     if not isinstance(expires, (int, float)) or not expires > time() - LEEWAY:
         raise _untrusted("ID token: expired, or doesn't say when it does")
-    if not isinstance(nonce, str) or not hmac.compare_digest(nonce.encode(), attempt.nonce.encode()):
+    if nonce != attempt.nonce:
         raise _untrusted("ID token: for another sign-in")
-    if not isinstance(subject, str) or not 0 < len(subject) <= 255:
+    if not isinstance(subject, str) or not 0 < len(subject) <= 255 or not subject.isprintable():
         raise _untrusted("ID token: doesn't say who signed in")
     return claims
 

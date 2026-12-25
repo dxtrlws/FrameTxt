@@ -126,7 +126,7 @@ def check_login(db: Session, username: str, password: str) -> User | None:
 # -- sessions -------------------------------------------------------------------------
 
 
-def _digest(token: str) -> str:
+def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -137,7 +137,7 @@ def start_session(
     now = utcnow()
     row = AuthSession(
         user_id=user.id,
-        token_hash=_digest(token),
+        token_hash=digest(token),
         persistent=persistent,
         user_agent=(user_agent or "")[:300] or None,
         ip=ip,
@@ -155,7 +155,7 @@ def find_session(db: Session, token: str | None) -> AuthSession | None:
     """The live session for a cookie token (and keeps it alive); None if unknown or expired."""
     if not token or len(token) > 200:
         return None
-    row = db.scalars(select(AuthSession).where(AuthSession.token_hash == _digest(token))).first()
+    row = db.scalars(select(AuthSession).where(AuthSession.token_hash == digest(token))).first()
     if row is None:
         return None
     now = utcnow()
@@ -170,7 +170,7 @@ def find_session(db: Session, token: str | None) -> AuthSession | None:
 
 def end_session(db: Session, token: str | None) -> None:
     if token:
-        db.execute(delete(AuthSession).where(AuthSession.token_hash == _digest(token)))
+        db.execute(delete(AuthSession).where(AuthSession.token_hash == digest(token)))
 
 
 def end_other_sessions(db: Session, user_id: int, keep_id: int | None) -> int:

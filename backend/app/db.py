@@ -36,7 +36,8 @@ def make_engine(url: str, *, foreign_keys: bool = True, **kwargs) -> Engine:
     """`foreign_keys=False` is only for migrations. SQLite changes a table by copying it and dropping
     the old one; with foreign keys on, that drop also deletes every row pointing at it (ON DELETE
     CASCADE), e.g. every card and card version when the episode table gets a new column."""
-    engine = create_engine(url, connect_args={"check_same_thread": False}, **kwargs)
+    # hide_parameters: an error's text ends up in the log, and what was being saved can be private
+    engine = create_engine(url, connect_args={"check_same_thread": False}, hide_parameters=True, **kwargs)
     event.listen(engine, "connect", _pragmas(foreign_keys))
     return engine
 
