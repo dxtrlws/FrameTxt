@@ -20,7 +20,8 @@ export default async function anotherAddress({ page, base, provider, expect }) {
   await expect(page.getByText(`finished at ${base}`)).toBeVisible();
   await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
   await there.click();
-  await expect(page).toHaveURL(`${base}${setup}?moved=yes`);
+  await expect(page).toHaveURL(`${base}${setup}?moved=no`);
+  await expect(page.getByText("Add this new return address")).toHaveCount(0); // it's the first one
   await expect(page.getByLabel("Client ID")).toHaveValue(CLIENT_ID);
   await expect(page.getByLabel("Your FrameTxt password")).toHaveValue("");
   await expect(there).toHaveCount(0);
@@ -85,4 +86,13 @@ export default async function anotherAddress({ page, base, provider, expect }) {
   await expect(page.getByText("Pocket ID · connected")).toBeVisible();
   await expect(reminder).toBeVisible();
   await expect(page.getByText(`${other}/api/auth/oidc/callback`)).toBeVisible();
+
+  // Nothing about the address changed: it's just saved, without going there or a reminder.
+  await page.goto(`${base}${setup}`);
+  await expect(page.getByLabel("FrameTxt's address")).toHaveValue(other);
+  await page.getByLabel("Your FrameTxt password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(`${base}/settings/security`);
+  await expect(page.getByText("Pocket ID · connected")).toBeVisible();
+  await expect(reminder).toHaveCount(0);
 }

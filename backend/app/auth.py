@@ -177,8 +177,11 @@ def end_session(db: Session, token: str | None) -> None:
         db.execute(delete(AuthSession).where(AuthSession.token_hash == digest(token)))
 
 
-def end_other_sessions(db: Session, user_id: int, keep_id: int | None) -> int:
+def end_other_sessions(db: Session, user_id: int, keep_id: int | None, *, signed_in_with: SignedInWith | None = None) -> int:
+    """Every session but `keep_id`; with `signed_in_with`, only those that came in that way. Returns how many."""
     stmt = delete(AuthSession).where(AuthSession.user_id == user_id)
+    if signed_in_with is not None:
+        stmt = stmt.where(AuthSession.signed_in_with == signed_in_with)
     if keep_id is not None:
         stmt = stmt.where(AuthSession.id != keep_id)
     return db.execute(stmt).rowcount or 0

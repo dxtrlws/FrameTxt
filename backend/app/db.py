@@ -73,6 +73,11 @@ def session_scope() -> Iterator[Session]:
         session.close()
 
 
+def write_alone(db: Session) -> None:
+    """Call first in a session: nobody else writes until it commits, so what it reads still holds when it writes."""
+    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def get_db() -> Iterator[Session]:
     """FastAPI dependency."""
     with session_scope() as session:

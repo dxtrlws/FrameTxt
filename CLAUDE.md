@@ -93,6 +93,9 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     session in `api_auth.let_in`; `auth_session.signed_in_with` says which it was.
     Single sign-on only works at the saved `oidc.address`: at another one the sign-in page goes to `<address>/?sign-in=start`
     (which starts right away) and setup saves, then goes on there. Never build an address from the request.
+    What ends the link: Disconnect (forgets the details too), another issuer or client ID, and `reset-password` (keeps the
+    details). The first two sign out the browsers that came in with it, except the one in use. Whatever starts a session
+    or a link after looking something up does it under `db.write_alone`.
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting
     (`notify.targets`); `notify.send(event, …)` sends in a thread to each, only for events that are on. Problems use
     `problem(key)` / `fixed(key)` (once each); new cards from a sync wait for the last layout (`note_ready`,

@@ -83,6 +83,13 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: "Signed a browser out", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
     case "single_sign_on_saved":
       return { title: `Saved ${d.name} as your sign-in provider`, note: d.issuer };
+    case "single_sign_on_unlinked":
+      return {
+        title: `Ended the link with your account at ${d.name}`,
+        note: d.signed_out ? `${d.signed_out} ${d.signed_out === 1 ? "browser" : "browsers"} signed out` : undefined,
+      };
+    case "single_sign_on_disconnected":
+      return { title: `Disconnected ${d.name}`, note: d.issuer };
     case "single_sign_on_linked":
       return { title: `Linked your account at ${d.name}`, note: d.issuer };
     case "library_settings_changed":

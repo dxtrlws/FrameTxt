@@ -13,7 +13,7 @@ type Account = {
   idle_hours: number;
 };
 
-type Browser = {
+export type Browser = {
   id: number;
   browser: string;
   device: "phone" | "tablet" | "computer";
@@ -23,6 +23,7 @@ type Browser = {
   last_seen_at: string;
   expires_at: string;
   persistent: boolean;
+  signed_in_with: "password" | "provider";
   current: boolean;
   /** Signed in from outside the home network and not yet confirmed with "Yes, it was me". */
   new: boolean;
@@ -88,7 +89,7 @@ export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void
           />
         ))}
       <AccountSection account={account} onChanged={load} setMessage={setMessage} open={passwordOpen} setOpen={setPasswordOpen} />
-      <SingleSignOnSection />
+      <SingleSignOnSection onChanged={load} />
       <HomeSection home={home} setHome={setHome} setMessage={setMessage} />
       <SessionsSection account={account} onChanged={load} setMessage={setMessage} />
       <RecentSignIns signIns={signIns} />

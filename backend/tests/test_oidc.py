@@ -1213,3 +1213,157 @@ def test_a_provider_that_trickles_is_given_up_on(connected, monkeypatch):
         fails(connected, f"http://127.0.0.1:{server.server_address[1]}", "Couldn't reach")
         assert time.monotonic() - began < 3
         server.shutdown()
+
+
+# -- changing, disconnecting, taking back control ------------------------------------------------------
+
+
+def disconnect(client, password=PASSWORD):
+    return client.post(f"{URL}/disconnect", json={"password": password}, headers=H)
+
+
+def _by_password(client):
+    visitor = browser(client)
+    assert visitor.post("/api/auth/login", json={"username": "dexter", "password": PASSWORD}, headers=H).status_code == 200
+    return visitor
+
+
+def _by_provider(client, provider):
+    visitor = browser(client)
+    assert come_back(visitor, provider.sign_in(go(visitor))) == "/"
+    return visitor
+
+
+def _change(**changes):
+    def change(client, provider):
+        r = save(client, **{"issuer": provider.issuer, "client_secret": "", **changes})
+        assert r.status_code == 200, r.text
+    return change
+
+
+@pytest.mark.parametrize("change", [
+    lambda client, _provider: disconnect(client).raise_for_status(),
+    _change(issuer="https://id.example.com"),
+    _change(client_id="another-app"),
+], ids=["disconnect", "issuer", "client ID"])
+def test_ending_the_link_signs_out_who_came_in_with_it(connected, provider, change):
+    here, phone, laptop = _by_provider(connected, provider), _by_provider(connected, provider), _by_password(connected)
+    waiting = browser(connected)
+    back = provider.sign_in(go(waiting))
+    change(here, provider)
+    assert linked(here) is None and _identity() == []
+    assert signed_in(here) and signed_in(laptop) and signed_in(connected) and not signed_in(phone)
+    assert waiting.get("/api/auth/status").json()["provider"] is None
+    assert waiting.post(f"{URL}/start", json={}, headers=H).status_code == 409
+    assert come_back(waiting, back) == refused_with("expired") and not signed_in(waiting)
+
+
+@pytest.mark.parametrize("changes", [{"client_secret": "a-new-secret"}, {"name": "Home ID"}], ids=str)
+def test_a_new_secret_or_name_keeps_the_link(connected, provider, changes):
+    phone, before = _by_provider(connected, provider), linked(connected)
+    _change(**changes)(connected, provider)
+    assert linked(connected) == before and signed_in(phone)
+
+
+def test_going_back_to_the_old_provider_doesnt_bring_the_link_back(connected, provider):
+    _change(issuer="https://id.example.com")(connected, provider)
+    _change()(connected, provider)
+    assert linked(connected) is None
+
+
+def test_a_new_password_keeps_the_link(connected, provider):
+    phone, before = _by_provider(connected, provider), linked(connected)
+    _change_password(connected)
+    assert linked(connected) == before and signed_in(connected) and not signed_in(phone)
+    _by_provider(connected, provider)
+
+
+def test_disconnecting_forgets_the_provider(connected):
+    r = disconnect(connected)
+    assert r.status_code == 200
+    now = connected.get(URL).json()
+    assert r.json() == now and now["saved"] is False and now["has_secret"] is False and now["issuer"] == now["client_id"] == ""
+
+
+def test_disconnecting_needs_the_password_and_guesses_slow_down(connected):
+    from app import auth
+
+    assert browser(connected).post(f"{URL}/disconnect", json={"password": PASSWORD}, headers=H).status_code == 401
+    assert [disconnect(connected, "wrong").status_code for _ in range(auth.FREE_TRIES)] == [403] * auth.FREE_TRIES
+    assert disconnect(connected).status_code == 429
+    assert linked(connected)
+
+
+def test_disconnecting_when_there_is_nothing_to(client):
+    assert disconnect(client).status_code == 409
+
+
+def test_disconnecting_wins_from_a_sign_in_at_the_same_moment(connected, provider, monkeypatch):
+    from app import oidc_flow
+
+    visitor, honest, threads = browser(connected), oidc_flow.linked, []
+    back = provider.sign_in(go(visitor))
+
+    def meanwhile(db, saved):
+        found = honest(db, saved)
+        if not threads:  # the sign-in just saw that the account is linked
+            threads.append(Thread(target=disconnect, args=(connected,)))
+            threads[0].start()
+            threads[0].join(1)
+        return found
+
+    monkeypatch.setattr(oidc_flow, "linked", meanwhile)
+    come_back(visitor, back)
+    threads[0].join(10)
+    assert linked(connected) is None and not signed_in(visitor)
+
+
+def test_reset_password_ends_the_link_and_keeps_the_details(connected, provider, capsys, monkeypatch):
+    import io
+
+    from app import cli
+
+    phone = _by_provider(connected, provider)
+    waiting = browser(connected)
+    back = provider.sign_in(go(waiting))
+    monkeypatch.setattr("sys.stdin", io.StringIO("a-reset-password-7\n"))
+    assert cli.main(["reset-password", "--password-stdin"]) == 0
+    assert "Pocket ID can't open FrameTxt any more" in capsys.readouterr().out
+    assert not signed_in(connected) and not signed_in(phone)
+    assert come_back(waiting, back) == refused_with("expired") and not signed_in(waiting)
+
+    body = {"username": "dexter", "password": "a-reset-password-7"}
+    assert connected.post("/api/auth/login", json=body, headers=H).status_code == 200
+    now = connected.get(URL).json()
+    assert now["linked"] is None and now["saved"] and now["has_secret"]
+    assert come_back(connected, provider.sign_in(start(connected, "a-reset-password-7"))) == LINKED  # nothing typed in again
+
+
+def test_reset_password_doesnt_mention_a_provider_nobody_linked(ready, capsys, monkeypatch):
+    import io
+
+    from app import cli
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("a-reset-password-7\n"))
+    assert cli.main(["reset-password", "--password-stdin"]) == 0
+    assert "Pocket ID" not in capsys.readouterr().out
+
+
+def test_a_database_backup_brings_the_link_back(provider):
+    import app.main as main
+    from app import auth, db
+
+    auth.reset_limits()
+    with TestClient(main.app) as c:
+        c.post("/api/auth/setup", json={"username": "dexter", "password": PASSWORD}, headers=H)
+        save(c, issuer=provider.issuer)
+        assert come_back(c, provider.sign_in(start(c))) == LINKED
+        before, cookies = c.get(URL).json(), dict(c.cookies)
+        name = c.post("/api/storage/backups", headers=H).json()["made"]["name"]
+        assert disconnect(c).status_code == 200
+        assert c.post(f"/api/data/backups/{name}/restore", headers=H).json() == {"restarting": True}
+    db.get_engine().dispose()
+    db.init_engine()
+    with TestClient(main.app, cookies=cookies) as c:  # FrameTxt started again
+        assert c.get(URL).json() == before and before["linked"]
+        _by_provider(c, provider)

@@ -23,7 +23,7 @@ from .api_auth import (
     where,
     who_is_here,
 )
-from .db import get_db, session_scope
+from .db import get_db, session_scope, write_alone
 from .models import User, utcnow
 
 router = APIRouter(prefix="/api/auth/oidc", max_body_size=64 * 1024)
@@ -76,8 +76,36 @@ def save(body: Details, request: Request, db: Session = Depends(get_db)) -> dict
     user = confirm_password(request, db, body.password)
     if not secret and oidc.client_secret(db) is None:
         raise HTTPException(422, "Fill in the client secret.")
+    before = oidc.saved(db)
+    if before is not None and (before.issuer, before.client_id) != (provider.issuer, provider.client_id):
+        _end_link(request, db, user, before)  # who it is at one provider says nothing about another
     oidc.save(db, provider, secret or None)  # empty keeps the saved one
     events.log(db, "user", "single_sign_on_saved", user.id, name=provider.name, issuer=provider.issuer)
+    db.commit()
+    return _info(db)
+
+
+def _end_link(request: Request, db: Session, user: User, provider: oidc.Provider) -> None:
+    """Ends the link, if there is one, and signs out the browsers that came in with it, except this one."""
+    if oidc_flow.unlink(db, user.id):
+        n = auth.end_other_sessions(db, user.id, request.state.visitor.session_id, signed_in_with="provider")
+        events.log(db, "user", "single_sign_on_unlinked", user.id, name=provider.name, issuer=provider.issuer, signed_out=n)
+
+
+class DisconnectBody(BaseModel):
+    password: str = Field(max_length=1000)
+
+
+@router.post("/disconnect")
+def disconnect(body: DisconnectBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Ends the link and forgets the provider's details."""
+    user = confirm_password(request, db, body.password)
+    provider = oidc.saved(db)
+    if provider is None:
+        raise HTTPException(409, "There's no provider to disconnect.")
+    _end_link(request, db, user, provider)
+    oidc.forget(db)
+    events.log(db, "user", "single_sign_on_disconnected", user.id, name=provider.name, issuer=provider.issuer)
     db.commit()
     return _info(db)
 
@@ -240,6 +268,7 @@ def _check_unchanged(db: Session, provider: oidc.Provider) -> None:
 
 def _link(request: Request, provider: oidc.Provider, identity: oidc_flow.Identity, attempt: oidc_flow.Attempt) -> None:
     with session_scope() as db:
+        write_alone(db)
         _check_unchanged(db, provider)
         if not _is_the_owner(request, db, attempt):
             raise _not_the_owner()
@@ -250,6 +279,7 @@ def _link(request: Request, provider: oidc.Provider, identity: oidc_flow.Identit
 def _sign_in(request: Request, provider: oidc.Provider, identity: oidc_flow.Identity, attempt: oidc_flow.Attempt) -> str:
     """A session for the owner, if it's their linked identity that signed in: the value for its cookie."""
     with session_scope() as db:
+        write_alone(db)  # or the link could end between looking at it and starting the session
         _check_unchanged(db, provider)
         linked = oidc_flow.linked(db, provider)
         if linked is None:

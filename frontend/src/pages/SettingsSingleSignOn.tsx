@@ -4,6 +4,8 @@ import { api, ApiError } from "../api";
 import { isElsewhere, Link, navigate, useSearch, useShownAgain } from "../router";
 import { formatDate } from "../time";
 import { Banner, Button, caps, copyText, cx, PageHeader, Spinner } from "../ui";
+import { Dialog } from "./SettingsBackups";
+import type { Browser } from "./SettingsSecurity";
 import { inputClass, PasswordInput } from "./SignIn";
 
 type SingleSignOn = {
@@ -46,7 +48,7 @@ function useSingleSignOn() {
       .then(setSso)
       .catch((err) => setLoadError(err instanceof ApiError ? err.message : "Couldn't load this."));
   }, []);
-  return { sso, loadError };
+  return { sso, setSso, loadError };
 }
 
 /** The address as the server keeps it (lower case, no usual port), so the return address is right to copy. */
@@ -60,8 +62,9 @@ function tidy(address: string): string {
   }
 }
 
-/** Saving another address for FrameTxt goes on at that address, with `?moved=yes`. */
-const MOVED = "?moved=yes";
+/** Saving goes on at FrameTxt's address when it's another one, with `?moved=yes` if that address is new, else
+ *  `?moved=no`. Still elsewhere on arrival means that address sent the browser back. */
+const ARRIVED = "moved";
 
 /** What's left to do after FrameTxt's address changed. */
 function MovedNote({ name, sentBackBy }: { name: string; sentBackBy: string | null }) {
@@ -74,9 +77,78 @@ function MovedNote({ name, sentBackBy }: { name: string; sentBackBy: string | nu
   );
 }
 
-export function SingleSignOnSection() {
-  const { sso, loadError } = useSingleSignOn();
-  const moved = useSearch().has("moved");
+/** "Safari on iPhone, Chrome on Mac (2) and Firefox on Linux" */
+function listed(names: string[]): string {
+  const counts = new Map<string, number>();
+  for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
+  const all = [...counts].map(([n, times]) => (times > 1 ? `${n} (${times})` : n));
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : (all[0] ?? "");
+}
+
+function DisconnectDialog({ name, onClose, onDone }: { name: string; onClose: () => void; onDone: (now: SingleSignOn) => void }) {
+  const [others, setOthers] = useState<string[] | null>(null); // the browsers that will be signed out
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .get<{ sessions: Browser[] }>("/api/auth/account")
+      .then((r) => setOthers(r.sessions.filter((s) => s.signed_in_with === "provider" && !s.current).map((s) => s.browser)))
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't look up which browsers signed in with it."));
+  }, []);
+
+  const go = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      onDone(await api.post<SingleSignOn>(`${ROUTE}/disconnect`, { password }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't disconnect it.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={`Disconnect ${name}?`}
+      onClose={onClose}
+      busy={busy}
+      buttons={
+        <>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" form="sso-disconnect" busy={busy} disabled={!password || !others} className="bg-failed! font-bold text-ground! hover:brightness-110">
+            Disconnect
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[15px] leading-[22px] text-muted">
+        {!others ? "Looking up which browsers signed in with it…" : others.length ? `${listed(others)} signed in with it and will be signed out.` : "No other browser is signed in with it."}{" "}
+        This browser stays signed in, and your password keeps working. To use {name} again, you'll type its details in again.
+      </p>
+      <form id="sso-disconnect" onSubmit={go} className="flex">
+        <Field id="sso-disconnect-password" label="Your FrameTxt password">
+          <PasswordInput id="sso-disconnect-password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus invalid={!!error} />
+        </Field>
+      </form>
+      {error && (
+        <p role="alert" className="text-sm text-failed">
+          {error}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+export function SingleSignOnSection({ onChanged }: { onChanged: () => void }) {
+  const { sso, setSso, loadError } = useSingleSignOn();
+  const [disconnecting, setDisconnecting] = useState(false);
+  const arrived = useSearch().get(ARRIVED);
+  const sentBack = !!arrived && !!sso && isElsewhere(sso.address);
 
   return (
     <div className="flex flex-col gap-3">
@@ -111,12 +183,24 @@ export function SingleSignOnSection() {
                 {sso.saved && sso.insecure && <span className="text-xs leading-[18px] text-stale">{INSECURE}</span>}
               </div>
               <Button onClick={() => navigate(SETUP_PAGE)}>{sso.linked ? "Change" : sso.saved ? "Finish setup" : "Set up"}</Button>
+              {sso.linked && <Button onClick={() => setDisconnecting(true)}>Disconnect</Button>}
             </>
           )}
         </div>
-        {sso?.linked && moved && (
+        {disconnecting && sso && (
+          <DisconnectDialog
+            name={sso.name}
+            onClose={() => setDisconnecting(false)}
+            onDone={(now) => {
+              setSso(now);
+              setDisconnecting(false);
+              onChanged();
+            }}
+          />
+        )}
+        {sso?.linked && (arrived === "yes" || sentBack) && (
           <div className="flex flex-col gap-1.5 border-t border-line px-4 py-3.5 md:px-5">
-            <MovedNote name={sso.name} sentBackBy={isElsewhere(sso.address) ? sso.address : null} />
+            <MovedNote name={sso.name} sentBackBy={sentBack ? sso.address : null} />
             <span className="font-mono text-xs break-all">{sso.address + sso.return_path}</span>
           </div>
         )}
@@ -165,7 +249,7 @@ function Field({ id, label, help, children }: { id: string; label: string; help?
 const mono = cx(inputClass, "font-mono text-[13px]");
 
 export function SingleSignOnSetup() {
-  const { sso, loadError } = useSingleSignOn();
+  const { sso, setSso, loadError } = useSingleSignOn();
   const [form, setForm] = useState({ address: "", name: "", issuer: "", client_id: "", client_secret: "", password: "" });
   const [busy, setBusy] = useState<"test" | "connect" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -184,9 +268,11 @@ export function SingleSignOnSetup() {
   const address = tidy(form.address);
   const returnAddress = address + (sso?.return_path ?? "");
   const elsewhere = isElsewhere(address); // the provider sends the browser back there
-  const sentBack = search.has("moved") && !!sso?.saved && address === sso.address && elsewhere;
-  const moved = !!address && !!sso?.saved && (address !== sso.address || search.has("moved"));
-  const staysLinked = !!sso?.linked && form.issuer.trim().replace(/\/+$/, "") === sso.issuer.replace(/\/+$/, "");
+  const moves = !!address && !!sso?.saved && address !== sso.address;
+  const sentBack = search.has(ARRIVED) && !!sso?.saved && !moves && elsewhere;
+  const moved = moves || (!!sso?.saved && search.get(ARRIVED) === "yes");
+  const staysLinked = !!sso?.linked && form.issuer.trim() === sso.issuer && form.client_id.trim() === sso.client_id;
+  const goesThere = elsewhere && (moves || !staysLinked); // else there's nothing to do there
 
   const copy = async () => {
     setCopied((await copyText(returnAddress)) ? "yes" : "no");
@@ -212,11 +298,14 @@ export function SingleSignOnSetup() {
     navigate(SETUP_PAGE, true, true); // the problem from last time is over
     try {
       const saved = await api.put<SingleSignOn>(ROUTE, form);
-      if (isElsewhere(saved.address)) {
-        window.location.assign(saved.address + (saved.linked ? SECURITY_PAGE : SETUP_PAGE) + MOVED);
+      setSso(saved); // whatever happens next, the old link may be gone
+      const arriving = `?${ARRIVED}=${moves ? "yes" : "no"}`;
+      if (goesThere) {
+        window.location.assign(saved.address + (saved.linked ? SECURITY_PAGE : SETUP_PAGE) + arriving);
         setBusy(null); // if nothing answers there, the address can be corrected here
         return;
       }
+      if (saved.linked) return navigate(SECURITY_PAGE + (moves ? arriving : ""));
       const { url } = await api.post<{ url: string }>(`${ROUTE}/link`, { password: form.password });
       window.location.assign(url); // the provider sends the browser back to Settings
     } catch (err) {
@@ -256,7 +345,7 @@ export function SingleSignOnSetup() {
                   <span aria-live="polite">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}</span>
                 </button>
               </div>
-              {moved && <MovedNote name={form.name.trim()} sentBackBy={sentBack ? address : null} />}
+              {(moved || sentBack) && <MovedNote name={form.name.trim()} sentBackBy={sentBack ? address : null} />}
             </div>
           </Step>
 
@@ -306,21 +395,27 @@ export function SingleSignOnSetup() {
 
           <Step
             number={3}
-            title="Connect your account"
+            title={staysLinked ? "Save your changes" : "Connect your account"}
             hint={
-              elsewhere && staysLinked
-                ? `Your account stays connected. Signing in with it goes on at ${address}.`
+              staysLinked
+                ? `Your account stays connected.${goesThere ? ` Signing in with it goes on at ${address}.` : ""}`
                 : elsewhere
                 ? `Connecting has to be finished at ${address}. You'll type your password again there.`
                 : `You'll sign in at ${form.name.trim() || "your provider"} once. No other account there will be able to open FrameTxt.`
             }
           >
+            {sso.linked && !staysLinked && (
+              <p role="status" className="text-[13px] leading-[19px] text-stale">
+                This ends the link with {sso.linked.label ?? "your account there"} and signs out every other browser that signed in with it, because the issuer
+                address or client ID is different.
+              </p>
+            )}
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <Field id="sso-password" label="Your FrameTxt password">
                 <PasswordInput id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />
               </Field>
               <Button type="submit" variant="primary" busy={busy === "connect"} disabled={!!busy || !ready}>
-                {elsewhere ? "Save and continue there" : "Save and connect"}
+                {goesThere ? "Save and continue there" : staysLinked ? "Save" : "Save and connect"}
               </Button>
             </div>
             {error && (

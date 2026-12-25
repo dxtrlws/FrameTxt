@@ -225,6 +225,13 @@ def link(db: Session, user_id: int, identity: Identity) -> None:
     db.add(LinkedIdentity(user_id=user_id, issuer=identity.issuer, subject=identity.subject, label=identity.label))
 
 
+def unlink(db: Session, user_id: int) -> bool:
+    """The owner's account at the provider can't open FrameTxt any more, nor can a sign-in under way. Whether there
+    was a link. Sessions that came in with it are ended by the caller, who knows which one to keep."""
+    db.execute(delete(SignInAttempt))
+    return bool(db.execute(delete(LinkedIdentity).where(LinkedIdentity.user_id == user_id)).rowcount)
+
+
 def linked(db: Session, provider: Provider | None) -> LinkedIdentity | None:
     """The owner's linked identity at this provider. One at another issuer doesn't count: the same subject there
     can be someone else."""

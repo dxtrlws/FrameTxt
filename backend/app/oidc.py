@@ -183,6 +183,13 @@ def save(db: Session, provider: Provider, client_secret: str | None) -> None:
         settings_store.put(db, CLIENT_SECRET_KEY, client_secret, secret=True)
 
 
+def forget(db: Session) -> None:
+    """The provider's details, secret included, and every sign-in under way."""
+    db.execute(delete(SignInAttempt))
+    for key in (NAME_KEY, ISSUER_KEY, CLIENT_ID_KEY, CLIENT_SECRET_KEY, ADDRESS_KEY):
+        settings_store.delete(db, key)
+
+
 # -- asking the provider --------------------------------------------------------------
 
 
