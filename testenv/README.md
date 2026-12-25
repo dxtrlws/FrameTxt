@@ -5,7 +5,7 @@ Dex, a small real sign-in provider, to check single sign-on.
 The normal tests (`backend/tests`) use fake servers. This is for what fakes can't show: a new server version, a
 changed API, how a server really handles a picture.
 
-Nothing here touches your own servers. Only Docker is needed.
+The servers here are separate from your own. Only Docker is needed.
 
 ## Start
 
@@ -40,7 +40,8 @@ testenv/upgrade.sh 2.3.1    # from that release
 ```
 
 It makes an account on the published version, starts this checkout on the same data, and checks that the browser is still
-signed in, the password works and the database is updated. There are no shows or cards in it.
+signed in, the password works, the database is updated and a sample card is still in it. It doesn't try pictures or
+media servers. Run it, and `copy.sh` below, from FrameTxt's top folder.
 
 ## Keep a copy to try
 

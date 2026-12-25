@@ -36,13 +36,13 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     Settings → New episodes, "When a new episode arrives": off / review / send (`sync.auto_layout` + `library.auto_apply`).
     Sending without review (`worker._auto_apply`) is only for layouts a sync queued for new episodes (`auto`), never ones
     started by hand.
-  - Sending to Plex, Jellyfin, Emby and Tofa: `plex_apply.py`, `servers/`, `kometa.py`, `local_thumbs.py`. Read
-    `docs/dev/media-servers.md` before changing how a card is sent, restored or checked.
+  - Media servers: `servers/`, `plex/client.py`, `plex_apply.py`, `kometa.py`, `local_thumbs.py`. Read
+    `docs/dev/media-servers.md` before changing any of them; it has the check on real servers to run afterwards.
   - Artists' cards: `aura.py`. Read `docs/dev/aura.md` before changing it, and before adding anything done in bulk (lay
     out, approve, send) or a card status: those must leave artists' cards alone.
   - `imaging/check.py`: the layout rules (margins, top limit, width: 40%, up to 50% for a long title, faces) and contrast.
     A hand edit is checked against them and always saved; the editor only shows what it breaks.
-  - API routers: `api.py` and one `api_<area>.py` per area. The docstring at the top says which pages use it.
+  - API routers: `api.py` and one `api_<area>.py` per area; the docstring at the top says what it's for.
   - Sign-in: `auth.py`, `oidc.py`, `oidc_flow.py`, `cli.py`. Read `docs/dev/sign-in.md` before changing them, and before
     adding anything that changes how people sign in.
   - `notify.py` + `api_notify.py`: Settings → Notifications (Apprise). Services are one encrypted setting

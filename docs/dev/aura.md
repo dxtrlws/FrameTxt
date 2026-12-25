@@ -8,7 +8,7 @@ episode to an artist's title card.
 After each sync it reads which episodes have an artist's title card from AURA (read only; API as in its v1.2.0 source),
 into `artist_card` and `show.aura_sets`. AURA not answering keeps what was last known and never fails a sync.
 
-Ask everything through `Cover`:
+Ask everything through `Cover` (what the words mean to people is in `GLOSSARY.md`):
 
 - **Covered:** the server really shows the artist's card, not `episode.own_card` (someone picked or worked on
   FrameTxt's) and not `show.aura_off`.

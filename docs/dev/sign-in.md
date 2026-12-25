@@ -5,8 +5,8 @@ Words are in `GLOSSARY.md`, decisions in issue #99.
 ## Password sign-in
 
 `auth.py` + `api_auth.py` + `cli.py`: one owner account, Argon2id, session cookie, home-network bypass (Skip sign-in at
-home), `frametxt reset-password`. `main.guard` locks every /api route except `OPEN`. Tests run with `auth.ENFORCE` off
-except `test_auth.py` and `test_oidc.py`.
+home), `frametxt reset-password`. The guard (`auth.ENFORCE`) is off in most tests:
+`conftest.signed_in_everywhere` says where it stays on.
 
 Changes to the password or the provider ask for the current password with `api_auth.confirm_password`.
 
