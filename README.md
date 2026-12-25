@@ -239,8 +239,8 @@ Good to know:
 - **Disconnect** (same page) forgets the provider's details and signs out the other browsers that came in with it.
 - **`frametxt reset-password`** also ends the link and signs out every browser. The provider's details stay, so you only
   connect again.
-- **The settings file** (Settings → Backups and data) leaves single sign-on out, so loading one never changes your provider
-  or the linked account. Database backups do include it.
+- **The settings file** (Settings → Backups and data) leaves out single sign-on and Skip sign-in at home, so loading one
+  never changes who gets in. Database backups do include them.
 - **An `http://` provider** only works on your own network, and what you send it isn't encrypted.
 
 #### A provider with a certificate from your own authority

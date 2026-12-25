@@ -79,7 +79,8 @@ into a new worktree, and the real ones are in the main checkout, so `STATUS.md` 
     `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
     Tests run with `auth.ENFORCE` off except `test_auth.py` and `test_oidc.py`.
   - `oidc.py` + `api_oidc.py`: Settings → Sign-in and security → Single sign-on, the one sign-in provider (words in
-    `GLOSSARY.md`, decisions in issue #99). Settings under `oidc.`, never in the settings file. Changes need the password
+    `GLOSSARY.md`, decisions in issue #99). Settings under `oidc.`, never in the settings file (nor is
+    anything under `auth.`: `data_io._left_out`). Changes need the password
     (`api_auth.confirm_password`). `check_issuer` allows `http://` only on private addresses; provider errors are
     `ProviderError` (plain message to the page, reason to the log, short code when the browser comes back, turned into
     a sentence by `PROBLEMS` in `SettingsSingleSignOn.tsx` or `SignIn.tsx`). Tests use `tests/fakeoidc.py`.

@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, crypto, oidc, settings_store
+from . import __version__, auth, crypto, oidc, settings_store
 from .models import AIModel, Card, CardVersion, Setting, Show
 from .models import Theme as ThemeRow
 
@@ -38,9 +38,9 @@ STATE_KEYS = {
 
 
 def _left_out(key: str) -> bool:
-    """Never in a settings file, whichever way: FrameTxt's own records, and single sign-on (importing a file
-    must not change who can sign in)."""
-    return key in STATE_KEYS or key.startswith(oidc.PREFIX)
+    """Never in a settings file, whichever way: FrameTxt's own records, single sign-on, and "Skip sign-in
+    at home" (importing a file must not change who gets in)."""
+    return key in STATE_KEYS or key.startswith((oidc.PREFIX, auth.PREFIX))
 
 
 # Kept encrypted; only ever imported from the file's "secrets".
@@ -62,8 +62,6 @@ LABELS = {
     "webhook.code": "Webhook code",
     "webhook.base_url": "Webhook address",
     "updates.check": "Check for updates",
-    "auth.home_networks": "Home networks",
-    "auth.skip_at_home": "No sign-in at home",
     "kometa.on": "Kometa and labels",
     "kometa.mode": "Kometa: what to do",
     "kometa.add": "Kometa: label to add",

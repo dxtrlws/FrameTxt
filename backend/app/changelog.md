@@ -16,6 +16,10 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 - **See how each browser signed in.** Signed-in browsers and Recent sign-ins say whether it was with your provider or
   your password, and which accounts were refused.
 
+### Changed
+- **Settings files don't touch sign-in.** Skip sign-in at home is no longer saved in a settings file or changed by
+  loading one, so a file can't let anyone in. Set it again yourself after moving to a new install.
+
 ## 2.3.1 · Dec 24, 2026
 
 ### Fixed

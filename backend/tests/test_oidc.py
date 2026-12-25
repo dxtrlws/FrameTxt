@@ -264,6 +264,28 @@ def test_importing_a_file_cant_change_single_sign_on(client):
     assert client.get(URL).json() == before
 
 
+@pytest.mark.parametrize("keys", ["", "?keys=true"])
+def test_the_settings_file_leaves_skip_sign_in_at_home_out(client, keys):
+    home = {"skip_at_home": True, "home_networks": ["192.168.77.0/24"]}
+    assert client.put("/api/auth/home", json=home, headers=H).status_code == 200
+    text = client.get(f"/api/data/export{keys}").text
+    for part in ("skip_at_home", "home_networks", "192.168.77.0"):
+        assert part not in text
+
+
+def test_importing_a_file_cant_let_browsers_skip_signing_in(client):
+    before = client.get("/api/auth/home").json()
+    file = {  # also what a file saved by an older version has in it
+        "format": "frametxt-settings", "version": 1,
+        "settings": {"auth.skip_at_home": "1", "auth.home_networks": "0.0.0.0/0", "stills.prefer": "frame"},
+        "secrets": {"auth.skip_at_home": "1"},
+    }
+    assert client.post("/api/data/import/preview", json=file, headers=H).json()["changes"] == 1  # the rest still loads
+    assert client.post("/api/data/import", json=file, headers=H).json()["changes"] == 1
+    assert client.get("/api/auth/home").json() == before and before["skip_at_home"] is False
+    assert TestClient(client.app, client=("203.0.113.9", 5000)).get("/api/settings").status_code == 401
+
+
 # -- Test ----------------------------------------------------------------------------------------------
 
 

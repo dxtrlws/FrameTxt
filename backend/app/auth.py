@@ -54,6 +54,7 @@ COMMON = {
     "iloveyou12", "administrator", "changeme123", "frametxt123", "plexplexplex", "welcome123",
 }
 
+PREFIX = "auth."
 SKIP_AT_HOME_KEY = "auth.skip_at_home"  # "1" or "0" (default)
 HOME_NETWORKS_KEY = "auth.home_networks"  # comma-separated networks
 # Docker's bridge networks live in 172.16.0.0/12 (172.17.0.0/16 by default), and its IPv6 networks in
