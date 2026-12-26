@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from . import auth, events, oidc, oidc_flow
 from .api_auth import (
+    PasswordOnly,
     confirm_password,
     let_in,
     note_refused,
@@ -91,10 +92,6 @@ def _end_link(request: Request, db: Session, user: User, provider: oidc.Provider
     n = auth.end_other_sessions(db, user.id, request.state.visitor.session_id, signed_in_with="provider")
     if unlinked or n:
         events.log(db, "user", "single_sign_on_unlinked", user.id, name=provider.name, issuer=provider.issuer, signed_out=n)
-
-
-class PasswordOnly(BaseModel):
-    password: str = Field(max_length=1000)
 
 
 @router.post("/disconnect")

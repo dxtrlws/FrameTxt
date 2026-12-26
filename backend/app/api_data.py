@@ -8,11 +8,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import backups, data_io, events, worker
+from .api_auth import PasswordOnly, confirm_password
 from .db import get_db
 from .models import Card
 
@@ -47,9 +47,11 @@ def restore_preview(name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/data/backups/{name}/restore")
-def restore_backup(name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Go back to a backup: FrameTxt restarts and puts it in place at start-up (backups.apply_pending)."""
+def restore_backup(name: str, body: PasswordOnly, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Go back to a backup: FrameTxt restarts and puts it in place at start-up (backups.apply_pending). The password,
+    signed-in browsers and single sign-on go back too, so it asks for the password."""
     b = _backup(name)
+    confirm_password(request, db, body.password)
     events.log(db, "settings", "database_restore_asked", None, name=b.path.name)
     db.commit()
     try:
@@ -63,13 +65,25 @@ def restore_backup(name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
 # -- the settings file ----------------------------------------------------------------------
 
 
-@router.get("/data/export")
-def export_settings(keys: bool = False, db: Session = Depends(get_db)) -> Response:
-    body = json.dumps(data_io.export(db, with_keys=keys), indent=2, ensure_ascii=False)
+def _settings_file(db: Session, *, with_keys: bool) -> Response:
+    body = json.dumps(data_io.export(db, with_keys=with_keys), indent=2, ensure_ascii=False)
     name = f"frametxt-settings-{datetime.now():%Y%m%d}.json"
-    events.log(db, "settings", "settings_exported", None, with_keys=keys)
+    events.log(db, "settings", "settings_exported", None, with_keys=with_keys)
     return Response(body, media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.get("/data/export")
+def export_settings(db: Session = Depends(get_db)) -> Response:
+    """The settings file, never with keys: a link can't ask for the password."""
+    return _settings_file(db, with_keys=False)
+
+
+@router.post("/data/export")
+def export_with_keys(body: PasswordOnly, request: Request, db: Session = Depends(get_db)) -> Response:
+    """The settings file with the keys and tokens in it, readable, so it asks for the password."""
+    confirm_password(request, db, body.password)
+    return _settings_file(db, with_keys=True)
 
 
 async def _read_file(request: Request) -> dict:
@@ -108,15 +122,17 @@ def restore_all(db: Session = Depends(get_db)) -> dict[str, Any]:
     return res
 
 
-class StartOver(BaseModel):
+class StartOver(PasswordOnly):
     confirm: str
 
 
 @router.post("/data/start-over")
-def start_over(body: StartOver, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Delete the database and start setup again (a backup is made first, at start-up)."""
+def start_over(body: StartOver, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Delete the database and start setup again (a backup is made first, at start-up). Whoever does setup next is
+    the owner, so it asks for the password."""
     if body.confirm.strip().lower() != "start over":
         raise HTTPException(400, 'Type "start over" to confirm.')
+    confirm_password(request, db, body.password)
     db.commit()
     try:
         backups.ask("reset")

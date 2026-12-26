@@ -120,7 +120,7 @@ def test_the_client_secret_never_comes_back(client):
     assert SECRET not in save(client).text
     assert SECRET not in client.get(URL).text
     assert SECRET not in _log_file()
-    assert SECRET not in client.get("/api/data/export?keys=true").text
+    assert SECRET not in exported(client, keys=True)
     with get_engine().connect() as conn:
         assert SECRET not in str(conn.exec_driver_sql("SELECT * FROM setting").all())
 
@@ -243,10 +243,20 @@ def test_the_issuer_is_kept_as_typed(client):
 # -- the settings file ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("keys", ["", "?keys=true"])
+def exported(client, keys):
+    """The settings file, with the keys in it or not."""
+    if keys:
+        r = client.post("/api/data/export", json={"password": PASSWORD}, headers=H)
+    else:
+        r = client.get("/api/data/export")
+    assert r.json()["with_keys"] is keys
+    return r.text
+
+
+@pytest.mark.parametrize("keys", [False, True])
 def test_the_settings_file_leaves_single_sign_on_out(client, keys):
     save(client)
-    text = client.get(f"/api/data/export{keys}").text
+    text = exported(client, keys)
     for part in ("oidc", "id.example.com", "k3Jx9vQ2", SECRET, "frametxt.example.com"):
         assert part not in text
 
@@ -264,11 +274,11 @@ def test_importing_a_file_cant_change_single_sign_on(client):
     assert client.get(URL).json() == before
 
 
-@pytest.mark.parametrize("keys", ["", "?keys=true"])
+@pytest.mark.parametrize("keys", [False, True])
 def test_the_settings_file_leaves_skip_sign_in_at_home_out(client, keys):
     home = {"skip_at_home": True, "home_networks": ["192.168.77.0/24"]}
     assert client.put("/api/auth/home", json=home, headers=H).status_code == 200
-    text = client.get(f"/api/data/export{keys}").text
+    text = exported(client, keys)
     for part in ("skip_at_home", "home_networks", "192.168.77.0"):
         assert part not in text
 
@@ -1499,7 +1509,7 @@ def test_a_database_backup_brings_the_link_back(provider):
         before, cookies = c.get(URL).json(), dict(c.cookies)
         name = c.post("/api/storage/backups", headers=H).json()["made"]["name"]
         assert disconnect(c).status_code == 200
-        assert c.post(f"/api/data/backups/{name}/restore", headers=H).json() == {"restarting": True}
+        assert c.post(f"/api/data/backups/{name}/restore", json={"password": PASSWORD}, headers=H).json() == {"restarting": True}
     db.get_engine().dispose()
     db.init_engine()
     with TestClient(main.app, cookies=cookies) as c:  # FrameTxt started again
