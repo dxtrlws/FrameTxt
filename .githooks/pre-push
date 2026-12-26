@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stops a push that would publish a key, a token, an email address or a private file (scripts/scan_secrets.py).
+# scripts/setup.sh copies this into .git/hooks, where it covers every worktree; run that again after changing it.
+# The repository is public: what's pushed can't be taken back.
+remote=$1
+scan=$(git rev-parse --show-toplevel)/scripts/scan_secrets.py
+if [ ! -f "$scan" ]; then
+  echo "This branch is from before scripts/scan_secrets.py, so nothing was pushed. Bring main into it first." >&2
+  exit 1
+fi
+while read -r _ local _ _; do
+  case $local in *[!0]*) ;; *) continue ;; esac # all zeros: a branch being deleted
+  python3 "$scan" "$local" --not --remotes="$remote" >&2 || {
+    echo "Nothing was pushed." >&2
+    exit 1
+  }
+done

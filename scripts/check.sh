@@ -4,14 +4,14 @@
 #   scripts/check.sh                  everything
 #   scripts/check.sh lint backend     just these
 #
-# Checks: lint, backend, typecheck, build, pixels, browser.
-# Needs backend/.venv (or FRAMETXT_PYTHON) with backend/requirements-dev.txt, and ruff. The last two start Chromium
-# (first time: npx playwright install chromium, in frontend/), which a sandbox may refuse.
+# Checks: secrets, lint, backend, typecheck, build, pixels, browser.
+# scripts/setup.sh installs what they need (FRAMETXT_PYTHON: another Python than backend/.venv; without FastAPI in it
+# most backend tests are skipped, not failed). The last two start Chromium, which a sandbox may refuse.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 root=$PWD
 
-all="lint backend typecheck build pixels browser"
+all="secrets lint backend typecheck build pixels browser"
 checks=${*:-$all}
 for check in $checks; do
   case " $all " in
@@ -26,7 +26,8 @@ python=${FRAMETXT_PYTHON:-}
 ruff=$root/backend/.venv/bin/ruff
 [ -x "$ruff" ] || ruff=ruff
 
-lint() { "$ruff" check backend/app backend/tests; }  # from the root, so ruff.toml counts
+secrets() { python3 scripts/scan_secrets.py HEAD && python3 scripts/scan_secrets.py; }  # pushed or not, then uncommitted
+lint() { "$ruff" check backend/app backend/tests scripts; }  # from the root, so ruff.toml counts
 backend() { cd backend && FRAMETXT_UPDATE_CHECK=0 "$python" -m pytest -q -n auto; }
 typecheck() { cd frontend && npm run typecheck; }
 build() { cd frontend && npm run build; }
