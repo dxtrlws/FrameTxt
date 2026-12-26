@@ -1,6 +1,5 @@
-"""JSON helpers for model replies, and the AI model "Test" button.
-
-(The model used to pick the text spot here; since Nov 21, 2026 the built-in rules always do.)"""
+"""JSON helpers for model replies, and the AI model "Test" button. Picking the still and spot with AI is in
+placement.py."""
 
 from __future__ import annotations
 

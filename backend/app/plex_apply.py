@@ -1,6 +1,6 @@
 """Send approved cards to Plex, put the originals back, and notice when something else changes them.
 
-Rules (CLAUDE.md):
+Rules:
 - Nothing goes to Plex without approval, unless auto-apply is on for that library.
 - The episode's original Plex thumbnail is backed up (asset kind `original_thumb`) before the
   first upload, and that backup is saved before anything is uploaded. Restore always works.

@@ -1,6 +1,6 @@
 """The connected media server: which one it is, a client for it, and its TV libraries.
 
-FrameTxt works with one media server at a time (decided Dec 2, 2026; see docs/MediaServers-Plan.md).
+FrameTxt reads its library from one main server; other servers can get its cards too (links.py).
 Code outside this package talks to it through `client_for(...)`, which returns a `ServerClient`
 for the server's kind, and never calls a server's API itself.
 """
