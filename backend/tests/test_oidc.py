@@ -85,7 +85,7 @@ def test_saving_needs_the_owners_password_and_guesses_slow_down(client):
 def test_a_browser_let_in_at_home_still_needs_the_password(client, monkeypatch):
     from app import auth
 
-    home = {"skip_at_home": True, "home_networks": ["192.168.0.0/16"]}
+    home = {"skip_at_home": True, "home_networks": ["192.168.0.0/16"], "password": PASSWORD}
     assert client.put("/api/auth/home", json=home, headers=H).status_code == 200
     monkeypatch.setattr(auth, "container_gateways", lambda: set())
     guest = TestClient(client.app, client=("192.168.1.42", 5000))
@@ -276,7 +276,7 @@ def test_importing_a_file_cant_change_single_sign_on(client):
 
 @pytest.mark.parametrize("keys", [False, True])
 def test_the_settings_file_leaves_skip_sign_in_at_home_out(client, keys):
-    home = {"skip_at_home": True, "home_networks": ["192.168.77.0/24"]}
+    home = {"skip_at_home": True, "home_networks": ["192.168.77.0/24"], "password": PASSWORD}
     assert client.put("/api/auth/home", json=home, headers=H).status_code == 200
     text = exported(client, keys)
     for part in ("skip_at_home", "home_networks", "192.168.77.0"):

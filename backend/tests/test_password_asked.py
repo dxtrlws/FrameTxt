@@ -2,7 +2,7 @@
 open, can use every other one.
 
 A new route that changes something fails here until it's in one of the two lists below. It belongs in ASKS when it
-changes the password or single sign-on, replaces the whole database, or gives out keys: call
+changes the password, single sign-on or who skips sign-in, replaces the whole database, or gives out keys: call
 `api_auth.confirm_password` in it. GET routes are in test_routes.py."""
 
 import pytest
@@ -20,6 +20,7 @@ PASSWORD = "harbour-lights-42"
 # Asks for the password. With what it needs to get that far, without the password.
 ASKS = {
     "POST /api/auth/password": {"new": "another-harbour-43"},  # calls it `current`
+    "PUT /api/auth/home": {"skip_at_home": False},
     "PUT /api/auth/oidc": {"name": "Pocket ID", "issuer": "https://id.example.com", "client_id": "k3Jx9vQ2",
                            "client_secret": "s", "address": "https://frametxt.example.com"},
     "POST /api/auth/oidc/disconnect": {},
@@ -34,7 +35,6 @@ DOESNT = {line.strip() for line in """
     POST /api/auth/setup
     POST /api/auth/login
     POST /api/auth/logout
-    PUT /api/auth/home
     DELETE /api/auth/sessions/{session_id}
     POST /api/auth/sessions/{session_id}/confirm
     POST /api/auth/sessions/sign-out-others

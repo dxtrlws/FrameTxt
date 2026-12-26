@@ -136,7 +136,7 @@ def _guest_at_home(c, monkeypatch):
 
     from app import auth
 
-    home = {"skip_at_home": True, "home_networks": ["192.168.0.0/16"]}
+    home = {"skip_at_home": True, "home_networks": ["192.168.0.0/16"], "password": PASSWORD}
     assert c.put("/api/auth/home", json=home).status_code == 200
     monkeypatch.setattr(auth, "container_gateways", lambda: set())
     guest = TestClient(c.app, client=("192.168.1.42", 5000), headers=H)

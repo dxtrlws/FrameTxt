@@ -62,3 +62,17 @@ export async function signInWithProvider(page, base) {
   await page.getByRole("link", { name: "Continue as Dexter" }).click();
   await signOutButton(page).waitFor();
 }
+
+/** Tries a wrong password in the open window, then types the right one. Returns the button, without pressing it. */
+export async function tryPasswords(expect, dialog, action) {
+  const password = dialog.getByLabel("Your FrameTxt password");
+  const button = dialog.getByRole("button", { name: action, exact: true });
+  await expect(button).toBeDisabled();
+  await password.fill("not my password");
+  await password.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText("Your current password isn't right.");
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+  await password.fill(PASSWORD);
+  await expect(button).toBeEnabled();
+  return button;
+}

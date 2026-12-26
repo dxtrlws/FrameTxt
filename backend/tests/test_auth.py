@@ -144,10 +144,10 @@ def test_skip_sign_in_at_home(client, monkeypatch):
     # Off by default; the test client's address ("testclient") is never home.
     info = client.get("/api/auth/home").json()
     assert info["skip_at_home"] is False and "192.168.0.0/16" in info["home_networks"]
-    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["0.0.0.0/0"]}, headers=H).status_code == 422
-    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["8.8.8.0/24"]}, headers=H).status_code == 422
-    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["nonsense"]}, headers=H).status_code == 422
-    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["192.168.1.0/24", "100.64.0.0/10"]}, headers=H).status_code == 200
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["0.0.0.0/0"], "password": PASSWORD}, headers=H).status_code == 422
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["8.8.8.0/24"], "password": PASSWORD}, headers=H).status_code == 422
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["nonsense"], "password": PASSWORD}, headers=H).status_code == 422
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["192.168.1.0/24", "100.64.0.0/10"], "password": PASSWORD}, headers=H).status_code == 200
 
     from app.db import session_scope
 
@@ -168,8 +168,54 @@ def test_skip_sign_in_at_home(client, monkeypatch):
     assert not let_in("192.168.1.5", {"x-forwarded-for": "203.0.113.8"})
     assert not let_in("192.168.1.5", {"x-forwarded-for": "192.168.1.20, 203.0.113.8"})  # a spoofed first hop is ignored
 
-    client.put("/api/auth/home", json={"skip_at_home": False, "home_networks": ["192.168.1.0/24"]}, headers=H)
+    client.put("/api/auth/home", json={"skip_at_home": False, "home_networks": ["192.168.1.0/24"], "password": PASSWORD}, headers=H)
     assert not let_in("192.168.1.20")
+
+
+def test_changing_who_skips_sign_in_needs_the_password(client, monkeypatch):
+    """A guest it let in could otherwise open it to more networks, or keep it on after the owner turned it off."""
+    from app import auth
+
+    _setup(client)
+    networks = ["192.168.1.0/24"]
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": networks, "password": PASSWORD}, headers=H).status_code == 200
+    monkeypatch.setattr(auth, "container_gateways", lambda: set())
+    guest = TestClient(client.app, client=("192.168.1.42", 5000))
+    assert guest.get("/api/auth/status").json()["at_home"] is True
+    before = client.get("/api/auth/home").json()
+
+    changes = [{"skip_at_home": False, "home_networks": networks}, {"skip_at_home": True, "home_networks": [*networks, "10.0.0.0/8"]}]
+    for who in (client, guest):
+        for change in changes:
+            assert who.put("/api/auth/home", json=change, headers=H).status_code == 422
+            wrong = who.put("/api/auth/home", json={**change, "password": "not-my-password"}, headers=H)
+            assert wrong.status_code == 403 and wrong.json()["detail"] == "Your current password isn't right."
+    # Wrong ones count as guesses, from the guest's own address; a network that isn't one doesn't.
+    typo = {"skip_at_home": True, "home_networks": ["nonsense"], "password": "not-my-password"}
+    assert guest.put("/api/auth/home", json=typo, headers=H).status_code == 422
+    tries = [guest.put("/api/auth/home", json={**changes[0], "password": "not-my-password"}, headers=H).status_code for _ in range(auth.FREE_TRIES + 1)]
+    assert set(tries) == {403, 429} and tries[-1] == 429
+    assert guest.put("/api/auth/home", json={**changes[0], "password": PASSWORD}, headers=H).status_code == 429
+    assert client.get("/api/auth/home").json() == before
+
+    # A guest who keeps guessing can't hold back the owner, signed in from somewhere else.
+    assert client.put("/api/auth/home", json={**changes[0], "password": PASSWORD}, headers=H).json()["skip_at_home"] is False
+    assert guest.get("/api/auth/home").status_code == 401
+
+
+def test_only_what_is_sent_changes(client):
+    """A page left open doesn't know what was changed since, and mustn't turn it back."""
+    _setup(client)
+
+    def save(**change):
+        r = client.put("/api/auth/home", json={**change, "password": PASSWORD}, headers=H)
+        return r.status_code, r.json().get("skip_at_home"), r.json().get("home_networks")
+
+    assert save(home_networks=["192.168.1.0/24"]) == (200, False, ["192.168.1.0/24"])
+    assert save(skip_at_home=True) == (200, True, ["192.168.1.0/24"])
+    assert save(home_networks=["10.0.0.0/8"]) == (200, True, ["10.0.0.0/8"])
+    assert save(home_networks=[])[0] == 422  # nobody would be home
+    assert save(skip_at_home=False) == (200, False, ["10.0.0.0/8"])
 
 
 def test_docker_gateway_is_not_home(tmp_path, monkeypatch):
@@ -258,7 +304,7 @@ def test_skip_sign_in_at_home_on_docker_desktop(client, monkeypatch, tmp_path):
     monkeypatch.setattr(auth, "_resolve", lambda name: ["192.168.65.1"] if name == "gateway.docker.internal" else [])
     auth.docker_desktop_networks.cache_clear()
     _setup(client)
-    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["192.168.0.0/16"]}, headers=H).status_code == 200
+    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["192.168.0.0/16"], "password": PASSWORD}, headers=H).status_code == 200
     with session_scope() as db:
         assert auth.identify(db, None, auth.where("192.168.65.1", {})) is None
         assert auth.identify(db, None, auth.where("192.168.1.20", {})) is not None
@@ -281,8 +327,8 @@ def test_guessing_from_outside_does_not_lock_the_owner_out_at_home(client):
     for _ in range(auth.FREE_TRIES + 1):  # a guesser, from one outside address, against the owner's name
         auth.record_failure("203.0.113.8", "dexter")
     assert auth.wait_seconds("198.51.100.4", "dexter") > 0  # outside: the name is locked
-    assert auth.wait_seconds("192.168.1.20", "dexter", at_home=True) == 0  # at home: not locked by the name
-    assert auth.wait_seconds("203.0.113.8", "dexter", at_home=True) > 0  # the guesser's own address still waits
+    assert auth.wait_seconds("192.168.1.20", "dexter", own_tries_only=True) == 0  # at home: not locked by the name
+    assert auth.wait_seconds("203.0.113.8", "dexter", own_tries_only=True) > 0  # the guesser's own address still waits
     auth.clear_failures("198.51.100.4", "dexter")  # a sign-in that works clears the name too
     assert auth.wait_seconds("198.51.100.4", "dexter") == 0
 
@@ -295,16 +341,17 @@ def test_home_skips_the_name_limit_only_when_home_is_trusted(client, monkeypatch
 
     monkeypatch.setattr(auth, "ROUTE_TABLE", str(tmp_path / "no-such-file"))
     monkeypatch.setattr(auth, "ROUTE6_TABLE", str(tmp_path / "no-such-file"))
-    _setup(client)  # this browser stays signed in, to change the setting below
+    _setup(client)
 
     def login_from(peer):
         with session_scope() as db:
-            return auth.wait_seconds(peer, "dexter", at_home=auth.trusted_home(db, auth.where(peer, {})))
+            return auth.wait_seconds(peer, "dexter", own_tries_only=auth.trusted_home(db, auth.where(peer, {})))
 
     for i in range(auth.FREE_TRIES + 1):  # one wrong guess from each of several LAN addresses
         auth.record_failure(f"192.168.1.{100 + i}", "dexter")
     assert login_from("192.168.1.200") > 0  # off (the default): the name is locked, even from a LAN address
-    assert client.put("/api/auth/home", json={"skip_at_home": True, "home_networks": ["192.168.1.0/24"]}, headers=H).status_code == 200
+    home = {"skip_at_home": True, "home_networks": ["192.168.1.0/24"], "password": PASSWORD}
+    assert client.put("/api/auth/home", json=home, headers=H).status_code == 200  # signed in: the locked name doesn't matter
     assert login_from("192.168.1.200") == 0  # on: a browser at home isn't held back by the name
     assert login_from("203.0.113.8") > 0  # outside: still locked
 

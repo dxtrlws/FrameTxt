@@ -8,6 +8,23 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.4.2 · Dec 26, 2026
+
+### Fixed
+- **Skip sign-in at home asks for your password.** Turning it on or off, or changing which networks count as home, now
+  needs your FrameTxt password. Before, anyone it let in could change it without.
+- **Logins in addresses are hidden.** If the address of a server or service has a user name and password in it, they now
+  show as •••, also in History, the logs and the diagnostics file. If you shared a diagnostics file, settings file or log
+  from 2.4.1 or earlier, change that password.
+
+### Changed
+- **Webhook addresses are hidden.** After you save a Webhook notification, only the server's name shows, because anyone
+  who has the whole address could post there. It keeps working.
+- **A new address needs its login again.** When you change an address that shows •••, type its user name and password
+  too. New settings files have these logins only when you export them with keys, and if FrameTxt's own address has one,
+  type it after pasting the webhook address in your media server.
+- **Unreadable addresses are refused.** FrameTxt says so when an address you type doesn't look right, instead of failing.
+
 ## 2.4.1 · Dec 25, 2026
 
 ### Fixed

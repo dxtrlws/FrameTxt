@@ -127,7 +127,7 @@ def note_refused(request: Request, db: Session, identity: oidc_flow.Identity, pr
 def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
     spot = where(request)
     agent = request.headers.get("user-agent")
-    wait = auth.wait_seconds(spot.ip, body.username, at_home=auth.trusted_home(db, spot))
+    wait = auth.wait_seconds(spot.ip, body.username, own_tries_only=auth.trusted_home(db, spot))
     if wait:
         if auth.note_blocked(spot.ip):
             events.log(db, "user", "sign_in_blocked", None, username=body.username.strip()[:64], ip=spot.ip,
@@ -158,10 +158,12 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
 def confirm_password(request: Request, db: Session, password: str) -> User:
     """The owner, once they typed their password again: for changes to how people sign in, and what replaces the
     whole database or shows the keys. Someone let in by "Skip sign-in at home" has to know it too. Wrong ones count
-    as guesses, like on the sign-in page. Nobody else writes from then on (`auth.still_holds`), so commit soon."""
-    user = db.get(User, _visitor(request).user_id)
+    as guesses, like on the sign-in page; but someone else's never hold back a browser that's signed in, or a guest could
+    keep the owner from shutting them out. Nobody else writes from then on (`auth.still_holds`), so commit soon."""
+    who = _visitor(request)
+    user = db.get(User, who.user_id)
     spot = where(request)
-    wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
+    wait = auth.wait_seconds(spot.ip, user.username, own_tries_only=who.session_id is not None or auth.trusted_home(db, spot))
     if wait:
         raise HTTPException(429, f"Too many wrong tries. Wait {wait} seconds and try again.")
     if not auth.verify_password(user.password_hash, password) or not auth.still_holds(db, user):
@@ -346,26 +348,32 @@ def _shared(net) -> bool:
     return net.version == 4 and net.subnet_of(auth.SHARED)
 
 
-class HomeBody(BaseModel):
-    skip_at_home: bool
-    home_networks: list[str] = Field(default_factory=list, max_length=32)
+class HomeBody(WithPassword):
+    """What's left out stays as it is: a page left open may not know the newest."""
+    skip_at_home: bool | None = None
+    home_networks: list[str] | None = Field(default=None, max_length=32)  # [] while it's off: the defaults
 
 
 @router.put("/home")
 def save_home(body: HomeBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    who = _visitor(request)
+    """Who gets in without signing in, so any change asks for the password, turning it off included."""
     try:
-        nets = auth.parse_networks(body.home_networks)
+        nets = auth.parse_networks(body.home_networks or [])
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if body.skip_at_home and not nets:
+    skip = auth.home_settings(db)[0] if body.skip_at_home is None else body.skip_at_home
+    if skip and body.home_networks is not None and not nets:
         raise HTTPException(422, "Add at least one home network.")
     if any(n.prefixlen == 0 for n in nets):
         raise HTTPException(422, "That would count the whole internet as home.")
     if any(not (n.is_private or _shared(n)) for n in nets):
         raise HTTPException(422, "Home networks must be private addresses (like 192.168.x.x), not public ones.")
-    settings_store.put(db, auth.SKIP_AT_HOME_KEY, "1" if body.skip_at_home else "0")
-    settings_store.put(db, auth.HOME_NETWORKS_KEY, ",".join(str(n) for n in nets) or ",".join(auth.DEFAULT_HOME))
-    events.log(db, "user", "home_sign_in_changed", who.user_id, skip_at_home=body.skip_at_home, networks=[str(n) for n in nets])
+    user = confirm_password(request, db, body.password)
+    if body.skip_at_home is not None:
+        settings_store.put(db, auth.SKIP_AT_HOME_KEY, "1" if body.skip_at_home else "0")
+    if body.home_networks is not None:
+        settings_store.put(db, auth.HOME_NETWORKS_KEY, ",".join(str(n) for n in nets) or ",".join(auth.DEFAULT_HOME))
+    on, networks = auth.home_settings(db)
+    events.log(db, "user", "home_sign_in_changed", user.id, skip_at_home=on, networks=networks)
     db.commit()
     return _home_info(request, db)
