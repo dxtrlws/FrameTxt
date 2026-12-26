@@ -348,6 +348,19 @@ def test_setup_can_pick_another_server_until_something_is_included(client, fake_
     assert client.get("/api/status").json()["server"]["kind"] == "plex"
 
 
+def test_setup_cannot_change_it_once_there_are_shows(client, fake_jellyfin, fake_plex):
+    """Before the first card too: turning every library off doesn't need the password."""
+    from fakeplex import TOKEN as PLEX_TOKEN
+
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN})
+    libs = client.get("/api/libraries").json()["libraries"]
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": True}]})
+    client.post("/api/sync")
+    client.put("/api/libraries", json={"libraries": [{"id": libs[0]["id"], "enabled": False}]})
+    r = client.post("/api/servers/jellyfin/api-key", json={"base_url": fake_jellyfin.url, "api_key": TOKEN})
+    assert r.status_code == 409 and client.get("/api/status").json()["server"]["kind"] == "plex"
+
+
 def test_setup_cannot_change_the_main_server_afterwards(client, fake_jellyfin, fake_plex):
     """Neither another server, nor the same one at another address: that's Make main and Edit, which ask for the password.
     Leaving out every library doesn't open it up again while there are cards."""

@@ -267,3 +267,25 @@ def test_a_main_library_that_goes_away(client, plex, tofa):  # noqa: F811
     _drain()
     assert _shows(tofa, FOUR_K) == _render(client, tv)
     assert not any(x["source_lost"] for x in _extra(client)["libraries"])
+
+
+def test_a_kept_picture_stays_when_the_mapping_opens_up(client, plex, tofa):  # noqa: F811
+    """Tofa's 4K library got the 4K cards, one of which was replaced there and kept. Any library gives it the TV card."""
+    from fakeplex import jpeg as picture
+
+    libs = _main_libs(client)
+    _map(client, tv={"source_id": libs[TV]}, four_k={"source_id": libs[FOUR_K]})
+    client.post("/api/sync")
+    for library in (TV, FOUR_K):
+        _send(client, _card(client, library))
+    tofa.change_picture(uid(301), picture(77))
+    client.post("/api/sync")
+    episode = client.get(f"/api/cards/{_card(client, FOUR_K)}").json()["episode"]["id"]
+    server = _extra(client)["id"]
+    assert client.post(f"/api/servers/{server}/keep", json={"episode_id": episode}).status_code == 200
+    theirs = _shows(tofa, FOUR_K)
+    assert _map(client, four_k={"source_id": None}).status_code == 200
+    for _ in range(2):
+        client.post("/api/sync")
+        _drain()
+    assert _shows(tofa, FOUR_K) == theirs

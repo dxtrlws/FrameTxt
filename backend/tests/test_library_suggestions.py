@@ -139,6 +139,17 @@ def test_cancelling_signs_out_of_jellyfin(client, plex):  # noqa: F811
         assert any("/Sessions/Logout" in r for r in fake.requests)
 
 
+def test_waiting_too_long_signs_out_of_jellyfin_too(client, plex, monkeypatch):  # noqa: F811
+    from app import api_servers
+
+    monkeypatch.setattr(api_servers, "SIGN_IN_LASTS", -1)
+    with FakeJellyfin() as fake:
+        body = {"base_url": fake.url, "username": "admin", "password": "secret", "extra": True}
+        look = client.post("/api/servers/jellyfin/password", json=body).json()
+        assert client.post(f"/api/servers/adding/{look['adding']}", json={}).status_code == 404
+        assert any("/Sessions/Logout" in r for r in fake.requests)
+
+
 def test_a_connected_server_isnt_added_again(client, plex, there):  # noqa: F811
     """That would change its sign-in without the FrameTxt password. Edit does it."""
     assert add_server(client, TOFA, {"base_url": there.url, "api_key": TOFA_TOKEN}).status_code == 200

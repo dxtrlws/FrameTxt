@@ -28,7 +28,7 @@ from . import (
 )
 from . import health as health_checks  # `health` is also the /api/health route below
 from .config import get_settings
-from .db import get_db
+from .db import get_db, write_alone
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show, utcnow
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
@@ -218,11 +218,12 @@ def _finish_connect(
 ):
     adapter = PlexServerClient(client)
     if extra:  # another server that gets every card (step 4)
-        from .api_servers import hold
+        from .api_servers import keep_sign_in
 
-        return hold(db, adapter, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
+        return keep_sign_in(db, adapter, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
+    there = adapter.tv_libraries()
     server = servers.save_server(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
-    libs = servers.refresh_libraries(db, server, adapter)
+    libs = servers.keep_libraries(db, server, there)
     return {
         "server": {"name": server.name, "base_url": addresses.shown(server.base_url), "version": server.version},
         "libraries": [_lib_out(db, lib) for lib in libs],
@@ -325,6 +326,7 @@ class LibraryUpdates(BaseModel):
 
 @router.put("/libraries")
 def update_libraries(body: LibraryUpdates, db: Session = Depends(get_db)) -> dict[str, Any]:
+    write_alone(db)
     server = _require_server(db)
     try:
         servers.choose_libraries(db, server, {upd.id: upd.model_dump(exclude={"id"}, exclude_none=True) for upd in body.libraries})

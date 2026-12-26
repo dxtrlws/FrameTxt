@@ -227,10 +227,10 @@ def _sent_episodes(db: Session) -> set[int]:
     return set(db.scalars(select(Card.episode_id).where(Card.status == "applied", Card.applied_version_id == Card.current_version_id)))
 
 
-def _give(link: EpisodeLink, episode_id: int, keep: bool = False) -> None:
+def _give(link: EpisodeLink, episode_id: int) -> None:
     """This item there gets another of FrameTxt's episodes' card from now on. What it shows is the card of the one it
-    had, so it's sent again; the backup of the original stays. `keep`: also "Keep theirs"."""
-    if not (keep and link.state == KEPT):
+    had, so it's sent again; the backup of the original stays, and so does "Keep theirs"."""
+    if link.state != KEPT:
         link.state = "sent" if link.state in SENT else "stale" if link.state == ARTIST and link.sent_version_id is not None else ""
     link.episode_id = episode_id
     link.artist_there = link.judged_thumb = link.judged_image = None
@@ -379,8 +379,9 @@ def update_links(db: Session, server: MediaServer, catalog: contents.Catalog) ->
             mapped_away = link.episode_id in library_of and not gets(key, library_of[link.episode_id])
             if not (mapped_away and _has_ours(link) and ep_id not in sent):
                 moved += 1
-                _give(link, ep_id, keep=mapped_away)
-                fresh.add(ep_id)
+                _give(link, ep_id)
+                if link.state != KEPT:
+                    fresh.add(ep_id)
         link.library_key = key
         link.server_thumb = other.thumb_ref
         link.last_seen_at = stamp
@@ -941,6 +942,14 @@ def _leave_review(db: Session, card: Card) -> None:
         card.status = "applied"
 
 
+def back_to_review(db: Session) -> None:
+    """After another server became the main one: a card that's on it, and was replaced on another server, stays in Review."""
+    replaced = select(EpisodeLink.episode_id).where(EpisodeLink.state == "stale", _ON)
+    for card in db.scalars(select(Card).where(Card.status == "applied", Card.episode_id.in_(replaced))):
+        card.status = "stale"
+    db.flush()
+
+
 def _artist_now(client, link_id: int, pictures: aura.Pictures, *, ignored: bool = False) -> bool | None:
     """Right before something is put on this server: does it show the artist's card now? The last sync can be hours
     old. None: AURA or the picture couldn't be read, so it isn't known. Asks nothing for an episode AURA has no card for.
@@ -1230,7 +1239,9 @@ def settled_status(db: Session, card: Card, was: str) -> str:
 
 # It has a card there, but not the one that's on the main server now: another copy's, or an older version
 _BEHIND = and_(EpisodeLink.state == "sent", or_(EpisodeLink.sent_version_id.is_(None), EpisodeLink.sent_version_id != Card.applied_version_id))
-_NEEDS = and_(_ON, or_(EpisodeLink.state.in_(("", "failed")), _BEHIND))
+# For cards that are on the main server ("applied"). One that was replaced there is only out of Review ("stale") when the
+# card was sent from there while the server was held.
+_NEEDS = and_(_ON, or_(EpisodeLink.state.in_(("", "failed", "stale")), _BEHIND))
 _WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, KEPT: 4, ARTIST: 4, "sent": 5}
 
 

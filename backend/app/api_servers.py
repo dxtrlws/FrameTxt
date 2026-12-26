@@ -88,10 +88,10 @@ def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, 
     ident = client.identity()  # proves the token works
     name = client.server_name()
     if extra:
-        return hold(db, client, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version, signed_in=signed_in)
-    client.tv_libraries()  # admin only: refuses (403) before anything is saved
+        return keep_sign_in(db, client, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version, signed_in=signed_in)
+    there = client.tv_libraries()  # admin only: refuses (403) before anything is saved
     server = servers.save_server(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version)
-    libs = servers.refresh_libraries(db, server, client)
+    libs = servers.keep_libraries(db, server, there)
     log.info("Connected to %s %s at %s (%d TV libraries)", client.label, name, addresses.shown(base_url), len(libs))
     return {
         "server": {"kind": server.kind, "label": client.label, "name": server.name, "base_url": addresses.shown(server.base_url), "version": server.version},
@@ -205,7 +205,7 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class Held:
+class SignedIn:
     """A server that was signed in to and isn't added yet. Only kept in memory."""
 
     kind: str
@@ -222,13 +222,13 @@ class Held:
     until: float
 
 
-HELD_FOR = 30 * 60  # seconds
-HELD_MOST = 5
-_held: dict[str, Held] = {}
-_holding = threading.Lock()
+SIGN_IN_LASTS = 30 * 60  # seconds
+SIGN_INS_KEPT = 5
+_sign_ins: dict[str, SignedIn] = {}
+_sign_ins_lock = threading.Lock()
 
 
-def hold(
+def keep_sign_in(
     db: Session, client: servers.ServerClient, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None,
     signed_in: bool = False,
 ) -> dict[str, Any]:
@@ -239,40 +239,43 @@ def hold(
     libraries = client.tv_libraries()  # admin only: refuses (403) here
     shows = {lib.key: list(client.shows(lib.key)) for lib in libraries}
     found = pairs.find(db, libraries, shows)
-    held = Held(kind, name, base_url, token, server_uid, version, signed_in, client_id, libraries,
-                {key: len(there) for key, there in shows.items()}, found, time.monotonic() + HELD_FOR)
+    signed = SignedIn(kind, name, base_url, token, server_uid, version, signed_in, client_id, libraries,
+                      {key: len(there) for key, there in shows.items()}, found, time.monotonic() + SIGN_IN_LASTS)
     adding = secrets.token_urlsafe(18)
-    with _holding:
-        late = [k for k, h in _held.items() if h.until < time.monotonic()]
-        over = [k for k in _held if k not in late][: max(0, len(_held) - len(late) + 1 - HELD_MOST)]
-        dropped = [_held.pop(k) for k in (*late, *over)]
-        _held[adding] = held
+    with _sign_ins_lock:
+        late = [k for k, h in _sign_ins.items() if h.until < time.monotonic()]
+        over = [k for k in _sign_ins if k not in late][: max(0, len(_sign_ins) - len(late) + 1 - SIGN_INS_KEPT)]
+        dropped = [_sign_ins.pop(k) for k in (*late, *over)]
+        _sign_ins[adding] = signed
     for old in dropped:
         _let_go(old)
     return {
         "adding": adding,
         "server": {"kind": kind, "label": servers.label(kind), "name": name, "base_url": addresses.shown(base_url), "version": version},
         "libraries": [
-            {"id": i, "title": lib.title, "enabled": True, "show_count": held.show_counts[lib.key], "source_id": None, "source_lost": False,
+            {"id": i, "title": lib.title, "enabled": True, "show_count": signed.show_counts[lib.key], "source_id": None, "source_lost": False,
              **pairs.out(found.get(lib.key))}
             for i, lib in enumerate(libraries)
         ],
     }
 
 
-def _let_go(held: Held) -> None:
+def _let_go(signed: SignedIn) -> None:
     """Leave nothing behind on a server that wasn't added. A key the owner made stays theirs. A newer sign-in from FrameTxt
     has ended this one already, so that one isn't touched."""
-    if held.signed_in:
-        jellyfin.sign_out(held.base_url, held.client_id, held.token, min(_timeout(), 5), servers.label(held.kind))
+    if signed.signed_in:
+        jellyfin.sign_out(signed.base_url, signed.client_id, signed.token, min(_timeout(), 5), servers.label(signed.kind))
 
 
-def _take(adding: str) -> Held:
-    with _holding:
-        held = _held.pop(adding, None)
-    if held is None or held.until < time.monotonic():
+def _take(adding: str) -> SignedIn:
+    with _sign_ins_lock:
+        signed = _sign_ins.pop(adding, None)
+    if signed is not None and signed.until < time.monotonic():
+        _let_go(signed)
+        signed = None
+    if signed is None:
         raise HTTPException(404, "That took too long. Connect it again.")
-    return held
+    return signed
 
 
 class AddLibrary(BaseModel):
@@ -290,40 +293,40 @@ class Add(BaseModel):
 @router.post("/adding/{adding}")
 def add_extra(adding: str, body: Add, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Add the server that was signed in to, with what was chosen for its libraries."""
-    held = _take(adding)
+    signed = _take(adding)
     try:
         write_alone(db)
         server = servers.save_extra_server(
-            db, kind=held.kind, name=held.name, base_url=held.base_url, token=held.token, server_uid=held.server_uid, version=held.version
+            db, kind=signed.kind, name=signed.name, base_url=signed.base_url, token=signed.token, server_uid=signed.server_uid, version=signed.version
         )
-        rows = {lib.remote_key: lib for lib in servers.keep_libraries(db, server, held.libraries, held.show_counts)}
+        rows = {lib.remote_key: lib for lib in servers.keep_libraries(db, server, signed.libraries, signed.show_counts)}
         for choice in body.libraries:
-            if not 0 <= choice.id < len(held.libraries):
+            if not 0 <= choice.id < len(signed.libraries):
                 raise HTTPException(404, f"Library {choice.id} not found")
-            lib = rows[held.libraries[choice.id].key]
+            lib = rows[signed.libraries[choice.id].key]
             lib.enabled = choice.enabled
             lib.source_id = servers.main_library(db, choice.source_id)
-        pairs.keep(db, server.id, held.pairs)
+        pairs.keep(db, server.id, signed.pairs)
         out = {"server": server_out(db, server), "extra": True}
         db.commit()
     except Exception as exc:
-        with _holding:
-            _held[adding] = held  # what was wrong can be put right
+        with _sign_ins_lock:
+            _sign_ins[adding] = signed  # what was wrong can be put right
         if isinstance(exc, LookupError):
             raise HTTPException(404, str(exc)) from exc
         raise
-    log.info("Added %s %s at %s as another server that gets every card", servers.label(held.kind), held.name, addresses.shown(held.base_url))
+    log.info("Added %s %s at %s as another server that gets every card", servers.label(signed.kind), signed.name, addresses.shown(signed.base_url))
     return out
 
 
 @router.delete("/adding/{adding}")
 def dont_add(adding: str) -> dict[str, Any]:
     """Drop a server that was signed in to and isn't going to be added."""
-    with _holding:
-        held = _held.pop(adding, None)
-    if held is not None:
-        _let_go(held)
-    return {"dropped": held is not None}
+    with _sign_ins_lock:
+        signed = _sign_ins.pop(adding, None)
+    if signed is not None:
+        _let_go(signed)
+    return {"dropped": signed is not None}
 
 
 @router.get("")
@@ -355,6 +358,7 @@ def _extra(db: Session, server_id: int) -> MediaServer:
 @router.delete("/{server_id:int}")
 def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Stop sending cards to another server. Cards already there stay there."""
+    write_alone(db)  # it could be about to become the main server
     server = _extra(db, server_id)
     name, kind, counts = server.name, server.kind, links.server_counts(db, server.id)
     for key in (links.sync_key(server.id), links.missing_key(server.id), links.matches_key(server.id), pairs.pairs_key(server.id)):
@@ -376,6 +380,7 @@ def send_missing(server_id: int, body: SendTo | None = None, db: Session = Depen
     """Send the cards already on the main server that this server hasn't got (added later, or a send that failed).
     With `episode_id` or `show_id`: only that card or that show's cards, and only to this server (also the
     ones replaced there)."""
+    write_alone(db)
     server = _extra(db, server_id)
     if server.held:
         raise HTTPException(409, f"Check {server.name}'s library mapping first, in Settings → Media servers")
@@ -398,6 +403,7 @@ class Keep(BaseModel):
 @router.post("/{server_id:int}/keep")
 def keep_theirs(server_id: int, body: Keep, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Keep the picture that replaced an episode's card on this server ("Keep theirs"), or stop keeping it."""
+    write_alone(db)
     server = _extra(db, server_id)
     episode = db.get(Episode, body.episode_id)
     if episode is None:
@@ -452,6 +458,7 @@ def match_by_hand(server_id: int, body: HandMatch, db: Session = Depends(get_db)
     or forget the match. A sync starts so it's used at once."""
     from . import sync
 
+    write_alone(db)
     server = _extra(db, server_id)
     show = db.get(Show, body.show_id)
     if show is None:

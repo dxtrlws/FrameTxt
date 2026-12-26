@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -279,6 +280,10 @@ def edit_server(server_id: int, body: Edit, db: Session = Depends(get_db)) -> di
 @router.put("/{server_id:int}/connection")
 def edit_connection(server_id: int, body: EditConnection, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     confirm_password(request, db, body.password)
+    # Signing in ends the sign-in FrameTxt is using, so whatever refuses the rest has to come first
+    write_alone_afresh(db)
+    _apply(db, _find(db, server_id), body)
+    db.rollback()
     saved = _read(db, server_id)
     base, token, said = _reach(saved, body, keep=True)
     write_alone_afresh(db)
@@ -301,12 +306,18 @@ def edit_connection(server_id: int, body: EditConnection, request: Request, db: 
 
 
 class Agreed(BaseModel):
-    """What the owner was told happens."""
+    """What the owner was told happens, and to which server."""
 
+    added_at: datetime  # a server's id can be another one's once it's removed
     kept: int
     there: int
     to_send: int
     deleted: int
+    left: int
+
+    @classmethod
+    def to(cls, server: MediaServer, plan: swap.Plan) -> Agreed:
+        return cls(added_at=server.created_at, **{k: getattr(plan, k) for k in cls.model_fields if k != "added_at"})
 
 
 class MakeMain(WithPassword):
@@ -322,22 +333,40 @@ def _new_main(db: Session, server_id: int) -> MediaServer:
     return server
 
 
-def _read_all(db: Session, server_id: int) -> contents.Catalog:
-    """Everything on the server that's to be the main one. Nothing is held open meanwhile."""
-    client = servers.client_for(db, _new_main(db, server_id))
+def _same(server: MediaServer) -> tuple:
+    return server.server_uid, server.base_url, server.token, server.created_at
+
+
+def _plan(db: Session, server_id: int) -> tuple[MediaServer, contents.Catalog, swap.Plan]:
+    """Reads everything on the server that's to be the main one, with nothing held open meanwhile, and works out what would
+    happen. Leaves the database to this session alone, with only the server's list of libraries brought up to date."""
+    server = _new_main(db, server_id)
+    asked, client = _same(server), servers.client_for(db, server)
     with swap.quiet(db):
         db.commit()
-    return contents.read_catalog(client)
+    catalog = contents.read_catalog(client)
+    write_alone_afresh(db)
+    server = _new_main(db, server_id)
+    if _same(server) != asked:
+        raise HTTPException(409, f"{server.name} was changed meanwhile. Look at it again first.")
+    servers.keep_libraries(db, server, catalog.libraries, {key: len(shows) for key, shows in catalog.shows.items()})
+    return server, catalog, swap.plan(db, server, catalog)
+
+
+def _plan_out(server: MediaServer, plan: swap.Plan) -> dict[str, Any]:
+    return {**plan.out(), "added_at": server.created_at.isoformat()}
 
 
 @router.post("/{server_id:int}/main/preview")
 def preview_main(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """What making this server the main one would do. Changes nothing."""
     try:
-        catalog = _read_all(db, server_id)
-        return swap.plan(db, _new_main(db, server_id), catalog).out()
+        server, _catalog, plan = _plan(db, server_id)
+        out = _plan_out(server, plan)
     except swap.Busy as exc:
         raise HTTPException(409, str(exc)) from exc
+    db.rollback()
+    return out
 
 
 @router.post("/{server_id:int}/main")
@@ -345,13 +374,12 @@ def make_main(server_id: int, body: MakeMain, request: Request, db: Session = De
     """Make this the main server, and the main one another server. 409 with `plan` when it isn't what was agreed to any more."""
     confirm_password(request, db, body.password)
     try:
-        catalog = _read_all(db, server_id)
-        write_alone_afresh(db)
+        server, catalog, plan = _plan(db, server_id)
         with swap.quiet(db):
-            server = _new_main(db, server_id)
-            plan = swap.plan(db, server, catalog)
-            if Agreed(**{k: getattr(plan, k) for k in Agreed.model_fields}) != body.agreed:
-                raise HTTPException(409, {"message": "This changed since you looked. Check the numbers again.", "plan": plan.out()})
+            if server.created_at != body.agreed.added_at:
+                raise HTTPException(409, "That isn't the server you looked at any more. Close this and look again.")
+            if Agreed.to(server, plan) != body.agreed:
+                raise HTTPException(409, {"message": "This changed since you looked. Check the numbers again.", "plan": _plan_out(server, plan)})
             swap.make(db, server, catalog, plan)
             db.commit()
     except swap.Busy as exc:

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import addresses, crypto, events, settings_store
 from ..config import get_settings
-from ..models import Card, Episode, Library, MediaServer, Show
+from ..models import Library, MediaServer, Show
 from .base import KINDS, Capabilities, LibraryInfo, ServerClient, ServerError, label
 
 __all__ = [
@@ -173,8 +173,9 @@ def can_connect(db: Session) -> None:
         return
     libraries = select(Library.id).where(Library.server_id == main.id)
     included = db.scalar(libraries.where(Library.enabled.is_(True)).limit(1))
-    card = db.scalar(select(Card.id).join(Episode).join(Show).where(Show.library_id.in_(libraries)).limit(1))
-    if included is not None or card is not None:
+    # Shows count too: a library can be turned off without the password
+    show = db.scalar(select(Show.id).where(Show.library_id.in_(libraries)).limit(1))
+    if included is not None or show is not None:
         raise ServerError(
             f"{main.name} is your main server already. Change it with Edit in Settings → Media servers. "
             "To use another server instead, add it there and choose Make main.",

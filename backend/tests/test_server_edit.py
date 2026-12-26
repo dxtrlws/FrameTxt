@@ -224,6 +224,16 @@ def test_signing_in_with_a_password(client, jellyfin):
     assert _saved(row["id"])[1] != before[1] and _works(client, row["id"])
 
 
+def test_a_refused_save_leaves_the_saved_sign_in_alone(client, jellyfin):
+    """Signing in again ends the one in use, so what else is refused (or asked, like replacing cards) comes first."""
+    row, _ = jellyfin
+    before = _saved(row["id"])
+    how = {"method": "password", "username": "admin", "password": "secret"}
+    lib = {"id": row["libraries"][0]["id"], "source_id": 9999}
+    assert _change(client, row["id"], sign_in=how, name="Attic", libraries=[lib]).status_code == 404
+    assert _saved(row["id"]) == before and _works(client, row["id"]) and _row(client, row["id"])["name"] == row["name"]
+
+
 def test_quick_connect(client, jellyfin):
     row, fake = jellyfin
     before = _saved(row["id"])

@@ -2,6 +2,7 @@
 sent are kept for each."""
 
 import shutil
+import threading
 
 import pytest
 from adding import add_server
@@ -94,8 +95,12 @@ def _preview(client, kind):  # noqa: F811
     return r.json()
 
 
-def _agree(plan):
+def _numbers(plan):
     return {k: plan[k] for k in ("kept", "there", "to_send", "deleted")}
+
+
+def _agree(plan):
+    return {**_numbers(plan), "left": plan["left"], "added_at": plan["added_at"]}
 
 
 def _make_main(client, kind, **body):  # noqa: F811
@@ -136,7 +141,7 @@ def test_it_says_what_happens_first(owner, plex, tofa):
     tofa.episodes = [e for e in tofa.episodes if e["show"] == tofa.shows[0]["id"]]
     before = _snapshot()
     got = _preview(owner, "tofa")
-    assert _agree(got) == {"kept": 2, "there": 1, "to_send": 1, "deleted": 1}
+    assert _numbers(got) == {"kept": 2, "there": 1, "to_send": 1, "deleted": 1}
     assert got["missing"] == ["The Quiet Year"] and got["fewer"] == []
     assert _snapshot() == before
 
@@ -153,7 +158,7 @@ def test_it_needs_the_password_and_the_same_numbers(owner, plex, tofa):
 
     owner.post(f"/api/cards/{card}/approve")
     changed = _make_main(owner, "tofa", agreed=agreed)
-    assert changed.status_code == 409 and _agree(changed.json()["detail"]["plan"]) == {"kept": 1, "there": 0, "to_send": 1, "deleted": 0}
+    assert changed.status_code == 409 and _numbers(changed.json()["detail"]["plan"]) == {"kept": 1, "there": 0, "to_send": 1, "deleted": 0}
     assert _servers(owner)[0]["kind"] == "plex"
 
 
@@ -233,6 +238,7 @@ def test_what_changed_on_the_old_main_server_isnt_the_new_ones_problem(owner, pl
     assert _make_main(owner, "tofa").status_code == 200
     ep = _episodes(owner)[1]
     assert ep["main"]["state"] == "sent" and ep["others"][0]["state"] == "stale"
+    assert _status(owner, card) == "stale", "still in Review"
 
 
 def test_libraries_and_mappings_turn_round(owner, plex, tofa):
@@ -358,6 +364,53 @@ def test_a_failure_halfway_changes_nothing(owner, plex, tofa, monkeypatch):
     assert _make_main(owner, "tofa").status_code == 200, "and it can be tried again"
 
 
+@pytest.mark.parametrize("method, path, body", [
+    ("DELETE", "", None), ("POST", "/send", {}), ("POST", "/keep", {"episode_id": 1}), ("PUT", "/match", {"show_id": 1, "remote_id": "1"}),
+])
+def test_what_waits_for_a_swap_sees_the_new_roles(owner, plex, tofa, method, path, body):
+    """Removing a server just as it became the main one took every card with it."""
+    from app.db import session_scope, write_alone
+    from app.models import MediaServer
+
+    server = _other(owner, "tofa")["id"]
+    got = []
+    late = threading.Thread(target=lambda: got.append(owner.request(method, f"/api/servers/{server}{path}", json=body).status_code))
+    with session_scope() as db:
+        write_alone(db)
+        late.start()
+        late.join(0.5)
+        assert late.is_alive(), "it has to wait"
+        db.query(MediaServer).filter_by(role="main").one().role = "extra"
+        db.flush()
+        db.get(MediaServer, server).role = "main"
+    late.join(20)
+    assert got == [404]
+
+
+def test_only_the_server_that_was_looked_at(owner, plex, tofa):
+    """Someone at home without the password could put a server of their own in its place, under the same id."""
+    from app.db import session_scope
+    from app.models import MediaServer
+
+    row, agreed = _other(owner, "tofa")["id"], _agree(_preview(owner, "tofa"))
+    owner.delete(f"/api/servers/{row}")
+    assert add_server(owner, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOFA_TOKEN}).status_code == 200
+    with session_scope() as db:
+        assert db.get(MediaServer, row) is not None, "the id is used again"
+    r = _make_main(owner, "tofa", agreed=agreed)
+    assert r.status_code == 409 and "look again" in r.json()["detail"]
+    assert _servers(owner)[0]["kind"] == "plex"
+
+
+def test_a_library_that_came_since_the_last_sync(owner, plex, tofa):
+    before = FakeTofa(four_k=True)
+    tofa.library_names, tofa.shows, tofa.episodes = before.library_names, before.shows, before.episodes
+    card, was = _card(owner, 1), _snapshot()
+    assert _numbers(_preview(owner, "tofa"))["kept"] == 1 and _snapshot() == was
+    assert _make_main(owner, "tofa").status_code == 200
+    assert {x["title"] for x in _servers(owner)[0]["libraries"]} == {"TV Shows", "4K TV Shows"} and _status(owner, card) == "needs_review"
+
+
 # -- there and back again ---------------------------------------------------------------------------------
 
 
@@ -381,7 +434,7 @@ def test_there_and_back(owner, plex, kind):
 
         def swap(server):
             plan = owner.post(f"/api/servers/{server}/main/preview").json()
-            assert _agree(plan) == {"kept": 2, "there": 1, "to_send": 0, "deleted": 0}, plan
+            assert _numbers(plan) == {"kept": 2, "there": 1, "to_send": 0, "deleted": 0}, plan
             r = owner.post(f"/api/servers/{server}/main", json={"password": PASSWORD, "agreed": _agree(plan)})
             assert r.status_code == 200, r.text
             assert _servers(owner)[0]["id"] == server
@@ -401,6 +454,102 @@ def test_there_and_back(owner, plex, kind):
         assert any(e["action"] == "main_server_changed" for e in owner.get("/api/events").json()["events"])
 
 
+def _sent_there_and_changed(owner, tofa, *numbers):
+    """These episodes' cards, sent, and replaced on Tofa by another picture that's kept there. Returns the pictures."""
+    server = _other(owner, "tofa")["id"]
+    for n in numbers:
+        _send(owner, _card(owner, n))
+        tofa.change_picture(uid(100 + n), jpeg(70 + n))
+    owner.post("/api/sync")
+    for n in numbers:
+        assert owner.post(f"/api/servers/{server}/keep", json={"episode_id": _episodes(owner)[n]["id"]}).status_code == 200
+    return [tofa.picture(uid(100 + n)) for n in numbers]
+
+
+def test_a_kept_picture_isnt_sent_over_by_an_approved_card(owner, plex, tofa):
+    theirs = _sent_there_and_changed(owner, tofa, 1)
+    card = _card(owner, 1)
+    owner.post(f"/api/episodes/{_episodes(owner)[1]['id']}/layout", json={"force": True})
+    _drain()
+    owner.post(f"/api/cards/{card}/approve")
+    assert _status(owner, card) == "approved"
+    assert _make_main(owner, "tofa").status_code == 200
+    assert _status(owner, card) == "needs_review"
+    owner.post("/api/ready/send")
+    _drain()
+    assert [tofa.picture(uid(101))] == theirs
+
+
+def test_a_kept_picture_is_still_kept_after_there_and_back(owner, plex, tofa):
+    _sent_there_and_changed(owner, tofa, 1, 2)
+    one, two = _card(owner, 1), _card(owner, 2)
+    assert _make_main(owner, "tofa").status_code == 200
+    _looks_right(owner, "plex")
+    _send(owner, two)  # not kept any more
+    assert _make_main(owner, "plex").status_code == 200
+    states = {c: owner.get(f"/api/cards/{c}").json()["card"]["servers"][0]["state"] for c in (one, two)}
+    assert states == {one: "kept", two: "sent"}
+    assert _status(owner, one) == _status(owner, two) == "applied"
+
+
+def test_a_card_that_went_only_to_the_old_main_server(owner, plex, tofa):
+    """It's to send on the new one, and sent again once the old one is back."""
+    from app.db import session_scope
+    from app.models import EpisodeLink
+
+    card = _card(owner, 1)
+    _send(owner, card)
+    with session_scope() as db:
+        link = db.query(EpisodeLink).filter(EpisodeLink.remote_id.endswith(uid(101))).one()
+        link.state, link.sent_version_id, link.sent_thumb = "", None, None
+    assert _make_main(owner, "tofa").status_code == 200 and _status(owner, card) == "approved"
+    _looks_right(owner, "plex")
+    assert _numbers(_preview(owner, "plex")) == {"kept": 1, "there": 1, "to_send": 0, "deleted": 0}
+    assert _make_main(owner, "plex").status_code == 200 and _status(owner, card) == "applied"
+
+
+def test_a_library_that_was_off_stays_off(owner, plex, tofa):
+    card = _card(owner, 1)
+    libs = owner.get("/api/libraries").json()["libraries"]
+    owner.put("/api/libraries", json={"libraries": [{"id": x["id"], "enabled": False, "auto_apply": True} for x in libs]})
+    assert _make_main(owner, "tofa").status_code == 200
+    assert not any(x["enabled"] or x["auto_apply"] for x in _servers(owner)[0]["libraries"])
+    assert owner.get(f"/api/cards/{card}").status_code == 200, "its cards are kept, as when it was turned off"
+
+
+def test_every_show_that_goes_is_named(owner, plex, tofa):
+    from app.db import session_scope
+    from app.models import Card, Episode, Library, Show
+
+    with session_scope() as db:
+        lib = db.query(Library).filter_by(title="TV Shows").first()
+        for n in range(12):
+            show = Show(library_id=lib.id, remote_id=f"gone-{n}", title=f"Gone {n:02d}")
+            show.episodes.append(Episode(remote_id=f"gone-ep-{n}", season=1, number=1, title="One"))
+            db.add(show)
+            db.flush()
+            db.add(Card(episode_id=show.episodes[0].id, status="needs_review", current_version_id=9000 + n))
+    assert _preview(owner, "tofa")["missing"] == [f"Gone {n:02d}" for n in range(12)]
+
+
+def test_a_mapping_with_nothing_to_go_with_is_chosen_again(owner):
+    """Jellyfin's library got the 4K cards, and Tofa has no 4K library. It doesn't turn into any library."""
+    with FakePlex(four_k=True) as plex, FakeTofa() as tofa, FakeJellyfin() as jellyfin:
+        owner.post("/api/plex/manual", json={"base_url": plex.url, "token": PLEX_TOKEN})
+        libs = owner.get("/api/libraries").json()["libraries"]
+        owner.put("/api/libraries", json={"libraries": [{"id": x["id"], "enabled": True} for x in libs]})
+        owner.post("/api/sync")
+        four_k = next(x["id"] for x in libs if x["title"] == "TV Shows 4K")
+        tv = next(x["id"] for x in libs if x["title"] == "TV Shows")
+        add_server(owner, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOFA_TOKEN}, [{"id": 0, "source_id": tv}])
+        add_server(owner, "/api/servers/jellyfin/api-key", {"base_url": jellyfin.url, "api_key": JELLYFIN_TOKEN}, [{"id": 0, "source_id": four_k}])
+        owner.post("/api/sync")
+        assert _make_main(owner, "tofa").status_code == 200
+        lib = _other(owner, "jellyfin")["libraries"][0]
+        assert (lib["source_id"], lib["source_lost"]) == (None, True)
+        assert owner.put(f"/api/servers/{_other(owner, 'jellyfin')['id']}", json={"checked": True}).status_code == 409
+
+
 # -- several copies ---------------------------------------------------------------------------------------
 
 
@@ -413,7 +562,7 @@ def test_each_copy_there_gets_a_card_of_its_own(owner, plex):
         _send(owner, card)
         render = _render(owner, card)
         assert tofa.picture(uid(101)) == tofa.picture(uid(301)) == render
-        assert _agree(_preview(owner, "tofa")) == {"kept": 1, "there": 1, "to_send": 0, "deleted": 0}
+        assert _numbers(_preview(owner, "tofa")) == {"kept": 1, "there": 1, "to_send": 0, "deleted": 0}
         assert _make_main(owner, "tofa").status_code == 200
         owner.post("/api/sync")
 
@@ -432,6 +581,22 @@ def test_each_copy_there_gets_a_card_of_its_own(owner, plex):
         owner.post(f"/api/cards/{card}/restore")
         _drain()
         assert tofa.episode(uid(101))["uploads"] == []
+
+
+def test_a_copy_of_a_card_thats_queued_waits_for_nothing(owner, plex):
+    from app.db import session_scope
+    from app.models import Card, Job
+
+    with FakeTofa(four_k=True) as tofa:
+        add_server(owner, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOFA_TOKEN})
+        owner.post("/api/sync")
+        card = _card(owner, 1)
+        with session_scope() as db:
+            db.get(Card, card).status = "queued"
+            db.add(Job(type="layout", status="queued", card_id=card))
+        assert _make_main(owner, "tofa").status_code == 200
+        with session_scope() as db:
+            assert {c.id == card: c.status for c in db.query(Card)} == {True: "queued", False: "needs_review"}
 
 
 def test_two_copies_here_and_one_there(owner):
@@ -470,7 +635,7 @@ def test_two_copies_on_both_sides_keep_both_cards(owner):
         owner.post("/api/sync")
         for card in cards.values():
             _send(owner, card)
-        assert _agree(_preview(owner, "tofa")) == {"kept": 2, "there": 1, "to_send": 1, "deleted": 0}
+        assert _numbers(_preview(owner, "tofa")) == {"kept": 2, "there": 1, "to_send": 1, "deleted": 0}
         assert _make_main(owner, "tofa").status_code == 200
         assert _status(owner, cards["TV Shows"]) == "applied" and _status(owner, cards["TV Shows 4K"]) == "approved"
         _send(owner, cards["TV Shows 4K"])

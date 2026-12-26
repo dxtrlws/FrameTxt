@@ -972,7 +972,7 @@ def _make_main(s, kind="tofa"):
     from unittest.mock import patch
 
     plan = s.client.post(f"/api/servers/{s.ids[kind]}/main/preview").json()
-    agreed = {k: plan[k] for k in ("kept", "there", "to_send", "deleted")}
+    agreed = {k: plan[k] for k in ("kept", "there", "to_send", "deleted", "left", "added_at")}
     with patch("app.api_server_edit.confirm_password"):  # nobody signs in here; test_make_main.py does
         r = s.client.post(f"/api/servers/{s.ids[kind]}/main", json={"password": "x", "agreed": agreed})
     assert r.status_code == 200, r.text
@@ -1062,3 +1062,25 @@ def test_a_card_nobody_picked_isnt_ready_to_send_after_it(s):
             link.state, link.sent_version_id, link.sent_thumb = "", None, None
     _make_main(s)
     assert s.status() == "needs_review"
+
+
+@pytest.mark.parametrize("looked", [False, True])
+def test_an_approved_card_only_goes_where_no_artists_card_was_seen(s, looked):
+    """AURA has a card for it. The new main server shows FrameTxt's last one, or has the artist's since the last sync."""
+    s.aura_has(mode="ask")
+    s.sync()
+    s.client.post(f"/api/episodes/{s.ep}/layout", json={"force": True})
+    _drain()
+    s.client.post(f"/api/cards/{s.card}/approve")
+    if not looked:
+        s.on_tofa()
+    assert s.status() == "approved"
+    before = len(s.tofa.files)
+    plan = s.client.post(f"/api/servers/{s.ids['tofa']}/main/preview").json()
+    assert plan["to_send"] == int(looked)
+    _make_main(s)
+    assert s.status() == ("approved" if looked else "needs_review")
+    s.client.post("/api/ready/send")
+    _drain()
+    assert s.status() == ("applied" if looked else "needs_review")
+    assert looked or len(s.tofa.files) == before

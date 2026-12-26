@@ -29,7 +29,7 @@ ASKS = {
     "POST /api/data/start-over": {"confirm": "start over"},
     "POST /api/data/export": {},
     "PUT /api/servers/{server_id:int}/connection": {"base_url": "http://elsewhere.example"},
-    "POST /api/servers/{server_id:int}/main": {"agreed": {"kept": 0, "there": 0, "to_send": 0, "deleted": 0}},
+    "POST /api/servers/{server_id:int}/main": {"agreed": {"kept": 0, "there": 0, "to_send": 0, "deleted": 0, "left": 0, "added_at": "2026-01-01T00:00:00"}},
 }
 
 # Doesn't need to.

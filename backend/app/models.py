@@ -170,6 +170,9 @@ class Episode(Base):
     # That original was an app's upload, so it likely has a title on it (None: not known). Asked when it's backed up:
     # after Restore the server says "upload" for any original.
     original_uploaded: Mapped[bool | None] = mapped_column(Boolean)
+    # "Keep theirs" was chosen here while this was another server (`episode_link.state` "kept"), and nothing was sent since:
+    # so it's still kept when it's another server again.
+    keeps_theirs: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     # The card saved next to the video for other media servers ("<video>-thumb.jpg", local_thumbs.py):
     # the file FrameTxt wrote (container path and its SHA-256), a byte-for-byte copy of a file that
     # was there before (put back on Restore), and the last problem saving or removing it.

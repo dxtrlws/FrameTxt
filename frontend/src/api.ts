@@ -27,9 +27,9 @@ export type MainPlan = {
   deleted: number;
   left: number;
   missing: string[];
-  missing_count: number;
   fewer: string[];
-  fewer_count: number;
+  /** Which server it's about: an id can be another one's once it's removed. */
+  added_at: string;
 };
 
 /** Every request carries this header; FrameTxt refuses changes without it (another site can't add it). */

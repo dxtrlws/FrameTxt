@@ -131,3 +131,24 @@ def test_syncs_still_read_it_and_restore_works(client, plex, tofa):  # noqa: F81
     client.post(f"/api/cards/{one}/restore")
     _drain()
     assert _own(tofa, TV)
+
+
+def test_a_card_sent_from_review_meanwhile_still_goes_there(client, plex, held):  # noqa: F811
+    """Its picture on Tofa was replaced, so the card was in Review. Sent from there, it reached the main server only."""
+    from app.db import session_scope
+    from app.models import Card, EpisodeLink
+
+    card = _card(client, TV)
+    _send(client, card)
+    with session_scope() as db:
+        for link in db.query(EpisodeLink).filter(EpisodeLink.remote_id.endswith(uid(101))):
+            link.state = "stale"
+        db.get(Card, card).status = "stale"
+    _send(client, card)
+    assert _row(client, card)["status"] == "applied"
+    server = _extra(client)["id"]
+    _map(client, four_k={"source_id": _main_libs(client)[TV]}, replace=0)
+    assert _extra(client)["counts"]["to_send"] == 1
+    client.post(f"/api/servers/{server}/send")
+    _drain()
+    assert _shows(held, TV) == _render(client, card)

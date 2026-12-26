@@ -114,10 +114,12 @@ export function EditServer({
 
   /** `replace`: how many cards on this server the owner agreed to replace. */
   const save = async (replace?: number) => {
-    if (!changed && !looksRight.current) return onClose();
+    // Saving a mapping that was to be checked says it's right too
+    const checked = looksRight.current || (server.held && !lost.length);
+    if (!changed && !checked) return onClose();
     setBusy("save");
     edited();
-    const body = { ...(renamed ? { name } : {}), ...(repathed ? { media_path: mediaPath } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}), ...(replace ? { replace } : {}), ...(looksRight.current ? { checked: true } : {}) };
+    const body = { ...(renamed ? { name } : {}), ...(repathed ? { media_path: mediaPath } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}), ...(replace ? { replace } : {}), ...(checked ? { checked: true } : {}) };
     try {
       const r = signingIn
         ? await api.put<{ server: MediaServerRow }>(`/api/servers/${server.id}/connection`, { ...body, ...connection, password })

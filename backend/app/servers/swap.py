@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -58,7 +58,6 @@ SERVER_EVENTS = (
     *links.CHANGE_ACTIONS, links.ARTIST_ACTION, "card_applied", "card_restored", "card_send_failed", "card_restore_failed", "labels_failed",
     "original_backed_up", "kometa_redrawn",
 )
-SHOWN = 8  # shows named in the question
 
 
 class Busy(Exception):
@@ -117,11 +116,12 @@ class Plan:
     def out(self) -> dict[str, Any]:
         return {
             "kept": self.kept, "there": self.there, "to_send": self.to_send, "deleted": self.deleted, "left": self.left,
-            "missing": self.missing[:SHOWN], "missing_count": len(self.missing), "fewer": self.fewer[:SHOWN], "fewer_count": len(self.fewer),
+            "missing": self.missing, "fewer": self.fewer,
         }
 
 
 def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
+    """What `make` would do. FrameTxt has to know every library in `catalog` (`keep_libraries`)."""
     out = Plan()
     found = links.find_items(db, new, catalog)
     linked = {link.remote_id: link for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == new.id))}
@@ -145,21 +145,25 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
             out.items[spare[0]].episode_id = ep_id
             uses[ep_id] += 1
 
-    # Which libraries are included: the ones with something of FrameTxt's, and any that's mapped to an included one
+    # Which libraries are included: the ones with something from an included library, and any that's mapped to one. A library
+    # that was off stays off, with its shows and cards out of sight as before.
+    included = set(db.scalars(select(Library.id).where(Library.server_id != new.id, Library.enabled.is_(True))))
     like: dict[str, Counter[int]] = defaultdict(Counter)
     for item in out.items.values():
-        like[item.library][found.library_of[item.episode_id]] += 1
+        if (main_library := found.library_of[item.episode_id]) in included:
+            like[item.library][main_library] += 1
     out.settings_from = {key: counted.most_common(1)[0][0] for key, counted in like.items()}
     for lib in db.scalars(select(Library).where(Library.server_id == new.id, Library.enabled.is_(True), Library.source_id.is_not(None))):
-        if db.get(Library, lib.source_id).enabled:
+        if lib.source_id in included:
             out.settings_from[lib.remote_key] = lib.source_id
 
     # The numbers for the question
+    known = aura.known(db).keys()
     after: dict[int, set[str]] = defaultdict(set)
     for item in out.items.values():
         card = cards.get(item.episode_id)
         if card is not None:
-            after[item.episode_id].add(_on_new_main(card, item)["status"])
+            after[item.episode_id].add(_on_new_main(card, item, known)["status"])
     out.kept = len(after)
     out.there = sum(states == {"applied"} for states in after.values())
     out.to_send = sum("approved" in states for states in after.values())
@@ -176,8 +180,9 @@ def _is_4k(title: str) -> bool:
     return bool(links.LIB_4K.search(title))
 
 
-def _on_new_main(card: Card, item: Item) -> dict[str, Any]:
-    """The card as it is on the new main server: what was sent there, and the status that goes with it."""
+def _on_new_main(card: Card, item: Item, known: Set[int]) -> dict[str, Any]:
+    """The card as it is on the new main server: what was sent there, and the status that goes with it. `known`: the
+    episodes AURA has an artist's card for."""
     link, was = item.link, card.status
     mine = link is not None and link.episode_id == card.episode_id
     ours = link is not None and links._has_ours(link)
@@ -189,19 +194,27 @@ def _on_new_main(card: Card, item: Item) -> dict[str, Any]:
         "label_changes": link.label_changes if link is not None else None,
         "status": was,
     }
-    if was not in ("applied", "stale", "taken_over", "artist"):
-        return out  # not sent yet, or changed since: it waits for the same thing as before
+    if was in ("none", "queued", "generating"):
+        return out  # nothing to send yet
     state = link.state if mine else "sent" if ours else ""
-    if state in ("stale", "taken_over"):
-        out["status"] = state
-    elif state == links.KEPT:
+    if link is not None and link.state == links.KEPT:
         out["status"] = "needs_review"  # their picture stays until someone says otherwise
     elif state == "sent" and version == card.current_version_id:
         out["status"] = "applied"
+    elif was in ("needs_review", "failed"):
+        return out  # it waits for the same thing as before
+    elif state in ("stale", "taken_over"):
+        out["status"] = state
     elif was == "artist":
         out["status"] = was  # AURA's part (aura.settle) says whether the artist's card shows on this server too
     else:
-        out["status"] = "approved"
+        # Ready to send, but never over an artist's card nobody picked against: only when this server shows one of
+        # FrameTxt's, or the last look at its picture saw it isn't the artist's
+        thumb = item.info.thumb_ref
+        clear = (was in ("approved", "applied") and ours and link.sent_thumb == thumb) or (
+            was == "approved" and mine and link.artist_there is False and link.judged_thumb == thumb
+        )
+        out["status"] = "approved" if clear or card.episode_id not in known else "needs_review"
     return out
 
 
@@ -229,6 +242,8 @@ def _on_old_main(db: Session, old: MediaServer) -> list[tuple[int, dict[str, Any
         state = "sent" if sent else ""
         if artist is not None and artist.on_server and ep.id in known and not aura._ours(ep, card):
             state = links.ARTIST
+        elif ep.keeps_theirs:
+            state = links.KEPT
         elif sent and card.status in ("stale", "taken_over") and links._main_changed(db, card):
             state = card.status
         out.append((ep.id, {
@@ -278,11 +293,10 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
     db.execute(update(Show).values(remote_id=text("'moving:' || id")).execution_options(synchronize_session=False))
     links_there = {remote_id: {c.key: getattr(i.link, c.key) for c in inspect(EpisodeLink).column_attrs}
                    for remote_id, i in p.items.items() if i.link is not None}
-    agreed = {i for i in db.scalars(select(Card.episode_id).where(Card.status == "approved"))}
-    states = {}
+    states, known = {}, aura.known(db).keys()
     for remote_id, item in p.items.items():
         card = db.scalars(select(Card).where(Card.episode_id == item.episode_id)).first()
-        states[remote_id] = _on_new_main(card, item) if card is not None else None
+        states[remote_id] = _on_new_main(card, item, known) if card is not None else None
     db.flush()
     db.expire_all()
 
@@ -321,7 +335,7 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
         lib.enabled, lib.source_id, lib.source_lost = like is not None, None, False
         lib.auto_apply = like is not None and like.auto_apply
         lib.spoiler_safe = like is not None and like.spoiler_safe
-    shares = _shares(old_libraries, catalog, p, show_of, library_of, new_libraries)
+    shares = _shares(old_libraries, p, show_of, library_of, new_libraries)
     for lib in old_libraries.values():
         lib.source_id, lib.source_lost = goes_with.get(lib.id), False
         lib.shows_there = len(shares["shows"].get(lib.id, ())) if lib.enabled else None
@@ -342,10 +356,7 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
         hold_sending(db, server)
     links.settle_off(db, old.id)
     db.expire_all()
-    for ep_id in aura.known(db).keys() & set(episodes.values()):
-        ep = db.get(Episode, ep_id)
-        if ep.card is not None and ep.card.status == "approved" and ep_id not in agreed:
-            ep.card.status = "needs_review"  # it stood against the artist's card there, or nobody has looked what shows here
+    links.back_to_review(db)
     aura.settle(db)
     events.log(
         db, "plex_server", "main_server_changed", new.id, old=old.name, new=new.name, kept_cards=p.kept, there=p.there, to_send=p.to_send,
@@ -395,8 +406,9 @@ def _build(
             item, link = p.items[remote_id], links_there.get(remote_id, {})
             ep = db.get(Episode, item.episode_id)
             card = db.scalars(select(Card).where(Card.episode_id == ep.id)).first()
+            twin = ep.id in placed
             artist = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
-            if ep.id in placed:
+            if twin:
                 ep, card, artist = _copy(db, ep, card, artist, versions)
             episodes[remote_id] = ep.id
             placed.add(ep.id)
@@ -404,7 +416,7 @@ def _build(
             ep.file_path, ep.duration_ms = item.info.file_path, item.info.duration_ms
             ep.kometa_overlay = item.info.has_kometa_overlay
             ep.original_thumb_asset_id, ep.original_uploaded = link.get("original_asset_id"), None
-            ep.thumb_locked = bool(link.get("locked"))
+            ep.thumb_locked, ep.keeps_theirs = bool(link.get("locked")), link.get("state") == links.KEPT
             if artist is not None:
                 artist.on_server, artist.judged_thumb = link.get("artist_there"), link.get("judged_thumb")
                 artist.judged_image, artist.in_original = link.get("judged_image"), bool(link.get("in_original"))
@@ -416,6 +428,8 @@ def _build(
                 if sent and (ep.id, sent) in versions:
                     card.applied_version_id = versions[(ep.id, sent)]
                 card.send_again = card.send_again and sent is not None
+                if twin and card.status in ("queued", "generating"):  # the job in the queue is for the other one
+                    card.status = "needs_review" if card.current_version_id is not None else "none"
                 if card.status in ("stale", "taken_over") and ep.id != item.episode_id:  # its own reason to be in Review
                     events.log(db, "card", links.CHANGE_ACTIONS[card.status == "taken_over"], card.id, episode_id=ep.id, thumb=ep.server_thumb,
                                was=card.applied_thumb_url, times=1, source="unknown", provider="")
@@ -434,8 +448,6 @@ def _copy(
         return twin, None, twin_artist
     stills = {s.id: _clone(db, s, episode_id=twin.id).id for s in db.scalars(select(Still).where(Still.episode_id == ep.id).order_by(Still.id))}
     twin_card = _clone(db, card, episode_id=twin.id, redo_after=False)
-    if card.status in ("queued", "generating"):  # the job in the queue is for the other one
-        twin_card.status = "needs_review" if card.current_version_id is not None else "none"
     for v in db.scalars(select(CardVersion).where(CardVersion.card_id == card.id).order_by(CardVersion.id)):
         versions[(twin.id, v.id)] = _clone(db, v, card_id=twin_card.id, still_id=stills.get(v.still_id)).id
     twin_card.current_version_id = versions.get((twin.id, card.current_version_id))
@@ -443,12 +455,14 @@ def _copy(
 
 
 def _others(db: Session, others: list[MediaServer], goes_with: dict[int, int | None], lands, versions: dict[tuple[int, int], int]) -> None:
-    """The servers that were and stay other servers: their mappings, and which episode each of their items gets its card from."""
+    """The servers that were and stay other servers: their mappings, and which episode each of their items gets its card from.
+    A library whose main library has no counterpart waits for the owner to choose one."""
     for server in others:
         by_key = {}
         for lib in db.scalars(select(Library).where(Library.server_id == server.id)):
             if lib.source_id is not None:
                 lib.source_id = goes_with.get(lib.source_id)
+                lib.source_lost = lib.source_id is None
             by_key[lib.remote_key] = lib.source_id
         for link in list(db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server.id))):
             was, now = link.episode_id, lands(link.episode_id, by_key.get(link.library_key or ""))
@@ -458,11 +472,11 @@ def _others(db: Session, others: list[MediaServer], goes_with: dict[int, int | N
             if sent is not None:  # its own copy of the same card
                 link.episode_id, link.sent_version_id = now, sent
             else:
-                links._give(link, now, keep=True)
+                links._give(link, now)
     db.flush()
 
 
-def _shares(old: dict[int, Library], catalog: contents.Catalog, p: Plan, show_of: dict[int, int], library_of: dict[int, int],
+def _shares(old: dict[int, Library], p: Plan, show_of: dict[int, int], library_of: dict[int, int],
             new: dict[str, Library]) -> dict[str, dict]:
     """`shows`: the shows in each of the old main server's libraries. `both`: how many of them each new library has too."""
     shows: dict[int, set[int]] = defaultdict(set)
@@ -482,7 +496,7 @@ def _turned_round(
 ) -> dict[int, int | None]:
     """For each library of the old main server, the new main server's it gets its cards from: the one that got its cards until
     now, or else the one it clearly goes with."""
-    shares = _shares(old, catalog, p, show_of, library_of, new)
+    shares = _shares(old, p, show_of, library_of, new)
     by_id = {lib.id: lib for lib in new.values()}
     out: dict[int, int | None] = {}
     for lib in old.values():

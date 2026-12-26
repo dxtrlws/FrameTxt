@@ -473,7 +473,7 @@ class FrameTxt:
     def make_main(self, kind: str) -> dict:
         path = f"/servers/{next(s['id'] for s in self.others() if s['kind'] == kind)}/main"
         plan = self.post(f"{path}/preview")
-        agreed = {k: plan[k] for k in ("kept", "there", "to_send", "deleted")}
+        agreed = {k: plan[k] for k in ("kept", "there", "to_send", "deleted", "left", "added_at")}
         self.post(path, {"password": FRAMETXT_PASSWORD, "agreed": agreed})
         self.sync()
         until("the other servers to be read", lambda: all(s["last_sync_at"] for s in self.others()), 60, 0.5)

@@ -7,12 +7,13 @@ but only the main one's have shows: a query for "the libraries" has to ask for t
 ## Connecting and changing servers
 
 - `api_servers.py` connects every server but Plex, which has its routes in `api.py`. Setup connects the main one, and only
-  while nothing from a main server is in FrameTxt (`servers.can_connect`): after that these routes would be a way around the
+  while no library is on and no show is in FrameTxt (`servers.can_connect`): after that these routes would be a way around the
   password.
-- Another server is added in two steps: signing in only holds it in memory (`hold`), and `POST /api/servers/adding/{id}`
+- Another server is added in two steps: signing in only keeps it in memory (`keep_sign_in`), and `POST /api/servers/adding/{id}`
   adds it with what was chosen for its libraries.
 - `api_server_edit.py` changes a connected one. It has to stay the same server (`server_uid`), and a new address or sign-in
-  asks for the FrameTxt password.
+  asks for the FrameTxt password. A new sign-in ends the one in use, so everything that can refuse the save runs before it.
+- A route that looks at a server's role before it writes starts with `write_alone`: Make main can be changing the roles.
 
 ## Which library gets whose cards
 
@@ -35,7 +36,10 @@ the main server's is on `episode` / `card`, another's in `episode_link`. A new c
 needs its counterpart there.
 
 - Everything is read before, and written in one transaction with nothing else running (`swap.quiet`). `make` plans again, and the
-  route refuses when the numbers aren't the ones the owner agreed to.
+  route refuses when the numbers aren't the ones the owner agreed to, or it's another server (`added_at`: ids are used again).
+- A library there is included when it's like one that was. One that was off stays off, and its shows and cards are kept.
+- "Keep theirs" goes along: the card waits in Review, and `episode.keeps_theirs` makes it kept again if its server goes back to
+  being another one before anything is sent.
 - Each item on the new main server becomes an episode of its own. A TV and a 4K copy with the same card each get a copy of
   it (`_copy`), so both stay sent and can be restored.
 - The first sync afterwards finds nothing new, so it lays out nothing. Every other server is held.

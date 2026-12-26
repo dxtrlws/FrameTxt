@@ -36,9 +36,9 @@ export function MakeMain({
     setBusy(true);
     setWrong(null);
     setError(null);
-    const { kept, there, to_send, deleted } = plan;
+    const { missing: _missing, fewer: _fewer, ...agreed } = plan;
     try {
-      await api.post(`/api/servers/${server.id}/main`, { password, agreed: { kept, there, to_send, deleted } });
+      await api.post(`/api/servers/${server.id}/main`, { password, agreed });
     } catch (err) {
       const why = refusal(err, "Couldn't change the main server.");
       if (err instanceof ApiError && err.plan) setPlan(err.plan);
@@ -77,9 +77,10 @@ export function MakeMain({
         </Point>
         {plan.deleted > 0 && (
           <Point tone="bg-failed" title={`${plural(plan.deleted, "card")} ${plan.deleted === 1 ? "is" : "are"} deleted from FrameTxt.`}>
-            {plan.missing.length > 0 && `${server.name} doesn't have ${some(plan.missing, plan.missing_count)}, or has it in a library that gets no cards. `}
-            {plan.fewer.length > 0 && `${server.name} has fewer episodes or copies of ${some(plan.fewer, plan.fewer_count)}. `}
-            To get {main.name}'s own pictures back, restore the originals on {plan.missing_count + plan.fewer_count === 1 ? "that show" : "those shows"} first.
+            {plan.missing.length > 0 && `${server.name} doesn't have ${some(plan.missing)}, or has it in a library that gets no cards. `}
+            {plan.fewer.length > 0 && `${server.name} has fewer episodes or copies of ${some(plan.fewer)}. `}
+            To get {main.name}'s own pictures back, restore the originals on {plan.missing.length + plan.fewer.length === 1 ? "that show" : "those shows"} first.
+            {Math.max(plan.missing.length, plan.fewer.length) > NAMED && <AllShows names={[...plan.missing, ...plan.fewer]} />}
           </Point>
         )}
         {plan.left > 0 && (
@@ -122,9 +123,24 @@ function keptText({ kept, there, to_send }: MainPlan, name: string): string {
   return `${sent} ${there + to_send === kept ? `The other ${to_send}` : to_send} ${to_send === 1 ? "needs" : "need"} sending.`;
 }
 
-/** "Harbor Lights or Copper Canyon", or the first few "or 12 more". */
-function some(names: string[], count: number): string {
-  return listed(count > names.length ? [...names, plural(count - names.length, "other show")] : names, "or");
+const NAMED = 8;
+
+/** "Harbor Lights or Copper Canyon", or the first few "or 12 other shows". */
+function some(names: string[]): string {
+  return listed(names.length > NAMED ? [...names.slice(0, NAMED), plural(names.length - NAMED, "other show")] : names, "or");
+}
+
+function AllShows({ names }: { names: string[] }) {
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer font-semibold text-text">See all {names.length} shows</summary>
+      <ul tabIndex={0} aria-label="Shows whose cards are deleted" className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-line bg-raised px-3 py-2">
+        {names.map((name, i) => (
+          <li key={i}>{name}</li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function Point({ tone, title, children }: { tone: string; title?: string; children: ReactNode }) {

@@ -220,7 +220,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const onPlex = all.filter((e) => !e.artist_pick && ["applied", "stale", "taken_over"].includes(e.status)).length;
   const picks = all.filter((e) => e.artist_pick).length;
   const restorable = data.restorable; // on any server
-  const everywhere = [server().label, ...data.servers.filter((s) => s.show_found && !s.held).map((s) => s.name)];
+  const everywhere = [server().label, ...data.servers.filter((s) => s.show_found).map((s) => s.name)];
   const places = everywhere.length > 1 ? `${everywhere.slice(0, -1).join(", ")} and ${everywhere[everywhere.length - 1]}` : everywhere[0];
   const takenOver = all.filter((e) => e.status === "taken_over").length;
 

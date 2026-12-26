@@ -45,8 +45,9 @@ as it was.
 ## Libraries and making another server the main one
 
 AURA's sets name a library by its title on the server. A main library is found by its own name, or by one of a library mapped to
-it (`_library_names`), so they're still found after Make main when the names differ. A card that was sent on the old main server
-but stood against the artist's there, or where nobody has looked yet, goes to Review and isn't sent by the swap.
+it (`_library_names`), so they're still found after Make main when the names differ. A card for an
+episode AURA has one for only stays ready to send when the new main server shows one of FrameTxt's, or its picture was looked at
+and isn't the artist's (`swap._on_new_main`). The rest go to Review.
 
 ## Frontend
 

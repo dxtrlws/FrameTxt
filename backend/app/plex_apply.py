@@ -155,7 +155,7 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
         card.applied_at = utcnow()
         card.applied_thumb_url = thumb
         ep.server_thumb = thumb
-        ep.thumb_locked = locked
+        ep.thumb_locked, ep.keeps_theirs = locked, False
         aura.after_send(db, ep)
         labels = {}
         if added or removed:
