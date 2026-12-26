@@ -1,4 +1,4 @@
-"""Settings → Media server → Kometa and labels (docs/Kometa-Plan.md)."""
+"""Settings → Media servers → Kometa and labels (docs/Kometa-Plan.md)."""
 
 from __future__ import annotations
 

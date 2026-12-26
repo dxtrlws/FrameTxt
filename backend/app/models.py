@@ -56,8 +56,8 @@ class MediaServer(Base):
     """A connected media server. Was `plex_server` until migration 0008.
 
     One is the `main` server: its libraries make up the Library, its posters and stills are used, and its sent
-    state is on `episode` / `card`. Others (`extra`, migration 0009) get every card too; they have no libraries
-    here, and their episodes are matched to the main server's in `episode_link`."""
+    state is on `episode` / `card`. Others (`extra`, migration 0009) get every card too; their libraries are listed
+    without shows, and their episodes are matched to the main server's in `episode_link`."""
 
     __tablename__ = "media_server"
 
@@ -79,6 +79,9 @@ class MediaServer(Base):
 
 
 class Library(Base):
+    """A TV library on a media server. Only the main server's have shows here (`shows`); of another server's, the last
+    sync's count is kept (`shows_there`). Anything that means "the libraries" has to ask for the main server's."""
+
     __tablename__ = "library"
     __table_args__ = (UniqueConstraint("server_id", "remote_key", name="uq_library_server_key"),)
 
@@ -89,6 +92,7 @@ class Library(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     auto_apply: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     spoiler_safe: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    shows_there: Mapped[int | None] = mapped_column(Integer)  # another server's: None until a sync has read it
 
     server: Mapped[MediaServer] = relationship(back_populates="libraries")
     shows: Mapped[list[Show]] = relationship(back_populates="library", cascade="all, delete-orphan", passive_deletes=True)

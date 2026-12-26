@@ -32,6 +32,7 @@ from .config import get_settings
 from .db import get_db
 from .models import Card, Episode, Library, MediaServer, Show
 from .servers import emby, jellyfin, links, tofa
+from .servers.base import LibraryInfo
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/servers")
@@ -52,6 +53,8 @@ def _timeout() -> float:
 
 
 def _lib_out(db: Session, lib: Library) -> dict[str, Any]:
+    if lib.server.role != "main":  # its shows aren't kept here, only how many there are
+        return {"id": lib.id, "title": lib.title, "enabled": lib.enabled, "show_count": lib.shows_there}
     count = db.scalar(select(func.count(Show.id)).where(Show.library_id == lib.id)) or 0
     return {"id": lib.id, "title": lib.title, "enabled": lib.enabled, "auto_apply": lib.auto_apply, "spoiler_safe": lib.spoiler_safe, "show_count": count}
 
@@ -84,9 +87,11 @@ def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, 
     client = _kind(kind)[0](base_url, token, settings_store.client_identifier(db), timeout=_timeout())
     ident = client.identity()  # proves the token works
     name = client.server_name()
-    client.tv_libraries()  # admin only: refuses (403) before anything is saved
+    libraries = client.tv_libraries()  # admin only: refuses (403) before anything is saved
     if extra:
-        return add_extra(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version)
+        return add_extra(
+            db, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version, libraries=libraries,
+        )
     catalog = servers.catalog_for_switch(db, kind, ident.server_uid, client)
     _guard(db, kind, ident.server_uid, replace, catalog)
     server = servers.save_server(
@@ -191,6 +196,7 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
         "version": server.version,
         "can_lock": caps.can_lock,
         "last_sync_at": server.last_sync_at.isoformat() + "Z" if server.last_sync_at else None,
+        "libraries": [_lib_out(db, lib) for lib in db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))],
     }
     if server.role == "extra":
         out["counts"] = links.server_counts(db, server.id)
@@ -198,8 +204,11 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
     return out
 
 
-def add_extra(db: Session, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None) -> dict[str, Any]:
+def add_extra(
+    db: Session, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None, libraries: list[LibraryInfo],
+) -> dict[str, Any]:
     server = servers.save_extra_server(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=server_uid, version=version)
+    servers.keep_libraries(db, server, libraries)
     log.info("Added %s %s at %s as another server that gets every card", servers.label(kind), name, addresses.shown(base_url))
     return {"server": server_out(db, server), "extra": True}
 

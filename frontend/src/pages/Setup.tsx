@@ -5,6 +5,7 @@ import { inputClass, PasswordInput, RESET_COMMAND } from "./SignIn";
 import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
 import { lostList, ReplaceServerDialog } from "../ReplaceServerDialog";
 import { JellyfinConnect } from "./SetupJellyfin";
+import { ServerLogo } from "../ServerLogo";
 import { Banner, Button, cx, Logo, Spinner, Toggle } from "../ui";
 
 type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "emby" | "tofa" | "libraries" | "tmdb" | "ai" | "media";
@@ -284,6 +285,7 @@ function ChooseServer({ onPick }: { onPick: (kind: ServerChoice) => void }) {
             onClick={() => onPick(s.kind)}
             className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5 text-left transition-colors hover:border-accent/60 hover:bg-raised/50"
           >
+            <ServerLogo kind={s.kind} />
             <span className="flex flex-1 flex-col gap-1">
               <span className="text-sm font-semibold">{s.name}</span>
               <span className="text-xs text-muted">{s.hint}</span>

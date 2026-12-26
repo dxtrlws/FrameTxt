@@ -44,9 +44,9 @@ const GROUPS: { name: string; sections: Section[] }[] = [
     sections: [
       {
         slug: "server",
-        label: "Media server",
-        title: "Media server",
-        subtitle: "The server FrameTxt reads episodes from and sends cards to, and which libraries it looks at.",
+        label: "Media servers",
+        title: "Media servers",
+        subtitle: "FrameTxt reads its library from your main server and sends cards to all of them.",
         page: (p) => <PlexSettings {...p} />,
       },
       {
@@ -269,7 +269,7 @@ function Branch({ className }: { className: string }) {
 function Tag({ children }: { children: ReactNode }) {
   return <span className="shrink-0 rounded-full border border-edge px-[7px] py-px text-[11px] leading-[15px] font-semibold text-muted">{children}</span>;
 }
-/** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement"; Kometa is on Media server. */
+/** Old Settings addresses that moved: "Placement and fonts" became "Fonts and placement"; Kometa is on Media servers. */
 const MOVED: Record<string, string> = { placement: "fonts", plex: "server", kometa: "server" };
 
 /** Still sources and the media folder change each other ("Video frames" first turns frame grabs on, and back). */

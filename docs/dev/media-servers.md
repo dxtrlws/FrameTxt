@@ -2,7 +2,8 @@
 
 Plex, Jellyfin, Emby and Tofa sit behind one interface in `servers/`. One is the main server; `servers/links.py` keeps
 the others up to date, each with its own state per episode (`episode_link`). `servers/switch.py` changes the main one and
-keeps the cards. `api_servers.py` connects every server but Plex, which has its routes in `api.py`.
+keeps the cards. `api_servers.py` connects every server but Plex, which has its routes in `api.py`. The `library` table has every server's
+libraries, but only the main one's have shows: a query for "the libraries" has to ask for the main server's.
 
 ## Send, restore, check
 
@@ -18,7 +19,7 @@ Artists' cards change what may be sent and restored: `aura.md`, next to this fil
 
 ## Kometa and labels
 
-`kometa.py` + `api_kometa.py`: Settings → Media server → Kometa and labels (Plex only, off by default). A send takes the
+`kometa.py` + `api_kometa.py`: Settings → Media servers → Kometa and labels (Plex only, off by default). A send takes the
 `Overlay` label off and adds `FrameTxt` (`card.label_changes`, `episode_link.label_changes`), Restore undoes it, and the
 change check keeps a card Kometa drew its badges on as sent (`kometa_redrawn`).
 

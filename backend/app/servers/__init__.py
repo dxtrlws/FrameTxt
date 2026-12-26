@@ -14,7 +14,7 @@ from .. import addresses, crypto, events, settings_store
 from ..config import get_settings
 from ..models import Card, Episode, Library, MediaServer, Show
 from . import switch
-from .base import KINDS, Capabilities, ServerClient, ServerError, label
+from .base import KINDS, Capabilities, LibraryInfo, ServerClient, ServerError, label
 
 __all__ = [
     "KINDS",
@@ -28,6 +28,7 @@ __all__ = [
     "extra_servers",
     "find_extra",
     "is_switch",
+    "keep_libraries",
     "label",
     "refresh_libraries",
     "replacing",
@@ -123,7 +124,7 @@ def _not_extra(db: Session, kind: str, server_uid: str) -> None:
     extra = find_extra(db, kind, server_uid)
     if extra is not None:
         raise ServerError(
-            f"{extra.name} already gets every card as another server. Remove it under Settings → Media server first.",
+            f"{extra.name} already gets every card as another server. Remove it under Settings → Media servers first.",
             kind="conflict",
         )
 
@@ -211,7 +212,14 @@ def save_server(
 
 def refresh_libraries(db: Session, server: MediaServer, client: ServerClient) -> list[Library]:
     """Match FrameTxt's library list to the server's TV libraries. New ones start switched off."""
-    found = {lib.key: lib for lib in client.tv_libraries()}
+    return keep_libraries(db, server, client.tv_libraries())
+
+
+def keep_libraries(db: Session, server: MediaServer, there: list[LibraryInfo], shows: dict[str, int] | None = None) -> list[Library]:
+    """Match FrameTxt's library list to these, just read from the server. A new one on the main server starts off, as
+    its shows would fill the Library; one on another server starts on, as every card goes there. `shows`: how many
+    shows each has there, by key."""
+    found = {lib.key: lib for lib in there}
     existing = {lib.remote_key: lib for lib in db.scalars(select(Library).where(Library.server_id == server.id))}
     for key, lib in existing.items():
         if key not in found:
@@ -220,9 +228,11 @@ def refresh_libraries(db: Session, server: MediaServer, client: ServerClient) ->
     for key, info in found.items():
         lib = existing.get(key)
         if lib is None:
-            db.add(Library(server_id=server.id, remote_key=key, title=info.title, enabled=False))
-        else:
-            lib.title = info.title
+            lib = Library(server_id=server.id, remote_key=key, enabled=server.role != "main")
+            db.add(lib)
+        lib.title = info.title
+        if shows is not None:
+            lib.shows_there = shows.get(key, 0)
     db.flush()
     return list(db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title)))
 

@@ -102,7 +102,7 @@ too small to read.
 
 ![Settings page for the default title style with a sample card](docs/screenshots/settings-title-style.png)
 
-**Settings → Media server:** your main server, the others cards also go to, and the TV libraries FrameTxt looks at.
+**Settings → Media servers:** your main server, the others cards also go to, and each one's TV libraries.
 
 ![Media server settings with the Plex server, a second server under Also send to, and three TV libraries](docs/screenshots/settings-media-server.png)
 
@@ -197,7 +197,7 @@ encrypted with `secret.key`.
 - **Settings → New episodes → Lay out and send to the server** (off by default) sends new episodes' cards to your server without
   review, for the libraries you tick.
 - Kometa makes show and season posters; FrameTxt only changes episode thumbnails. If you use Kometa overlays,
-  turn on **Settings → Media server → Kometa and labels** (Plex only): sending a card then changes the episode's
+  turn on **Settings → Media servers → Kometa and labels** (Plex only): sending a card then changes the episode's
   labels so Kometa draws on top of the card, or skips it. With it off, episodes with Kometa's "Overlay" label get a
   warning before sending.
 

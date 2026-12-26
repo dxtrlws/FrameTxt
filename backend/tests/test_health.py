@@ -56,7 +56,7 @@ def test_nothing_set_up_puts_the_media_server_on_top(client, tmdb):
     r = client.get("/api/health/report").json()
     items = _items(r)
     assert r["state"] == "problem" and r["top"]["key"] == "server"
-    assert r["top"]["fix"] == {"label": "Open Media server", "page": "server"}
+    assert r["top"]["fix"] == {"label": "Open Media servers", "page": "server"}
     assert items["tmdb"]["state"] == "off" and tmdb["asked"] == []  # no key: TMDB isn't asked
     assert items["ai"]["state"] == "off" and items["ai"]["text"] == "Not set up. Optional."
     assert [i["group"] for i in r["items"]] == ["connections"] * 3 + ["server"] * 4

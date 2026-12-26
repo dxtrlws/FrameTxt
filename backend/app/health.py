@@ -133,7 +133,7 @@ def _server_items(found: list[dict], answers: list[dict]) -> list[dict]:
     if not found:
         return [_item("server", "connections", "Media server", "problem", "None connected",
                       title="No media server is connected", body="FrameTxt needs one to read episodes from and send cards to.",
-                      fix=("Open Media server", "server"))]
+                      fix=("Open Media servers", "server"))]
     items = []
     for s, a in zip(found, answers, strict=True):
         key = "server" if s["main"] else f"server-{s['id']}"
@@ -145,12 +145,12 @@ def _server_items(found: list[dict], answers: list[dict]) -> list[dict]:
             items.append(_item(key, "connections", s["label"], "problem", f"{s['name']} didn't answer: {why}",
                                title=f"FrameTxt can't reach {s['name']}",
                                body=f"Nothing can be synced or sent until it can. {why}.",
-                               fix=("Open Media server", "server")))
+                               fix=("Open Media servers", "server")))
         else:
             items.append(_item(key, "connections", s["label"], "warning", f"{s['name']} didn't answer: {why}",
                                title=f"FrameTxt can't reach {s['name']}",
                                body=f"Cards aren't being sent there until it can. {why}.",
-                               fix=("Open Media server", "server")))
+                               fix=("Open Media servers", "server")))
     return items
 
 

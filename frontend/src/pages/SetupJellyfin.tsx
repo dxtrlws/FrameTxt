@@ -40,7 +40,7 @@ export function JellyfinConnect({
   setError,
 }: {
   kind?: ServerKind;
-  /** Add it as another server that gets every card (Settings → Media server), not the main one. */
+  /** Add it as another server that gets every card (Settings → Media servers), not the main one. */
   extra?: boolean;
   connectWith: ConnectWith;
   askReplace: AskReplace;

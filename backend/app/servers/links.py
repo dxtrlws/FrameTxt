@@ -40,7 +40,7 @@ from ..models import (
     Show,
     utcnow,
 )
-from . import client_for, extra_servers, switch
+from . import client_for, current_server, extra_servers, keep_libraries, switch
 from .base import EpisodeInfo, ServerError, ShowInfo, current_picture
 
 log = logging.getLogger("frametxt.servers.links")
@@ -193,7 +193,8 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
     first = server.last_sync_at is None  # the first read of a server sends nothing by itself ("Send N cards" does)
     there = _Catalog(catalog)
     by_hand = hand_matches(db, server.id)
-    libs = {lib.id: lib for lib in db.scalars(select(Library).order_by(Library.title))}
+    main = current_server(db)
+    libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))}
     lib_pos = {lib_id: i for i, lib_id in enumerate(libs)}
     carded = set(db.scalars(select(Episode.id).join(Card, Card.episode_id == Episode.id)))
     shows = list(db.scalars(select(Show).order_by(Show.title)))
@@ -336,6 +337,7 @@ def _sync_extras(job_id: int | None, say: Callable[[str], None]) -> list[dict]:
                 server = db.get(MediaServer, server_id)
                 if server is None:
                     continue  # removed meanwhile
+                keep_libraries(db, server, catalog.libraries, {key: len(shows) for key, shows in catalog.shows.items()})
                 note.update(update_links(db, server, catalog))
                 server.last_sync_at = utcnow()
             fresh = note.pop("fresh", [])

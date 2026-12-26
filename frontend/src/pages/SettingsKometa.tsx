@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, fmt, type KometaSettings, type Status } from "../api";
 import { Banner, cx, Spinner, Toggle } from "../ui";
 
-/** Settings → Media server, "Kometa and labels" section (Plex only; docs/Kometa-Plan.md). Designs: Paper, page "10 Kometa and labels". */
+/** Settings → Media servers, "Kometa and labels" section (Plex only; docs/Kometa-Plan.md). Designs: Paper, page "10 Kometa and labels". */
 
 const GUIDE = "https://kometa.wiki/en/latest/files/overlays/";
 
@@ -62,7 +62,7 @@ export function KometaSection({ status }: { status: Status | null }) {
     }
   };
 
-  // "Check labels now": the same sync and change check as Media server → Check now; the numbers come back after it.
+  // "Check labels now": the same sync and change check as Media servers → Check now; the numbers come back after it.
   const checkNow = async () => {
     setChecking(true);
     setError(null);

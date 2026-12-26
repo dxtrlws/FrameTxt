@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo, type MediaServerRow, type MissingShow, type ShowThere } from "../api";
 import { Link } from "../router";
+import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner } from "../ui";
 import { JellyfinConnect, type ServerKind } from "./SetupJellyfin";
 import { inputClass } from "./SignIn";
@@ -17,7 +18,14 @@ function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** Settings → Media server → Also send to: other servers that get every card. The main server stays the
+/** "TV Shows, Kids TV and Anime": the libraries that are on, or all of them when none is. */
+export function libraryNames(libraries: { title: string; enabled: boolean }[]): string {
+  const on = libraries.filter((l) => l.enabled);
+  const names = (on.length ? on : libraries).map((l) => l.title);
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** Settings → Media servers → Other servers: the ones that get every card too. The main server stays the
  * only source of shows and stills; each other server keeps its own sent state, backup and change check. */
 export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onChanged: () => Promise<void> }) {
   const [extras, setExtras] = useState<MediaServerRow[] | null>(null);
@@ -76,7 +84,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
 
   return (
     <div className="flex flex-col gap-3">
-      <span className="label-caps">Also send to</span>
+      <span className="label-caps">Other servers</span>
       {error && <p className="px-1 text-sm text-failed">{error}</p>}
       {extras === null ? (
         <div className="flex items-center gap-3 px-1 text-sm text-muted">
@@ -90,14 +98,15 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
               const replaced = c ? c.stale + c.taken_over : 0;
               return (
                 <div key={s.id} className="border-t border-line first:border-t-0">
-                <div className="flex items-center gap-4 px-5 py-3.5">
-                  <span className={cx("h-2 w-2 shrink-0 rounded-full", s.sync?.error ? "bg-failed" : "bg-approved")} />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-semibold">
-                      {s.name} <span className="font-normal text-muted">· {s.label}</span>
-                    </span>
-                    <span className="truncate font-mono text-xs text-muted">
-                      {s.base_url} · {s.last_sync_at ? `synced ${timeAgo(s.last_sync_at)}` : "not synced yet"}
+                <div className="flex flex-wrap items-center gap-4 px-5 py-4">
+                  <ServerLogo kind={s.kind} />
+                  <div className="flex min-w-0 flex-1 basis-60 flex-col gap-[3px]">
+                    <span className="text-[15px] leading-5 font-semibold">{s.name}</span>
+                    <span className="truncate font-mono text-xs text-muted">{s.base_url}</span>
+                    {s.libraries.length > 0 && <span className="text-[13px] leading-[18px]">{libraryNames(s.libraries)}</span>}
+                    <span className="text-[13px] leading-[18px] text-muted">
+                      {s.label}
+                      {s.version && ` ${s.version}`} · {s.last_sync_at ? `synced ${timeAgo(s.last_sync_at)}` : "not synced yet"}
                     </span>
                     {s.sync?.error ? (
                       <span className="text-xs text-failed">Last sync couldn't read it: {s.sync.error}</span>
@@ -138,23 +147,29 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
       )}
 
       {adding === null && (
-        <button className="self-start px-1 text-sm font-semibold text-accent hover:brightness-110" onClick={() => setAdding("choose")}>
-          + Add a server
-        </button>
+        <div className="flex items-center gap-4 rounded-2xl border border-dashed border-edge px-5 py-3.5">
+          <span className="flex-1 text-[13px] leading-[18px] text-muted">Plex, Jellyfin, Emby or Tofa. It gets every card you send.</span>
+          <Button onClick={() => setAdding("choose")}>Add a server</Button>
+        </div>
       )}
       {adding === "choose" && (
-        <div className="flex flex-col gap-3 rounded-xl bg-raised/40 p-4">
+        <div className="flex flex-col gap-3 rounded-2xl bg-surface p-5">
           <p className="text-sm text-muted">Which kind of server? It gets every card you send to {mainLabel}.</p>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
             {KINDS.map((k) => (
-              <Button key={k.kind} onClick={() => setAdding(k.kind)}>
+              <button
+                key={k.kind}
+                onClick={() => setAdding(k.kind)}
+                className="flex items-center gap-3 rounded-xl border border-edge p-3 text-left text-[15px] font-semibold transition-colors hover:border-accent/60 hover:bg-raised/50"
+              >
+                <ServerLogo kind={k.kind} small />
                 {k.label}
-              </Button>
+              </button>
             ))}
-            <Button variant="ghost" onClick={() => setAdding(null)}>
-              Cancel
-            </Button>
           </div>
+          <Button variant="ghost" className="self-end" onClick={() => setAdding(null)}>
+            Cancel
+          </Button>
         </div>
       )}
       {adding === "plex" && <AddPlex onAdded={added} onBack={() => setAdding("choose")} setError={setError} />}

@@ -159,6 +159,9 @@ export type LibraryInfo = {
   show_count: number;
 };
 
+/** A library in a server's list. How many shows another server's has is known after its first sync. */
+export type ServerLibrary = { id: number; title: string; enabled: boolean; show_count: number | null };
+
 export type PlexServerResource = {
   name: string;
   machine_id: string;
@@ -204,6 +207,7 @@ export type MediaServerRow = {
   version: string | null;
   can_lock: boolean;
   last_sync_at: string | null;
+  libraries: ServerLibrary[];
   counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; artist: number; failed: number; failed_why: string | null; to_send: number };
   sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
 };
@@ -835,7 +839,7 @@ export type ChangelogEntry = { version: string; date: string | null; sections: C
 
 export type WhatsNew = { version: string; since: string | null; show: boolean; entries: ChangelogEntry[] };
 
-/** Settings → Media server → Kometa and labels (GET/PUT /api/kometa). */
+/** Settings → Media servers → Kometa and labels (GET/PUT /api/kometa). */
 export type KometaSettings = {
   on: boolean;
   mode: "on_top" | "skip";

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, hasPlex, timeAgo, type LibraryInfo, type Status } from "../api";
 import { Link, navigate } from "../router";
+import { ServerLogo } from "../ServerLogo";
 import { Banner, Button, Spinner, Toggle } from "../ui";
 import { KometaSection } from "./SettingsKometa";
-import { OtherServers } from "./SettingsServers";
+import { libraryNames, OtherServers } from "./SettingsServers";
 
 type Summary = { on_plex: number; locked: number; changed: number; taken_over?: number };
 type Field = "enabled" | "spoiler_safe";
@@ -13,7 +14,7 @@ const COLUMNS: { field: Field; label: string; hint: string }[] = [
   { field: "spoiler_safe", label: "Spoiler-safe", hint: "Spoiler-safe stills for" },
 ];
 
-/** Settings → Media server: the connected server, the others that get cards, its TV libraries, and Kometa (Plex only). */
+/** Settings → Media servers: the connected server, the others that get cards, its TV libraries, and Kometa (Plex only). */
 export function PlexSettings({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
   const label = status?.server?.label ?? "the server";
   const canLock = status?.server?.can_lock ?? true;
@@ -91,17 +92,21 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
       {message && <Banner tone={message.tone} title={message.text} />}
 
       <div className="flex flex-col gap-3">
-        <span className="label-caps">Server</span>
-        <div className="flex items-center gap-4 rounded-2xl bg-surface px-5 py-4">
+        <span className="label-caps">Main server</span>
+        <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-surface px-5 py-4">
           {server ? (
             <>
-              <span className="h-2 w-2 shrink-0 rounded-full bg-approved" />
-              <div className="flex flex-1 flex-col gap-1">
-                <span className="text-[15px] font-semibold">{server.name}</span>
-                <span className="font-mono text-xs text-muted">
-                  {server.base_url}
-                  {` · ${server.label}`}
-                  {server.version && ` ${server.version}`} · synced {timeAgo(server.last_sync_at)}
+              <ServerLogo kind={server.kind} />
+              <div className="flex min-w-[min(100%,200px)] flex-1 flex-col gap-[3px]">
+                <span className="flex items-center gap-2.5 text-[15px] leading-5 font-semibold">
+                  <span className="truncate">{server.name}</span>
+                  <span className="shrink-0 rounded-full border border-edge px-[9px] py-0.5 text-xs leading-4 text-muted">Main</span>
+                </span>
+                <span className="truncate font-mono text-xs text-muted">{server.base_url}</span>
+                {libs && libs.length > 0 && <span className="text-[13px] leading-[18px]">{libraryNames(libs)}</span>}
+                <span className="text-[13px] leading-[18px] text-muted">
+                  {server.label}
+                  {server.version && ` ${server.version}`} · {server.last_sync_at ? `synced ${timeAgo(server.last_sync_at)}` : "not synced yet"}
                 </span>
               </div>
               <Button onClick={() => navigate("/setup?step=server")}>Change server</Button>

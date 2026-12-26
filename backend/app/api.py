@@ -217,10 +217,10 @@ def _finish_connect(
 ):
     adapter = PlexServerClient(client)
     if extra:  # another server that gets every card (step 4): nothing is replaced
-        adapter.tv_libraries()
+        libraries = adapter.tv_libraries()
         from .api_servers import add_extra
 
-        return add_extra(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
+        return add_extra(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version, libraries=libraries)
     catalog = servers.catalog_for_switch(db, "plex", machine_id, adapter)
     gone = servers.replacing(db, "plex", machine_id, catalog)
     if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces without asking, as before

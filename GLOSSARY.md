@@ -14,6 +14,14 @@ _Avoid_: Primary, Plex (when any server is meant)
 A media server besides the **main server** that also gets FrameTxt's cards.
 _Avoid_: Extra server, secondary, backup server
 
+**Library mapping**:
+Which of the **main server's** libraries an **other server's** library gets its cards from. The two can have different names. A library mapped to **any library** gets cards from whichever has the show.
+_Avoid_: Library link, pairing, sync rule
+
+**Make main**:
+To swap an **other server** with the **main server**. The old main server becomes an other server, and stays connected.
+_Avoid_: Change server, replace, promote
+
 ### Cards
 
 **FrameTxt's card**:
