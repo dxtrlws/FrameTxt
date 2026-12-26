@@ -561,7 +561,7 @@ function SyncBanner({ status, onRetry }: { status: Status | null; onRetry: () =>
         title={signIn ? `${status?.server?.label ?? "Plex"} refused FrameTxt's sign-in` : kind === "unreachable" ? `Can't reach ${status?.server?.name ?? "Plex"}` : "The last sync didn't finish"}
         action={
           signIn ? (
-            <Button onClick={() => navigate(`/setup?step=${status?.server?.kind && ["jellyfin", "emby", "tofa"].includes(status.server.kind) ? status.server.kind : "plex"}`)}>
+            <Button onClick={() => navigate("/settings/server?edit=main")}>
               Reconnect {status?.server?.label ?? "Plex"}
             </Button>
           ) : (

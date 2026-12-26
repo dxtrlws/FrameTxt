@@ -1,28 +1,34 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, timeAgo, type MediaServerRow, type MissingShow, type ServerLibrary, type ShowThere } from "../api";
+import { api, ApiError, timeAgo, type MainPlan, type MediaServerRow, type MissingShow, type ServerLibrary, type ShowThere } from "../api";
 import { Link } from "../router";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner } from "../ui";
 import { AddServer } from "./AddServer";
 import { CheckBadge, EditServer } from "./EditServer";
+import { MakeMain } from "./MakeMain";
 import { inputClass } from "./SignIn";
 
-function plural(n: number, one: string, many = `${one}s`) {
+export function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
 /** "TV Shows, Kids TV and Anime": the libraries that are on, or all of them when none is. */
 export function libraryNames(libraries: { title: string; enabled: boolean }[]): string {
   const on = libraries.filter((l) => l.enabled);
-  const names = (on.length ? on : libraries).map((l) => l.title);
-  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return listed((on.length ? on : libraries).map((l) => l.title));
+}
+
+export function listed(names: string[], word = "and"): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${word} ${names[names.length - 1]}`;
 }
 
 /** Settings → Media servers → Other servers: the ones that get every card too. The main server stays the
  * only source of shows and stills; each other server keeps its own sent state, backup and change check. */
-export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onChanged: () => Promise<void> }) {
+export function OtherServers({ mainLabel, onChanged, onMadeMain }: { mainLabel: string; onChanged: () => Promise<void>; onMadeMain: () => Promise<void> }) {
   const [extras, setExtras] = useState<MediaServerRow[] | null>(null);
-  const [mainLibraries, setMainLibraries] = useState<ServerLibrary[]>([]);
+  const [main, setMain] = useState<MediaServerRow | null>(null);
+  const [making, setMaking] = useState<{ server: MediaServerRow; plan: MainPlan } | null>(null);
+  const mainLibraries: ServerLibrary[] = main?.libraries ?? [];
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -34,7 +40,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
     api
       .get<{ main: MediaServerRow | null; extras: MediaServerRow[] }>("/api/servers")
       .then((r) => {
-        setMainLibraries(r.main?.libraries ?? []);
+        setMain(r.main);
         setExtras(r.extras);
       })
       .catch(() => setExtras([]));
@@ -76,6 +82,17 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
     setBusy(null);
   };
 
+  const askMain = async (s: MediaServerRow) => {
+    setBusy(s.id);
+    setError(null);
+    try {
+      setMaking({ server: s, plan: await api.post<MainPlan>(`/api/servers/${s.id}/main/preview`) });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : `Couldn't read ${s.name}.`);
+    }
+    setBusy(null);
+  };
+
   const sendMissing = async (s: MediaServerRow) => {
     setBusy(s.id);
     try {
@@ -90,7 +107,24 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
   return (
     <div className="flex flex-col gap-3">
       <span className="label-caps">Other servers</span>
-      {error && <p className="px-1 text-sm text-failed">{error}</p>}
+      {error && (
+        <p role="alert" className="px-1 text-sm text-failed">
+          {error}
+        </p>
+      )}
+      {making && main && (
+        <MakeMain
+          server={making.server}
+          plan={making.plan}
+          main={main}
+          others={(extras ?? []).filter((s) => s.id !== making.server.id)}
+          onClose={() => setMaking(null)}
+          onDone={async () => {
+            setMaking(null);
+            await onMadeMain();
+          }}
+        />
+      )}
       {extras === null ? (
         <div className="flex items-center gap-3 px-1 text-sm text-muted">
           <Spinner /> Loading…
@@ -109,11 +143,22 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                       mainLibraries={mainLibraries}
                       onSaved={(_server, needsSync) => saved(needsSync)}
                       onClose={() => setEditing(null)}
-                      footer={
-                        <Button type="button" className="!bg-failed/15 !text-failed hover:!bg-failed/25" onClick={() => remove(s)} busy={busy === s.id}>
-                          Remove
-                        </Button>
-                      }
+                      footer={(changed) => (
+                        <>
+                          <Button
+                            type="button"
+                            onClick={() => askMain(s)}
+                            busy={busy === s.id}
+                            disabled={changed || s.held}
+                            title={s.held ? "Check its library mapping first" : changed ? "Save your changes first" : undefined}
+                          >
+                            Make main
+                          </Button>
+                          <Button type="button" variant="danger" onClick={() => remove(s)} disabled={busy === s.id}>
+                            Remove
+                          </Button>
+                        </>
+                      )}
                     />
                   </div>
                 );

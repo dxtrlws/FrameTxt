@@ -124,7 +124,7 @@ def test_tv_library_card_wins_over_4k(client, fake_plex):
     and the 4K copy's card says so. With no card on the TV copy, the 4K copy's card goes there instead."""
     from app.db import session_scope
     from app.models import Card, Episode, Library, MediaServer, Show
-    from app.servers import client_for, links, switch
+    from app.servers import client_for, contents, links
 
     eps = _plex_laid_out(client, fake_plex)
     with FakeTofa() as tofa:
@@ -148,7 +148,7 @@ def test_tv_library_card_wins_over_4k(client, fake_plex):
                 copies[ep.id] = e4.id
 
         def relink():
-            catalog = switch.read_catalog(_client())
+            catalog = contents.read_catalog(_client())
             with session_scope() as db:
                 return links.update_links(db, db.get(MediaServer, server_id), catalog)
 

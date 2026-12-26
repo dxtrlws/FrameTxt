@@ -14,7 +14,8 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
   const canLock = status?.server?.can_lock ?? true;
   const [libs, setLibs] = useState<LibraryInfo[] | null>(null);
   const [main, setMain] = useState<MediaServerRow | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(() => new URLSearchParams(window.location.search).get("edit") === "main");
+  const [round, setRound] = useState(0); // the other servers are read again when another one is made main
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
   const [plex, setPlex] = useState<Summary | null>(null);
   const [checking, setChecking] = useState(false);
@@ -66,6 +67,14 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
     await Promise.all([onChanged(), loadMain(), loadLibraries(false)]);
   };
 
+  const madeMain = async () => {
+    setEditing(false);
+    setMessage(null);
+    setPlex(null);
+    await Promise.all([onChanged(), loadMain(), loadPlex(), loadLibraries(false)]);
+    setRound((n) => n + 1);
+  };
+
   const server = status?.server;
 
   return (
@@ -81,11 +90,6 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
               libraries={libs}
               onSaved={saved}
               onClose={() => setEditing(false)}
-              footer={
-                <Button type="button" variant="ghost" onClick={() => navigate("/setup?step=server")}>
-                  Change server
-                </Button>
-              }
             />
           </div>
         ) : (
@@ -159,9 +163,10 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
             </span>
           </p>
         )}
+        {!!status?.extras?.length && <p className="px-1 text-xs text-muted">To use another server as main, open it and choose Make main.</p>}
       </div>
 
-      {server && <OtherServers mainLabel={label} onChanged={onChanged} />}
+      {server && <OtherServers key={round} mainLabel={label} onChanged={onChanged} onMadeMain={madeMain} />}
 
       <p className="px-1 text-xs text-muted">
         FrameTxt syncs on its own (every 6 hours unless you change it in Settings → Schedules). To send new episodes' cards to {label}{" "}

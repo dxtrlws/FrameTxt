@@ -213,30 +213,23 @@ def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 def _finish_connect(
     db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None,
-    replace: bool = False, extra: bool = False,
+    extra: bool = False,
 ):
     adapter = PlexServerClient(client)
-    if extra:  # another server that gets every card (step 4): nothing is replaced
+    if extra:  # another server that gets every card (step 4)
         from .api_servers import hold
 
         return hold(db, adapter, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
-    catalog = servers.catalog_for_switch(db, "plex", machine_id, adapter)
-    gone = servers.replacing(db, "plex", machine_id, catalog)
-    if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces without asking, as before
-        raise HTTPException(409, {"message": servers.replace_message(gone, "Plex"), "replacing": gone})
-    server = servers.save_server(
-        db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version, catalog=catalog
-    )
+    server = servers.save_server(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
     libs = servers.refresh_libraries(db, server, adapter)
     return {
         "server": {"name": server.name, "base_url": addresses.shown(server.base_url), "version": server.version},
         "libraries": [_lib_out(db, lib) for lib in libs],
-        "switched": server.switched,
     }
 
 
 @router.post("/plex/servers/{machine_id}/connect")
-def connect_server(machine_id: str, replace: bool = False, extra: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+def connect_server(machine_id: str, extra: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
     account_token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
     if not account_token:
         raise HTTPException(409, "Sign in with Plex first")
@@ -256,14 +249,13 @@ def connect_server(machine_id: str, replace: bool = False, extra: bool = False, 
     uri, version = found
     client = PlexClient(uri, token, client_id, timeout=get_settings().plex_timeout)
     return _finish_connect(
-        db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, replace=replace, extra=extra
+        db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, extra=extra
     )
 
 
 class ManualServer(BaseModel):
     base_url: str = Field(min_length=4, max_length=500)
     token: str = Field(min_length=4, max_length=200)
-    replace: bool = False
     extra: bool = False
 
 
@@ -287,7 +279,6 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
         token=body.token.strip(),
         machine_id=ident.machine_id,
         version=ident.version,
-        replace=body.replace,
         extra=body.extra,
     )
 

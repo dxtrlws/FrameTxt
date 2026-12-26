@@ -1,11 +1,12 @@
 import { makeAccount, PASSWORD } from "./steps/account.mjs";
-import { connectPlex, TOFA_KEY } from "./steps/servers.mjs";
+import { connectPlex, layOut, TOFA_KEY } from "./steps/servers.mjs";
 
 /** Settings → Media servers: every server with its logo and its own libraries, and changing one. */
 export default async function mediaServers(t) {
   const { page, base, servers, expect } = t;
   await makeAccount(t);
   await connectPlex(t);
+  await layOut(t, "Harbor Lights");
   await page.goto(`${base}/settings/server`);
   await expect(page.getByRole("heading", { name: "Media servers" })).toBeVisible();
 
@@ -86,4 +87,26 @@ export default async function mediaServers(t) {
   await expect(main).toBeHidden();
   await page.getByRole("button", { name: "Edit Fake Plex" }).click();
   await expect(main.getByRole("switch", { name: "Spoiler-safe stills for TV Shows" })).toBeChecked();
+  await main.getByRole("button", { name: "Cancel" }).click();
+
+  // Make main: says what happens to the cards first, and asks for the password.
+  await page.getByRole("button", { name: "Edit Attic" }).click();
+  await attic.getByRole("button", { name: "Make main" }).click();
+  const ask = page.getByRole("alertdialog", { name: "Make Attic your main server?" });
+  await expect(ask.getByText(/cards? (is|are) kept\./)).toBeVisible();
+  await expect(ask.getByText("check the library mapping of Fake Plex")).toBeVisible();
+  await ask.getByLabel("Your FrameTxt password").fill("not-the-password");
+  await ask.getByRole("button", { name: /^Make main/ }).click();
+  await expect(ask.getByText("Your current password isn't right.")).toBeVisible();
+  await ask.getByLabel("Your FrameTxt password").fill(PASSWORD);
+  await ask.getByRole("button", { name: /^Make main/ }).click();
+  await expect(ask).toBeHidden();
+
+  // The old main server stays, and waits until its mapping is checked.
+  await expect(page.getByText("Check mapping")).toBeVisible();
+  await page.getByRole("button", { name: "Edit Fake Plex" }).click();
+  await expect(main.getByText("Your main server changed")).toBeVisible();
+  await main.getByRole("button", { name: "Looks right" }).click();
+  await expect(main).toBeHidden();
+  await expect(page.getByText("Check mapping")).toBeHidden();
 }

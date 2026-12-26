@@ -2,7 +2,7 @@
 
 The main server is the only source of shows, posters and stills; its sent state stays on `episode` / `card`.
 Each other (`extra`) server is read on every sync and its episodes are matched to the main server's
-(`switch.Matcher`: TMDB / TVDB / IMDb id, then title and year; episodes by season and number, then file name).
+(TMDB / TVDB / IMDb id, then title and year; episodes by season and number, then file name).
 What FrameTxt sent there is kept per episode in `episode_link`: its own backup of the original picture,
 sent state and change check, the same rules as on the main server.
 
@@ -19,6 +19,7 @@ import re
 import threading
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PIL import Image
 from sqlalchemy import and_, delete, func, or_, select
@@ -40,7 +41,7 @@ from ..models import (
     Show,
     utcnow,
 )
-from . import client_for, current_server, extra_servers, keep_libraries, switch
+from . import client_for, contents, current_server, extra_servers, keep_libraries
 from .base import EpisodeInfo, ServerError, ShowInfo, current_picture
 
 log = logging.getLogger("frametxt.servers.links")
@@ -119,13 +120,13 @@ def missing_list(db: Session, server_id: int) -> list[dict]:
 class _Catalog:
     """Another server's catalog, looked up by id: every copy of a show there (its TV and 4K libraries) counts."""
 
-    def __init__(self, catalog: switch.Catalog) -> None:
+    def __init__(self, catalog: contents.Catalog) -> None:
         self.by_key: dict[tuple, list[tuple[str, ShowInfo]]] = defaultdict(list)
         self.by_id: dict[str, tuple[str, ShowInfo]] = {}
         for key, shows in catalog.shows.items():
             for info in shows:
                 self.by_id[info.remote_id] = (key, info)
-                for k in switch._show_keys(info.tmdb_id, info.tvdb_id, info.imdb_id, info.title, info.year):
+                for k in contents.show_keys(info.tmdb_id, info.tvdb_id, info.imdb_id, info.title, info.year):
                     self.by_key[k].append((key, info))
         self.eps: dict[str, list[EpisodeInfo]] = defaultdict(list)
         for eps in catalog.episodes.values():
@@ -135,7 +136,7 @@ class _Catalog:
     def _copies(self, key: str, info: ShowInfo) -> list[tuple[str, ShowInfo]]:
         """This show there and every other show there with the same TMDB / TVDB / IMDb id."""
         out = {info.remote_id: (key, info)}
-        for k in switch._show_keys(info.tmdb_id, info.tvdb_id, info.imdb_id, None, None):
+        for k in contents.show_keys(info.tmdb_id, info.tvdb_id, info.imdb_id, None, None):
             for hit in self.by_key.get(k, []):
                 out.setdefault(hit[1].remote_id, hit)
         return list(out.values())
@@ -153,7 +154,7 @@ class _Catalog:
             out = usable(self._copies(*hit))
             return out, "" if out else "elsewhere"
         shared = elsewhere = False
-        for k in switch._show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
+        for k in contents.show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
             hits = usable(self.by_key.get(k, []))
             if k[0] != "title" and hits:
                 found = {}
@@ -171,13 +172,13 @@ class _Catalog:
 def _episodes_in(episodes: list[Episode], theirs: list[EpisodeInfo]) -> dict[int, EpisodeInfo]:
     """FrameTxt episode id -> the same episode in one show there: by season and number, then file name."""
     by_number = {(e.season, e.number): e for e in theirs if e.number is not None}
-    by_file = {n: e for e in theirs if (n := switch._file_name(e.file_path))}
+    by_file = {n: e for e in theirs if (n := contents.file_name(e.file_path))}
     used: set[str] = set()
     out: dict[int, EpisodeInfo] = {}
     for ep in episodes:
         new = by_number.get((ep.season, ep.number)) if ep.number is not None else None
         if new is None or new.remote_id in used:
-            new = by_file.get(switch._file_name(ep.file_path) or "")
+            new = by_file.get(contents.file_name(ep.file_path) or "")
         if new is None or new.remote_id in used:
             continue
         used.add(new.remote_id)
@@ -248,7 +249,7 @@ def replace_changed(db: Session, server: MediaServer, changed: set[str]) -> list
     shows = {show.id: show for show in db.scalars(select(Show))}
     by_key: dict[tuple, set[int]] = defaultdict(set)
     for show in shows.values():
-        for k in switch._show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
+        for k in contents.show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
             by_key[k].add(show.id)
     by_number = {(e.show_id, e.season, e.number): e for e in db.scalars(select(Episode).where(Episode.number.is_not(None)))}
     out = []
@@ -257,7 +258,7 @@ def replace_changed(db: Session, server: MediaServer, changed: set[str]) -> list
         if not _has_ours(link) or now.number is None:
             continue
         mine = shows[now.show_id]
-        copies = set().union(*(by_key[k] for k in switch._show_keys(mine.tmdb_id, mine.tvdb_id, mine.imdb_id, mine.title, mine.year)))
+        copies = set().union(*(by_key[k] for k in contents.show_keys(mine.tmdb_id, mine.tvdb_id, mine.imdb_id, mine.title, mine.year)))
         options = [
             (_rank(e.id, s, carded, titles), e.id) for sid in copies
             if gets(link.library_key, (s := shows[sid]).library_id) and (e := by_number.get((sid, now.season, now.number)))
@@ -281,28 +282,24 @@ def _rank(episode_id: int, show: Show, carded: set[int], order: dict[int, tuple[
     return (episode_id not in carded, *order.get(show.library_id, (False, len(order))), show.id)
 
 
-def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> dict:
-    """Match every show and episode FrameTxt has to `server`'s catalog and keep `episode_link` up to date.
+@dataclass
+class Found:
+    """FrameTxt's episodes on another server."""
 
-    Every copy of a show there gets the card (Tofa's TV and 4K libraries are two shows). When FrameTxt has the
-    same series twice (Plex's TV and TV 4K libraries), an episode there gets the card of one of them: one that has
-    a card, then the library that isn't 4K (Dexter, Dec 4, 2026), then the first library by name. A library there that's
-    mapped to one of the main server's only gets that one's cards (`_gets`). A link whose
-    item now belongs to another of FrameTxt's episodes moves to it, keeping its backup of the original. A card there
-    that the mapping rules out stays until the right one has been sent to the main server.
-    Links that weren't found again go, unless something was sent there through them.
+    wants: dict[str, list[tuple[tuple, int, str, EpisodeInfo]]]  # item there -> (rank, episode id, library there, item), best first
+    library_of: dict[int, int]  # each episode's library on the main server
+    missing: list[dict]  # shows with cards that weren't found, and why
+    shows: int  # shows with cards that were found, of `of_shows`
+    of_shows: int
 
-    Also keeps the server's list of shows with cards that weren't found, and why (`missing_list`)."""
-    stamp = utcnow()
-    # The first read of a server, or after its mapping was checked, sends nothing by itself ("Send N cards" does)
-    first = server.last_sync_at is None or server.mapping_check != ""
-    if server.mapping_check == "done":
-        server.mapping_check = ""
+
+def find_items(db: Session, server: MediaServer, catalog: contents.Catalog) -> Found:
+    """Every item there that could have a card of FrameTxt's, and whose, going by which libraries get which cards."""
     there = _Catalog(catalog)
     by_hand = hand_matches(db, server.id)
     main = current_server(db)
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))}
-    order, gets, sent = _library_order(db), _gets(db, server.id), _sent_episodes(db)
+    order, gets = _library_order(db), _gets(db, server.id)
     carded = set(db.scalars(select(Episode.id).join(Card, Card.episode_id == Episode.id)))
     shows = list(db.scalars(select(Show).order_by(Show.title)))
 
@@ -337,13 +334,39 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
             missing.append({"show_id": show.id, "title": show.title, "year": show.year, "library": lib.title if lib else None,
                             "reason": "episodes", "cards": len(not_there), "by_hand": show.id in by_hand,
                             "episodes": [_code(ep) for ep in sorted(not_there, key=lambda e: (e.season, e.number or 0))[:12]]})
+    for options in wants.values():
+        options.sort(key=lambda o: o[0])
+    return Found(wants, library_of, missing, found_shows, carded_shows)
+
+
+def update_links(db: Session, server: MediaServer, catalog: contents.Catalog) -> dict:
+    """Match every show and episode FrameTxt has to `server`'s catalog and keep `episode_link` up to date.
+
+    Every copy of a show there gets the card (Tofa's TV and 4K libraries are two shows). When FrameTxt has the
+    same series twice (Plex's TV and TV 4K libraries), an episode there gets the card of one of them: one that has
+    a card, then the library that isn't 4K (Dexter, Dec 4, 2026), then the first library by name. A library there that's
+    mapped to one of the main server's only gets that one's cards (`_gets`). A link whose
+    item now belongs to another of FrameTxt's episodes moves to it, keeping its backup of the original. A card there
+    that the mapping rules out stays until the right one has been sent to the main server.
+    Links that weren't found again go, unless something was sent there through them.
+
+    Also keeps the server's list of shows with cards that weren't found, and why (`missing_list`)."""
+    stamp = utcnow()
+    # The first read of a server, or after its mapping was checked, sends nothing by itself ("Send N cards" does)
+    first = server.last_sync_at is None or server.mapping_check != ""
+    if server.mapping_check == "done":
+        server.mapping_check = ""
+    found = find_items(db, server, catalog)
+    wants, library_of, missing = found.wants, found.library_of, found.missing
+    gets, sent = _gets(db, server.id), _sent_episodes(db)
+    carded = set(db.scalars(select(Card.episode_id)))
 
     existing = {link.remote_id: link for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server.id))}
     linked: set[int] = set()
     fresh: set[int] = set()  # episodes with an item there that's new since the last sync, or moved to them
     moved = 0
     for remote_id, options in wants.items():
-        _, ep_id, key, other = min(options, key=lambda o: o[0])
+        _, ep_id, key, other = options[0]
         link = existing.get(remote_id)
         if link is None:
             link = EpisodeLink(episode_id=ep_id, server_id=server.id, remote_id=remote_id)
@@ -377,7 +400,7 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
     if moved:
         log.info("%s: %d items there now get the card of another copy of their episode in FrameTxt", server.name, moved)
     return {
-        "linked": len(linked), "items": len(wants), "shows": found_shows, "of_shows": carded_shows,
+        "linked": len(linked), "items": len(wants), "shows": found.shows, "of_shows": found.of_shows,
         "missing": len(missing), "covered": len(covered & carded), "fresh": sorted(fresh),
     }
 
@@ -442,7 +465,7 @@ def _sync_extras(job_id: int | None, say: Callable[[str], None]) -> list[dict]:
         try:
             with session_scope() as db:
                 client = client_for(db, db.get(MediaServer, server_id))
-            catalog = switch.read_catalog(client)
+            catalog = contents.read_catalog(client)
             with session_scope() as db:
                 server = db.get(MediaServer, server_id)
                 if server is None:

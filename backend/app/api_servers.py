@@ -4,12 +4,10 @@ Jellyfin (step 1b of docs/MediaServers-Plan.md), Emby (step 2) and Tofa (step 3)
 in with an admin's password, Quick Connect (Jellyfin only), or an API key (the only way for Tofa). FrameTxt keeps
 only the token the server gives back; a password is sent to the server once and never stored or logged.
 
-One server is the main one. Connecting a different server than the main one replaces it: shows found
-on the new server keep their cards (servers/switch.py), the rest are deleted. These routes refuse with
-409 and say what would happen (`replacing`, with `keep` once the new server has been read) unless the
-request says `replace: true`.
+One server is the main one, connected by setup. Once something from it is in FrameTxt these routes refuse to connect
+another or the same one again (`servers.can_connect`): api_server_edit.py changes it, and asks for the password.
 
-With `extra: true` it's to be another one that gets every card too (servers/links.py, step 4); nothing is replaced.
+With `extra: true` it's to be another one that gets every card too (servers/links.py, step 4).
 Signing in saves nothing yet: it answers with the server's libraries and which of the main server's each goes with
 (servers/pairs.py), and `POST /api/servers/adding/{id}` adds it with what was chosen, or `DELETE` drops it.
 `GET /api/servers` lists the others, `DELETE /api/servers/{id}` removes one.
@@ -66,12 +64,6 @@ def _lib_out(db: Session, lib: Library, found: dict[str, dict]) -> dict[str, Any
     return {"id": lib.id, "title": lib.title, "enabled": lib.enabled, "auto_apply": lib.auto_apply, "spoiler_safe": lib.spoiler_safe, "show_count": count}
 
 
-def _guard(db: Session, kind: str, server_uid: str, replace: bool, catalog=None) -> None:
-    gone = servers.replacing(db, kind, server_uid, catalog)
-    if gone is not None and not replace:
-        raise HTTPException(409, {"message": servers.replace_message(gone, servers.label(kind)), "replacing": gone})
-
-
 def _tofa_info(base_url: str, client_id: str, timeout: float = 15.0) -> dict[str, Any]:
     return tofa.public_info(base_url, timeout)
 
@@ -90,7 +82,7 @@ def _kind(kind: str):
     return _KINDS[kind]
 
 
-def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, replace: bool, extra: bool = False, signed_in: bool = False) -> dict[str, Any]:
+def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, extra: bool = False, signed_in: bool = False) -> dict[str, Any]:
     """`signed_in`: the token is from a sign-in made just now, not a key the owner made."""
     client = _kind(kind)[0](base_url, token, settings_store.client_identifier(db), timeout=_timeout())
     ident = client.identity()  # proves the token works
@@ -98,18 +90,12 @@ def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, 
     if extra:
         return hold(db, client, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version, signed_in=signed_in)
     client.tv_libraries()  # admin only: refuses (403) before anything is saved
-    catalog = servers.catalog_for_switch(db, kind, ident.server_uid, client)
-    _guard(db, kind, ident.server_uid, replace, catalog)
-    server = servers.save_server(
-        db, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version,
-        catalog=catalog,
-    )
+    server = servers.save_server(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version)
     libs = servers.refresh_libraries(db, server, client)
     log.info("Connected to %s %s at %s (%d TV libraries)", client.label, name, addresses.shown(base_url), len(libs))
     return {
         "server": {"kind": server.kind, "label": client.label, "name": server.name, "base_url": addresses.shown(server.base_url), "version": server.version},
         "libraries": [_lib_out(db, lib, {}) for lib in libs],
-        "switched": server.switched,
     }
 
 
@@ -120,26 +106,23 @@ class ServerAddress(BaseModel):
 class ServerPassword(ServerAddress):
     username: str = Field(min_length=1, max_length=200)
     password: str = Field(default="", max_length=500)
-    replace: bool = False
     extra: bool = False  # add it as another server that gets every card, instead of the main one
 
 
 class ServerApiKey(ServerAddress):
     api_key: str = Field(min_length=8, max_length=200)
-    replace: bool = False
     extra: bool = False
 
 
 class JellyfinQuickConnect(ServerAddress):
     secret: str = Field(min_length=1, max_length=200)
-    replace: bool = False
     extra: bool = False
 
 
 @router.post("/{kind}/check")
 def server_check(kind: str, body: ServerAddress, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Is there a Jellyfin, Emby or Tofa server at this address? Its name and version, whether Quick Connect
-    is on (Jellyfin only), and what connecting it would replace. Needs no sign-in."""
+    """Is there a Jellyfin, Emby or Tofa server at this address? Its name and version, and whether
+    Quick Connect is on (Jellyfin only). Needs no sign-in."""
     _client, public_info, _sign_in = _kind(kind)
     base = _base_url(body.base_url)
     cid = settings_store.client_identifier(db)
@@ -149,7 +132,6 @@ def server_check(kind: str, body: ServerAddress, db: Session = Depends(get_db)) 
         "name": info.get("ServerName") or servers.label(kind),
         "version": info.get("Version"),
         "quick_connect": kind == "jellyfin" and jellyfin.quick_connect_enabled(base, cid, timeout=_timeout()),
-        "replacing": servers.replacing(db, kind, str(info["Id"])),
     }
 
 
@@ -164,15 +146,15 @@ def server_password(kind: str, body: ServerPassword, db: Session = Depends(get_d
     if body.extra:
         servers.can_add(db, kind, uid)  # before signing in: a new sign-in from FrameTxt ends the one that's in use
     else:
-        _guard(db, kind, uid, body.replace)
+        servers.can_connect(db)
     signed = sign_in(base, cid, body.username, body.password, timeout=_timeout())
-    return _connect(db, kind=kind, base_url=base, token=signed.token, replace=body.replace, extra=body.extra, signed_in=True)
+    return _connect(db, kind=kind, base_url=base, token=signed.token, extra=body.extra, signed_in=True)
 
 
 @router.post("/{kind}/api-key")
 def server_api_key(kind: str, body: ServerApiKey, db: Session = Depends(get_db)) -> dict[str, Any]:
     _kind(kind)
-    return _connect(db, kind=kind, base_url=_base_url(body.base_url), token=body.api_key.strip(), replace=body.replace, extra=body.extra)
+    return _connect(db, kind=kind, base_url=_base_url(body.base_url), token=body.api_key.strip(), extra=body.extra)
 
 
 @router.post("/jellyfin/quick-connect")
@@ -186,10 +168,12 @@ def jellyfin_quick_connect_finish(body: JellyfinQuickConnect, db: Session = Depe
     base, cid = _base_url(body.base_url), settings_store.client_identifier(db)
     if body.extra:
         servers.can_add(db, "jellyfin", str(jellyfin.public_info(base, cid, timeout=_timeout())["Id"]))
+    else:
+        servers.can_connect(db)
     signed = jellyfin.quick_connect_finish(base, cid, body.secret, timeout=_timeout())
     if signed is None:
         return {"authorized": False}
-    return {"authorized": True, **_connect(db, base_url=base, token=signed.token, replace=body.replace, extra=body.extra, signed_in=True)}
+    return {"authorized": True, **_connect(db, base_url=base, token=signed.token, extra=body.extra, signed_in=True)}
 
 
 # -- the other servers that get every card (step 4) --------------------------------------------

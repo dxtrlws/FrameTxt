@@ -72,7 +72,7 @@ def client(monkeypatch, fake_plex):
 
     fake_plex.real_posters = True
     real_start, real_check = sync.start_sync, aura.start_check
-    monkeypatch.setattr(sync, "start_sync", lambda reason="manual": real_start(reason, background=False))
+    monkeypatch.setattr(sync, "start_sync", lambda reason="manual", **kw: real_start(reason, background=False, **kw))
     monkeypatch.setattr(aura, "start_check", lambda: real_check(background=False))
     with TestClient(main.app) as c:
         yield c

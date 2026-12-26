@@ -9,9 +9,12 @@ export async function send({ page, base, expect }, method, path, data) {
   return r.json();
 }
 
-/** Makes the fake Plex the main server, with its first library on, and reads it. */
+/** Makes the fake Plex the main server, with its first library on, and reads it. Setup only takes another server while no
+ * library is on, so the test server's goes off first. */
 export async function connectPlex(t) {
-  await send(t, "POST", "/api/plex/manual", { base_url: t.servers.plex, token: PLEX_TOKEN, replace: true });
+  const before = await send(t, "GET", "/api/libraries");
+  await send(t, "PUT", "/api/libraries", { libraries: before.libraries.map((l) => ({ id: l.id, enabled: false })) });
+  await send(t, "POST", "/api/plex/manual", { base_url: t.servers.plex, token: PLEX_TOKEN });
   const { libraries } = await send(t, "GET", "/api/libraries");
   await send(t, "PUT", "/api/libraries", { libraries: [{ id: libraries[0].id, enabled: true }] });
   await sync(t);
@@ -20,4 +23,16 @@ export async function connectPlex(t) {
 export async function sync(t) {
   await send(t, "POST", "/api/sync");
   await t.expect.poll(async () => (await send(t, "GET", "/api/sync")).job.status).toBe("succeeded");
+}
+
+/** Gives every episode of a show a card, by its title. */
+export async function layOut(t, title) {
+  const { shows } = await send(t, "GET", "/api/shows");
+  const show = shows.find((s) => s.title === title);
+  await send(t, "POST", `/api/shows/${show.id}/layout`, {});
+  const waiting = async () => {
+    const { queue, review_count } = await send(t, "GET", "/api/status");
+    return queue.queued + queue.running + (review_count ? 0 : 1);
+  };
+  await t.expect.poll(waiting, { timeout: 60_000 }).toBe(0);
 }

@@ -84,9 +84,6 @@ class MediaServer(Base):
         """Nothing is sent there until its library mapping is checked."""
         return self.role != "main" and self.mapping_check == "needed"
 
-    # Not stored: what connecting this server kept from the one it replaced (servers.save_server).
-    switched = None
-
 
 class Library(Base):
     """A TV library on a media server. Only the main server's have shows here (`shows`); of another server's, the last
@@ -303,6 +300,9 @@ class Still(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
+ANOTHER_CARD = 0  # in `Card.applied_version_id`
+
+
 class Theme(Base):
     __tablename__ = "theme"
 
@@ -329,6 +329,7 @@ class Card(Base):
     # artist (FrameTxt's card is kept while an artist's card from AURA is on the server)
     status: Mapped[str] = mapped_column(String(20), default="none", nullable=False, index=True)
     current_version_id: Mapped[int | None] = mapped_column(Integer)
+    # 0 (`ANOTHER_CARD`): the server shows another of FrameTxt's cards for this episode, so it needs sending.
     applied_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_at: Mapped[datetime | None] = mapped_column(DateTime)
     # The thumbnail path Plex gave the upload; if Plex later shows another one, something changed it.

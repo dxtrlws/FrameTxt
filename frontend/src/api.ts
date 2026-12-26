@@ -6,22 +6,31 @@ import type { CardDoc } from "./card/doc";
 export class ApiError extends Error {
   status: number;
   kind?: string;
-  /** Set on a 409 from a connect route: the connected server that connecting would replace. */
-  replacing?: Replacing;
   /** Set on a 409 from saving a server's libraries: how many cards there it replaces, to agree to. */
   replaces?: number;
-  constructor(status: number, message: string, kind?: string, replacing?: Replacing) {
+  /** Set on a 409 from making a server the main one: what would happen now, to agree to again. */
+  plan?: MainPlan;
+  constructor(status: number, message: string, kind?: string) {
     super(message);
     this.status = status;
     this.kind = kind;
-    this.replacing = replacing;
   }
 }
 
-/** What connecting another server would replace. `keep` (once the new server has been read): cards of shows
- * found on it are kept and need sending again; the rest are deleted. */
-export type Replacing = { name: string; kind: string; label: string; cards: number; sent: number; keep?: SwitchKeep };
-export type SwitchKeep = { cards: number; shows: number; lost_cards: number; lost_shows: string[]; lost_show_count: number };
+/** What making another server the main one would do with FrameTxt's cards: how many are kept (`there`: on it already and
+ * stay sent) and deleted. `missing`: shows it doesn't have. `fewer`: shows it has fewer copies of than there are cards for.
+ * `left`: cards in its libraries that are off, which FrameTxt forgets. */
+export type MainPlan = {
+  kept: number;
+  there: number;
+  to_send: number;
+  deleted: number;
+  left: number;
+  missing: string[];
+  missing_count: number;
+  fewer: string[];
+  fewer_count: number;
+};
 
 /** Every request carries this header; FrameTxt refuses changes without it (another site can't add it). */
 export const FRAMETXT_HEADER = { "X-FrameTxt": "1" };
@@ -50,8 +59,9 @@ async function send(method: string, url: string, body?: unknown): Promise<{ resp
     checkSignedIn(resp, data);
     const d = data.detail;
     const detail = typeof d === "string" ? d : typeof d?.message === "string" ? d.message : `Request failed (${resp.status})`;
-    const error = new ApiError(resp.status, detail, data.kind, d && typeof d === "object" && d.replacing ? (d.replacing as Replacing) : undefined);
+    const error = new ApiError(resp.status, detail, data.kind);
     if (typeof d?.replaces === "number") error.replaces = d.replaces;
+    if (d?.plan) error.plan = d.plan as MainPlan;
     throw error;
   }
   return { resp, text };
@@ -201,7 +211,6 @@ export type JellyfinCheck = {
   name: string;
   version: string | null;
   quick_connect: boolean;
-  replacing: Replacing | null;
 };
 
 /** What a connect route gives back. */
@@ -261,7 +270,7 @@ export type MissingShow = {
 
 export type ShowThere = { id: string; title: string; year: number | null; library: string; tmdb_id: number | null };
 
-export type Connected = { libraries: LibraryInfo[]; switched?: (SwitchKeep & { to_send: number }) | null };
+export type Connected = { libraries: LibraryInfo[] };
 
 export type EpisodeRow = {
   id: number;

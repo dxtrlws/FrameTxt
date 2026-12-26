@@ -963,3 +963,102 @@ def test_an_item_that_goes_away_there(bare):
     s.tofa.episodes[:] = [e for e in s.tofa.episodes if e["id"] != uid(100 + s.m)]
     s.sync()
     assert next(o for o in _row(s)["others"] if o["kind"] == "tofa")["found"] is False
+
+
+# -- after another server became the main one --------------------------------------------------------------
+
+
+def _make_main(s, kind="tofa"):
+    from unittest.mock import patch
+
+    plan = s.client.post(f"/api/servers/{s.ids[kind]}/main/preview").json()
+    agreed = {k: plan[k] for k in ("kept", "there", "to_send", "deleted")}
+    with patch("app.api_server_edit.confirm_password"):  # nobody signs in here; test_make_main.py does
+        r = s.client.post(f"/api/servers/{s.ids[kind]}/main", json={"password": "x", "agreed": agreed})
+    assert r.status_code == 200, r.text
+
+
+def _main_state(s):
+    got = s.client.get(f"/api/shows/{s.show}").json()
+    return next(e for x in got["seasons"] for e in x["episodes"] if e["id"] == s.ep)["main"]["state"]
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_the_new_main_server_shows_the_artists_card(s, mode):
+    s.aura_has(mode=mode)
+    s.on_tofa()
+    s.sync()
+    assert s.states()["tofa"] == "artist" and s.status() == "applied"
+    theirs = s.tofa.picture(uid(100 + s.n))
+    _make_main(s)
+    assert _main_state(s) == "artist"
+    assert s.status() == ("artist" if mode == "wins" else "needs_review")
+    s.client.post("/api/ready/send")
+    s.client.post(f"/api/shows/{s.show}/apply", json={})
+    _drain()
+    assert s.tofa.picture(uid(100 + s.n)) == theirs
+
+
+def test_the_artists_card_stays_on_the_old_main_server(s):
+    s.aura_has(mode="ask")
+    s.plex.change_thumb(f"10{s.n}", s.theirs)
+    s.aura.show([(1, s.n)], downloaded="2099-01-01T00:00:00Z", modified=OLD)
+    s.sync()
+    assert s.status() == "stale" and _main_state(s) == "artist"
+    _make_main(s)
+    assert _servers(s.client, s.card)["plex"]["state"] == "artist"
+    s.client.put(f"/api/servers/{_servers(s.client, s.card)['plex']['server_id']}", json={"checked": True})
+    s.client.post(f"/api/shows/{s.show}/apply", json={})
+    s.client.post(f"/api/servers/{_servers(s.client, s.card)['plex']['server_id']}/send")
+    _drain()
+    assert s.plex.uploads[s.plex.episode(f"10{s.n}")["thumb"]] == s.theirs
+
+
+def test_libraries_with_other_names_still_get_their_artists_cards(s):
+    """AURA keeps calling the library what the old main server does."""
+    from faketofa import LIBRARY_ID
+
+    s.tofa.library_names[LIBRARY_ID] = "Series"
+    s.aura_has(mode="ask")
+    s.sync()
+    s.on_tofa()
+    s.sync()
+    assert s.states()["tofa"] == "artist"
+    _make_main(s)
+    s.sync()
+    assert _main_state(s) == "artist", "found again by a sync with the new main server"
+    assert s.client.get(f"/api/shows/{s.show}").json()["aura"]["sets"] == 1
+
+
+def test_a_card_that_waits_for_a_pick_still_waits(s):
+    """The artist's card covered it on the old main server, and nothing of FrameTxt's is on the new one."""
+    s.aura_has(mode="ask")
+    s.client.post(f"/api/cards/{s.card}/restore")
+    _drain()
+    s.plex.change_thumb(f"10{s.n}", s.theirs)
+    s.aura.show([(1, s.n)], downloaded="2099-01-01T00:00:00Z", modified=OLD)
+    s.sync()
+    assert s.status() == "needs_review" and _main_state(s) == "artist"
+    before = s.tofa.picture(uid(100 + s.n))
+    _make_main(s)
+    assert s.status() == "needs_review"
+    s.client.post("/api/ready/send")
+    _drain()
+    assert s.tofa.picture(uid(100 + s.n)) == before
+
+
+def test_a_card_nobody_picked_isnt_ready_to_send_after_it(s):
+    """It was sent before the artist's card came to the old main server, and is gone from the new one."""
+    s.aura_has(mode="ask")
+    s.plex.change_thumb(f"10{s.n}", s.theirs)
+    s.aura.show([(1, s.n)], downloaded="2099-01-01T00:00:00Z", modified=OLD)
+    s.sync()
+    assert s.status() == "stale"
+    from app.db import session_scope
+    from app.models import EpisodeLink
+
+    with session_scope() as db:
+        for link in db.query(EpisodeLink).filter_by(server_id=s.ids["tofa"]):
+            link.state, link.sent_version_id, link.sent_thumb = "", None, None
+    _make_main(s)
+    assert s.status() == "needs_review"

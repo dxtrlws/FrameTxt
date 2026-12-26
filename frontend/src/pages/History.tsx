@@ -68,6 +68,13 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: `Updated connection to ${d.name}`, note: d.url };
     case "server_replaced":
       return { title: `Switched server from ${d.old} to ${d.new}` };
+    case "main_server_changed":
+      return {
+        title: `Made ${d.new} the main server instead of ${d.old}`,
+        note: [`${fmt(d.kept_cards)} ${d.kept_cards === 1 ? "card" : "cards"} kept`, d.to_send ? `${d.to_send} to send` : null, d.lost_cards ? `${d.lost_cards} deleted${d.lost_shows?.length ? ` (${d.lost_shows.join(", ")})` : ""}` : null]
+          .filter(Boolean)
+          .join(" · "),
+      };
     case "signed_in":
       if (e.entity_type === "plex_account") return { title: "Signed in with Plex" };
       return { title: d.new ? "Signed in from a new browser" : "Signed in", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };

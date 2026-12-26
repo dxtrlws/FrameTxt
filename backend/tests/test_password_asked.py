@@ -29,6 +29,7 @@ ASKS = {
     "POST /api/data/start-over": {"confirm": "start over"},
     "POST /api/data/export": {},
     "PUT /api/servers/{server_id:int}/connection": {"base_url": "http://elsewhere.example"},
+    "POST /api/servers/{server_id:int}/main": {"agreed": {"kept": 0, "there": 0, "to_send": 0, "deleted": 0}},
 }
 
 # Doesn't need to.
@@ -103,6 +104,7 @@ DOESNT = {line.strip() for line in """
     DELETE /api/servers/adding/{adding}
     PUT /api/servers/{server_id:int}/match
     POST /api/servers/{server_id:int}/test
+    POST /api/servers/{server_id:int}/main/preview
     POST /api/servers/{server_id:int}/send
     PUT /api/settings/display
     PUT /api/settings/local-thumbs

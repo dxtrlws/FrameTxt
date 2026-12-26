@@ -53,8 +53,8 @@ export function EditServer({
   mainLibraries?: ServerLibrary[];
   onSaved: (server: MediaServerRow, needsSync: boolean) => Promise<void>;
   onClose: () => void;
-  /** Left of Cancel and Save. */
-  footer?: ReactNode;
+  /** Left of Cancel and Save. `changed`: something isn't saved yet. */
+  footer?: (changed: boolean) => ReactNode;
 }) {
   const id = useId();
   const [name, setName] = useState(server.name);
@@ -305,9 +305,11 @@ export function EditServer({
             <p className="min-w-0 flex-1 basis-60 text-[13px] leading-[19px] text-stale-soft">
               {lost.length > 0
                 ? `The library ${lost.map((l) => l.title).join(" and ")} got cards from is gone. Choose where cards come from now and save. Nothing is sent to ${server.name} until you do.`
-                : `Check where each library gets its cards from. Nothing is sent to ${server.name} until you do.`}
+                : server.libraries.some((l) => l.enabled && l.source_lost)
+                  ? `Nothing is sent to ${server.name} until you save.`
+                  : `Your main server changed, so FrameTxt filled these in again. Nothing is sent to ${server.name} until you check them.`}
             </p>
-            {!lost.length && (
+            {!server.libraries.some((l) => l.enabled && l.source_lost) && (
               <Button
                 type="button"
                 variant="primary"
@@ -356,7 +358,7 @@ export function EditServer({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2.5 px-5 py-4 max-md:[&>*]:min-w-[40%] max-md:[&>*]:flex-1">
-        {footer}
+        {footer?.(changed)}
         <span className="hidden flex-1 md:block" />
         <Button type="button" onClick={onClose} disabled={busy === "save"}>
           Cancel

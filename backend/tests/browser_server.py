@@ -41,7 +41,7 @@ def _settings(data: Path, static: Path) -> None:
             del os.environ[name]
     os.environ.update({
         "FRAMETXT_CONFIG": str(data / "config"), "FRAMETXT_ASSETS": str(data / "assets"), "FRAMETXT_MEDIA": str(data / "media"),
-        "FRAMETXT_STATIC": str(static), **QUIET,
+        "FRAMETXT_STATIC": str(static), **QUIET, "FRAMETXT_WORKERS": "1",
     })
 
 

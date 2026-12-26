@@ -251,10 +251,10 @@ def test_refusals(client, fake_plex, fake_tofa):
     # The main server can't be added again as another one
     again = add_server(client, "/api/plex/manual", {"base_url": fake_plex.url, "token": PLEX_TOKEN})
     assert again.status_code == 409 and "main server" in again.json()["detail"]
-    # Another server can't then be connected as the main one (that would replace Plex with it)
+    # Another server can't then be connected as the main one (that's Make main)
     add_server(client, "/api/servers/tofa/api-key", {"base_url": fake_tofa.url, "api_key": TOFA_TOKEN})
-    swap = client.post("/api/servers/tofa/api-key", json={"base_url": fake_tofa.url, "api_key": TOFA_TOKEN, "replace": True})
-    assert swap.status_code == 409 and "Remove it" in swap.json()["detail"]
+    swap = client.post("/api/servers/tofa/api-key", json={"base_url": fake_tofa.url, "api_key": TOFA_TOKEN})
+    assert swap.status_code == 409 and "Make main" in swap.json()["detail"]
     # The main server can't be removed here
     main_id = client.get("/api/servers").json()["main"]["id"]
     assert client.delete(f"/api/servers/{main_id}").status_code == 404

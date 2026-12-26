@@ -65,7 +65,7 @@ def _send(client, card_id):
 def test_emby_and_jellyfin_are_told_apart(client, fake_emby, fake_jellyfin):
     """Each check says when the address is the other server, so the user picks the right one."""
     emby = client.post("/api/servers/emby/check", json={"base_url": fake_emby.url}).json()
-    assert (emby["name"], emby["quick_connect"], emby["replacing"]) == ("Fake Emby", False, None)
+    assert (emby["name"], emby["quick_connect"]) == ("Fake Emby", False)
     wrong = client.post("/api/servers/jellyfin/check", json={"base_url": fake_emby.url})
     assert wrong.status_code == 404 and "choose Emby" in wrong.json()["detail"]
     wrong = client.post("/api/servers/emby/check", json={"base_url": fake_jellyfin.url})

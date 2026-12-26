@@ -4,6 +4,9 @@
 address and how FrameTxt signs in: it asks for the FrameTxt password, as whoever changes the address decides where cards
 come from and go to. `POST …/test` tries an address and sign-in without saving anything.
 
+`POST …/main` makes another server the main one (servers/swap.py), once the owner agreed to what `…/main/preview` says
+happens. It asks for the password too.
+
 It has to stay the same server (`server_uid`), which is asked before any key or password is sent there. The saved key
 only goes to the address it was saved for, so a new address needs a new sign-in.
 """
@@ -19,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import addresses, crypto, events, servers, settings_store, worker
+from . import addresses, crypto, events, servers, settings_store, sync, worker
 from .api_auth import WithPassword, confirm_password
 from .api_servers import server_out
 from .config import get_settings
@@ -27,7 +30,7 @@ from .db import get_db, write_alone, write_alone_afresh
 from .models import Card, Library, MediaServer
 from .plex.account import PlexAccount
 from .plex.client import PlexClient
-from .servers import emby, jellyfin, links, tofa
+from .servers import contents, emby, jellyfin, links, swap, tofa
 from .servers.plex import PlexServerClient
 
 router = APIRouter(prefix="/api/servers")
@@ -287,3 +290,66 @@ def edit_connection(server_id: int, body: EditConnection, request: Request, db: 
     events.log(db, "plex_server", "server_updated", server.id, name=server.name, url=addresses.shown(base))
     db.commit()
     return {"server": server_out(db, server)}
+
+
+# -- Make main ------------------------------------------------------------------------------
+
+
+class Agreed(BaseModel):
+    """What the owner was told happens."""
+
+    kept: int
+    there: int
+    to_send: int
+    deleted: int
+
+
+class MakeMain(WithPassword):
+    agreed: Agreed
+
+
+def _new_main(db: Session, server_id: int) -> MediaServer:
+    server = _find(db, server_id)
+    if server.role == "main":
+        raise HTTPException(409, f"{server.name} is your main server already")
+    if server.held:
+        raise HTTPException(409, f"Check {server.name}'s library mapping first")
+    return server
+
+
+def _read_all(db: Session, server_id: int) -> contents.Catalog:
+    """Everything on the server that's to be the main one. Nothing is held open meanwhile."""
+    client = servers.client_for(db, _new_main(db, server_id))
+    with swap.quiet(db):
+        db.commit()
+    return contents.read_catalog(client)
+
+
+@router.post("/{server_id:int}/main/preview")
+def preview_main(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """What making this server the main one would do. Changes nothing."""
+    try:
+        catalog = _read_all(db, server_id)
+        return swap.plan(db, _new_main(db, server_id), catalog).out()
+    except swap.Busy as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{server_id:int}/main")
+def make_main(server_id: int, body: MakeMain, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Make this the main server, and the main one another server. 409 with `plan` when it isn't what was agreed to any more."""
+    confirm_password(request, db, body.password)
+    try:
+        catalog = _read_all(db, server_id)
+        write_alone_afresh(db)
+        with swap.quiet(db):
+            server = _new_main(db, server_id)
+            plan = swap.plan(db, server, catalog)
+            if Agreed(**{k: getattr(plan, k) for k in Agreed.model_fields}) != body.agreed:
+                raise HTTPException(409, {"message": "This changed since you looked. Check the numbers again.", "plan": plan.out()})
+            swap.make(db, server, catalog, plan)
+            db.commit()
+    except swap.Busy as exc:
+        raise HTTPException(409, str(exc)) from exc
+    sync.start_sync("main server changed", again_if_running=True)
+    return {"server": server_out(db, _find(db, server_id)), "plan": plan.out()}

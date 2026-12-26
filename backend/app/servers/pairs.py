@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .. import settings_store
 from ..models import Library, Show
-from . import current_server, switch
+from . import contents, current_server
 from .base import LibraryInfo, ShowInfo
 from .links import LIB_4K, _Catalog, hand_matches
 
@@ -34,7 +34,7 @@ def find(db: Session, libraries: list[LibraryInfo], shows: dict[str, list[ShowIn
     by_library: dict[int, list[Show]] = {lib.id: [] for lib in mains}
     for show in db.scalars(select(Show).where(Show.library_id.in_(by_library))):
         by_library[show.library_id].append(show)
-    catalog = _Catalog(switch.Catalog(libraries, shows, {}))
+    catalog = _Catalog(contents.Catalog(libraries, shows, {}))
     by_hand = hand_matches(db, server_id) if server_id is not None else {}
 
     out = {}

@@ -434,18 +434,29 @@ def creator_of(cover: Cover, show: Show, episodes: list[Episode]) -> str:
 _refresh_lock = threading.Lock()
 
 
+def _library_names(db: Session) -> dict[int, list[str]]:
+    """What each of the main server's libraries can be called in AURA: its own name, then what the libraries on other
+    servers that get its cards are called. AURA can still be reading one of those (a server that was the main one)."""
+    out: dict[int, list[str]] = {}
+    for lib in db.scalars(select(Library).order_by(Library.source_id.is_not(None), Library.title)):
+        out.setdefault(lib.source_id or lib.id, []).append(lib.title.casefold())
+    return out
+
+
 def _match(db: Session, saved: list[Saved]) -> tuple[dict[int, list[dict]], dict[int, dict]]:
     """AURA's shows and episodes as FrameTxt's: each show's sets, and each episode's card. A show is matched by
-    the server's own id, or else by TMDB id in the library of the same name; an episode by its numbers."""
+    the server's own id, or else by TMDB id in a library of that name (`_library_names`); an episode by its numbers."""
     by_key: dict[str, Saved] = {s.rating_key: s for s in saved if s.rating_key}
+    names = _library_names(db)
     by_tmdb: dict[tuple[str, str], Saved] = {(s.tmdb_id, s.library.casefold()): s for s in saved if s.tmdb_id}
     sets: dict[int, list[dict]] = {}
     wanted: dict[int, dict[tuple[int, int], dict]] = {}
-    for show, library in db.execute(select(Show, Library.title).join(Library, Library.id == Show.library_id)):
+    for show in db.scalars(select(Show)):
         found = by_key.get(show.remote_id)
         if found is not None and show.tmdb_id and found.tmdb_id and found.tmdb_id != str(show.tmdb_id):
             found = None  # the server reused the id for another show
-        found = found or (by_tmdb.get((str(show.tmdb_id), library.casefold())) if show.tmdb_id else None)
+        if found is None and show.tmdb_id:
+            found = next((s for name in names[show.library_id] if (s := by_tmdb.get((str(show.tmdb_id), name)))), None)
         if found is not None:
             sets[show.id] = found.sets
             wanted[show.id] = found.cards
