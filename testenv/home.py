@@ -185,6 +185,10 @@ def check(kind: str, port: int, step) -> str:
             if same(original, render):
                 raise Failed("the card looks like the picture that's there, so the check couldn't tell them apart")
             saved.keep(original, {"server_uid": uid, "remote_id": remote, "library": lib.key, "uploads": uploads(server, remote)})
+            # What was just saved could be another check's card, if that one put its original back in between
+            if not _back_now(server, remote, original):
+                saved.forget()  # nothing was sent
+                raise Failed("its picture changed just before the send. Run the check again")
             saved.card.write_bytes(render)
             try:
                 app.post(f"/cards/{card}/apply")

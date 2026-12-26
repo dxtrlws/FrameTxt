@@ -106,9 +106,10 @@ before=$(version)
 had=$(rows)
 
 start "$to"
-curl -sf -b "$work/cookies" "$url/api/auth/status" | grep -q '"signed_in":true' || fail "the browser was signed out"
+# Not grep -q: it stops reading at the first match, and pipefail then counts what wrote to it as failed
+curl -sf -b "$work/cookies" "$url/api/auth/status" | grep '"signed_in":true' >/dev/null || fail "the browser was signed out"
 send "$url/api/auth/login" || fail "the password doesn't work any more"
-about | grep -q '"up_to_date":true' || fail "the database wasn't updated"
+about | grep '"up_to_date":true' >/dev/null || fail "the database wasn't updated"
 has=$(rows) || fail "couldn't read the database"
 [ "$has" = "$had" ] || fail "rows were lost or added. Before: $(echo $had). After: $(echo $has)"
 curl -sf "$url/" >/dev/null || fail "the web page doesn't open"

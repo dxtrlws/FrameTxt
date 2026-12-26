@@ -25,9 +25,15 @@ python=${FRAMETXT_PYTHON:-}
 [ -x "$python" ] || python=$(command -v "$python" || command -v python3)
 ruff=$root/backend/.venv/bin/ruff
 [ -x "$ruff" ] || ruff=ruff
+shellcheck=$root/backend/.venv/bin/shellcheck
+[ -x "$shellcheck" ] || shellcheck=shellcheck
 
 secrets() { python3 scripts/scan_secrets.py HEAD && python3 scripts/scan_secrets.py; }  # pushed or not, then uncommitted
-lint() { "$ruff" check backend/app backend/tests scripts; }  # from the root, so ruff.toml counts
+lint() {  # from the root, so ruff.toml counts
+  set -o pipefail  # or no list of scripts would pass
+  "$ruff" check backend/app backend/tests scripts testenv &&
+    git ls-files -z --cached --others --exclude-standard '*.sh' .githooks | xargs -0 "$shellcheck" -x --severity=warning
+}
 backend() { cd backend && FRAMETXT_UPDATE_CHECK=0 "$python" -m pytest -q -n auto; }
 typecheck() { cd frontend && npm run typecheck; }
 build() { cd frontend && npm run build; }
