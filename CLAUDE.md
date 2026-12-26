@@ -63,8 +63,12 @@ Not obvious from the code:
 - Before every `git commit` and `git push`, run the `pii-secret-audit` skill. This repo is public. On BLOCK, stop and show Dexter the findings; don't commit or push until they're fixed and the audit has been run again.
   The push hook and GitHub also run `scripts/scan_secrets.py`, which only knows clear-cut patterns: passing it isn't the audit.
 - Git: work on a feature branch. When it's finished, run the `code-review` skill on it (its standards are in
-  `CODING_STANDARDS.md`) and fix what it finds, then Dexter tests, then it merges to `main`. End commit messages with a
-  `Co-Authored-By:` line for the model you are.
+  `CODING_STANDARDS.md`) and fix what it finds, then Dexter tests (below), then it merges to `main`. End commit messages
+  with a `Co-Authored-By:` line for the model you are.
+- Hand a change to the app over running, on real servers: `scripts/check.sh` only knows fake ones. Run
+  `testenv/servers.sh up` and `testenv/servers.sh check`, leave the servers up, and give Dexter the address `up` printed and
+  what to try there. It's ready to test when `check` passes and that page opens. If another worktree has the port, `up`
+  says which: ask him before stopping it.
 
 ## Agent skills
 
