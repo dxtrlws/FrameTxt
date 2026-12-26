@@ -1,4 +1,5 @@
-"""Sets up the test media servers and checks FrameTxt against them. Runs in the `tools` container (README.md).
+"""Sets up the test media servers and checks FrameTxt against them. Runs in the `tools` container, started by
+servers.sh (README.md). Someone's own servers are in home.py.
 
     setup    make the sample videos, finish each server's first-run setup, add the TV library, wait for the scan
     tofa     claim the Tofa server: prints a link to approve in your browser, then adds the library and an API key
@@ -40,8 +41,10 @@ URLS = {
     "tofa": "http://tofa:33333",
 }
 PLEX_TOKEN = "unclaimed-test"  # Plex isn't signed in, so any token does
-TOFA_KEY_FILE = Path("/testenv/data/tofa.key")  # made by the `tofa` command; TOFA_API_KEY in .env wins
-TOFA_SIGN_IN = Path("/testenv/data/tofa.sign-in")  # the owner's sign-in from the claim, only until the key is made
+CLIENT_ID = "frametxt-testenv"
+PLEX_CLIENT_ID = os.environ.get("FRAMETXT_PLEX_CLIENT_ID", "").strip() or CLIENT_ID  # the one every test copy uses
+TOFA_KEY_FILE = Path("/shared/tofa.key")  # made by the `tofa` command; TOFA_API_KEY in .env wins
+TOFA_SIGN_IN = Path("/shared/tofa.sign-in")  # the owner's sign-in from the claim, only until the key is made
 
 
 class Skip(Exception):
@@ -148,19 +151,22 @@ def client(kind: str):
 
     url = URLS[kind]
     if kind == "plex":
-        return PlexServerClient(PlexClient(url, PLEX_TOKEN, "frametxt-testenv"))
+        return PlexServerClient(PlexClient(url, PLEX_TOKEN, PLEX_CLIENT_ID))
     if kind == "tofa":
         return tofa.TofaClient(url, tofa_key())
     module, cls = (jellyfin, jellyfin.JellyfinClient) if kind == "jellyfin" else (emby, emby.EmbyClient)
-    return cls(url, module.sign_in_with_password(url, "frametxt-testenv", USER, PASSWORD).token, "frametxt-testenv")
+    return cls(url, module.sign_in_with_password(url, CLIENT_ID, USER, PASSWORD).token, CLIENT_ID)
 
 
 def tofa_key() -> str:
-    if not requests.get(f"{URLS['tofa']}/api/v1/auth/status", timeout=10).json().get("claimed"):
-        raise Skip("not claimed yet: run `docker compose run --rm tools tofa` (README.md, Tofa)")
+    status = requests.get(f"{URLS['tofa']}/api/v1/auth/status", timeout=10).json()
+    if not status.get("claimed"):
+        raise Skip("not claimed yet: run `testenv/servers.sh claim-tofa` (README.md, Tofa)")
+    if status.get("identity_recovery_required"):  # tofa.tv doesn't know it any more, and it may have lost its library
+        raise Skip("it was removed from its tofa.tv account: `testenv/servers.sh forget-tofa`, then `claim-tofa` (README.md, Tofa)")
     key = os.environ.get("TOFA_API_KEY", "").strip() or (TOFA_KEY_FILE.read_text().strip() if TOFA_KEY_FILE.exists() else "")
     if not key:
-        raise Skip("no API key: make one in Tofa and put TOFA_API_KEY=... in testenv/.env (README.md, Tofa)")
+        raise Skip(f"no API key: make one in Tofa and put TOFA_API_KEY=... in {os.environ.get('TESTENV_SHARED')}/.env (README.md, Tofa)")
     return key
 
 
@@ -172,8 +178,8 @@ def claim_tofa() -> int:
     if status.get("claimed"):
         if TOFA_SIGN_IN.exists():  # claimed by an earlier run that didn't get as far as the key
             return finish_tofa(api, TOFA_SIGN_IN.read_text().strip())
-        print("Tofa is claimed already.")
-        return 0
+        print("Tofa is claimed already. To claim it again: testenv/servers.sh forget-tofa first.")
+        return 1
     session = requests.Session()  # the claim belongs to this session's cookie
     code = ok(session.post(f"{api}/cloud/claim", json={"server_name": "FrameTxt test"}, timeout=30)).json()["code"]
     print("Open this in your browser within 10 minutes and sign in with your tofa.tv account:\n\n"
@@ -217,7 +223,7 @@ def finish_tofa(api: str, token: str) -> int:
         return 1
     save_private(TOFA_KEY_FILE, key)
     TOFA_SIGN_IN.unlink(missing_ok=True)
-    print("Made an API key and saved it in testenv/data/tofa.key. Now run setup, then check.")
+    print("Made an API key and saved it in the shared folder.")
     return 0
 
 
@@ -245,11 +251,11 @@ def setup_emby(url: str) -> None:
     from app.servers import emby
 
     try:
-        emby.sign_in_with_password(url, "frametxt-testenv", USER, PASSWORD)
+        emby.sign_in_with_password(url, CLIENT_ID, USER, PASSWORD)
     except emby.JellyfinError as exc:  # this Emby made the user without its password (maybe in an earlier run)
         if exc.kind != "unauthorized":
             raise
-        signed = emby.sign_in_with_password(url, "frametxt-testenv", USER, "")
+        signed = emby.sign_in_with_password(url, CLIENT_ID, USER, "")
         ok(requests.post(f"{url}/Users/{signed.user_id}/Password", json={"CurrentPw": "", "NewPw": PASSWORD},
                          headers={"X-Emby-Token": signed.token}, timeout=30))
 
@@ -272,6 +278,12 @@ def add_library(kind: str, server) -> None:
         raise Skip(f"add a TV library in Tofa for the folder {MEDIA}, then run setup again")
 
 
+def scanning(kind: str, server) -> bool:
+    """Whether Jellyfin or Emby is reading its libraries now."""
+    tasks = server.session.get(f"{URLS[kind]}/ScheduledTasks", timeout=15).json()
+    return any(task.get("Key") == "RefreshLibrary" and task.get("State") != "Idle" for task in tasks)
+
+
 def scanned(server) -> int:
     return sum(1 for lib in server.tv_libraries() for _ in server.episodes(lib.key))
 
@@ -291,6 +303,9 @@ def setup_one(kind: str) -> str:
     def all_there() -> bool:
         nonlocal seen
         seen = scanned(server)
+        if seen < EPISODES and kind in ("jellyfin", "emby") and not scanning(kind, server):
+            # A library added during the scan a new server starts with is left out of it, and its own scan is dropped
+            ok(server.session.post(f"{url}/Library/Refresh", timeout=30))
         return seen >= EPISODES
 
     try:
@@ -309,10 +324,8 @@ def settle(kind: str, server) -> None:
 
     def quiet() -> bool:
         nonlocal last, since
-        if kind in ("jellyfin", "emby"):
-            tasks = server.session.get(f"{URLS[kind]}/ScheduledTasks", timeout=15).json()
-            if any(task.get("Key") == "RefreshLibrary" and task.get("State") != "Idle" for task in tasks):
-                since = time.monotonic()
+        if kind in ("jellyfin", "emby") and scanning(kind, server):
+            since = time.monotonic()
         now = [(ep.remote_id, ep.thumb_ref) for lib in server.tv_libraries() for ep in server.episodes(lib.key)]
         if now != last:
             last, since = now, time.monotonic()
@@ -403,14 +416,14 @@ class FrameTxt:
             raise Failed("FrameTxt found no TV library")
         self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": True} for lib in libs]})
 
-    def sync(self) -> None:
+    def sync(self, seconds: float = 90) -> None:
         job = self.post("/sync")["job"]["id"]
 
         def done():
             now = self.get("/sync")["job"]
             return now if now["id"] >= job and now["status"] not in ("queued", "running") else None
 
-        now = until("the sync", done, 90, 0.5)
+        now = until("the sync", done, seconds, 0.5)
         if now["status"] != "succeeded":
             raise Failed(f"sync {now['status']}: {now['error']}")
 
@@ -566,7 +579,7 @@ def check_one(kind: str, port: int, step) -> None:
                 app.sync()
                 app.wait_card(card, "stale")
             except Exception:
-                _put_back(app, card)
+                restore_after_failure(app, card)
                 remove_other(kind, server, remote, other)
                 raise
             step("restore")
@@ -577,7 +590,7 @@ def check_one(kind: str, port: int, step) -> None:
                 remove_other(kind, server, remote, other)
             expect_shows(server, remote, before, "after restoring")
         except Exception:
-            _keep_log(app, kind)
+            keep_log(app, kind)
             raise
         finally:
             app.close()
@@ -623,20 +636,20 @@ def check_together(kinds: list[str], port: int, step) -> None:
                 for kind, c in clients.items():
                     until(f"{kind} to show the card", lambda c=c, kind=kind: looks_like(shown(c, remotes[kind]), render), 30)
             except Exception:
-                _put_back(app, card)
+                restore_after_failure(app, card)
                 raise
             step("restore all")
             app.restore(card)
             for kind, c in clients.items():
                 expect_shows(c, remotes[kind], before[kind], "after restoring")
         except Exception:
-            _keep_log(app, "together")
+            keep_log(app, "together")
             raise
         finally:
             app.close()
 
 
-def _put_back(app: FrameTxt, card: int) -> None:
+def restore_after_failure(app: FrameTxt, card: int) -> None:
     """After a failed check: leave the server as it was if possible. The check's own error is what gets reported."""
     try:
         until("the job before it", lambda: app.card(card)["card"]["status"] not in ("applying", "restoring"), 30, 0.5)
@@ -645,7 +658,7 @@ def _put_back(app: FrameTxt, card: int) -> None:
         pass
 
 
-def _keep_log(app: FrameTxt, name: str) -> None:
+def keep_log(app: FrameTxt, name: str) -> None:
     logs = Path("/testenv/data/logs")
     logs.mkdir(parents=True, exist_ok=True)
     (logs / f"{name}.log").write_bytes(app.log.read_bytes())
@@ -703,7 +716,7 @@ def main() -> int:
     def job(kind: str, step) -> str | None:
         if not running(kind):
             # One asked for by name has to be there; without names it's every server that is.
-            raise (Failed if named else Skip)(f"not running: `docker compose up -d {kind}`")
+            raise (Failed if named else Skip)(f"not running: testenv/servers.sh up {kind}")
         return jobs[kind](step)
 
     with ThreadPoolExecutor(len(jobs)) as pool:

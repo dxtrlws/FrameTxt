@@ -118,6 +118,25 @@ def test_settings_store_encrypts(database):
         assert cid.startswith("frametxt-") and settings_store.client_identifier(db) == cid
 
 
+def test_test_copies_share_a_plex_id(database, monkeypatch):
+    """On Plex only: Jellyfin signs out the last FrameTxt with the same ID."""
+    from app import crypto, servers, settings_store
+    from app.models import MediaServer
+
+    def sent(db, kind):
+        server = MediaServer(kind=kind, name="x", base_url="http://nas.test", token=crypto.encrypt("t"), server_uid="u")
+        client = servers.client_for(db, server)
+        return str((client.plex if kind == "plex" else client).session.headers)
+
+    monkeypatch.setenv("FRAMETXT_PLEX_CLIENT_ID", "frametxt-test-1")
+    with dbmod.session_scope() as db:
+        own = settings_store.client_identifier(db)
+        assert "frametxt-test-1" in sent(db, "plex")
+        assert own in sent(db, "jellyfin") and own in sent(db, "emby")
+        monkeypatch.setenv("FRAMETXT_PLEX_CLIENT_ID", " ")
+        assert own in sent(db, "plex")
+
+
 def test_two_workers_making_the_same_theme(database):
     """Two layout workers start on a new show at once: the second reuses the first one's theme."""
     from app.models import Theme as ThemeRow

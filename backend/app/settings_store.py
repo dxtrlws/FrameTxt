@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 
 from sqlalchemy import select
@@ -69,9 +70,15 @@ def delete(db: Session, key: str) -> None:
 
 
 def client_identifier(db: Session) -> str:
-    """Stable ID Plex uses to recognise this FrameTxt install (shown in Plex's device list)."""
+    """Stable ID a media server uses to recognise this FrameTxt install (shown in its device list)."""
     value = get(db, CLIENT_ID_KEY)
     if not value:
         value = f"frametxt-{uuid.uuid4()}"
         put(db, CLIENT_ID_KEY, value)
     return value
+
+
+def plex_client_identifier(db: Session) -> str:
+    """The same for Plex, where test copies share one (`FRAMETXT_PLEX_CLIENT_ID`, set by testenv/), so an account doesn't
+    collect a device for each. Not on Jellyfin: that signs out the last one with the same ID."""
+    return os.environ.get("FRAMETXT_PLEX_CLIENT_ID", "").strip() or client_identifier(db)

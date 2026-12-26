@@ -7,9 +7,11 @@
 #   COPY_NAME=frametxt-sso testenv/copy.sh     replace a container made another way, with the volumes it has
 #   COPY_BIND=0.0.0.0 testenv/copy.sh          open it to the network (default: only this machine)
 #
+# It signs in to Plex as the same device as every other test copy (shared.sh), so your account keeps one "FrameTxt".
 # COPY_PORT changes the port. Only the volumes carry over from the old container, not its other options.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. testenv/shared.sh
 
 name=${COPY_NAME:-frametxt-copy}
 port=${COPY_PORT:-8790}
@@ -54,6 +56,7 @@ assets=$(mounted /assets)
 config=${config:-$name-config}
 assets=${assets:-$name-assets}
 
+prepare_shared
 echo "Building this checkout"
 docker build -q -t "$image" . >/dev/null
 
@@ -102,7 +105,7 @@ if [ "$replacing" = true ]; then
   docker rename "$name" "$old"
 fi
 docker run -d --name "$name" --restart unless-stopped -v "$config:/config" -v "$assets:/assets" \
-  -p "$bind:$port:8789" "$image" >/dev/null
+  -e "FRAMETXT_PLEX_CLIENT_ID=$(setting FRAMETXT_PLEX_CLIENT_ID)" -p "$bind:$port:8789" "$image" >/dev/null
 answers "$name"
 
 trap - EXIT INT TERM

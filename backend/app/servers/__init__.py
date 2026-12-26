@@ -83,7 +83,7 @@ def client_for(db: Session, server: MediaServer, timeout: float | None = None) -
         from .plex import PlexServerClient
 
         return PlexServerClient(
-            PlexClient(server.base_url, crypto.decrypt(server.token), settings_store.client_identifier(db), timeout=timeout)
+            PlexClient(server.base_url, crypto.decrypt(server.token), settings_store.plex_client_identifier(db), timeout=timeout)
         )
     if server.kind == "jellyfin":
         from .jellyfin import JellyfinClient
