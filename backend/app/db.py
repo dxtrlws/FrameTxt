@@ -78,6 +78,14 @@ def write_alone(db: Session) -> None:
     db.connection().exec_driver_sql("BEGIN IMMEDIATE")
 
 
+def write_alone_afresh(db: Session) -> None:
+    """`write_alone` in a session that's been used, say before asking another server something: what it read may have
+    changed meanwhile, so everything is read again. Compare it with what the answer was about before writing."""
+    db.rollback()
+    write_alone(db)
+    db.expire_all()
+
+
 def get_db() -> Iterator[Session]:
     """FastAPI dependency."""
     with session_scope() as session:

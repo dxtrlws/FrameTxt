@@ -26,9 +26,10 @@ from .ai.providers import (
     ModelConfig,
     list_models,
     normalize_base_url,
+    same_address,
 )
 from .config import get_settings
-from .db import get_db
+from .db import get_db, write_alone_afresh
 from .fonts import get_registry
 from .imaging.faces import get_detector
 from .models import AIModel, Episode, Job, Library, Show
@@ -119,7 +120,7 @@ class ProbeBody(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     model: str | None = None
-    model_id: int | None = None  # reuse a saved model's key when the field is left blank
+    model_id: int | None = None  # its saved key is used when the field is left blank, at its own address
 
 
 def _model_out(m: AIModel) -> dict[str, Any]:
@@ -136,22 +137,31 @@ def _model_out(m: AIModel) -> dict[str, Any]:
     }
 
 
+def _saved_key(row: AIModel | None, cfg: ModelConfig) -> str | None:
+    """The key saved with a model, unless `cfg` would take it to another address."""
+    if row is None or not row.api_key or not same_address(row.provider, row.base_url, cfg.provider, cfg.base_url):
+        return None
+    return crypto.decrypt(row.api_key)
+
+
 def _config(db: Session, body: ProbeBody | ModelBody, model: str | None = None) -> ModelConfig:
     if body.provider not in PROVIDERS:
         raise HTTPException(400, f"Provider must be one of {', '.join(PROVIDERS)}")
-    key = body.api_key or None
-    model_id = getattr(body, "model_id", None)
-    if not key and model_id:
-        saved = db.get(AIModel, model_id)
-        if saved is not None and saved.api_key:
-            key = crypto.decrypt(saved.api_key)
-    return ModelConfig(
+    try:
+        base_url = normalize_base_url(body.provider, body.base_url)
+    except ValueError as exc:
+        raise HTTPException(400, "That server address doesn't look right.") from exc
+    cfg = ModelConfig(
         provider=body.provider,
         model=model or body.model or "",
-        base_url=normalize_base_url(body.provider, body.base_url),
-        api_key=key,
+        base_url=base_url,
+        api_key=body.api_key or None,
         timeout=90,
     )
+    model_id = getattr(body, "model_id", None)
+    if not cfg.api_key and model_id:
+        cfg.api_key = _saved_key(db.get(AIModel, model_id), cfg)
+    return cfg
 
 
 @router.get("/ai-models")
@@ -209,19 +219,23 @@ def save_model(body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]
 
 @router.put("/ai-models/{model_id}")
 def update_model(model_id: int, body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Change a saved model (e.g. to a cheaper one). A blank API key keeps the saved key for the same provider."""
+    """Change a saved model (e.g. to a cheaper one). A blank API key keeps the saved key at the same
+    address; at another one it's forgotten."""
     row = db.get(AIModel, model_id)
     if row is None:
         raise HTTPException(404, "Model not found")
     cfg = _config(db, body)
-    if not cfg.api_key and row.api_key and body.provider == row.provider:
-        cfg.api_key = crypto.decrypt(row.api_key)
+    cfg.api_key = cfg.api_key or _saved_key(row, cfg)
     follows_model = row.name == row.model
+    before = (row.provider, row.base_url, row.api_key)
     db.commit()  # nothing to hold open while the model is tested
     result = test_model(cfg)
+    write_alone_afresh(db)
     row = db.get(AIModel, model_id)
     if row is None:
         raise HTTPException(404, "Model not found")
+    if (row.provider, row.base_url, row.api_key) != before:  # the key may be for another address now
+        raise HTTPException(409, "This model was changed while it was tested. Try again.")
     if body.name.strip():
         row.name = body.name.strip()
     elif follows_model:  # the name was just the model, so keep it that way

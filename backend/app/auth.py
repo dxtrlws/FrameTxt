@@ -37,7 +37,7 @@ from . import settings_store
 from .db import write_alone
 from .models import AuthSession, User, utcnow
 
-ENFORCE = True  # the tests turn this off for everything but test_auth.py and test_oidc.py
+ENFORCE = True  # most tests turn this off (conftest.signed_in_everywhere)
 
 COOKIE = "frametxt_session"
 CSRF_HEADER = "x-frametxt"

@@ -4,7 +4,7 @@ import { api, ApiError, type SignedInBrowser } from "../api";
 import { isElsewhere, Link, navigate, useSearch, useShownAgain } from "../router";
 import { formatDate } from "../time";
 import { Banner, Button, caps, copyText, cx, Dialog, PageHeader, Spinner } from "../ui";
-import { inputClass, PasswordInput } from "./SignIn";
+import { ConfirmPassword, inputClass, PasswordInput, refusal, type Refusal } from "./SignIn";
 
 type SingleSignOn = {
   saved: boolean;
@@ -88,7 +88,7 @@ function DisconnectDialog({ name, linked, onClose, onDone }: { name: string; lin
   const [others, setOthers] = useState<string[] | "unknown" | null>(null); // the browsers that will be signed out
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
 
   useEffect(() => {
     api
@@ -104,7 +104,7 @@ function DisconnectDialog({ name, linked, onClose, onDone }: { name: string; lin
     try {
       onDone(await api.post<SingleSignOn>(`${ROUTE}/disconnect`, { password }));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't disconnect it.");
+      setError(refusal(err, "Couldn't disconnect it."));
       setBusy(false);
     }
   };
@@ -135,15 +135,8 @@ function DisconnectDialog({ name, linked, onClose, onDone }: { name: string; lin
         {signedOut} This browser stays signed in, and your password keeps working. To use {name} again, you'll type its details in again.
       </p>
       <form id="sso-disconnect" onSubmit={go} className="flex">
-        <Field id="sso-disconnect-password" label="Your FrameTxt password">
-          <PasswordInput id="sso-disconnect-password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus invalid={!!error} />
-        </Field>
+        <ConfirmPassword id="sso-disconnect-password" value={password} onChange={setPassword} error={error} autoFocus />
       </form>
-      {error && (
-        <p role="alert" className="text-sm text-failed">
-          {error}
-        </p>
-      )}
     </Dialog>
   );
 }

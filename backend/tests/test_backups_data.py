@@ -1,7 +1,9 @@
 """Settings → Backups and data: going back to a backup, Start over, the settings file and Restore all.
 
 FrameTxt restarts itself to put a backup in place; FRAMETXT_RESTART=0 (conftest) skips that, and the tests
-"restart" by opening a new TestClient, whose start-up does what was asked (backups.apply_pending)."""
+"restart" by opening a new TestClient, whose start-up does what was asked (backups.apply_pending).
+
+The sign-in guard is on here: what replaces the whole database or shows the keys asks for the password."""
 
 import json
 import sqlite3
@@ -10,18 +12,26 @@ from contextlib import contextmanager
 import pytest
 
 pytest.importorskip("fastapi")
+pytest.importorskip("argon2")
+
+H = {"X-FrameTxt": "1"}
+PASSWORD = "harbour-lights-42"
 
 
 @contextmanager
-def started():
-    """FrameTxt running, as after a (re)start."""
+def started(*, signed_in=True):
+    """FrameTxt running, as after a (re)start, with its owner signed in (the account is made the first time)."""
     from fastapi.testclient import TestClient
 
     import app.main as main
-    from app import db
+    from app import auth, db
 
+    auth.reset_limits()  # kept in memory, so a restart forgets them
     db.init_engine()  # a fresh engine, as a new process would have
-    with TestClient(main.app) as c:
+    with TestClient(main.app, headers=H) as c:
+        if signed_in:
+            way_in = "setup" if c.get("/api/auth/status").json()["setup_needed"] else "login"
+            assert c.post(f"/api/auth/{way_in}", json={"username": "dexter", "password": PASSWORD}).status_code == 200
         yield c
     db.get_engine().dispose()  # nothing keeps the file open, as after the process ends
 
@@ -40,6 +50,10 @@ def _get(key):
 
     with session_scope() as db:
         return settings_store.get(db, key)
+
+
+def _restore(c, name, **body):
+    return c.post(f"/api/data/backups/{name}/restore", json=body or {"password": PASSWORD})
 
 
 def _show(title="Severance", tmdb_id=95396, *, applied=0):
@@ -80,7 +94,7 @@ def test_going_back_to_a_backup_restarts_and_puts_it_in_place():
         assert preview["backup"]["name"] == name
         assert preview["settings_changed"] >= 1 and preview["cards_changed"] == 0
 
-        assert c.post(f"/api/data/backups/{name}/restore").json() == {"restarting": True}
+        assert _restore(c, name).json() == {"restarting": True}
         assert json.loads(backups.pending_path().read_text()) == {"action": "restore", "name": name}
         assert _get("stills.prefer") == "frame"  # nothing changes until the restart
 
@@ -95,9 +109,70 @@ def test_going_back_to_a_backup_restarts_and_puts_it_in_place():
     # Going back to "before going back" undoes it.
     before = next(b for b in backups.listing() if b.kind == "restore")
     with started() as c:
-        c.post(f"/api/data/backups/{before.path.name}/restore")
+        _restore(c, before.path.name)
     with started():
         assert _get("stills.prefer") == "frame"
+
+
+@pytest.fixture
+def restarts(monkeypatch):
+    """How often FrameTxt was told to restart."""
+    from app import backups
+
+    asked = []
+    monkeypatch.setattr(backups, "restart_soon", lambda: asked.append(True))
+    return asked
+
+
+def _nothing_happens(restarts):
+    from app import backups
+
+    return not restarts and not backups.pending_path().exists()
+
+
+def _guest_at_home(c, monkeypatch):
+    """A browser that "Skip sign-in at home" lets in: it never typed the password."""
+    from fastapi.testclient import TestClient
+
+    from app import auth
+
+    home = {"skip_at_home": True, "home_networks": ["192.168.0.0/16"]}
+    assert c.put("/api/auth/home", json=home).status_code == 200
+    monkeypatch.setattr(auth, "container_gateways", lambda: set())
+    guest = TestClient(c.app, client=("192.168.1.42", 5000), headers=H)
+    assert guest.get("/api/auth/status").json()["at_home"] is True
+    return guest
+
+
+def _asks_for_the_password(c, act, nothing_happened):
+    """`act(client, **body)` without the password, with a wrong one, and too often."""
+    from app import auth
+
+    assert act(c, password=None).status_code == 422 and nothing_happened()
+    wrong = act(c, password="not-my-password")
+    assert wrong.status_code == 403 and wrong.json()["detail"] == "Your current password isn't right."
+    assert [act(c, password="not-my-password").status_code for _ in range(auth.FREE_TRIES - 1)] == [403] * (auth.FREE_TRIES - 1)
+    waits = act(c, password=PASSWORD)  # even the right one waits now
+    assert waits.status_code == 429 and "Too many wrong tries" in waits.json()["detail"]
+    assert nothing_happened()
+    auth.reset_limits()
+
+
+def test_going_back_needs_the_password_however_the_browser_got_in(restarts, monkeypatch):
+    from app import backups
+
+    with started() as c:
+        name = c.post("/api/storage/backups").json()["made"]["name"]
+        guest = _guest_at_home(c, monkeypatch)
+        for browser in (c, guest):
+            _asks_for_the_password(browser, lambda b, **body: _restore(b, name, **body), lambda: _nothing_happens(restarts))
+        assert c.post(f"/api/data/backups/{name}/restore").status_code == 422  # as before 2.4.1: no body at all
+        assert _nothing_happens(restarts)
+        acts = [e["action"] for e in c.get("/api/events").json()["events"]]
+        assert "database_restore_asked" not in acts
+
+        assert _restore(guest, name).json() == {"restarting": True}
+        assert restarts and backups.pending_path().exists()
 
 
 def test_a_backup_from_a_newer_version_or_a_missing_one_is_refused():
@@ -111,7 +186,7 @@ def test_a_backup_from_a_newer_version_or_a_missing_one_is_refused():
         con.execute("insert into alembic_version values ('zzzz')")
         con.commit()
         con.close()
-        r = c.post(f"/api/data/backups/{newer.name}/restore")
+        r = _restore(c, newer.name)
         assert r.status_code == 409 and "newer version" in r.json()["detail"]
         assert c.get("/api/data/backups/frametxt-manual-20000101-000000.db").status_code == 409
         assert not backups.pending_path().exists()
@@ -136,50 +211,94 @@ def test_start_over_needs_the_words_then_deletes_everything_after_a_backup():
 
     with started() as c:
         _put("stills.prefer", "plex")
-        c.post("/api/auth/setup", json={"username": "dexter", "password": "a long enough password"})
-        assert c.get("/api/auth/status").json()["setup_needed"] is False
-        assert c.post("/api/data/start-over", json={"confirm": "yes"}).status_code == 400
+        assert c.post("/api/data/start-over", json={"confirm": "yes", "password": PASSWORD}).status_code == 400
         assert not backups.pending_path().exists()
-        assert c.post("/api/data/start-over", json={"confirm": " Start Over "}).json() == {"restarting": True}
+        assert c.post("/api/data/start-over", json={"confirm": " Start Over ", "password": PASSWORD}).json() == {"restarting": True}
 
-    with started() as c:
+    with started(signed_in=False) as c:
         assert c.get("/api/auth/status").json()["setup_needed"] is True
         assert _get("stills.prefer") is None
         reset = [b for b in backups.listing() if b.kind == "reset"]
         assert len(reset) == 1  # the database before, to go back to after setup
 
     with started() as c:
-        c.post(f"/api/data/backups/{reset[0].path.name}/restore")
+        _restore(c, reset[0].path.name)
     with started():
         assert _get("stills.prefer") == "plex"
+
+
+def test_start_over_needs_the_password_however_the_browser_got_in(restarts, monkeypatch):
+    from app import backups
+
+    def start_over(browser, **body):
+        return browser.post("/api/data/start-over", json={"confirm": "start over", **body})
+
+    with started() as c:
+        guest = _guest_at_home(c, monkeypatch)
+        for browser in (c, guest):
+            _asks_for_the_password(browser, start_over, lambda: _nothing_happens(restarts))
+        assert start_over(guest).status_code == 422 and _nothing_happens(restarts)
+
+        assert start_over(guest, password=PASSWORD).json() == {"restarting": True}
+        assert restarts and backups.pending_path().exists()
 
 
 # -- the settings file ----------------------------------------------------------------------------
 
 
-def test_export_leaves_keys_out_unless_asked():
+def _save_keys():
     from app import crypto
     from app.db import session_scope
     from app.models import AIModel
 
+    _put("tmdb.key", "tmdb-secret-123456", secret=True)
+    with session_scope() as db:
+        db.add(AIModel(name="Mine", provider="anthropic", model="m", api_key=crypto.encrypt("ai-secret-98765"), is_default=True))
+
+
+def _has_keys(r):
+    return "tmdb-secret-123456" in r.text or "ai-secret-98765" in r.text
+
+
+def test_export_leaves_keys_out_unless_asked():
     with started() as c:
-        _put("tmdb.key", "tmdb-secret-123456", secret=True)
+        _save_keys()
         _put("stills.prefer", "frame")
         _put("updates.last", '{"checked": "now"}')
-        with session_scope() as db:
-            db.add(AIModel(name="Mine", provider="anthropic", model="m", api_key=crypto.encrypt("ai-secret-98765"), is_default=True))
 
         r = c.get("/api/data/export")
         assert r.headers["content-disposition"].startswith('attachment; filename="frametxt-settings-')
         plain = r.json()
-        assert "tmdb-secret-123456" not in r.text and "ai-secret-98765" not in r.text
+        assert not _has_keys(r)
         assert plain["settings"]["stills.prefer"] == "frame" and "updates.last" not in plain["settings"]
         assert "tmdb.key" not in plain["settings"] and "secrets" not in plain
         assert plain["ai_models"][0]["name"] == "Mine" and "api_key" not in plain["ai_models"][0]
 
-        keyed = c.get("/api/data/export?keys=true").json()
+        r = c.post("/api/data/export", json={"password": PASSWORD})
+        assert r.headers["content-disposition"].startswith('attachment; filename="frametxt-settings-')
+        assert r.headers["cache-control"] == "no-store"
+        keyed = r.json()
         assert keyed["secrets"]["tmdb.key"] == "tmdb-secret-123456"
         assert keyed["ai_models"][0]["api_key"] == "ai-secret-98765"
+
+
+def test_exporting_the_keys_needs_the_password_however_the_browser_got_in(monkeypatch):
+    def export(browser, **body):
+        r = browser.post("/api/data/export", json=body)
+        assert r.status_code == 200 or not _has_keys(r)
+        return r
+
+    def exports():
+        return [e for e in c.get("/api/events").json()["events"] if e["action"] == "settings_exported"]
+
+    with started() as c:
+        _save_keys()
+        guest = _guest_at_home(c, monkeypatch)
+        for browser in (c, guest):
+            _asks_for_the_password(browser, export, lambda: not exports())
+        assert export(guest).status_code == 422
+        assert _has_keys(export(guest, password=PASSWORD))
+        assert not _has_keys(c.get("/api/data/export?keys=true"))  # how it was asked for before 2.4.1
 
 
 def test_import_shows_what_changes_then_changes_only_that():

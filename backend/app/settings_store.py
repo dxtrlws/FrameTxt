@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import crypto
@@ -51,6 +52,13 @@ def put(db: Session, key: str, value: str | None, *, secret: bool = False) -> No
         row.value = stored
         row.encrypted = secret
     db.flush()
+
+
+def get_together(db: Session, *keys: str) -> dict[str, str | None]:
+    """Settings that belong together, such as an address and its key, read at the same moment."""
+    stmt = select(Setting).where(Setting.key.in_(keys)).execution_options(populate_existing=True)
+    rows = {row.key: row for row in db.scalars(stmt)}
+    return {key: get(db, key) if key in rows else None for key in keys}
 
 
 def delete(db: Session, key: str) -> None:

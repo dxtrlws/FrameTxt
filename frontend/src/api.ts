@@ -31,7 +31,7 @@ function checkSignedIn(resp: Response, data: { kind?: string }) {
   if (resp.status === 401 && data.kind === "auth") window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
 }
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+async function send(method: string, url: string, body?: unknown): Promise<{ resp: Response; text: string }> {
   let resp: Response;
   try {
     resp = await fetch(url, {
@@ -43,14 +43,26 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     throw new ApiError(0, "Can't reach FrameTxt. Is the container running?", "offline");
   }
   const text = await resp.text();
-  const data = text ? JSON.parse(text) : {};
-  checkSignedIn(resp, data);
   if (!resp.ok) {
+    const data = text ? JSON.parse(text) : {};
+    checkSignedIn(resp, data);
     const d = data.detail;
     const detail = typeof d === "string" ? d : typeof d?.message === "string" ? d.message : `Request failed (${resp.status})`;
     throw new ApiError(resp.status, detail, data.kind, d && typeof d === "object" && d.replacing ? (d.replacing as Replacing) : undefined);
   }
-  return data as T;
+  return { resp, text };
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const { text } = await send(method, url, body);
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+/** A POST that answers with a file to save, under the name the server gave it. */
+async function postForFile(url: string, body: unknown): Promise<File> {
+  const { resp, text } = await send("POST", url, body);
+  const name = /filename="([^"]+)"/.exec(resp.headers.get("Content-Disposition") ?? "")?.[1];
+  return new File([text], name ?? "frametxt", { type: resp.headers.get("Content-Type") ?? "" });
 }
 
 /** Send a file as the request body (no form encoding). */
@@ -70,6 +82,7 @@ async function upload<T>(url: string, file: File): Promise<T> {
 
 export const api = {
   upload,
+  postForFile,
   get: <T>(url: string) => request<T>("GET", url),
   post: <T>(url: string, body?: unknown) => request<T>("POST", url, body ?? {}),
   put: <T>(url: string, body: unknown) => request<T>("PUT", url, body),

@@ -168,12 +168,13 @@ deleted. "Save N cards now" does the cards already on Plex. Then refresh the epi
 
 FrameTxt copies its database to `/config/backups` before every update that changes it, and once a day (at 3:00 AM
 unless changed in Settings → Schedules). It keeps the last 5 from updates, 7 daily ones and 5 made with **Back up now**
-(Settings → Backups and data). To go back to one, click **Restore** next to it on that page: FrameTxt saves the
-database as it is first, then restarts by itself. If FrameTxt won't start, do it by hand: stop the container, copy
-the backup over `/config/frametxt.db`, delete `frametxt.db-wal` and `frametxt.db-shm`, and start it again. Keep
-`secret.key`: the backup needs it. The same page saves your settings and title styles to a file you can load on
-another install. These copies are on the same disk, so still back up
-`/config` and `/assets` somewhere else.
+(Settings → Backups and data). To go back to one, click **Restore** next to it on that page and type your FrameTxt
+password: FrameTxt saves the database as it is first, then restarts by itself. Your password, signed-in browsers and
+single sign-on setup go back to what they were in that backup too. If FrameTxt won't start, do it by hand: stop the
+container, copy the backup over `/config/frametxt.db`, delete `frametxt.db-wal` and `frametxt.db-shm`, and start it
+again. Keep `secret.key`: the backup needs it. The same page saves your settings and title styles to a file you can
+load on another install. Saving it with your keys and tokens asks for your password too. These copies are on the same
+disk, so still back up `/config` and `/assets` somewhere else.
 
 ### Notifications
 
@@ -204,7 +205,10 @@ encrypted with `secret.key`.
 - FrameTxt has one account, made in the first setup step. Passwords are stored only as Argon2id hashes.
 - **Forgot the password?** `docker exec -it frametxt frametxt reset-password` sets a new one, signs out
   every browser, and ends the link with your sign-in provider if you use one. On Unraid the container is `FrameTxt`:
-  `docker exec -it FrameTxt frametxt reset-password`.
+  `docker exec -it FrameTxt frametxt reset-password`. Going back to a backup and starting over in Settings ask for the
+  password, so set a new one first, or put the backup back by hand with FrameTxt stopped
+  ([Database backups](#database-backups)). A backup brings back the password it had then: if you don't know that one,
+  run `reset-password` again afterwards.
 - **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
   and (off by default) **Skip sign-in at home** for browsers on your home network. A browser that signs in from
   outside your home network for the first time puts a dot on that page until you say it was you (or sign it out),

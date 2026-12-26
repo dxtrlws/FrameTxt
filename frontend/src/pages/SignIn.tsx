@@ -45,6 +45,26 @@ export function PasswordInput({
   );
 }
 
+/** Why something that asks for the password again didn't work: the password, or anything else. */
+export type Refusal = { text: string; wrongPassword: boolean };
+export const refusal = (err: unknown, otherwise: string): Refusal =>
+  err instanceof ApiError ? { text: err.message, wrongPassword: err.status === 403 } : { text: otherwise, wrongPassword: false };
+
+/** "Your FrameTxt password", for what needs it typed again, and why it didn't work. */
+export function ConfirmPassword({ id, value, onChange, error, autoFocus }: { id: string; value: string; onChange: (v: string) => void; error: Refusal | null; autoFocus?: boolean }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-2 text-xs text-muted">
+      <label htmlFor={id}>Your FrameTxt password</label>
+      <PasswordInput id={id} value={value} onChange={onChange} autoComplete="current-password" autoFocus={autoFocus} invalid={error?.wrongPassword} />
+      {error && (
+        <p role="alert" className="text-sm text-failed">
+          {error.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const alertClass = "rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text";
 export const inputClass = "w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-sm text-text outline-none focus:border-accent";
 

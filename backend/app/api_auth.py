@@ -156,9 +156,9 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
 
 
 def confirm_password(request: Request, db: Session, password: str) -> User:
-    """The owner, once they typed their password again: for changes to how people sign in. Someone let in by
-    "Skip sign-in at home" has to know it too. Wrong ones count as guesses, like on the sign-in page. Nobody else
-    writes from then on (`auth.still_holds`), so commit soon."""
+    """The owner, once they typed their password again: for changes to how people sign in, and what replaces the
+    whole database or shows the keys. Someone let in by "Skip sign-in at home" has to know it too. Wrong ones count
+    as guesses, like on the sign-in page. Nobody else writes from then on (`auth.still_holds`), so commit soon."""
     user = db.get(User, _visitor(request).user_id)
     spot = where(request)
     wait = auth.wait_seconds(spot.ip, user.username, at_home=auth.trusted_home(db, spot))
@@ -168,6 +168,10 @@ def confirm_password(request: Request, db: Session, password: str) -> User:
         auth.record_failure(spot.ip, user.username)
         raise HTTPException(403, "Your current password isn't right.")
     return user
+
+
+class WithPassword(BaseModel):
+    password: str = Field(max_length=1000)
 
 
 class PasswordBody(BaseModel):

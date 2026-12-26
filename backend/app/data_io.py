@@ -17,7 +17,9 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, auth, crypto, oidc, settings_store
+from . import __version__, aura, auth, crypto, notify, oidc, settings_store
+from .ai.providers import normalize_base_url, same_address
+from .db import write_alone_afresh
 from .models import AIModel, Card, CardVersion, Setting, Show
 from .models import Theme as ThemeRow
 
@@ -44,7 +46,9 @@ def _left_out(key: str) -> bool:
 
 
 # Kept encrypted; only ever imported from the file's "secrets".
-SECRET_KEYS = {settings_store.TMDB_KEY, settings_store.ACCOUNT_TOKEN_KEY, settings_store.WEBHOOK_CODE_KEY, settings_store.AURA_KEY}
+SECRET_KEYS = {
+    settings_store.TMDB_KEY, settings_store.ACCOUNT_TOKEN_KEY, settings_store.WEBHOOK_CODE_KEY, settings_store.AURA_KEY, notify.TARGETS_KEY,
+}
 
 # Plain names for the import preview. Anything else shows its key.
 LABELS = {
@@ -137,6 +141,9 @@ def export(db: Session, *, with_keys: bool = False) -> dict[str, Any]:
 # -- import ---------------------------------------------------------------------------------
 
 
+DAMAGED = "Part of that settings file is damaged."
+
+
 def read(raw: bytes | str | dict) -> dict[str, Any]:
     try:
         data = raw if isinstance(raw, dict) else json.loads(raw)
@@ -148,8 +155,21 @@ def read(raw: bytes | str | dict) -> dict[str, Any]:
         raise ImportError_("That settings file is from a newer version of FrameTxt. Update FrameTxt first.")
     for key, kind in (("settings", dict), ("secrets", dict), ("ai_models", list), ("shows", list)):
         if key in data and not isinstance(data[key], kind):
-            raise ImportError_("Part of that settings file is damaged.")
+            raise ImportError_(DAMAGED)
+    for item in data.get("ai_models") or []:
+        if isinstance(item, dict) and not _readable_model(item):
+            raise ImportError_(DAMAGED)
     return data
+
+
+def _readable_model(item: dict) -> bool:
+    if any(not isinstance(item.get(f), str | None) for f in ("name", "provider", "model", "base_url")):
+        return False
+    try:
+        normalize_base_url(item.get("provider") or "", item.get("base_url"))
+    except ValueError:
+        return False
+    return True
 
 
 def _find_show(db: Session, item: dict) -> Show | None:
@@ -173,6 +193,20 @@ def _short(value: Any) -> str | None:
     return text if len(text) <= 60 else text[:57] + "…"
 
 
+def _moves(m: AIModel, item: dict) -> bool:
+    """Whether importing `item` takes a saved model, and so its key, to another address."""
+    return not same_address(m.provider, m.base_url, item["provider"], item.get("base_url"))
+
+
+def _moves_aura(db: Session, data: dict) -> bool:
+    """Whether importing `data` takes AURA to another address without a key for it."""
+    settings = data.get("settings") or {}
+    url = settings.get(settings_store.AURA_URL_KEY, 0)  # neither text nor None: `plan` doesn't import it
+    if not isinstance(url, str | None) or isinstance((data.get("secrets") or {}).get(settings_store.AURA_KEY), str):
+        return False
+    return aura.clean_url(url or "") != aura.config(db).url
+
+
 def plan(db: Session, data: dict) -> dict[str, Any]:
     """What importing `data` would change, without changing anything."""
     settings = []
@@ -187,11 +221,12 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
             settings.append({"key": key, "label": label(key), "from": _short(now), "to": _short(value)})
     secrets = []
     for key, value in sorted((data.get("secrets") or {}).items()):
-        if _left_out(key) or not isinstance(value, str):
+        if key not in SECRET_KEYS or not isinstance(value, str):
             continue
         if settings_store.get(db, key) != value:
             secrets.append({"key": key, "label": label(key)})
     models_added, models_changed = [], []
+    keys_to_type = []  # a saved key isn't taken along to another address: these are forgotten, unless the file has its own
     existing = {m.name: m for m in db.scalars(select(AIModel))}
     for item in data.get("ai_models") or []:
         if not isinstance(item, dict) or not item.get("name") or not item.get("provider") or not item.get("model"):
@@ -201,6 +236,10 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
             models_added.append(item["name"])
         elif any(item.get(f) != getattr(m, f) for f in ("provider", "base_url", "model")) or "api_key" in item:
             models_changed.append(item["name"])
+            if m.api_key and not isinstance(item.get("api_key"), str) and _moves(m, item):
+                keys_to_type.append(item["name"])
+    if settings_store.get(db, settings_store.AURA_KEY) and _moves_aura(db, data):
+        keys_to_type.append("AURA")
     shows_changed, shows_missing, shows_same = [], [], 0
     for item in data.get("shows") or []:
         if not isinstance(item, dict) or not isinstance(item.get("style"), dict):
@@ -215,7 +254,7 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
     total = len(settings) + len(secrets) + len(models_added) + len(models_changed) + len(shows_changed)
     return {
         "from_version": data.get("frametxt"), "exported_at": data.get("exported_at"),
-        "settings": settings, "secrets": secrets,
+        "settings": settings, "secrets": secrets, "keys_to_type": keys_to_type,
         "ai_models": {"added": models_added, "changed": models_changed},
         "shows": {"changed": shows_changed, "missing": shows_missing, "same": shows_same},
         "changes": total,
@@ -224,7 +263,10 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
 
 def apply(db: Session, data: dict) -> dict[str, Any]:
     """Import `data`: the changes `plan` lists, nothing else. Cards aren't laid out again."""
+    write_alone_afresh(db)
     todo = plan(db, data)
+    if _moves_aura(db, data):
+        settings_store.delete(db, settings_store.AURA_KEY)
     for s in todo["settings"]:
         settings_store.put(db, s["key"], data["settings"][s["key"]])
     for s in todo["secrets"]:
@@ -238,6 +280,8 @@ def apply(db: Session, data: dict) -> dict[str, Any]:
         if m is None:
             m = AIModel(name=item["name"], provider=item["provider"], model=item["model"])
             db.add(m)
+        elif _moves(m, item):
+            m.api_key = None
         m.provider, m.model, m.base_url = item["provider"], item["model"], item.get("base_url")
         m.supports_vision = bool(item.get("supports_vision", m.supports_vision))
         if isinstance(item.get("api_key"), str):

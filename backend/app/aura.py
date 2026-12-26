@@ -225,7 +225,7 @@ def config(db: Session) -> Config:
         wait = int(get(db, settings_store.AURA_WAIT_KEY) or DEFAULT_WAIT)
     except ValueError:
         wait = DEFAULT_WAIT
-    url = get(db, settings_store.AURA_URL_KEY) or ""
+    url = clean_url(get(db, settings_store.AURA_URL_KEY) or "")
     return Config(
         on=get(db, settings_store.AURA_ON_KEY) == "1" and bool(url),
         url=url,
@@ -237,7 +237,8 @@ def config(db: Session) -> Config:
 
 
 def client(db: Session) -> Aura:
-    return Aura(settings_store.get(db, settings_store.AURA_URL_KEY) or "", settings_store.get(db, settings_store.AURA_KEY) or "")
+    saved = settings_store.get_together(db, settings_store.AURA_URL_KEY, settings_store.AURA_KEY)
+    return Aura(saved[settings_store.AURA_URL_KEY] or "", saved[settings_store.AURA_KEY] or "")
 
 
 def last(db: Session) -> dict[str, Any]:

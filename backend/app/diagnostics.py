@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import __version__, about, applog, crypto
+from . import __version__, about, applog, crypto, notify
 from .models import AIModel, MediaServer, Setting
 
 log = logging.getLogger("frametxt")
@@ -60,6 +60,10 @@ def secrets(db: Session) -> list[str]:
     found: set[str] = set()
     for row in db.scalars(select(Setting).where(Setting.encrypted.is_(True))):
         found.add(_plain(row.value) or "")
+    try:
+        found |= notify.secrets(db)
+    except crypto.SecretUnreadable:
+        pass
     for server in db.scalars(select(MediaServer)):
         found.add(_plain(server.token) or "")
     for model in db.scalars(select(AIModel)):

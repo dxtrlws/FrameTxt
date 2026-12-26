@@ -1,11 +1,13 @@
 // Settings → Backups and data: database backups (and going back to one), the settings file, Restore all and
 // Start over. Design: Paper, page "12 System pages", frames "Backups and data" and "Restore a backup · confirm".
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, fmt } from "../api";
 import { formatDateTime, formatWhen } from "../time";
 import { Banner, Button, cx, Dialog, PageHeader, Spinner } from "../ui";
+import { saveFile } from "../saveFile";
 import { server } from "../server";
 import { formatBytes } from "./SettingsStorage";
+import { ConfirmPassword, refusal, type Refusal } from "./SignIn";
 
 export type Backup = { name: string; kind: "update" | "daily" | "manual" | "restore" | "reset"; made_at: string; revision: string | null; bytes: number };
 type Backups = { folder: string; backups: Backup[]; keep: Record<Backup["kind"], number> };
@@ -15,6 +17,7 @@ type ImportPlan = {
   exported_at: string | null;
   settings: { key: string; label: string; from: string | null; to: string | null }[];
   secrets: { key: string; label: string }[];
+  keys_to_type: string[]; // saved keys that are forgotten, because the file takes them to another address
   ai_models: { added: string[]; changed: string[] };
   shows: { changed: string[]; missing: string[]; same: number };
   changes: number;
@@ -120,20 +123,24 @@ function Restarting({ text, then }: { text: string; then: string }) {
 
 function RestoreDialog({ backup, onClose, onRestarting }: { backup: Backup; onClose: () => void; onRestarting: () => void }) {
   const [since, setSince] = useState<Since | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [unreadable, setUnreadable] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     api.get<Since>(`/api/data/backups/${encodeURIComponent(backup.name)}`).then(setSince, (e) =>
-      setError(e instanceof ApiError ? e.message : "Couldn't read that backup."),
+      setUnreadable(e instanceof ApiError ? e.message : "Couldn't read that backup."),
     );
   }, [backup.name]);
-  const go = async () => {
+  const go = async (e: FormEvent) => {
+    e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
-      await api.post(`/api/data/backups/${encodeURIComponent(backup.name)}/restore`);
+      await api.post(`/api/data/backups/${encodeURIComponent(backup.name)}/restore`, { password });
       onRestarting();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't go back to that backup.");
+    } catch (err) {
+      setError(refusal(err, "Couldn't go back to that backup."));
       setBusy(false);
     }
   };
@@ -148,7 +155,7 @@ function RestoreDialog({ backup, onClose, onRestarting }: { backup: Backup; onCl
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={go} busy={busy} disabled={!since}>
+          <Button type="submit" form="restore-backup" variant="primary" busy={busy} disabled={!since || !password}>
             Restore and restart
           </Button>
         </>
@@ -157,8 +164,8 @@ function RestoreDialog({ backup, onClose, onRestarting }: { backup: Backup; onCl
       <p className="text-[15px] leading-[22px] text-muted">
         FrameTxt will copy this backup over its database and restart. It takes a few seconds, and you may need to sign in again.
       </p>
-      {error && <Banner tone="error" title={error} />}
-      {!since && !error && (
+      {unreadable && <Banner tone="error" title={unreadable} />}
+      {!since && !unreadable && (
         <div className="flex items-center gap-3 text-sm text-muted">
           <Spinner /> Looking at what changed since…
         </div>
@@ -181,7 +188,13 @@ function RestoreDialog({ backup, onClose, onRestarting }: { backup: Backup; onCl
           {since.settings_changed > 0 && <span>Settings changed since then are undone too.</span>}
         </Box>
       )}
+      <p className="text-[15px] leading-[22px] text-muted">
+        Your password, signed-in browsers and single sign-on setup go back to what they were in this backup too.
+      </p>
       <p className="text-[13px] text-muted">Your database as it is now is backed up first, so you can come back to it.</p>
+      <form id="restore-backup" onSubmit={go} className="flex">
+        <ConfirmPassword id="restore-password" value={password} onChange={setPassword} error={error} autoFocus />
+      </form>
     </Dialog>
   );
 }
@@ -333,6 +346,13 @@ function ImportDialog({ file, plan, onClose, onDone }: { file: unknown; plan: Im
           <span>{plan.secrets.map((s) => s.label).join(", ")}</span>
         </Box>
       )}
+      {plan.keys_to_type.length > 0 && (
+        <Box label="Keys to type again">
+          <span>
+            {plan.keys_to_type.join(", ")}: the file has another address, so type the key again in Settings after importing.
+          </span>
+        </Box>
+      )}
       {models.length > 0 && (
         <Box label="AI models">
           <span>{models.join(", ")}</span>
@@ -358,8 +378,50 @@ function ImportDialog({ file, plan, onClose, onDone }: { file: unknown; plan: Im
   );
 }
 
+function ExportKeysDialog({ onClose }: { onClose: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Refusal | null>(null);
+  const go = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.postForFile("/api/data/export", { password });
+      saveFile(file, file.name);
+      onClose();
+    } catch (err) {
+      setError(refusal(err, "Couldn't export the settings."));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title="Export with keys and tokens?"
+      onClose={onClose}
+      busy={busy}
+      buttons={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" form="export-keys" variant="primary" busy={busy} disabled={!password}>
+            Export
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[15px] leading-[22px] text-muted">Anyone who opens the file can read your keys and tokens, so keep it somewhere safe.</p>
+      <form id="export-keys" onSubmit={go} className="flex">
+        <ConfirmPassword id="export-password" value={password} onChange={setPassword} error={error} autoFocus />
+      </form>
+    </Dialog>
+  );
+}
+
 function SettingsFilePanel() {
   const [keys, setKeys] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [reading, setReading] = useState(false);
   const [pending, setPending] = useState<{ file: unknown; plan: ImportPlan } | null>(null);
@@ -405,9 +467,15 @@ function SettingsFilePanel() {
           </span>
         }
         action={
-          <a href={`/api/data/export${keys ? "?keys=true" : ""}`} download className={cx(smallButton, "inline-flex px-4! py-2!")}>
-            Export
-          </a>
+          keys ? (
+            <button onClick={() => setExporting(true)} className={cx(smallButton, "inline-flex px-4! py-2!")}>
+              Export
+            </button>
+          ) : (
+            <a href="/api/data/export" download className={cx(smallButton, "inline-flex px-4! py-2!")}>
+              Export
+            </a>
+          )
         }
       />
       <Row
@@ -423,6 +491,7 @@ function SettingsFilePanel() {
           </>
         }
       />
+      {exporting && <ExportKeysDialog onClose={() => setExporting(false)} />}
       {pending && (
         <ImportDialog
           file={pending.file}
@@ -444,8 +513,9 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
   const [sent, setSent] = useState<number | null>(null);
   const [ask, setAsk] = useState<"restore" | "reset" | null>(null);
   const [typed, setTyped] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const label = server().label;
 
@@ -457,6 +527,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
   const close = () => {
     setAsk(null);
     setTyped("");
+    setPassword("");
     setError(null);
   };
 
@@ -473,18 +544,20 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
       });
       load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't start.");
+      setError(refusal(e, "Couldn't start."));
     }
     setBusy(false);
   };
 
-  const startOver = async () => {
+  const startOver = async (e: FormEvent) => {
+    e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
-      await api.post("/api/data/start-over", { confirm: typed });
+      await api.post("/api/data/start-over", { confirm: typed, password });
       onRestarting("Starting over…", "/");
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't start over.");
+    } catch (err) {
+      setError(refusal(err, "Couldn't start over."));
       setBusy(false);
     }
   };
@@ -544,7 +617,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
             Each episode on {label} gets back the picture it had before FrameTxt, one at a time in the queue. Your cards stay here as they are, so
             you can send them again.
           </p>
-          {error && <Banner tone="error" title={error} />}
+          {error && <Banner tone="error" title={error.text} />}
         </Dialog>
       )}
       {ask === "reset" && (
@@ -558,9 +631,10 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
                 Cancel
               </Button>
               <Button
-                onClick={startOver}
+                type="submit"
+                form="start-over"
                 busy={busy}
-                disabled={typed.trim().toLowerCase() !== "start over"}
+                disabled={typed.trim().toLowerCase() !== "start over" || !password}
                 className="bg-failed! font-bold text-ground! hover:brightness-110"
               >
                 Delete and start over
@@ -578,18 +652,21 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
             </Banner>
           )}
           <p className="text-[13px] text-muted">A backup is made first, so you can go back to it from this page after setup.</p>
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span>
-              Type <b>start over</b> to confirm
-            </span>
-            <input
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              autoFocus
-              className="rounded-lg border border-line bg-ground px-3 py-2 text-sm outline-none focus:border-edge-strong"
-            />
-          </label>
-          {error && <Banner tone="error" title={error} />}
+          <form id="start-over" onSubmit={startOver} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span>
+                Type <b>start over</b> to confirm
+              </span>
+              <input
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                autoFocus
+                autoComplete="off"
+                className="rounded-lg border border-line bg-ground px-3 py-2 text-sm outline-none focus:border-edge-strong"
+              />
+            </label>
+            <ConfirmPassword id="start-over-password" value={password} onChange={setPassword} error={error} />
+          </form>
         </Dialog>
       )}
     </Panel>
