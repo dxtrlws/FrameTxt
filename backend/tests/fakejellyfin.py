@@ -140,6 +140,9 @@ class FakeJellyfin:
                 if not self._authed():
                     return None
                 # -- signed in --
+                if method == "POST" and path == "/Sessions/Logout":
+                    state.signed_in.pop(re.search(r'Token="([^"]*)"', self.headers["Authorization"])[1], None)
+                    return self._send(204)
                 if method == "GET" and path == "/System/Info":
                     return self._json(state._info())
                 if method == "GET" and path == "/Library/VirtualFolders":

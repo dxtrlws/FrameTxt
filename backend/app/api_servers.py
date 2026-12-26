@@ -192,6 +192,7 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
         "kind": server.kind,
         "label": servers.label(server.kind),
         "name": server.name,
+        "own_name": server.own_name or server.name,
         "base_url": addresses.shown(server.base_url),
         "version": server.version,
         "can_lock": caps.can_lock,

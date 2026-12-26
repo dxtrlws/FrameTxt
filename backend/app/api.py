@@ -335,19 +335,10 @@ class LibraryUpdates(BaseModel):
 @router.put("/libraries")
 def update_libraries(body: LibraryUpdates, db: Session = Depends(get_db)) -> dict[str, Any]:
     server = _require_server(db)
-    for upd in body.libraries:
-        lib = db.get(Library, upd.id)
-        if lib is None or lib.server_id != server.id:
-            raise HTTPException(404, f"Library {upd.id} not found")
-        changes = {}
-        for field in ("enabled", "auto_apply", "spoiler_safe"):
-            value = getattr(upd, field)
-            if value is not None and value != getattr(lib, field):
-                setattr(lib, field, value)
-                changes[field] = value
-        if changes:
-            events.log(db, "library", "library_settings_changed", lib.id, title=lib.title, **changes)
-    db.flush()
+    try:
+        servers.choose_libraries(db, server, {upd.id: upd.model_dump(exclude={"id"}, exclude_none=True) for upd in body.libraries})
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
     libs = db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))
     return {"libraries": [_lib_out(db, lib) for lib in libs]}
 

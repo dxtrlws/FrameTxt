@@ -203,6 +203,8 @@ export type MediaServerRow = {
   kind: string;
   label: string;
   name: string;
+  /** What the server calls itself; `name` can be the owner's. */
+  own_name: string;
   base_url: string;
   version: string | null;
   can_lock: boolean;

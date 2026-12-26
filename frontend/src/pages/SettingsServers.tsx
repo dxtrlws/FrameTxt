@@ -3,6 +3,7 @@ import { api, ApiError, timeAgo, type MediaServerRow, type MissingShow, type Sho
 import { Link } from "../router";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner } from "../ui";
+import { EditServer } from "./EditServer";
 import { JellyfinConnect, type ServerKind } from "./SetupJellyfin";
 import { inputClass } from "./SignIn";
 
@@ -32,6 +33,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
   const [adding, setAdding] = useState<AddKind | "choose" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
   // The server whose missing shows are shown (`?missing=<id>`: from "Match by hand" on the show page)
   const [open, setOpen] = useState<number | null>(() => Number(new URLSearchParams(window.location.search).get("missing")) || null);
 
@@ -56,6 +58,13 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
     await onChanged();
     await load();
     window.setTimeout(load, 4000);
+  };
+
+  const saved = async (needsSync: boolean) => {
+    setEditing(null);
+    if (needsSync) await api.post("/api/sync").catch(() => undefined); // one already running reads it too
+    await onChanged();
+    await load();
   };
 
   const remove = async (s: MediaServerRow) => {
@@ -96,6 +105,21 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
             {extras.map((s) => {
               const c = s.counts;
               const replaced = c ? c.stale + c.taken_over : 0;
+              if (editing === s.id)
+                return (
+                  <div key={s.id} className="border-t border-line first:border-t-0">
+                    <EditServer
+                      server={s}
+                      onSaved={(_server, needsSync) => saved(needsSync)}
+                      onClose={() => setEditing(null)}
+                      footer={
+                        <Button type="button" className="!bg-failed/15 !text-failed hover:!bg-failed/25" onClick={() => remove(s)} busy={busy === s.id}>
+                          Remove
+                        </Button>
+                      }
+                    />
+                  </div>
+                );
               return (
                 <div key={s.id} className="border-t border-line first:border-t-0">
                 <div className="flex flex-wrap items-center gap-4 px-5 py-4">
@@ -134,8 +158,8 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                       Send {plural(c.to_send, "card")}
                     </Button>
                   )}
-                  <Button variant="ghost" onClick={() => remove(s)} disabled={busy === s.id}>
-                    Remove
+                  <Button onClick={() => setEditing(s.id)} disabled={busy === s.id} aria-label={`Edit ${s.name}`}>
+                    Edit
                   </Button>
                 </div>
                 {open === s.id && <MissingShows server={s} onMatched={load} />}

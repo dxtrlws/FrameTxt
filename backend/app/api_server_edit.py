@@ -1,0 +1,235 @@
+"""Changing a server that's already connected (Settings → Media servers → Edit), without going through setup again.
+
+`PUT /api/servers/{id}` changes what it's called and its libraries. `PUT …/connection` can change those too, and its
+address and how FrameTxt signs in: it asks for the FrameTxt password, as whoever changes the address decides where cards
+come from and go to. `POST …/test` tries an address and sign-in without saving anything.
+
+It has to stay the same server (`server_uid`), which is asked before any key or password is sent there. The saved key
+only goes to the address it was saved for, so a new address needs a new sign-in.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from . import addresses, crypto, events, servers, settings_store
+from .api_auth import WithPassword, confirm_password
+from .api_servers import server_out
+from .config import get_settings
+from .db import get_db, write_alone_afresh
+from .models import MediaServer
+from .plex.account import PlexAccount
+from .plex.client import PlexClient
+from .servers import emby, jellyfin, tofa
+from .servers.plex import PlexServerClient
+
+router = APIRouter(prefix="/api/servers")
+
+METHODS = {"plex": ("plex", "key"), "jellyfin": ("quick", "password", "key"), "emby": ("password", "key"), "tofa": ("key",)}
+
+
+class SignInWith(BaseModel):
+    """How to sign in: the ways setup has for each kind of server."""
+
+    method: Literal["key", "password", "quick", "plex"]
+    key: str = Field(default="", max_length=200)  # an API key, or a Plex token
+    username: str = Field(default="", max_length=200)
+    password: str = Field(default="", max_length=500)
+    secret: str = Field(default="", max_length=200)  # Quick Connect's
+
+
+class LibraryChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int
+    enabled: bool | None = None
+    spoiler_safe: bool | None = None
+
+
+class Edit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, max_length=200)  # empty: what the server calls itself
+    libraries: list[LibraryChoice] = []
+
+
+class Connection(BaseModel):
+    base_url: str | None = Field(default=None, min_length=4, max_length=500)  # as the page was given it, or a new one
+    sign_in: SignInWith | None = None
+
+
+class EditConnection(Edit, Connection, WithPassword):
+    pass
+
+
+@dataclass(frozen=True)
+class Saved:
+    """The server as it was before it was asked anything."""
+
+    id: int
+    kind: str
+    uid: str | None
+    base_url: str
+    token: str  # encrypted
+    client_id: str
+    plex_account: str | None
+
+
+def _read(db: Session, server_id: int) -> Saved:
+    server = _find(db, server_id)
+    plex = server.kind == "plex"
+    saved = Saved(
+        server.id, server.kind, server.server_uid, server.base_url, server.token,
+        settings_store.plex_client_identifier(db) if plex else settings_store.client_identifier(db),
+        settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY) if plex else None,
+    )
+    db.commit()  # don't hold the database while servers answer
+    return saved
+
+
+def _find(db: Session, server_id: int) -> MediaServer:
+    server = db.get(MediaServer, server_id)
+    if server is None:
+        raise HTTPException(404, "That server isn't connected any more")
+    return server
+
+
+def _where(saved: Saved, typed: str | None) -> tuple[str, bool]:
+    """(the address, whether it's another one than the saved one)."""
+    if typed is None:
+        return saved.base_url, False
+    base = typed.strip().rstrip("/")
+    if not re.match(r"^https?://", base):
+        base = "http://" + base
+    try:
+        base = addresses.kept(base, saved.base_url)
+    except addresses.BadAddress as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return base, base.rstrip("/") != saved.base_url.rstrip("/")
+
+
+def _identity(saved: Saved, base: str) -> tuple[str, str | None]:
+    """(id, version) of what's at the address, asked without signing in."""
+    timeout = get_settings().plex_timeout
+    if saved.kind == "plex":
+        ident = PlexClient(base, "", saved.client_id, timeout=timeout).identity()
+        return ident.machine_id, ident.version
+    if saved.kind == "tofa":
+        info = tofa.public_info(base, timeout)
+    else:
+        info = (jellyfin if saved.kind == "jellyfin" else emby).public_info(base, saved.client_id, timeout)
+    return str(info["Id"]), info.get("Version")
+
+
+def _client(saved: Saved, base: str, token: str) -> Any:
+    timeout = get_settings().plex_timeout
+    if saved.kind == "plex":
+        return PlexServerClient(PlexClient(base, token, saved.client_id, timeout=timeout))
+    if saved.kind == "tofa":
+        return tofa.TofaClient(base, token, timeout=timeout)
+    return (jellyfin.JellyfinClient if saved.kind == "jellyfin" else emby.EmbyClient)(base, token, saved.client_id, timeout=timeout)
+
+
+def _plex_token(saved: Saved, base: str, moved: bool) -> str:
+    """This server's token from the Plex account someone signed in with. It's a saved key too: it only goes to the saved
+    address, and where Plex says the server is."""
+    if not saved.plex_account:
+        raise HTTPException(409, "Sign in with Plex first")
+    here = next((s for s in PlexAccount(saved.client_id, timeout=get_settings().plex_timeout).servers(saved.plex_account)
+                 if s.machine_id == saved.uid), None)
+    if here is None:
+        raise HTTPException(409, "This server isn't on the Plex account you signed in with")
+    if moved and base.rstrip("/") not in {c.uri.rstrip("/") for c in here.connections}:
+        raise HTTPException(422, "Plex doesn't list that address for this server. Use a Plex token for it instead.")
+    return here.access_token or saved.plex_account
+
+
+def _reach(saved: Saved, body: Connection, *, keep: bool) -> tuple[str, str | None, dict[str, Any]]:
+    """Asks the server: (address, the token to save, what to tell the page). With `keep`, signs in for good; without it
+    the sign-in FrameTxt is using goes on working whatever happens. Never writes."""
+    base, moved = _where(saved, body.base_url)
+    how = body.sign_in
+    if how is None and moved:
+        raise HTTPException(422, "Sign in again for a new address: the saved key only goes to the address it was saved for.")
+    if how is not None and how.method not in METHODS[saved.kind]:
+        raise HTTPException(422, f"{servers.label(saved.kind)} doesn't have that way to sign in")
+    uid, version = _identity(saved, base)
+    if saved.uid and uid != saved.uid:
+        raise HTTPException(409, "That's a different server. Add it with Add a server instead.")
+    said: dict[str, Any] = {"version": version, "approved": True}
+    timeout = get_settings().plex_timeout
+
+    if how is None:
+        token = crypto.decrypt(saved.token)
+    elif how.method == "key":
+        token = how.key.strip()
+        if not token:
+            raise HTTPException(422, "Fill in the key")
+    elif how.method == "plex":
+        token = _plex_token(saved, base, moved)
+    elif how.method == "password":
+        product = servers.label(saved.kind)
+        jellyfin.try_password(base, saved.client_id, how.username, how.password, timeout, product)
+        if not keep:
+            return base, None, said
+        token = jellyfin.sign_in_with_password(base, saved.client_id, how.username, how.password, timeout, product).token
+    else:
+        said["approved"] = jellyfin.quick_connect_approved(base, saved.client_id, how.secret, timeout)
+        if not keep:
+            return base, None, said
+        signed = jellyfin.quick_connect_finish(base, saved.client_id, how.secret, timeout) if said["approved"] else None
+        if signed is None:
+            raise HTTPException(409, "That code isn't approved in Jellyfin yet")
+        token = signed.token
+    _client(saved, base, token).tv_libraries()  # only an administrator can
+    return base, token, said
+
+
+@router.post("/{server_id:int}/test")
+def test_connection(server_id: int, body: Connection, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Whether FrameTxt could use the server like this. `approved` is False while a Quick Connect code waits for it."""
+    return _reach(_read(db, server_id), body, keep=False)[2]
+
+
+def _apply(db: Session, server: MediaServer, body: Edit) -> None:
+    if body.name is not None:
+        servers.call_it(server, body.name)
+    if not body.libraries:
+        return
+    if server.role != "main":
+        raise HTTPException(422, "Only the main server's libraries can be changed like this")
+    try:
+        servers.choose_libraries(db, server, {lib.id: lib.model_dump(exclude={"id"}, exclude_none=True) for lib in body.libraries})
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.put("/{server_id:int}")
+def edit_server(server_id: int, body: Edit, db: Session = Depends(get_db)) -> dict[str, Any]:
+    server = _find(db, server_id)
+    _apply(db, server, body)
+    db.commit()
+    return {"server": server_out(db, server)}
+
+
+@router.put("/{server_id:int}/connection")
+def edit_connection(server_id: int, body: EditConnection, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    confirm_password(request, db, body.password)
+    saved = _read(db, server_id)
+    base, token, said = _reach(saved, body, keep=True)
+    write_alone_afresh(db)
+    server = _find(db, server_id)
+    if (server.base_url, server.token) != (saved.base_url, saved.token):
+        raise HTTPException(409, f"{server.name} was changed meanwhile. Look at it again before saving.")
+    assert token is not None
+    server.base_url, server.version = base, said["version"] or server.version
+    if body.sign_in is not None:
+        server.token = crypto.encrypt(token)
+    _apply(db, server, body)
+    events.log(db, "plex_server", "server_updated", server.id, name=server.name, url=addresses.shown(base))
+    db.commit()
+    return {"server": server_out(db, server)}

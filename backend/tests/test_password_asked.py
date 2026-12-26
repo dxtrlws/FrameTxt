@@ -2,7 +2,7 @@
 open, can use every other one.
 
 A new route that changes something fails here until it's in one of the two lists below. It belongs in ASKS when it
-changes the password, single sign-on or who skips sign-in, replaces the whole database, or gives out keys: call
+changes the password, single sign-on, who skips sign-in or where a media server is, replaces the whole database, or gives out keys: call
 `api_auth.confirm_password` in it. GET routes are in test_routes.py."""
 
 import pytest
@@ -28,6 +28,7 @@ ASKS = {
     "POST /api/data/backups/{name}/restore": {},
     "POST /api/data/start-over": {"confirm": "start over"},
     "POST /api/data/export": {},
+    "PUT /api/servers/{server_id:int}/connection": {"base_url": "http://elsewhere.example"},
 }
 
 # Doesn't need to.
@@ -97,7 +98,9 @@ DOESNT = {line.strip() for line in """
     POST /api/servers/{kind}/password
     DELETE /api/servers/{server_id:int}
     POST /api/servers/{server_id:int}/keep
+    PUT /api/servers/{server_id:int}
     PUT /api/servers/{server_id:int}/match
+    POST /api/servers/{server_id:int}/test
     POST /api/servers/{server_id:int}/send
     PUT /api/settings/display
     PUT /api/settings/local-thumbs
@@ -166,7 +169,7 @@ def test_the_ones_that_ask_refuse_a_wrong_password(route):
     with TestClient(main.app, headers=H) as c:
         c.post("/api/auth/setup", json={"username": "dexter", "password": PASSWORD})
         backup = c.post("/api/storage/backups").json()["made"]["name"]
-        method, path = route.replace("{name}", backup).split(" ")
+        method, path = route.replace("{name}", backup).replace("{server_id:int}", "1").split(" ")
         field = "current" if path == "/api/auth/password" else "password"
 
         missing = c.request(method, path, json=ASKS[route])

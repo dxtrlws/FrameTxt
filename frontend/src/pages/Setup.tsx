@@ -6,6 +6,7 @@ import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
 import { lostList, ReplaceServerDialog } from "../ReplaceServerDialog";
 import { JellyfinConnect } from "./SetupJellyfin";
 import { ServerLogo } from "../ServerLogo";
+import { usePlexSignIn } from "../plexSignIn";
 import { Banner, Button, cx, Logo, Spinner, Toggle } from "../ui";
 
 type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "emby" | "tofa" | "libraries" | "tmdb" | "ai" | "media";
@@ -355,43 +356,22 @@ function PlexSignIn({
   onBack: () => void;
   setError: (e: string | null) => void;
 }) {
-  const [waiting, setWaiting] = useState(false);
-  const [authUrl, setAuthUrl] = useState<string | null>(null);
-  const cancelled = useRef(false);
-
-  useEffect(() => () => void (cancelled.current = true), []);
+  const plex = usePlexSignIn(setError);
+  const [reading, setReading] = useState(false);
+  const waiting = plex.waiting || reading;
+  const authUrl = plex.authUrl;
 
   const signIn = async () => {
-    setError(null);
-    // Open the window straight away so pop-up blockers allow it, then point it at Plex.
-    const popup = window.open("", "frametxt-plex", "width=620,height=760");
-    setWaiting(true);
+    if (!(await plex.signIn())) return;
+    setReading(true);
     try {
-      const pin = await api.post<{ id: number; auth_url: string }>("/api/plex/pin");
-      setAuthUrl(pin.auth_url);
-      if (popup) popup.location.href = pin.auth_url;
-      const deadline = Date.now() + 5 * 60_000;
-      while (!cancelled.current && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const res = await api.get<{ authorized: boolean }>(`/api/plex/pin/${pin.id}`);
-        if (res.authorized) {
-          popup?.close();
-          const { servers } = await api.get<{ servers: PlexServerResource[] }>("/api/plex/servers");
-          if (!servers.length) {
-            setError("Your Plex account doesn't have any servers FrameTxt can see. You can enter the address by hand instead.");
-            setWaiting(false);
-            return;
-          }
-          onServers(servers);
-          return;
-        }
-      }
-      if (!cancelled.current) setError("The Plex sign-in timed out. Try again.");
+      const { servers } = await api.get<{ servers: PlexServerResource[] }>("/api/plex/servers");
+      if (servers.length) return onServers(servers);
+      setError("Your Plex account doesn't have any servers FrameTxt can see. You can enter the address by hand instead.");
     } catch (e) {
-      popup?.close();
       setError(e instanceof ApiError ? e.message : "Sign-in failed.");
     }
-    setWaiting(false);
+    setReading(false);
   };
 
   return (

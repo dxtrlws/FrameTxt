@@ -64,7 +64,8 @@ class MediaServer(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(20), default="plex", server_default="plex", nullable=False)  # servers.KINDS
     role: Mapped[str] = mapped_column(String(10), default="main", server_default="main", nullable=False)  # main / extra
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)  # what it's called here
+    own_name: Mapped[str | None] = mapped_column(String(200))  # what it calls itself, when the owner gave it another name
     base_url: Mapped[str] = mapped_column(String(500), nullable=False)
     token: Mapped[str] = mapped_column(Text, nullable=False)  # encrypted
     server_uid: Mapped[str | None] = mapped_column(String(100))  # the server's own id (Plex: machine identifier)

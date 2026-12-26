@@ -21,8 +21,10 @@ __all__ = [
     "Capabilities",
     "ServerClient",
     "ServerError",
+    "call_it",
     "capabilities_of",
     "catalog_for_switch",
+    "choose_libraries",
     "client_for",
     "current_server",
     "extra_servers",
@@ -71,10 +73,26 @@ def save_extra_server(
         db.flush()
         events.log(db, "plex_server", "server_added", server.id, name=name, kind=kind, url=addresses.shown(base_url))
         return server
-    server.name, server.base_url, server.token, server.version = name, base_url, crypto.encrypt(token), version
+    _calls_itself(server, name)
+    server.base_url, server.token, server.version = base_url, crypto.encrypt(token), version
     db.flush()
-    events.log(db, "plex_server", "server_updated", server.id, name=name, url=addresses.shown(base_url))
+    events.log(db, "plex_server", "server_updated", server.id, name=server.name, url=addresses.shown(base_url))
     return server
+
+
+def call_it(server: MediaServer, name: str) -> None:
+    """The owner's name for a server. An empty one goes back to what it calls itself."""
+    own = server.own_name or server.name
+    name = name.strip()
+    server.name, server.own_name = (name, own) if name and name != own else (own, None)
+
+
+def _calls_itself(server: MediaServer, name: str) -> None:
+    """What the server just said it's called: the owner's own name for it stays."""
+    if server.own_name is None:
+        server.name = name
+    else:
+        server.own_name = name
 
 
 def client_for(db: Session, server: MediaServer, timeout: float | None = None) -> ServerClient:
@@ -200,13 +218,13 @@ def save_server(
         server.switched = switch.move(db, old, server, catalog) if old is not None and catalog is not None else None
         events.log(db, "plex_server", "server_connected", server.id, name=name, url=addresses.shown(base_url))
         return server
-    existing.name = name
+    _calls_itself(existing, name)
     existing.base_url = base_url
     existing.token = crypto.encrypt(token)
     existing.version = version
     existing.switched = None
     db.flush()
-    events.log(db, "plex_server", "server_updated", existing.id, name=name, url=addresses.shown(base_url))
+    events.log(db, "plex_server", "server_updated", existing.id, name=existing.name, url=addresses.shown(base_url))
     return existing
 
 
@@ -235,6 +253,21 @@ def keep_libraries(db: Session, server: MediaServer, there: list[LibraryInfo], s
             lib.shows_there = shows.get(key, 0)
     db.flush()
     return list(db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title)))
+
+
+def choose_libraries(db: Session, server: MediaServer, choices: dict[int, dict[str, bool]]) -> None:
+    """The main server's libraries: which are included, spoiler-safe and sent without review, by library id.
+    LookupError when one isn't on this server."""
+    for lib_id, wanted in choices.items():
+        lib = db.get(Library, lib_id)
+        if lib is None or lib.server_id != server.id:
+            raise LookupError(f"Library {lib_id} not found")
+        changes = {field: on for field, on in wanted.items() if on != getattr(lib, field)}
+        for field, on in changes.items():
+            setattr(lib, field, on)
+        if changes:
+            events.log(db, "library", "library_settings_changed", lib.id, title=lib.title, **changes)
+    db.flush()
 
 
 def replace_message(gone: dict, new_label: str) -> str:

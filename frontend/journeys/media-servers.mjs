@@ -1,7 +1,7 @@
-import { makeAccount } from "./steps/account.mjs";
+import { makeAccount, PASSWORD } from "./steps/account.mjs";
 import { connectPlex, TOFA_KEY } from "./steps/servers.mjs";
 
-/** Settings → Media servers: every server with its logo and its own libraries. */
+/** Settings → Media servers: every server with its logo and its own libraries, and changing one. */
 export default async function mediaServers(t) {
   const { page, base, servers, expect } = t;
   await makeAccount(t);
@@ -21,4 +21,39 @@ export default async function mediaServers(t) {
   await page.getByLabel("API key").fill(TOFA_KEY);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByText("4K TV Shows and TV Shows")).toBeVisible();
+
+  // Changing one. Its name needs no password, and Cancel drops what was typed.
+  const edit = page.getByRole("form", { name: "Edit Tofa" });
+  await page.getByRole("button", { name: "Edit Tofa" }).click();
+  await edit.getByLabel("Name", { exact: true }).fill("Nope");
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Edit Tofa" }).click();
+  await edit.getByRole("button", { name: "Test connection" }).click();
+  await expect(edit.getByText(/^Connected/)).toBeVisible();
+  await edit.getByLabel("Name", { exact: true }).fill("Attic");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Edit Attic" })).toBeVisible();
+
+  // A new address needs the key again, and the password. It has to be the same server.
+  const attic = page.getByRole("form", { name: "Edit Attic" });
+  await page.getByRole("button", { name: "Edit Attic" }).click();
+  await attic.getByLabel("Address").fill(servers.tofa.replace("127.0.0.1", "localhost"));
+  await expect(attic.getByRole("button", { name: "Test connection" })).toBeDisabled();
+  await attic.getByLabel("API key").fill(TOFA_KEY);
+  await attic.getByLabel("Your FrameTxt password").fill("not-the-password");
+  await attic.getByRole("button", { name: "Save" }).click();
+  await expect(attic.getByText("Your current password isn't right.")).toBeVisible();
+  await attic.getByLabel("Your FrameTxt password").fill(PASSWORD);
+  await attic.getByRole("button", { name: "Save" }).click();
+  await expect(attic).toBeHidden();
+  await expect(page.getByText(servers.tofa.replace("127.0.0.1", "localhost"))).toBeVisible();
+
+  // The main server's libraries are in its own form.
+  await page.getByRole("button", { name: "Edit Fake Plex" }).click();
+  const main = page.getByRole("form", { name: "Edit Fake Plex" });
+  await main.getByRole("switch", { name: "Spoiler-safe stills for TV Shows" }).click();
+  await main.getByRole("button", { name: "Save" }).click();
+  await expect(main).toBeHidden();
+  await page.getByRole("button", { name: "Edit Fake Plex" }).click();
+  await expect(main.getByRole("switch", { name: "Spoiler-safe stills for TV Shows" })).toBeChecked();
 }
