@@ -39,10 +39,9 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - name: Lint
-        working-directory: backend
         run: |
-          pip install -q -r requirements-dev.txt ruff
-          ruff check app tests ../scripts
+          pip install -q -r backend/requirements-dev.txt ruff shellcheck-py
+          scripts/check.sh lint
       - name: Tests
         working-directory: backend
         env:

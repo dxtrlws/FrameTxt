@@ -80,7 +80,7 @@ def test_sign_in_with_password_needs_an_administrator(fake_jellyfin):
 
     assert jellyfin.public_info(fake_jellyfin.url, "c")["Id"] == SERVER_ID
     got = jellyfin.sign_in_with_password(fake_jellyfin.url, "c", "admin", "secret")
-    assert (got.token, got.server_uid) == (TOKEN, SERVER_ID)
+    assert got.token in fake_jellyfin.signed_in and got.server_uid == SERVER_ID
     with pytest.raises(ServerError, match="administrator"):
         jellyfin.sign_in_with_password(fake_jellyfin.url, "c", "kid", "secret")
     with pytest.raises(ServerError) as err:
@@ -98,7 +98,7 @@ def test_quick_connect(fake_jellyfin):
     assert started["code"] == "123456"
     assert jellyfin.quick_connect_finish(fake_jellyfin.url, "c", started["secret"]) is None  # not approved yet
     fake_jellyfin.quick_connect["approved"] = True
-    assert jellyfin.quick_connect_finish(fake_jellyfin.url, "c", started["secret"]).token == TOKEN
+    assert jellyfin.quick_connect_finish(fake_jellyfin.url, "c", started["secret"]).token in fake_jellyfin.signed_in
 
     fake_jellyfin.quick_connect["enabled"] = False
     with pytest.raises(ServerError, match="Quick Connect is off"):
@@ -280,8 +280,36 @@ def test_connect_with_password(client, fake_jellyfin):
     status = client.get("/api/status").json()["server"]
     assert (status["kind"], status["label"], status["name"]) == ("jellyfin", "Jellyfin", "Fake Jellyfin")
     with session_scope() as db:  # only the token is kept, never the password
-        assert crypto.decrypt(db.query(MediaServer).one().token) == TOKEN
+        assert crypto.decrypt(db.query(MediaServer).one().token) in fake_jellyfin.signed_in
         assert all((crypto.decrypt(r.value) if r.encrypted else r.value) != "secret" for r in db.query(Setting))
+
+
+def test_the_fake_signs_out_a_repeated_device(fake_jellyfin):
+    """As the real one does. Emby doesn't."""
+    from app.servers import emby, jellyfin
+
+    first, other, again = (jellyfin.sign_in_with_password(fake_jellyfin.url, d, "admin", "secret").token for d in ("a", "b", "a"))
+    with pytest.raises(jellyfin.JellyfinError):
+        _client(fake_jellyfin, first).identity()
+    assert _client(fake_jellyfin, other).identity() and _client(fake_jellyfin, again).identity()
+    with FakeJellyfin(emby=True) as fake:
+        tokens = [emby.sign_in_with_password(fake.url, "a", "admin", "secret").token for _ in range(2)]
+        assert all(emby.EmbyClient(fake.url, t, "a").identity() for t in tokens)
+
+
+def test_test_copies_do_not_sign_each_other_out(client, fake_jellyfin, monkeypatch):
+    """They share one ID on Plex. Jellyfin signs out the last FrameTxt with the same ID, so there each has its own."""
+    from app import servers, settings_store
+    from app.db import session_scope
+    from app.models import MediaServer
+
+    monkeypatch.setenv("FRAMETXT_PLEX_CLIENT_ID", "frametxt-test-1")
+    _connect(client, fake_jellyfin)
+    with session_scope() as db:
+        first = servers.client_for(db, db.query(MediaServer).one())
+        settings_store.delete(db, settings_store.CLIENT_ID_KEY)  # as in another copy's new database
+    _connect(client, fake_jellyfin)
+    assert first.identity().server_uid == SERVER_ID
 
 
 @pytest.mark.parametrize("username,password", [("admin", "wrong"), ("kid", "secret")])

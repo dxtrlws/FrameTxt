@@ -2,7 +2,8 @@
 
 The same two shows as fakeplex.py. Keeps uploaded pictures (base64 bodies, like Jellyfin), gives each
 picture a new tag when it changes, and can simulate a metadata refresh that replaces existing images
-and another app changing a picture.
+and another app changing a picture. `TOKEN` is an API key. Signing in gives a token of its own, and signs out the last
+one with the same DeviceId (checked on Jellyfin 12.4; Emby 4.10 keeps both).
 
 `FakeJellyfin(emby=True)` is a fake Emby (same API, checked against Emby 4.10): no ProductName in
 /System/Info/Public, no Quick Connect, picture tags with an underscore, and `read_only_media` makes picture
@@ -79,6 +80,7 @@ class FakeJellyfin:
         self.pictures: dict[str, bytes] = {}  # item id -> picture bytes set through the API
         self.agent_tags = {e["Id"]: (e.get("ImageTags") or {}).get("Primary") for e in self.episodes}
         self.quick_connect = {"enabled": True, "approved": False}
+        self.signed_in: dict[str, str] = {}  # token -> the DeviceId it was given to
         self._n = 0
         state = self
 
@@ -97,10 +99,14 @@ class FakeJellyfin:
                 self._send(200, json.dumps(payload).encode())
 
             def _authed(self) -> bool:
-                if f'Token="{TOKEN}"' not in (self.headers.get("Authorization") or ""):
+                token = re.search(r'Token="([^"]*)"', self.headers.get("Authorization") or "")
+                if token is None or token[1] not in (TOKEN, *state.signed_in):
                     self._send(401, b"Unauthorized", "text/plain")
                     return False
                 return True
+
+            def _device(self) -> str:
+                return re.search(r'DeviceId="([^"]*)"', self.headers.get("Authorization") or "")[1]
 
             def _body(self) -> bytes:
                 return self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -118,7 +124,7 @@ class FakeJellyfin:
                     user = USERS.get(body.get("Username"))
                     if user is None or user[0] != body.get("Pw"):
                         return self._send(401, b"Error processing request.", "text/plain")
-                    return self._json(state._signed_in(body["Username"], user[1]))
+                    return self._json(state._sign_in(body["Username"], user[1], self._device()))
                 if state.emby and path.startswith("/QuickConnect"):
                     return self._send(404, b"not found", "text/plain")
                 if method == "GET" and path == "/QuickConnect/Enabled":
@@ -130,7 +136,7 @@ class FakeJellyfin:
                 if method == "POST" and path == "/Users/AuthenticateWithQuickConnect":
                     if not state.quick_connect["approved"]:
                         return self._send(401, b"Unauthorized", "text/plain")
-                    return self._json(state._signed_in("admin", True))
+                    return self._json(state._sign_in("admin", True, self._device()))
                 if not self._authed():
                     return None
                 # -- signed in --
@@ -195,8 +201,13 @@ class FakeJellyfin:
             return {"ServerName": self.name, "Version": "4.10.2.0", "Id": SERVER_ID, "LocalAddresses": []}
         return {"ServerName": self.name, "Version": "10.10.7", "Id": SERVER_ID, "ProductName": "Jellyfin Server"}
 
-    def _signed_in(self, username: str, admin: bool) -> dict:
-        return {"AccessToken": TOKEN, "ServerId": SERVER_ID, "User": {"Id": gid(1), "Name": username, "Policy": {"IsAdministrator": admin}}}
+    def _sign_in(self, username: str, admin: bool, device: str) -> dict:
+        if not self.emby:
+            self.signed_in = {token: d for token, d in self.signed_in.items() if d != device}
+        self._n += 1
+        token = f"signed-in-{self._n}"
+        self.signed_in[token] = device
+        return {"AccessToken": token, "ServerId": SERVER_ID, "User": {"Id": gid(1), "Name": username, "Policy": {"IsAdministrator": admin}}}
 
     def item(self, item_id: str) -> dict | None:
         return next((i for i in self.shows + self.episodes if i["Id"] == item_id), None)

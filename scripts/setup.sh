@@ -13,7 +13,7 @@ if [ ! -x backend/.venv/bin/python ]; then
   [ -n "$found" ] || { echo "FrameTxt needs Python 3.12 or newer." >&2; exit 1; }
   "$found" -m venv backend/.venv
 fi
-backend/.venv/bin/python -m pip install -q --disable-pip-version-check -r backend/requirements-dev.txt ruff
+backend/.venv/bin/python -m pip install -q --disable-pip-version-check -r backend/requirements-dev.txt ruff shellcheck-py
 backend/.venv/bin/python -c 'import fastapi.testclient, joserfc' || {
   echo "The Python packages are only half installed. Delete backend/.venv and run this again, outside any sandbox." >&2
   exit 1

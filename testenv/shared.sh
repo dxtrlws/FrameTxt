@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # The folder every checkout and worktree shares, for servers.sh and copy.sh to source from FrameTxt's top folder:
 #   .env     settings, keys and your own servers' addresses (.env.example says what can be in it)
 #   data/    the test Tofa's key, and the original picture while a test on your own servers runs

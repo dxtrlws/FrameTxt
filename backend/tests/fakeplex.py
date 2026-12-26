@@ -240,7 +240,8 @@ class FakePlex:
                     ep = state.episode(parts[2])
                     if ep is None:
                         return self._send(404, b"not found", "text/plain")
-                    return self._json({"MediaContainer": {"size": 1, "Metadata": [ep]}})
+                    fields = {"Field": [{"locked": True, "name": "thumb"}]} if parts[2] in state.locked else {}
+                    return self._json({"MediaContainer": {"size": 1, "Metadata": [ep | fields]}})
                 src = qs.get("url") if url.path == "/photo/:/transcode" else url.path
                 if src in state.missing:
                     return self._send(404, b"not found", "text/plain")
