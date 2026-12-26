@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import requests
 
+from ..addresses import shown
 from ..servers.base import ServerError
 from . import base_headers
 from .parse import (
@@ -59,7 +60,7 @@ class PlexClient:
                 method, url, params=params, data=data, headers=headers, timeout=timeout or self.timeout, stream=stream
             )
         except requests.RequestException as exc:
-            raise PlexError(f"Can't reach Plex at {self.base_url}: {exc.__class__.__name__}", kind="unreachable") from exc
+            raise PlexError(f"Can't reach Plex at {shown(self.base_url)}: {exc.__class__.__name__}", kind="unreachable") from exc
         if resp.status_code == 401:
             raise PlexError("Plex refused the sign-in token (401)", status=401, kind="unauthorized")
         if resp.status_code == 404:

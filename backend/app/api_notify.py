@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import crypto, events, notify, settings_store
+from . import addresses, crypto, events, notify, settings_store
 from .db import get_db
 
 router = APIRouter(prefix="/api/settings/notifications")
@@ -65,6 +65,10 @@ def change(body: ChangesBody, request: Request, db: Session = Depends(get_db)) -
         value = body.link.strip().rstrip("/")
         if value and not value.startswith(("http://", "https://")):
             raise HTTPException(400, "The address should start with http:// or https://.")
+        try:
+            value = addresses.without_login(addresses.kept(value, None))
+        except addresses.BadAddress as exc:
+            raise HTTPException(400, str(exc)) from exc
         settings_store.put(db, notify.LINK_KEY, value or None)
     db.commit()
     return read(db, request)
@@ -117,8 +121,8 @@ def send_test(body: TestBody, db: Session = Depends(get_db)) -> dict[str, Any]:
         old, kind = saved["fields"], saved["kind"]
     if kind not in notify.KINDS:
         raise HTTPException(400, "Pick a service.")
-    fields = notify.merge_fields(kind, _fields(body), old)
     try:
+        fields = notify.merge_fields(kind, _fields(body), old)
         error = notify.test(kind, fields, db)
     except notify.BadService as exc:
         raise HTTPException(400, str(exc)) from exc

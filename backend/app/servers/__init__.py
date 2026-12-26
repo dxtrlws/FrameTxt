@@ -10,7 +10,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import crypto, events, settings_store
+from .. import addresses, crypto, events, settings_store
 from ..config import get_settings
 from ..models import Card, Episode, Library, MediaServer, Show
 from . import switch
@@ -68,11 +68,11 @@ def save_extra_server(
         server = MediaServer(kind=kind, role="extra", name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version)
         db.add(server)
         db.flush()
-        events.log(db, "plex_server", "server_added", server.id, name=name, kind=kind, url=base_url)
+        events.log(db, "plex_server", "server_added", server.id, name=name, kind=kind, url=addresses.shown(base_url))
         return server
     server.name, server.base_url, server.token, server.version = name, base_url, crypto.encrypt(token), version
     db.flush()
-    events.log(db, "plex_server", "server_updated", server.id, name=name, url=base_url)
+    events.log(db, "plex_server", "server_updated", server.id, name=name, url=addresses.shown(base_url))
     return server
 
 
@@ -197,7 +197,7 @@ def save_server(
         db.add(server)
         db.flush()
         server.switched = switch.move(db, old, server, catalog) if old is not None and catalog is not None else None
-        events.log(db, "plex_server", "server_connected", server.id, name=name, url=base_url)
+        events.log(db, "plex_server", "server_connected", server.id, name=name, url=addresses.shown(base_url))
         return server
     existing.name = name
     existing.base_url = base_url
@@ -205,7 +205,7 @@ def save_server(
     existing.version = version
     existing.switched = None
     db.flush()
-    events.log(db, "plex_server", "server_updated", existing.id, name=name, url=base_url)
+    events.log(db, "plex_server", "server_updated", existing.id, name=name, url=addresses.shown(base_url))
     return existing
 
 

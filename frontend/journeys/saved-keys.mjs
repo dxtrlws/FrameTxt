@@ -36,6 +36,19 @@ export default async function savedKeys({ page, base, expect }) {
   await page.getByPlaceholder("http://192.168.1.20:11434").fill("http://127.0.0.1:7/v1");
   await expect(page.getByPlaceholder("Type the key again for this address")).toBeVisible();
 
+  // A login in an address isn't shown again, and stays when the form is saved.
+  const login = "me:harbour-lights-99";
+  await send("PUT", "/api/settings/plex-webhook", { on: true, base_url: `http://${login}@frametxt.example.com` });
+  await page.goto(`${base}/settings/new-episodes`);
+  await expect(page.getByText("type the login of this address in place of •••")).toBeVisible();
+  await send("POST", "/api/settings/notifications/services", { kind: "ntfy", name: "Attic", fields: { server: `https://${login}@ntfy.example.com`, topic: "t" } });
+  await page.goto(`${base}/settings/notifications`);
+  await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+  const attic = page.getByRole("dialog", { name: "Change ntfy" });
+  await expect(attic.getByPlaceholder("https://ntfy.sh")).toHaveValue("https://•••@ntfy.example.com");
+  await attic.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(attic).toHaveCount(0);
+
   // A settings file that moves AURA says that its key has to be typed again.
   await page.goto(`${base}/settings/backups`);
   const file = { format: "frametxt-settings", version: 1, settings: { "aura.url": "http://127.0.0.1:7" } };

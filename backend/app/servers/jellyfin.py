@@ -26,6 +26,7 @@ from urllib.parse import parse_qsl
 import requests
 
 from .. import __version__
+from ..addresses import shown
 from .base import (
     Capabilities,
     EpisodeInfo,
@@ -151,7 +152,7 @@ def _request(
     try:
         resp = session.request(method, url, params=params, json=json, data=data, headers=headers, timeout=timeout)
     except requests.RequestException as exc:
-        server = "/".join(url.split("/", 3)[:3])
+        server = "/".join(shown(url).split("/", 3)[:3])
         raise JellyfinError(f"Can't reach {product} at {server}: {exc.__class__.__name__}", kind="unreachable") from exc
     if resp.status_code == 401:
         raise JellyfinError(f"{product} refused the sign-in (401)", status=401, kind="unauthorized")

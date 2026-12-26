@@ -51,6 +51,8 @@ Not obvious from the code:
 - A saved key only goes to the address it was saved for: anything that tests, saves or imports another address asks for
   the key again (`tests/test_saved_keys.py`; a notification field that says where to send is `address=True`). After
   asking another server something, read what was saved again before writing (`db.write_alone_afresh`).
+- A saved address can have a login in it (`http://me:password@nas`): pages, messages and logs get `addresses.shown`, and a
+  form's address goes through `addresses.kept` before it's used.
 - Any button that sends AI requests says how many first (e.g. Redo all with AI placement on).
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
 - Migrations run with foreign keys off (`migrations/env.py`): a batch table rebuild with them on deletes every row

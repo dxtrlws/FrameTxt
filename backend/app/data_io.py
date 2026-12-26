@@ -2,7 +2,7 @@
 counts behind "Restore all" and "Start over".
 
 The settings file is JSON: FrameTxt's settings, the AI models, and every show's saved Title style. Keys and
-tokens are only in it when asked for (`with_keys`). Importing shows what will change first (`plan`) and then
+tokens, and logins in addresses, are only in it when asked for (`with_keys`). Importing shows what will change first (`plan`) and then
 changes only that (`apply`); cards are never laid out again by it. Shows are matched by TMDB id, then by
 title and year, so a file from another FrameTxt with the same library works too.
 """
@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, aura, auth, crypto, notify, oidc, settings_store
+from . import __version__, addresses, aura, auth, crypto, notify, oidc, settings_store
 from .ai.providers import normalize_base_url, same_address
 from .db import write_alone_afresh
 from .models import AIModel, Card, CardVersion, Setting, Show
@@ -42,13 +43,16 @@ STATE_KEYS = {
 def _left_out(key: str) -> bool:
     """Never in a settings file, whichever way: FrameTxt's own records, single sign-on, and "Skip sign-in
     at home" (importing a file must not change who gets in)."""
-    return key in STATE_KEYS or key.startswith((oidc.PREFIX, auth.PREFIX))
+    return key in STATE_KEYS or key.startswith((oidc.PREFIX, auth.PREFIX)) or re.fullmatch(r"servers\.\d+\.sync", key) is not None
 
 
 # Kept encrypted; only ever imported from the file's "secrets".
 SECRET_KEYS = {
     settings_store.TMDB_KEY, settings_store.ACCOUNT_TOKEN_KEY, settings_store.WEBHOOK_CODE_KEY, settings_store.AURA_KEY, notify.TARGETS_KEY,
 }
+
+# Addresses, which may have a login in them.
+ADDRESS_KEYS = {settings_store.AURA_URL_KEY, settings_store.WEBHOOK_BASE_KEY, notify.LINK_KEY}
 
 # Plain names for the import preview. Anything else shows its key.
 LABELS = {
@@ -106,11 +110,13 @@ def export(db: Session, *, with_keys: bool = False) -> dict[str, Any]:
                 except crypto.SecretUnreadable:
                     log.warning("Left %s out of the settings file: it can't be read", row.key)
         else:
-            settings[row.key] = row.value
+            hides = row.key in ADDRESS_KEYS and row.value and not with_keys
+            settings[row.key] = addresses.shown(row.value) if hides else row.value
     models = []
     for m in db.scalars(select(AIModel).order_by(AIModel.id)):
         item: dict[str, Any] = {
-            "name": m.name, "provider": m.provider, "base_url": m.base_url, "model": m.model,
+            "name": m.name, "provider": m.provider, "model": m.model,
+            "base_url": m.base_url if with_keys or not m.base_url else addresses.shown(m.base_url),
             "supports_vision": m.supports_vision, "is_default": m.is_default,
         }
         if with_keys and m.api_key:
@@ -186,6 +192,30 @@ def _find_show(db: Session, item: dict) -> Show | None:
     return db.scalars(stmt).first()
 
 
+def _with_saved_logins(db: Session, data: dict) -> tuple[dict, list[str]]:
+    """A file without keys has its logins hidden: the saved one stays at the same address, and is left out at any other.
+    Also what those are called, to type it again."""
+    to_type: list[str] = []
+
+    def full(value: Any, saved: str | None, name: str) -> Any:
+        if not isinstance(value, str) or f"{addresses.HIDDEN}@" not in value:
+            return value
+        try:
+            return addresses.kept(value, saved)
+        except addresses.LoginNeeded:
+            to_type.append(name)
+            return addresses.without_login(value)
+
+    settings = {k: full(v, settings_store.get(db, k), label(k)) if k in ADDRESS_KEYS else v for k, v in (data.get("settings") or {}).items()}
+    saved = {m.name: m.base_url for m in db.scalars(select(AIModel))}
+    models = [
+        {**item, "base_url": full(item["base_url"], saved.get(item["name"]), item["name"])}
+        if isinstance(item, dict) and item.get("name") and "base_url" in item else item
+        for item in data.get("ai_models") or []
+    ]
+    return {**data, "settings": settings, "ai_models": models}, to_type
+
+
 def _short(value: Any) -> str | None:
     if value is None:
         return None
@@ -209,6 +239,7 @@ def _moves_aura(db: Session, data: dict) -> bool:
 
 def plan(db: Session, data: dict) -> dict[str, Any]:
     """What importing `data` would change, without changing anything."""
+    data, logins_to_type = _with_saved_logins(db, data)
     settings = []
     for key, value in sorted((data.get("settings") or {}).items()):
         if not isinstance(key, str) or _left_out(key) or (value is not None and not isinstance(value, str)):
@@ -218,6 +249,8 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
             continue  # a secret only comes in from "secrets"
         now = row.value if row else None
         if now != value:
+            if key in ADDRESS_KEYS:
+                now, value = addresses.shown(now or "") or None, addresses.shown(value or "") or None
             settings.append({"key": key, "label": label(key), "from": _short(now), "to": _short(value)})
     secrets = []
     for key, value in sorted((data.get("secrets") or {}).items()):
@@ -254,7 +287,7 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
     total = len(settings) + len(secrets) + len(models_added) + len(models_changed) + len(shows_changed)
     return {
         "from_version": data.get("frametxt"), "exported_at": data.get("exported_at"),
-        "settings": settings, "secrets": secrets, "keys_to_type": keys_to_type,
+        "settings": settings, "secrets": secrets, "keys_to_type": keys_to_type, "logins_to_type": logins_to_type,
         "ai_models": {"added": models_added, "changed": models_changed},
         "shows": {"changed": shows_changed, "missing": shows_missing, "same": shows_same},
         "changes": total,
@@ -264,6 +297,7 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
 def apply(db: Session, data: dict) -> dict[str, Any]:
     """Import `data`: the changes `plan` lists, nothing else. Cards aren't laid out again."""
     write_alone_afresh(db)
+    data, _ = _with_saved_logins(db, data)
     todo = plan(db, data)
     if _moves_aura(db, data):
         settings_store.delete(db, settings_store.AURA_KEY)

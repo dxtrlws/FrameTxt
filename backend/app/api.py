@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     __version__,
+    addresses,
     aura,
     auth,
     display,
@@ -63,7 +64,7 @@ def job_out(job: Job | None) -> dict[str, Any] | None:
         "status": job.status,
         "progress": job.progress,
         "message": job.message,
-        "error": job.error,
+        "error": addresses.hide(job.error or "") or None,
         "created_at": iso(job.created_at),
         "started_at": iso(job.started_at),
         "finished_at": iso(job.finished_at),
@@ -122,7 +123,7 @@ def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
             "label": servers.label(server.kind),
             "can_lock": servers.capabilities_of(server.kind).can_lock,
             "name": server.name,
-            "base_url": server.base_url,
+            "base_url": addresses.shown(server.base_url),
             "version": server.version,
             "last_sync_at": iso(server.last_sync_at),
         },
@@ -229,7 +230,7 @@ def _finish_connect(
     )
     libs = servers.refresh_libraries(db, server, adapter)
     return {
-        "server": {"name": server.name, "base_url": server.base_url, "version": server.version},
+        "server": {"name": server.name, "base_url": addresses.shown(server.base_url), "version": server.version},
         "libraries": [_lib_out(db, lib) for lib in libs],
         "switched": server.switched,
     }
@@ -272,6 +273,10 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
     base_url = body.base_url.strip().rstrip("/")
     if not re.match(r"^https?://", base_url):
         base_url = "http://" + base_url
+    try:
+        addresses.kept(base_url, None)  # connecting starts afresh, so the login has to be typed
+    except addresses.BadAddress as exc:
+        raise HTTPException(422, str(exc)) from exc
     client = PlexClient(base_url, body.token.strip(), settings_store.client_identifier(db), timeout=get_settings().plex_timeout)
     ident = client.identity()
     name = client.server_name()  # fails with 401 if the token is wrong
@@ -654,7 +659,7 @@ def _event_rows(db: Session, rows: list[Event]) -> list[dict[str, Any]]:
                 "entity_type": e.entity_type,
                 "entity_id": e.entity_id,
                 "action": e.action,
-                "details": e.details,
+                "details": {k: addresses.hide(v) if isinstance(v, str) else v for k, v in (e.details or {}).items()},
                 "show": {"id": show.id, "title": show.title} if show else None,
                 "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number} if ep else None,
                 "card_id": card.id if card else None,

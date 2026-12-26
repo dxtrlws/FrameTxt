@@ -20,7 +20,7 @@ from urllib.parse import quote, urlsplit
 
 from sqlalchemy.orm import Session
 
-from . import settings_store
+from . import addresses, settings_store
 from .db import session_scope
 from .models import Card, Episode, Show, utcnow
 
@@ -83,7 +83,10 @@ def _server(value: str, what: str) -> tuple[bool, str]:
         raise BadService(f"Fill in the {what}.")
     if "://" not in value:
         value = "https://" + value
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(addresses.kept(value, None))
+    except addresses.BadAddress as exc:
+        raise BadService(str(exc)) from exc
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise BadService(f"The {what} should look like https://example.com.")
     return parts.scheme == "https", parts.netloc + parts.path
@@ -133,7 +136,7 @@ def _ntfy(f: dict[str, str]) -> str:
 
 def _ntfy_where(f: dict[str, str]) -> str:
     try:
-        _, host = _server(f.get("server") or "https://ntfy.sh", "server")
+        _, host = _server(addresses.without_login(f.get("server") or "https://ntfy.sh"), "server")
     except BadService:
         host = ""
     return f"{host}/{(f.get('topic') or '').strip('/')}"
@@ -184,7 +187,7 @@ def _apprise(f: dict[str, str]) -> str:
 def _host_of(key: str) -> Callable[[dict[str, str]], str]:
     def where(f: dict[str, str]) -> str:
         try:
-            return _server(f.get(key) or "", "")[1]
+            return _server(addresses.without_login(f.get(key) or ""), "")[1]
         except BadService:
             return ""
 
@@ -222,7 +225,8 @@ KINDS: dict[str, Kind] = {
              (Field("server", "Home Assistant address", placeholder="http://192.168.1.5:8123", address=True), Field("token", "Access token", secret=True)),
              _home_assistant, _host_of("server")),
         Kind("webhook", "Webhook", "FrameTxt posts JSON with title, message and type to this address.",
-             (Field("url", "Address", placeholder="https://example.com/hooks/frametxt"),), _webhook_json, _host_of("url")),
+             (Field("url", "Address", secret=True, placeholder="https://example.com/hooks/frametxt"),), _webhook_json,
+             lambda f: _host_of("url")(f).split("/")[0]),  # the rest of the address is often what keeps it private
         Kind("apprise", "Other (Apprise link)", "Any of the 100+ services Apprise knows. Their links are listed at github.com/caronc/apprise/wiki.",
              (Field("url", "Apprise link", secret=True, placeholder="matrixs://…  or  signal://…"),),
              _apprise, lambda f: (f.get("url") or "").split("://", 1)[0] + "://"),
@@ -256,7 +260,11 @@ def targets(db: Session) -> list[dict[str, Any]]:
 
 def secrets(db: Session) -> set[str]:
     """Every token and password in the services, also as it's written in a link."""
-    found = {str(t["fields"].get(f.key) or "") for t in targets(db) for f in KINDS[t["kind"]].fields if f.secret}
+    found: set[str] = set()
+    for t in targets(db):
+        for f in KINDS[t["kind"]].fields:
+            value = str(t["fields"].get(f.key) or "")
+            found |= {value} if f.secret else addresses.passwords(value) if f.address else set()
     return found | {quote(value, safe="") for value in found}
 
 
@@ -285,7 +293,9 @@ def set_events(db: Session, change: dict[str, bool]) -> dict[str, bool]:
 
 
 def link(db: Session) -> str:
-    return (settings_store.get(db, LINK_KEY) or settings_store.get(db, settings_store.WEBHOOK_BASE_KEY) or "").rstrip("/")
+    """Goes out in messages, so never with a login in it."""
+    saved = settings_store.get(db, LINK_KEY) or settings_store.get(db, settings_store.WEBHOOK_BASE_KEY) or ""
+    return addresses.without_login(saved).rstrip("/")
 
 
 def statuses(db: Session) -> dict[str, dict]:
@@ -297,6 +307,12 @@ def merge_fields(kind: str, new: dict[str, str], old: dict[str, str] | None) -> 
     the form's value or their default."""
     fields = KINDS[kind].fields
     out = {f.key: str(new.get(f.key) or "").strip() or f.default for f in fields}
+    for f in fields:
+        if f.address:
+            try:
+                out[f.key] = addresses.kept(out[f.key], str((old or {}).get(f.key) or ""))
+            except addresses.BadAddress as exc:
+                raise BadService(str(exc)) from exc
     if old and all(out[f.key].rstrip("/") == str(old.get(f.key) or "").rstrip("/") for f in fields if f.address):
         for f in fields:
             if f.secret:
@@ -343,9 +359,10 @@ def remove_target(db: Session, target_id: str) -> bool:
 
 
 def public(item: dict[str, Any], status: dict | None) -> dict[str, Any]:
-    """A service for the page: secrets left out (only whether each is set)."""
+    """A service for the page: secrets left out (only whether each is set), and a login in an address hidden."""
     kind = KINDS[item["kind"]]
-    shown = {f.key: ("" if f.secret else item["fields"].get(f.key, "")) for f in kind.fields}
+    shown = {f.key: "" if f.secret else item["fields"].get(f.key, "") for f in kind.fields}
+    shown |= {f.key: addresses.shown(shown[f.key]) for f in kind.fields if f.address}
     has = {f.key: bool(item["fields"].get(f.key)) for f in kind.fields if f.secret}
     try:
         where = kind.where(item["fields"])

@@ -10,7 +10,17 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, aura, events, new_episodes, placement, plex_apply, storage, worker
+from . import (
+    addresses,
+    assets,
+    aura,
+    events,
+    new_episodes,
+    placement,
+    plex_apply,
+    storage,
+    worker,
+)
 from .api import iso
 from .db import get_db
 from .fonts import get_registry
@@ -184,7 +194,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
             {"id": s.id, "source": s.source, "width": s.width, "height": s.height, "quality": s.quality_score, "chosen": s.chosen}
             for s in stills
         ],
-        "last_error": last_job.error if last_job and last_job.status == "failed" else None,
+        "last_error": (addresses.hide(last_job.error or "") or None) if last_job and last_job.status == "failed" else None,
         "style": _style_out(card),
     }
 
@@ -262,7 +272,7 @@ def _job_row(db: Session, job: Job) -> dict[str, Any]:
         "type": job.type,
         "status": job.status,
         "message": job.message,
-        "error": job.error,
+        "error": addresses.hide(job.error or "") or None,
         "attempts": job.attempts,
         "created_at": iso(job.created_at),
         "started_at": iso(job.started_at),

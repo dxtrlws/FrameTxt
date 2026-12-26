@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import events, servers, settings_store, worker
+from . import addresses, events, servers, settings_store, worker
 from .config import get_settings
 from .db import get_db
 from .models import Card, Episode, Library, MediaServer, Show
@@ -41,7 +41,10 @@ def _base_url(raw: str) -> str:
     base = raw.strip().rstrip("/")
     if not re.match(r"^https?://", base):
         base = "http://" + base
-    return base
+    try:
+        return addresses.kept(base, None)  # connecting starts afresh, so the login has to be typed
+    except addresses.BadAddress as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def _timeout() -> float:
@@ -91,9 +94,9 @@ def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, 
         catalog=catalog,
     )
     libs = servers.refresh_libraries(db, server, client)
-    log.info("Connected to %s %s at %s (%d TV libraries)", client.label, name, base_url, len(libs))
+    log.info("Connected to %s %s at %s (%d TV libraries)", client.label, name, addresses.shown(base_url), len(libs))
     return {
-        "server": {"kind": server.kind, "label": client.label, "name": server.name, "base_url": server.base_url, "version": server.version},
+        "server": {"kind": server.kind, "label": client.label, "name": server.name, "base_url": addresses.shown(server.base_url), "version": server.version},
         "libraries": [_lib_out(db, lib) for lib in libs],
         "switched": server.switched,
     }
@@ -184,7 +187,7 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
         "kind": server.kind,
         "label": servers.label(server.kind),
         "name": server.name,
-        "base_url": server.base_url,
+        "base_url": addresses.shown(server.base_url),
         "version": server.version,
         "can_lock": caps.can_lock,
         "last_sync_at": server.last_sync_at.isoformat() + "Z" if server.last_sync_at else None,
@@ -197,7 +200,7 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
 
 def add_extra(db: Session, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None) -> dict[str, Any]:
     server = servers.save_extra_server(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=server_uid, version=version)
-    log.info("Added %s %s at %s as another server that gets every card", servers.label(kind), name, base_url)
+    log.info("Added %s %s at %s as another server that gets every card", servers.label(kind), name, addresses.shown(base_url))
     return {"server": server_out(db, server), "extra": True}
 
 

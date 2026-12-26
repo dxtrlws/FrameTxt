@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import aura, events, settings_store, storage, worker
+from . import addresses, aura, events, settings_store, storage, worker
 from .db import get_db, write_alone_afresh
 from .models import Card, CardVersion, Show
 
@@ -20,7 +20,7 @@ def _out(db: Session) -> dict[str, Any]:
     was = aura.last(db)
     return {
         "on": cfg.on,
-        "url": cfg.url,
+        "url": addresses.shown(cfg.url),
         "has_key": cfg.has_key,
         "mode": cfg.mode,
         "wait_days": cfg.wait_days,
@@ -50,8 +50,15 @@ class AuraBody(Connection):
     suggest_style: bool = False
 
 
+def _url(db: Session, body: Connection) -> str:
+    try:
+        return addresses.kept(aura.clean_url(body.url), aura.config(db).url)
+    except addresses.BadAddress as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 def _client(db: Session, body: Connection) -> aura.Aura:
-    url = aura.clean_url(body.url)
+    url = _url(db, body)
     if not url.startswith(("http://", "https://")) or len(url) < 10:
         raise HTTPException(422, "Enter AURA's address, like http://192.168.1.20:3000")
     key = body.key if body.key is not None else settings_store.get(db, settings_store.AURA_KEY)
@@ -83,8 +90,9 @@ def put_aura(body: AuraBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Save. Turning it on, or changing where it reads from, tries the connection first and then checks AURA."""
     write_alone_afresh(db)  # so the address and the key it reads belong together
     before, saved_key = aura.config(db), settings_store.get(db, settings_store.AURA_KEY)
+    url = _url(db, body)
     new_key = body.key is not None and body.key.strip() != (saved_key or "")
-    moved = new_key or aura.clean_url(body.url) != before.url
+    moved = new_key or url != before.url
     if body.on:
         client = _client(db, body)
         if moved or not before.on:
@@ -98,7 +106,7 @@ def put_aura(body: AuraBody, db: Session = Depends(get_db)) -> dict[str, Any]:
                 raise HTTPException(409, "AURA's settings were changed while this was tested. Try again.")
             aura.note(db, version=version)
     put = settings_store.put
-    put(db, settings_store.AURA_URL_KEY, aura.clean_url(body.url))
+    put(db, settings_store.AURA_URL_KEY, url)
     if new_key:
         put(db, settings_store.AURA_KEY, body.key.strip(), secret=True)
     elif body.key is None and moved:  # the saved one was for the old address

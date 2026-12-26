@@ -24,7 +24,7 @@ from PIL import Image
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import assets, aura, events, kometa, settings_store, storage
+from .. import addresses, assets, aura, events, kometa, settings_store, storage
 from ..db import session_scope
 from ..models import (
     ArtistCard,
@@ -62,7 +62,7 @@ def sync_key(server_id: int) -> str:
 def sync_note(db: Session, server_id: int) -> dict:
     """The last sync of another server: {"at", "linked", "shows", "error"}."""
     try:
-        return json.loads(settings_store.get(db, sync_key(server_id)) or "{}")
+        return json.loads(addresses.hide(settings_store.get(db, sync_key(server_id)) or "{}"))
     except ValueError:
         return {}
 
@@ -1143,7 +1143,7 @@ def _state_row(server: MediaServer, mine: list[EpisodeLink], covered_by: str | N
         "artist_there": link.artist_there if link is not None and link.judged_thumb and link.judged_thumb == link.server_thumb else None,
         "sent_version_id": link.sent_version_id if link is not None else None,
         "sent_at": link.sent_at.isoformat() + "Z" if link is not None and link.sent_at else None,
-        "error": link.error if link is not None else None,
+        "error": addresses.hide(link.error) if link is not None and link.error else None,
     }
 
 
@@ -1203,7 +1203,7 @@ def main_states(db: Session, cards: list[Card], cover: aura.Cover) -> dict[int, 
     for card_id, error in db.execute(
         select(Job.card_id, Job.error).where(Job.card_id.in_(ids), Job.type == "apply", Job.status == "failed").order_by(Job.id)
     ):
-        failed[card_id] = error or ""
+        failed[card_id] = addresses.hide(error or "")
     out: dict[int, dict] = {}
     for c in cards:
         ev = changed.get(c.id)
@@ -1263,7 +1263,7 @@ def server_counts(db: Session, server_id: int) -> dict:
         "kept": by_state.get(KEPT, 0),
         "artist": by_state.get(ARTIST, 0),
         "failed": by_state.get("failed", 0),
-        "failed_why": why,
+        "failed_why": addresses.hide(why) if why else why,
         "to_send": unsent,
     }
 

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     __version__,
+    addresses,
     applog,
     auth,
     backups,
@@ -174,7 +175,7 @@ def tasks(db: Session) -> list[dict[str, Any]]:
     if job is not None:
         sync_last = _iso(job.finished_at or job.started_at or job.created_at)
         if job.status == "failed":
-            sync_state, sync_detail = "failed", job.error or "Failed"
+            sync_state, sync_detail = "failed", addresses.hide(job.error or "Failed")
         elif job.status in ("queued", "running"):
             sync_state, sync_detail = "running", "Running now"
         else:

@@ -18,6 +18,7 @@ type ImportPlan = {
   settings: { key: string; label: string; from: string | null; to: string | null }[];
   secrets: { key: string; label: string }[];
   keys_to_type: string[]; // saved keys that are forgotten, because the file takes them to another address
+  logins_to_type: string[]; // addresses the file has without their login
   ai_models: { added: string[]; changed: string[] };
   shows: { changed: string[]; missing: string[]; same: number };
   changes: number;
@@ -353,6 +354,11 @@ function ImportDialog({ file, plan, onClose, onDone }: { file: unknown; plan: Im
           </span>
         </Box>
       )}
+      {plan.logins_to_type.length > 0 && (
+        <Box label="Logins to type again">
+          <span>{plan.logins_to_type.join(", ")}: the file doesn't have the login of this address, so type it in Settings after importing.</span>
+        </Box>
+      )}
       {models.length > 0 && (
         <Box label="AI models">
           <span>{models.join(", ")}</span>
@@ -411,7 +417,7 @@ function ExportKeysDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <p className="text-[15px] leading-[22px] text-muted">Anyone who opens the file can read your keys and tokens, so keep it somewhere safe.</p>
+      <p className="text-[15px] leading-[22px] text-muted">Anyone who opens the file can read your keys, tokens and logins, so keep it somewhere safe.</p>
       <form id="export-keys" onSubmit={go} className="flex">
         <ConfirmPassword id="export-password" value={password} onChange={setPassword} error={error} autoFocus />
       </form>
@@ -458,7 +464,7 @@ function SettingsFilePanel() {
         title="Export settings"
         note={
           <span className="flex flex-col gap-2">
-            <span>Your settings, default title style and every show's Title style, in one file. Keys and tokens are left out unless you tick the box.</span>
+            <span>Your settings, default title style and every show's Title style, in one file. Keys, tokens and logins in addresses are left out unless you tick the box.</span>
             <label className="flex items-center gap-2 text-text">
               <input type="checkbox" checked={keys} onChange={(e) => setKeys(e.target.checked)} className="h-4 w-4 accent-text" />
               Include keys and tokens

@@ -33,7 +33,7 @@ import requests
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import events, servers, settings_store
+from . import addresses, events, servers, settings_store
 from .db import session_scope
 from .models import ArtistCard, Card, Episode, Event, Job, Library, Show, utcnow
 from .servers.base import ServerError
@@ -81,17 +81,17 @@ class Aura:
             # Redirects aren't followed: the key would go along to wherever they point.
             resp = self.session.get(f"{self.url}{path}", params=params, timeout=self.timeout, allow_redirects=False)
         except requests.RequestException as exc:
-            raise AuraError(f"Can't reach AURA at {self.url}. Check the address, and that AURA is running.", "unreachable") from exc
+            raise AuraError(f"Can't reach AURA at {addresses.shown(self.url)}. Check the address, and that AURA is running.", "unreachable") from exc
         if resp.status_code in (401, 403):
             raise AuraError("AURA didn't accept the API key. Copy it again from AURA's settings.", "unauthorized")
         if 300 <= resp.status_code < 400:
-            raise AuraError(f"{self.url} sends FrameTxt to another address. Enter that address instead.", "unreachable")
+            raise AuraError(f"{addresses.shown(self.url)} sends FrameTxt to another address. Enter that address instead.", "unreachable")
         try:
             body = resp.json()
         except ValueError:
             body = None
         if not isinstance(body, dict) or "data" not in body and "error" not in body:
-            raise AuraError(f"What's at {self.url} doesn't answer like AURA. Check the address.", "unreachable")
+            raise AuraError(f"What's at {addresses.shown(self.url)} doesn't answer like AURA. Check the address.", "unreachable")
         err = body.get("error")
         if err or resp.status_code >= 400 or body.get("status") == "error":
             why = err.get("message") if isinstance(err, dict) else err
@@ -118,7 +118,7 @@ class Aura:
         try:
             resp = self.session.get(f"{self.url}/api/images/mediux/item", params=params, timeout=self.timeout, allow_redirects=False)
         except requests.RequestException as exc:
-            raise AuraError(f"Can't reach AURA at {self.url}. Check the address, and that AURA is running.", "unreachable") from exc
+            raise AuraError(f"Can't reach AURA at {addresses.shown(self.url)}. Check the address, and that AURA is running.", "unreachable") from exc
         if resp.status_code in (401, 403):
             raise AuraError("AURA didn't accept the API key. Copy it again from AURA's settings.", "unauthorized")
         if resp.status_code != 200 or not resp.headers.get("Content-Type", "").startswith("image/") or not resp.content:
@@ -244,7 +244,7 @@ def client(db: Session) -> Aura:
 def last(db: Session) -> dict[str, Any]:
     """The last check: {"at", "ok_at", "version", "error", "kind"}. `error` is None when it worked."""
     try:
-        out = json.loads(settings_store.get(db, settings_store.AURA_LAST_KEY) or "{}")
+        out = json.loads(addresses.hide(settings_store.get(db, settings_store.AURA_LAST_KEY) or "{}"))
         return out if isinstance(out, dict) else {}
     except ValueError:
         return {}

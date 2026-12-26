@@ -914,6 +914,9 @@ export function NewEpisodesForm() {
                 <input className={cx(field, "text-xs")} readOnly value={address} onFocus={(e) => e.target.select()} />
                 <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
               </div>
+              {address.includes("•••@") && (
+                <span className="text-xs text-stale">After pasting, type the login of this address in place of •••.</span>
+              )}
             </div>
 
             {tofa ? (

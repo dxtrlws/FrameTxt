@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import events, servers, settings_store, sync
+from . import addresses, events, servers, settings_store, sync
 from .api import iso
 from .body import whole_body
 from .db import get_db, session_scope, write_alone
@@ -82,7 +82,7 @@ def _state(db: Session) -> dict[str, Any]:
         "path": WEBHOOK_PATHS.get(kind, WEBHOOK_PATHS["jellyfin"]),
         "on": settings_store.get(db, settings_store.WEBHOOK_ON_KEY, "0") == "1",
         "code": _code(db),
-        "base_url": settings_store.get(db, settings_store.WEBHOOK_BASE_KEY),
+        "base_url": addresses.shown(settings_store.get(db, settings_store.WEBHOOK_BASE_KEY) or "") or None,
         "last": _last(db),
         "auto_layout": sync.auto_layout_on(db),
         **_arrival(db, server),
@@ -123,6 +123,10 @@ def put_webhook(body: WebhookBody, db: Session = Depends(get_db)) -> dict[str, A
         url = body.base_url.strip().rstrip("/")
         if url and not url.startswith(("http://", "https://")):
             url = f"http://{url}"
+        try:
+            url = addresses.kept(url, settings_store.get(db, settings_store.WEBHOOK_BASE_KEY))
+        except addresses.BadAddress as exc:
+            raise HTTPException(422, str(exc)) from exc
         settings_store.put(db, settings_store.WEBHOOK_BASE_KEY, url or None)
     if body.auto_layout is not None:
         settings_store.put(db, settings_store.AUTO_LAYOUT_KEY, "1" if body.auto_layout else "0")
