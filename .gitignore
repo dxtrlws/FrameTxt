@@ -29,3 +29,7 @@ docs/SecurityAudit-*.md
 docs/STATUS.md
 docs/local/
 docs/*-Plan.md
+
+# Local only
+.DS_Store
+*docker-compose.override.yml
