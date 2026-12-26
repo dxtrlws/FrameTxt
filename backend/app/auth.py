@@ -219,15 +219,15 @@ def _keys(ip: str | None, username: str) -> list[str]:
     return [f"ip:{ip or '?'}", f"user:{username.strip().lower()}"]
 
 
-def wait_seconds(ip: str | None, username: str, *, at_home: bool = False) -> int:
-    """How long before another try is allowed (0 = now). At home (see `trusted_home`), the username key
-    doesn't apply: someone guessing the owner's name from outside can't lock the owner out of sign-in from
-    home. The address key still applies to whoever is guessing."""
+def wait_seconds(ip: str | None, username: str, *, own_tries_only: bool = False) -> int:
+    """How long before another try is allowed (0 = now). With `own_tries_only` the username key doesn't apply:
+    at home (see `trusted_home`) and for a browser that's signed in, someone else guessing the owner's name
+    can't lock the owner out. The address key still applies to whoever is guessing."""
     now = time.monotonic()
     worst = 0.0
     with _lock:
         for key in _keys(ip, username):
-            if at_home and key.startswith("user:"):
+            if own_tries_only and key.startswith("user:"):
                 continue
             fails = [t for t in _fails.get(key, []) if now - t < WINDOW]
             _fails[key] = fails

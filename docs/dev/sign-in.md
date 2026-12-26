@@ -8,9 +8,13 @@ Words are in `GLOSSARY.md`, decisions in issue #99.
 home), `frametxt reset-password`. The guard (`auth.ENFORCE`) is off in most tests:
 `conftest.signed_in_everywhere` says where it stays on.
 
-Changes to the password or the provider ask for the current password with `api_auth.confirm_password`. So does what gets
-around it: going back to a backup, Start over, and the settings file with keys (`api_data.py`). A new route that changes
-something has to be put in one of the two lists in `tests/test_password_asked.py`: asks for the password, or doesn't.
+Changes to the password, the provider or Skip sign-in at home (its networks, and turning it off, too) ask for the current
+password with `api_auth.confirm_password`. So does what gets around it: going back to a backup, Start over, and the
+settings file with keys (`api_data.py`). A new route that changes something has to be put in one of the two lists in
+`tests/test_password_asked.py`: asks for the password, or doesn't.
+
+Wrong tries count per address and per username. The username count is skipped at home, and in `confirm_password` also for
+a browser that's signed in, so someone else's guesses never lock the owner out of turning Skip sign-in at home off.
 
 ## The provider's settings
 

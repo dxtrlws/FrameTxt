@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo, type SignedInBrowser, type SignedInWith } from "../api";
 import { formatDate, formatWhen } from "../time";
-import { Banner, Button, caps, cx, Spinner, Toggle } from "../ui";
+import { Banner, Button, caps, cx, Dialog, Spinner, Toggle } from "../ui";
 import { SingleSignOnSection, useSingleSignOn } from "./SettingsSingleSignOn";
-import { PasswordInput } from "./SignIn";
+import { ConfirmPassword, PasswordInput, refusal, type Refusal } from "./SignIn";
 
 type Account = {
   username: string;
@@ -188,26 +188,76 @@ function AccountSection({
   );
 }
 
+type HomeChange = { skip: boolean } | { networks: string[] };
+
+/** Asks for the password before a change to who gets in without signing in. */
+function HomeChangeDialog({ change, home, onDone, onClose }: { change: HomeChange; home: Home; onDone: (h: Home) => void; onClose: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Refusal | null>(null);
+  const networks = "networks" in change ? change.networks : null;
+
+  const go = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      onDone(await api.put<Home>("/api/auth/home", "skip" in change ? { skip_at_home: change.skip, password } : { home_networks: change.networks, password }));
+    } catch (err) {
+      setError(refusal(err, "Couldn't save."));
+      setBusy(false);
+    }
+  };
+
+  let [title, text, action] = ["Stop skipping sign-in?", "Browsers on your home network will have to sign in too.", "Turn off"];
+  if (networks) {
+    title = "Change what counts as home?";
+    text = home.skip_at_home ? "Anyone on these networks opens FrameTxt without signing in." : "These networks count as home. Everyone still signs in.";
+    action = "Save";
+  } else if ("skip" in change && change.skip) {
+    title = "Skip sign-in at home?";
+    text = "Anyone on your home network will open FrameTxt without signing in, and can change most settings.";
+    action = "Turn on";
+  }
+
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      busy={busy}
+      buttons={
+        <>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" form="home-change" variant="primary" busy={busy} disabled={!password}>
+            {action}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[15px] leading-[22px] text-muted">{text}</p>
+      {networks && <p className="font-mono text-xs [overflow-wrap:anywhere]">{networks.join(" · ")}</p>}
+      <form id="home-change" onSubmit={go} className="flex">
+        <ConfirmPassword id="home-password" value={password} onChange={setPassword} error={error} autoFocus />
+      </form>
+    </Dialog>
+  );
+}
+
 function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: Home) => void; setMessage: (m: Message) => void }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(home.home_networks.join(", "));
-  const [busy, setBusy] = useState(false);
-
-  const save = async (skip: boolean, networks: string[]) => {
-    if (skip && !home.skip_at_home && !window.confirm("Browsers on your home network will open FrameTxt without signing in. Turn this on?")) return;
-    setBusy(true);
-    try {
-      const r = await api.put<Home>("/api/auth/home", { skip_at_home: skip, home_networks: networks });
-      setHome(r);
-      setText(r.home_networks.join(", "));
-      setEditing(false);
-      setMessage(null);
-    } catch (err) {
-      setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Couldn't save." });
-    }
-    setBusy(false);
-  };
+  const [change, setChange] = useState<HomeChange | null>(null);
   const typed = () => text.split(/[\s,]+/).filter(Boolean);
+
+  const done = (h: Home) => {
+    setHome(h);
+    if (change && "networks" in change) setEditing(false);
+    if (!editing || (change && "networks" in change)) setText(h.home_networks.join(", "));
+    setMessage(null);
+    setChange(null);
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -220,8 +270,11 @@ function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: H
               Browsers on your home network open FrameTxt without signing in. Everyone else still signs in.
             </span>
           </div>
-          {busy && <Spinner className="text-muted" />}
-          <Toggle label="Skip sign-in at home" checked={home.skip_at_home} onChange={(on) => save(on, home.home_networks)} />
+          <Toggle
+            label="Skip sign-in at home"
+            checked={home.skip_at_home}
+            onChange={(on) => setChange({ skip: on })}
+          />
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-3.5 md:flex-nowrap md:px-5">
           <span className="w-[120px] shrink-0 text-xs text-muted">Counts as home</span>
@@ -237,7 +290,7 @@ function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: H
               <button className="text-sm text-muted hover:text-text" onClick={() => setText(home.default_networks.join(", "))}>
                 Defaults
               </button>
-              <button className="text-sm font-semibold text-accent" onClick={() => save(home.skip_at_home, typed())}>
+              <button className="text-sm font-semibold text-accent" onClick={() => setChange({ networks: typed().length ? typed() : home.default_networks })}>
                 Save
               </button>
             </>
@@ -264,6 +317,7 @@ function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: H
         Behind a reverse proxy? Add its address to FRAMETXT_TRUSTED_PROXIES so FrameTxt sees where each browser really is.
         Until then, nobody coming through it skips signing in.
       </p>
+      {change && <HomeChangeDialog change={change} home={home} onDone={done} onClose={() => setChange(null)} />}
     </div>
   );
 }

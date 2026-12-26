@@ -210,7 +210,8 @@ encrypted with `secret.key`.
   ([Database backups](#database-backups)). A backup brings back the password it had then: if you don't know that one,
   run `reset-password` again afterwards.
 - **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
-  and (off by default) **Skip sign-in at home** for browsers on your home network. A browser that signs in from
+  and (off by default) **Skip sign-in at home** for browsers on your home network. Changing that, or which networks
+  count as home, asks for your password. A browser that signs in from
   outside your home network for the first time puts a dot on that page until you say it was you (or sign it out),
   and **Recent sign-ins** lists the last 30 days, wrong passwords and refused accounts included.
 - **Behind a reverse proxy** (Nginx Proxy Manager, SWAG, Traefik, Caddy): set `FRAMETXT_TRUSTED_PROXIES` to the
