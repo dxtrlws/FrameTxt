@@ -210,6 +210,8 @@ export type MediaServerRow = {
   can_lock: boolean;
   last_sync_at: string | null;
   libraries: ServerLibrary[];
+  /** The main server's: where it has the folder that's mounted at /media here. */
+  media_path?: string | null;
   counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; artist: number; failed: number; failed_why: string | null; to_send: number };
   sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
 };

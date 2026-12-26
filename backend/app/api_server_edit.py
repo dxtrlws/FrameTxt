@@ -55,6 +55,7 @@ class Edit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, max_length=200)  # empty: what the server calls itself
     libraries: list[LibraryChoice] = []
+    media_path: str | None = Field(default=None, max_length=500)  # the main server's; empty takes it away
 
 
 class Connection(BaseModel):
@@ -198,10 +199,12 @@ def test_connection(server_id: int, body: Connection, db: Session = Depends(get_
 def _apply(db: Session, server: MediaServer, body: Edit) -> None:
     if body.name is not None:
         servers.call_it(server, body.name)
-    if not body.libraries:
-        return
     if server.role != "main":
-        raise HTTPException(422, "Only the main server's libraries can be changed like this")
+        if body.libraries or body.media_path is not None:
+            raise HTTPException(422, "Only the main server's libraries and media folder can be changed like this")
+        return
+    if body.media_path is not None:
+        servers.set_media_path(db, body.media_path)
     try:
         servers.choose_libraries(db, server, {lib.id: lib.model_dump(exclude={"id"}, exclude_none=True) for lib in body.libraries})
     except LookupError as exc:

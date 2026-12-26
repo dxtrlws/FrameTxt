@@ -25,7 +25,7 @@ from pathlib import Path
 
 from sqlalchemy import or_, select
 
-from . import assets, events, media, settings_store
+from . import assets, events, media, servers, settings_store
 from .config import get_settings
 from .db import session_scope
 from .models import Asset, Card, CardVersion, Episode, Job, utcnow
@@ -122,7 +122,7 @@ def save(episode_id: int, jpeg: bytes) -> Path:
         ep = db.get(Episode, episode_id)
         if ep is None:
             raise LocalError("Episode no longer exists", "not_found")
-        prefix = settings_store.get(db, settings_store.MEDIA_PREFIX_KEY)
+        prefix = servers.media_path(db)
         plex_path, recorded = ep.file_path, ep.local_thumb_path
     if not mounted(root):
         raise LocalError(f"Nothing is mounted at {root}, so there's no video folder to save the card in.", "media_missing")

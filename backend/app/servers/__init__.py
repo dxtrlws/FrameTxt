@@ -32,10 +32,12 @@ __all__ = [
     "is_switch",
     "keep_libraries",
     "label",
+    "media_path",
     "refresh_libraries",
     "replacing",
     "save_extra_server",
     "save_server",
+    "set_media_path",
     "switch",
 ]
 
@@ -43,6 +45,21 @@ __all__ = [
 def current_server(db: Session) -> MediaServer | None:
     """The main server: its libraries make up the Library, and cards go to it first."""
     return db.scalars(select(MediaServer).where(MediaServer.role == "main").order_by(MediaServer.id)).first()
+
+
+def media_path(db: Session) -> str | None:
+    """Where the main server has the folder that's mounted at /media here. Kept as a setting until there is one."""
+    main = current_server(db)
+    return main.media_path if main is not None else settings_store.get(db, settings_store.MEDIA_PREFIX_KEY)
+
+
+def set_media_path(db: Session, path: str | None) -> None:
+    path, main = (path or "").strip() or None, current_server(db)
+    if main is None:
+        settings_store.put(db, settings_store.MEDIA_PREFIX_KEY, path)
+        return
+    main.media_path = path
+    db.flush()
 
 
 def extra_servers(db: Session) -> list[MediaServer]:
@@ -201,7 +218,7 @@ def save_server(
     What was kept is on `server.switched` (None when nothing was)."""
     _not_extra(db, kind, server_uid)
     existing = current_server(db)
-    old = None
+    old, path = None, media_path(db)
     if existing is not None and (existing.kind != kind or existing.server_uid != server_uid):
         old, existing = existing, None
         if catalog is None:
@@ -211,8 +228,9 @@ def save_server(
             old = None
     if existing is None:
         server = MediaServer(
-            kind=kind, name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version
+            kind=kind, name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version, media_path=path
         )
+        settings_store.delete(db, settings_store.MEDIA_PREFIX_KEY)
         db.add(server)
         db.flush()
         server.switched = switch.move(db, old, server, catalog) if old is not None and catalog is not None else None

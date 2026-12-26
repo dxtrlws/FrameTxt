@@ -289,3 +289,65 @@ def test_an_address_with_a_login_stays_hidden(client, plex, fake_plex):
     shown = r.json()["server"]["base_url"]
     assert word not in shown and client.post(f"/api/servers/{plex['id']}/test", json={"base_url": shown}).status_code == 200
     assert _saved(plex["id"])[0] == secret
+
+
+# -- the media folder path --------------------------------------------------------------------------------
+
+
+def _media_path(client):
+    return client.get("/api/settings/media").json()["plex_prefix"]
+
+
+def test_the_media_folder_path_is_the_main_servers(client, plex):
+    assert plex["media_path"] is None
+    r = client.put(f"/api/servers/{plex['id']}", json={"media_path": " /data/tv ", "name": "Living room"})
+    assert r.json()["server"]["media_path"] == "/data/tv" == _media_path(client)
+
+    client.put("/api/settings/media", json={"plex_prefix": "/srv/tv", "frames": True})  # Settings → Stills
+    assert client.get("/api/servers").json()["main"]["media_path"] == "/srv/tv"
+    client.put(f"/api/servers/{plex['id']}", json={"name": "Attic"})
+    assert _media_path(client) == "/srv/tv", "not sent, so not changed"
+    client.put(f"/api/servers/{plex['id']}", json={"media_path": ""})
+    assert _media_path(client) is None
+
+
+def test_another_server_has_no_media_folder_to_change(client, jellyfin):
+    row, _ = jellyfin
+    assert client.put(f"/api/servers/{row['id']}", json={"media_path": "/data/tv"}).status_code == 422
+
+
+def test_detecting_the_path_sets_it_for_the_main_server(client, plex, monkeypatch):
+    from app import api_settings
+    from app.db import session_scope
+    from app.models import Episode
+
+    lib = plex["libraries"][0]
+    client.put(f"/api/servers/{plex['id']}", json={"libraries": [{"id": lib["id"], "enabled": True}]})
+    client.post("/api/sync")
+    with session_scope() as db:
+        db.query(Episode).first().file_path = "/data/tv/Harbor Lights/Season 01/a.mkv"
+    monkeypatch.setattr(api_settings.media, "detect_prefix", lambda paths, root: "/data/tv")
+    assert client.post("/api/settings/media/detect").status_code == 200
+    assert client.get("/api/servers").json()["main"]["media_path"] == "/data/tv"
+
+
+def test_a_settings_file_carries_the_path(client, plex):
+    client.put(f"/api/servers/{plex['id']}", json={"media_path": "/data/tv"})
+    file = client.post("/api/data/export", json={"password": PASSWORD}).json()
+    assert file["settings"]["media.plex_prefix"] == "/data/tv"
+
+    client.put(f"/api/servers/{plex['id']}", json={"media_path": "/elsewhere"})
+    from app import data_io
+    from app.db import session_scope
+
+    with session_scope() as db:
+        assert [(s["from"], s["to"]) for s in data_io.plan(db, file)["settings"] if s["key"] == "media.plex_prefix"] == [("/elsewhere", "/data/tv")]
+        data_io.apply(db, file)
+    assert _media_path(client) == "/data/tv"
+
+
+def test_a_path_from_before_the_first_server_is_used_by_it(client, fake_plex):
+    client.put("/api/settings/media", json={"plex_prefix": "/data/tv", "frames": True})
+    assert _media_path(client) == "/data/tv"
+    client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN})
+    assert client.get("/api/servers").json()["main"]["media_path"] == "/data/tv" == _media_path(client)

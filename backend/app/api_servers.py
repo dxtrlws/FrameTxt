@@ -199,7 +199,9 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
         "last_sync_at": server.last_sync_at.isoformat() + "Z" if server.last_sync_at else None,
         "libraries": [_lib_out(db, lib) for lib in db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))],
     }
-    if server.role == "extra":
+    if server.role == "main":
+        out["media_path"] = server.media_path
+    else:
         out["counts"] = links.server_counts(db, server.id)
         out["sync"] = links.sync_note(db, server.id)
     return out

@@ -70,6 +70,7 @@ class MediaServer(Base):
     token: Mapped[str] = mapped_column(Text, nullable=False)  # encrypted
     server_uid: Mapped[str | None] = mapped_column(String(100))  # the server's own id (Plex: machine identifier)
     version: Mapped[str | None] = mapped_column(String(50))
+    media_path: Mapped[str | None] = mapped_column(String(500))  # where it has the folder that's mounted at /media here
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 

@@ -18,7 +18,17 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, addresses, aura, auth, crypto, notify, oidc, settings_store
+from . import (
+    __version__,
+    addresses,
+    aura,
+    auth,
+    crypto,
+    notify,
+    oidc,
+    servers,
+    settings_store,
+)
 from .ai.providers import normalize_base_url, same_address
 from .db import write_alone_afresh
 from .models import AIModel, Card, CardVersion, Setting, Show
@@ -112,6 +122,7 @@ def export(db: Session, *, with_keys: bool = False) -> dict[str, Any]:
         else:
             hides = row.key in ADDRESS_KEYS and row.value and not with_keys
             settings[row.key] = addresses.shown(row.value) if hides else row.value
+    settings[settings_store.MEDIA_PREFIX_KEY] = servers.media_path(db)
     models = []
     for m in db.scalars(select(AIModel).order_by(AIModel.id)):
         item: dict[str, Any] = {
@@ -247,7 +258,7 @@ def plan(db: Session, data: dict) -> dict[str, Any]:
         row = db.get(Setting, key)
         if key in SECRET_KEYS or (row is not None and row.encrypted):
             continue  # a secret only comes in from "secrets"
-        now = row.value if row else None
+        now = servers.media_path(db) if key == settings_store.MEDIA_PREFIX_KEY else row.value if row else None
         if now != value:
             if key in ADDRESS_KEYS:
                 now, value = addresses.shown(now or "") or None, addresses.shown(value or "") or None
@@ -302,7 +313,11 @@ def apply(db: Session, data: dict) -> dict[str, Any]:
     if _moves_aura(db, data):
         settings_store.delete(db, settings_store.AURA_KEY)
     for s in todo["settings"]:
-        settings_store.put(db, s["key"], data["settings"][s["key"]])
+        value = data["settings"][s["key"]]
+        if s["key"] == settings_store.MEDIA_PREFIX_KEY:
+            servers.set_media_path(db, value)
+        else:
+            settings_store.put(db, s["key"], value)
     for s in todo["secrets"]:
         settings_store.put(db, s["key"], data["secrets"][s["key"]], secret=True)
     existing = {m.name: m for m in db.scalars(select(AIModel))}

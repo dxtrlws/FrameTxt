@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, type LibraryInfo, type MediaServerRow } from "../api";
+import { Link } from "../router";
 import { usePlexSignIn } from "../plexSignIn";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner, Toggle } from "../ui";
@@ -51,6 +52,7 @@ export function EditServer({
   const id = useId();
   const [name, setName] = useState(server.name);
   const [address, setAddress] = useState(server.base_url);
+  const [mediaPath, setMediaPath] = useState(server.media_path ?? "");
   const [replacing, setReplacing] = useState(false);
   const [signIn, setSignIn] = useState<SignInWith | null>(null);
   const [libs, setLibs] = useState<Record<number, Partial<Pick<LibraryInfo, "enabled" | "spoiler_safe">>>>({});
@@ -70,7 +72,8 @@ export function EditServer({
       return (c.enabled ?? l.enabled) !== l.enabled || (c.spoiler_safe ?? l.spoiler_safe) !== l.spoiler_safe;
     });
   const renamed = name.trim() !== server.name;
-  const changed = renamed || signingIn || changedLibs.length > 0;
+  const repathed = mediaPath.trim() !== (server.media_path ?? "");
+  const changed = renamed || repathed || signingIn || changedLibs.length > 0;
 
   // What was tested or refused was about what's changed now.
   const edited = () => {
@@ -99,7 +102,7 @@ export function EditServer({
     if (!changed) return onClose();
     setBusy("save");
     edited();
-    const body = { ...(renamed ? { name } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}) };
+    const body = { ...(renamed ? { name } : {}), ...(repathed ? { media_path: mediaPath } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}) };
     try {
       const r = signingIn
         ? await api.put<{ server: MediaServerRow }>(`/api/servers/${server.id}/connection`, { ...body, ...connection, password })
@@ -205,6 +208,30 @@ export function EditServer({
             </div>
             <span className="text-xs text-muted">
               A new address needs {server.kind === "tofa" ? "the key" : "a sign-in"} again, and your FrameTxt password.
+            </span>
+          </Row>
+        )}
+        {server.role === "main" && (
+          <Row label="Media folder" htmlFor={`${id}-media`}>
+            <input
+              id={`${id}-media`}
+              className={cx(inputClass, "font-mono")}
+              value={mediaPath}
+              maxLength={500}
+              placeholder="/data/tv"
+              onChange={(e) => {
+                edited();
+                setMediaPath(e.target.value);
+              }}
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+            <span className="text-xs text-muted">
+              Your TV folder as {server.label} sees it. Video frames need it.{" "}
+              <Link href="/settings/stills" className="font-semibold text-text hover:underline">
+                Find it for me
+              </Link>
             </span>
           </Row>
         )}

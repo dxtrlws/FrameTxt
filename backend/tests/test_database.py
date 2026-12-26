@@ -156,7 +156,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -266,3 +266,28 @@ def test_upgrading_keeps_cards(tmp_path, start):
     for table in ("linked_identity", "sign_in_attempt"):
         assert con.execute(f"select count(*) from {table}").fetchone() == (0,)
         assert [r[2] for r in con.execute(f"pragma foreign_key_list({table})")] == ["app_user"]
+
+
+def test_upgrading_gives_the_media_folder_path_to_the_main_server(tmp_path):
+    import sqlite3
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    path = tmp_path / "old.db"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(dbmod.__file__).parent / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.upgrade(cfg, "0024")
+    con = sqlite3.connect(path)
+    now = "2026-12-01 00:00:00"
+    for server_id, role in ((1, "extra"), (2, "main")):
+        con.execute("insert into media_server (id, kind, role, name, base_url, token, created_at) values (?, 'plex', ?, 'P', 'http://x', 't', ?)", (server_id, role, now))
+    con.execute("insert into setting (key, value, encrypted, updated_at) values ('media.plex_prefix', '/data/tv', 0, ?)", (now,))
+    con.commit()
+    con.close()
+    dbmod.run_migrations(f"sqlite:///{path}")
+    con = sqlite3.connect(path)
+    assert con.execute("select id, media_path from media_server order by id").fetchall() == [(1, None), (2, "/data/tv")]
+    assert con.execute("select count(*) from setting").fetchone() == (0,)
