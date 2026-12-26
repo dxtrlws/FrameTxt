@@ -8,6 +8,8 @@ export class ApiError extends Error {
   kind?: string;
   /** Set on a 409 from a connect route: the connected server that connecting would replace. */
   replacing?: Replacing;
+  /** Set on a 409 from saving a server's libraries: how many cards there it replaces, to agree to. */
+  replaces?: number;
   constructor(status: number, message: string, kind?: string, replacing?: Replacing) {
     super(message);
     this.status = status;
@@ -48,7 +50,9 @@ async function send(method: string, url: string, body?: unknown): Promise<{ resp
     checkSignedIn(resp, data);
     const d = data.detail;
     const detail = typeof d === "string" ? d : typeof d?.message === "string" ? d.message : `Request failed (${resp.status})`;
-    throw new ApiError(resp.status, detail, data.kind, d && typeof d === "object" && d.replacing ? (d.replacing as Replacing) : undefined);
+    const error = new ApiError(resp.status, detail, data.kind, d && typeof d === "object" && d.replacing ? (d.replacing as Replacing) : undefined);
+    if (typeof d?.replaces === "number") error.replaces = d.replaces;
+    throw error;
   }
   return { resp, text };
 }
@@ -160,7 +164,16 @@ export type LibraryInfo = {
 };
 
 /** A library in a server's list. How many shows another server's has is known after its first sync. */
-export type ServerLibrary = { id: number; title: string; enabled: boolean; show_count: number | null };
+export type ServerLibrary = {
+  id: number;
+  title: string;
+  enabled: boolean;
+  show_count: number | null;
+  /** Another server's: the main server's library it gets cards from (null: any of them). */
+  source_id?: number | null;
+  /** The library it got cards from is gone: it gets nothing until another is chosen. */
+  source_lost?: boolean;
+};
 
 export type PlexServerResource = {
   name: string;
@@ -188,7 +201,9 @@ export type CardOnServer = {
   kind: string;
   found: boolean;
   copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
-  covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
+  covered_by: string | null;
+  /** A card stayed there, but its library there doesn't get this one's cards any more. */
+  off: boolean; // not found itself, but another copy's card goes there (that library's)
   state: "" | "sent" | "stale" | "taken_over" | "kept" | "artist" | "failed"; // artist: the artist's card shows there
   artist_there: boolean | null; // whether it shows the artist's card (null: not looked at yet, or it couldn't be told)
   artist_copies: number; // how many of `copies` show the artist's card

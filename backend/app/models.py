@@ -82,7 +82,10 @@ class MediaServer(Base):
 
 class Library(Base):
     """A TV library on a media server. Only the main server's have shows here (`shows`); of another server's, the last
-    sync's count is kept (`shows_there`). Anything that means "the libraries" has to ask for the main server's."""
+    sync's count is kept (`shows_there`). Anything that means "the libraries" has to ask for the main server's.
+
+    Another server's library gets the cards of one of the main server's (`source_id`), or of any of them (None). When
+    that one is gone it gets nothing until the owner chooses again (`source_lost`). `enabled` is off: nothing is sent there."""
 
     __tablename__ = "library"
     __table_args__ = (UniqueConstraint("server_id", "remote_key", name="uq_library_server_key"),)
@@ -95,6 +98,8 @@ class Library(Base):
     auto_apply: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     spoiler_safe: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     shows_there: Mapped[int | None] = mapped_column(Integer)  # another server's: None until a sync has read it
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("library.id", ondelete="SET NULL"))
+    source_lost: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     server: Mapped[MediaServer] = relationship(back_populates="libraries")
     shows: Mapped[list[Show]] = relationship(back_populates="library", cascade="all, delete-orphan", passive_deletes=True)
@@ -252,6 +257,9 @@ class EpisodeLink(Base):
     judged_image: Mapped[str | None] = mapped_column(String(250))
     # The original kept is the artist's card (FrameTxt's was sent over it by hand). None: AURA couldn't be asked then.
     in_original: Mapped[bool | None] = mapped_column(Boolean, default=False, server_default=false())
+    # Its library there is turned off, or gets another library's cards now (`links.settle_off`): nothing is sent or
+    # checked, but a card that's there can still be restored.
+    off: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     server: Mapped[MediaServer] = relationship()
 

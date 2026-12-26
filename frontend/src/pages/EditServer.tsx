@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, type LibraryInfo, type MediaServerRow } from "../api";
+import { api, ApiError, type LibraryInfo, type MediaServerRow, type ServerLibrary } from "../api";
 import { Link } from "../router";
 import { usePlexSignIn } from "../plexSignIn";
 import { ServerLogo } from "../ServerLogo";
-import { Button, cx, Spinner, Toggle } from "../ui";
+import { Button, cx, Dialog, Spinner, Toggle } from "../ui";
 import { ConfirmPassword, inputClass, PasswordInput, refusal, type Refusal } from "./SignIn";
 
 type Method = "plex" | "quick" | "password" | "key";
@@ -34,16 +34,23 @@ type SignInWith =
 
 const same = (a: string, b: string) => a.trim().replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
-/** An open server in Settings → Media servers. Nothing is saved until Save; `libraries` are the main server's. */
+/** What's chosen for another server's library and not saved yet. */
+type Mapping = { enabled?: boolean; source_id?: number | null };
+
+/** An open server in Settings → Media servers. Nothing is saved until Save. */
 export function EditServer({
   server,
   libraries,
+  mainLibraries = [],
   onSaved,
   onClose,
   footer,
 }: {
   server: MediaServerRow;
+  /** The main server's own, when this is it. */
   libraries?: LibraryInfo[] | null;
+  /** The main server's, for another server's libraries to get cards from. */
+  mainLibraries?: ServerLibrary[];
   onSaved: (server: MediaServerRow, needsSync: boolean) => Promise<void>;
   onClose: () => void;
   /** Left of Cancel and Save. */
@@ -56,6 +63,8 @@ export function EditServer({
   const [replacing, setReplacing] = useState(false);
   const [signIn, setSignIn] = useState<SignInWith | null>(null);
   const [libs, setLibs] = useState<Record<number, Partial<Pick<LibraryInfo, "enabled" | "spoiler_safe">>>>({});
+  const [mapping, setMapping] = useState<Record<number, Mapping>>({});
+  const [replaces, setReplaces] = useState<number | null>(null);
   const [password, setPassword] = useState("");
   const [wrong, setWrong] = useState<Refusal | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,12 +74,14 @@ export function EditServer({
   const moved = !same(address, server.base_url);
   const signingIn = replacing || moved;
   const incomplete = signingIn && !signIn;
-  const changedLibs = (libraries ?? [])
+  const changedMapping = server.role === "main" ? [] : server.libraries.filter((l) => isChanged(l, mapping[l.id])).map((l) => ({ id: l.id, ...mapping[l.id] }));
+  const changedMain = (libraries ?? [])
     .map((l) => ({ id: l.id, ...libs[l.id] }))
     .filter((c) => {
       const l = libraries!.find((x) => x.id === c.id)!;
       return (c.enabled ?? l.enabled) !== l.enabled || (c.spoiler_safe ?? l.spoiler_safe) !== l.spoiler_safe;
     });
+  const changedLibs = [...changedMain, ...changedMapping];
   const renamed = name.trim() !== server.name;
   const repathed = mediaPath.trim() !== (server.media_path ?? "");
   const changed = renamed || repathed || signingIn || changedLibs.length > 0;
@@ -97,12 +108,12 @@ export function EditServer({
     setBusy(null);
   };
 
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
+  /** `replace`: how many cards on this server the owner agreed to replace. */
+  const save = async (replace?: number) => {
     if (!changed) return onClose();
     setBusy("save");
     edited();
-    const body = { ...(renamed ? { name } : {}), ...(repathed ? { media_path: mediaPath } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}) };
+    const body = { ...(renamed ? { name } : {}), ...(repathed ? { media_path: mediaPath } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}), ...(replace ? { replace } : {}) };
     try {
       const r = signingIn
         ? await api.put<{ server: MediaServerRow }>(`/api/servers/${server.id}/connection`, { ...body, ...connection, password })
@@ -111,10 +122,13 @@ export function EditServer({
       return;
     } catch (err) {
       const why = refusal(err, "Couldn't save.");
+      const asks = err instanceof ApiError ? err.replaces : undefined;
+      setReplaces(asks ?? null);
+      setBusy(null);
+      if (asks) return;
       if (why.wrongPassword) setWrong(why);
       else setError(why.text);
     }
-    setBusy(null);
   };
 
   const testButton = (
@@ -124,7 +138,36 @@ export function EditServer({
   );
 
   return (
-    <form onSubmit={save} aria-label={`Edit ${server.name}`} className="flex flex-col">
+    <form
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        save();
+      }}
+      aria-label={`Edit ${server.name}`}
+      className="flex flex-col"
+    >
+      {replaces !== null && (
+        <Dialog
+          title={`Replace ${replaces} ${replaces === 1 ? "card" : "cards"} on ${server.name}?`}
+          onClose={() => setReplaces(null)}
+          busy={busy === "save"}
+          buttons={
+            <>
+              <Button type="button" onClick={() => setReplaces(null)} disabled={busy === "save"}>
+                Cancel
+              </Button>
+              <Button type="button" variant="primary" busy={busy === "save"} onClick={() => save(replaces)}>
+                Save and send {replaces}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-[15px] leading-[23px] text-muted">
+            These episodes get the card of another library now, so it's sent in place of the one that's there. Restore still brings back{" "}
+            {server.name}'s own picture. Cards with nothing to take their place stay as they are.
+          </p>
+        </Dialog>
+      )}
       <div className="flex items-center gap-4 border-b border-line px-5 py-4">
         <ServerLogo kind={server.kind} />
         <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
@@ -246,6 +289,18 @@ export function EditServer({
           onChange={(lib, change) => {
             edited();
             setLibs((now) => ({ ...now, [lib.id]: { ...now[lib.id], ...change } }));
+          }}
+        />
+      )}
+
+      {server.role !== "main" && server.libraries.length > 0 && (
+        <OtherLibraries
+          server={server}
+          mainLibraries={mainLibraries}
+          chosen={mapping}
+          onChange={(lib, change) => {
+            edited();
+            setMapping((now) => ({ ...now, [lib.id]: { ...now[lib.id], ...change } }));
           }}
         />
       )}
@@ -516,6 +571,89 @@ function QuickCode({
         </span>
       )}
     </Row>
+  );
+}
+
+function isChanged(lib: ServerLibrary, chosen: Mapping | undefined): boolean {
+  if (!chosen) return false;
+  if (chosen.enabled !== undefined && chosen.enabled !== lib.enabled) return true;
+  return chosen.source_id !== undefined && (chosen.source_id !== (lib.source_id ?? null) || !!lib.source_lost);
+}
+
+/** Another server's libraries: whether each gets cards, and from which of the main server's. */
+function OtherLibraries({
+  server,
+  mainLibraries,
+  chosen,
+  onChange,
+}: {
+  server: MediaServerRow;
+  mainLibraries: ServerLibrary[];
+  chosen: Record<number, Mapping>;
+  onChange: (lib: ServerLibrary, change: Mapping) => void;
+}) {
+  const id = useId();
+  const rows = server.libraries.map((lib) => ({
+    lib,
+    enabled: chosen[lib.id]?.enabled ?? lib.enabled,
+    source: chosen[lib.id]?.source_id !== undefined ? chosen[lib.id].source_id! : (lib.source_id ?? null),
+    lost: !!lib.source_lost && chosen[lib.id]?.source_id === undefined,
+  }));
+  const on = rows.filter((r) => r.enabled);
+  const matched = on.filter((r) => r.source !== null).length;
+  const any = on.filter((r) => r.source === null && !r.lost).length;
+  const summary = [matched && `${matched} matched`, any && `${any} on Any library`].filter(Boolean).join(", ");
+  return (
+    <div className="flex flex-col border-b border-line">
+      <div className="flex items-center gap-4 px-5 py-3 text-[13px]">
+        <span className="min-w-0 flex-1 text-muted">
+          <span className="font-semibold text-text">Libraries on {server.name}</span>
+          {summary && ` · ${summary}`}
+        </span>
+        <span className="hidden w-[232px] md:block">Gets cards from</span>
+      </div>
+      {rows.map(({ lib, enabled, source, lost }) => (
+        <div key={lib.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
+          <div className="order-2 md:order-1">
+            <Toggle label={`Send cards to ${lib.title}`} checked={enabled} onChange={(v) => onChange(lib, { enabled: v })} />
+          </div>
+          <div className="order-1 flex min-w-0 flex-1 flex-col gap-0.5 md:order-2">
+            <span className="text-sm font-semibold">{lib.title}</span>
+            <span className="text-xs text-muted">
+              {!enabled ? "Gets no cards. The ones there stay." : lib.show_count === null ? "Not synced yet" : `${lib.show_count} ${lib.show_count === 1 ? "show" : "shows"}`}
+            </span>
+          </div>
+          {enabled && (
+            <div className="order-3 flex w-full flex-col gap-1.5 md:w-[232px]">
+              <label htmlFor={`${id}-${lib.id}`} className="text-xs text-muted md:sr-only">
+                {lib.title} gets cards from
+              </label>
+              <select
+                id={`${id}-${lib.id}`}
+                className={cx(inputClass, lost && "!border-stale")}
+                value={lost ? "lost" : (source ?? "any")}
+                onChange={(e) => onChange(lib, { source_id: e.target.value === "any" ? null : Number(e.target.value) })}
+              >
+                {lost && (
+                  <option value="lost" disabled>
+                    Choose a library
+                  </option>
+                )}
+                <option value="any">Any library</option>
+                {mainLibraries
+                  .filter((m) => m.enabled || m.id === source)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.title}
+                    </option>
+                  ))}
+              </select>
+              {lost && <span className="text-xs text-stale">Its library on the main server is gone. It gets no cards until you choose.</span>}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 

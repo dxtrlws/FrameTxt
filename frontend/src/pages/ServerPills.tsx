@@ -59,6 +59,7 @@ function otherPill(o: CardOnServer, ep: EpisodeRow): Pill {
   const tag = o.copies === 2 ? "TV · 4K" : o.copies > 2 ? `${o.copies} copies` : undefined;
   const base = { key: String(o.server_id), name: o.name, tag };
   const state = otherState(o, ep);
+  if (o.off) return { ...base, tone: "kept", words: "not updated there", fix: false };
   // The main server shows the artist's card and this one still has FrameTxt's: say whose it is
   if (ep.main?.state === "artist" && (state === "sent" || state === "old")) return { ...base, tone: "sent", words: "FrameTxt's card", fix: false };
   // Only an artist's card: there's nothing of FrameTxt's to send, so say what the server shows
@@ -438,7 +439,7 @@ export function ServerBoxes({ episodes, servers, showId, showTitle, onDone }: { 
       let why: string | null = null;
       for (const ep of carded) {
         const o = ep.others?.find((x) => x.server_id === s.server_id);
-        if (!o) continue;
+        if (!o || o.off) continue;
         const st = otherState(o, ep);
         if (st === "missing") missing += 1;
         if (!onMain(ep)) continue;

@@ -1,0 +1,268 @@
+"""Which of the main server's libraries each library on another server gets its cards from."""
+
+import pytest
+from fakeplex import TOKEN as PLEX_TOKEN
+from fakeplex import FakePlex, jpeg
+from faketofa import FakeTofa, uid
+from test_server_libraries import _add_tofa
+from test_several_servers import client  # noqa: F401
+from test_tofa import _drain
+
+TV, FOUR_K = "TV Shows", "TV Shows 4K"
+
+
+@pytest.fixture
+def plex(client):  # noqa: F811
+    """The main server, with Harbor Lights in TV and in 4K, both included."""
+    with FakePlex(four_k=True) as fake:
+        assert client.post("/api/plex/manual", json={"base_url": fake.url, "token": PLEX_TOKEN}).status_code == 200
+        libs = client.get("/api/libraries").json()["libraries"]
+        client.put("/api/libraries", json={"libraries": [{"id": x["id"], "enabled": True} for x in libs]})
+        client.post("/api/sync")
+        yield fake
+
+
+@pytest.fixture
+def tofa(client, plex):  # noqa: F811
+    with FakeTofa(four_k=True) as fake:
+        _add_tofa(client, fake)
+        client.post("/api/sync")
+        yield fake
+
+
+def _main_libs(client):  # noqa: F811
+    return {x["title"]: x["id"] for x in client.get("/api/libraries").json()["libraries"]}
+
+
+def _extra(client):  # noqa: F811
+    return client.get("/api/servers").json()["extras"][0]
+
+
+def _map(client, tv=None, four_k=None, **body):  # noqa: F811
+    """Saves a choice for Tofa's two libraries: {"source_id": …} and/or {"enabled": …}."""
+    row = _extra(client)
+    ids = {lib["title"]: lib["id"] for lib in row["libraries"]}
+    choices = [{"id": ids[title], **choice} for title, choice in (("TV Shows", tv), ("4K TV Shows", four_k)) if choice is not None]
+    return client.put(f"/api/servers/{row['id']}", json={"libraries": choices, **body})
+
+
+def _card(client, library, number=1):  # noqa: F811
+    """The card of Harbor Lights S01E0<number> in that library, laid out."""
+    for s in client.get("/api/shows").json()["shows"]:
+        if (s["title"], s["library_title"]) != ("Harbor Lights", library):
+            continue
+        ep = next(e for e in client.get(f"/api/shows/{s['id']}").json()["seasons"][0]["episodes"] if e["number"] == number)
+        if ep["card_id"] is None:
+            client.post(f"/api/episodes/{ep['id']}/layout", json={})
+            _drain()
+            return _card(client, library, number)
+        return ep["card_id"]
+    raise AssertionError(library)
+
+
+def _send(client, card_id):  # noqa: F811
+    client.post(f"/api/cards/{card_id}/approve")
+    assert client.post(f"/api/cards/{card_id}/apply").status_code == 200
+    _drain()
+
+
+def _render(client, card_id):  # noqa: F811
+    return client.get(f"/api/cards/{card_id}/render").content
+
+
+def _shows(tofa, library, number=1):
+    return tofa.picture(uid((100 if library == TV else 300) + number))
+
+
+def _own(tofa, library, number=1):
+    ep = tofa.episode(uid((100 if library == TV else 300) + number))
+    return ep["uploads"] == [] and ep["selected"] == ep["provider"]
+
+
+# -- which card a library gets ----------------------------------------------------------------------------
+
+
+def test_each_copy_gets_its_own_librarys_card(client, plex, tofa):  # noqa: F811
+    libs = _main_libs(client)
+    r = _map(client, tv={"source_id": libs[TV]}, four_k={"source_id": libs[FOUR_K]})
+    assert r.status_code == 200, r.text
+    assert {x["title"]: x["source_id"] for x in r.json()["server"]["libraries"]} == {"TV Shows": libs[TV], "4K TV Shows": libs[FOUR_K]}
+    client.post("/api/sync")
+    tv, four_k = _card(client, TV), _card(client, FOUR_K)
+    _send(client, tv)
+    assert _shows(tofa, TV) == _render(client, tv) and _own(tofa, FOUR_K)
+    _send(client, four_k)
+    assert _shows(tofa, FOUR_K) == _render(client, four_k) and _shows(tofa, TV) == _render(client, tv)
+
+
+def test_the_names_dont_matter(client, plex, tofa):  # noqa: F811
+    libs = _main_libs(client)
+    _map(client, tv={"source_id": libs[FOUR_K]}, four_k={"source_id": libs[TV]})
+    client.post("/api/sync")
+    four_k = _card(client, FOUR_K)
+    _send(client, four_k)
+    assert _shows(tofa, TV) == _render(client, four_k) and _own(tofa, FOUR_K)
+
+
+def test_any_library_works_as_before(client, plex, tofa):  # noqa: F811
+    """Both copies there get the card of the library that isn't 4K."""
+    assert [(x["enabled"], x["source_id"]) for x in _extra(client)["libraries"]] == [(True, None)] * 2
+    tv, four_k = _card(client, TV), _card(client, FOUR_K)
+    client.post("/api/sync")
+    _send(client, four_k)
+    assert _own(tofa, TV) and _own(tofa, FOUR_K)
+    _send(client, tv)
+    assert _shows(tofa, TV) == _shows(tofa, FOUR_K) == _render(client, tv)
+
+
+def test_two_libraries_can_use_the_same_one(client, plex, tofa):  # noqa: F811
+    libs = _main_libs(client)
+    _map(client, tv={"source_id": libs[TV]}, four_k={"source_id": libs[TV]})
+    client.post("/api/sync")
+    tv = _card(client, TV)
+    _send(client, tv)
+    assert _shows(tofa, TV) == _shows(tofa, FOUR_K) == _render(client, tv)
+
+
+def test_a_show_thats_only_in_a_library_nobody_uses_isnt_missing(client, plex, tofa):  # noqa: F811
+    libs = _main_libs(client)
+    _card(client, TV), _card(client, FOUR_K)
+    _map(client, tv={"source_id": libs[TV]}, four_k={"source_id": libs[TV]})
+    client.post("/api/sync")
+    row = _extra(client)
+    assert client.get(f"/api/servers/{row['id']}/missing").json()["shows"] == []
+    assert (row["sync"]["shows"], row["sync"]["of_shows"]) == (1, 1)
+
+
+def test_only_the_main_servers_libraries_can_be_chosen(client, plex, tofa):  # noqa: F811
+    own = _extra(client)["libraries"][0]["id"]
+    assert _map(client, tv={"source_id": own}).status_code == 404
+    assert _map(client, tv={"source_id": 9999}).status_code == 404
+    assert [x["source_id"] for x in _extra(client)["libraries"]] == [None, None]
+
+
+# -- turned off -------------------------------------------------------------------------------------------
+
+
+def test_a_library_thats_off_keeps_its_cards(client, plex, tofa):  # noqa: F811
+    tv, second = _card(client, TV), _card(client, TV, 2)
+    client.post("/api/sync")
+    _send(client, tv)
+    assert _map(client, four_k={"enabled": False}).status_code == 200
+    assert _shows(tofa, FOUR_K) == _render(client, tv)
+    _send(client, second)
+    assert _own(tofa, FOUR_K, 2) and _shows(tofa, TV, 2) == _render(client, second), "not sent there any more"
+
+    client.post("/api/sync")
+    assert _extra(client)["counts"]["to_send"] == 0
+    assert client.post(f"/api/cards/{tv}/restore").status_code == 200
+    _drain()
+    assert _own(tofa, TV) and _own(tofa, FOUR_K)
+
+
+def test_a_library_thats_off_isnt_checked(client, plex, tofa):  # noqa: F811
+    tv = _card(client, TV)
+    client.post("/api/sync")
+    _send(client, tv)
+    tofa.change_picture(uid(301), jpeg(77))
+    client.post("/api/sync")
+    assert client.get(f"/api/cards/{tv}").json()["card"]["status"] == "stale"
+    _map(client, four_k={"enabled": False})
+    assert client.get(f"/api/cards/{tv}").json()["card"]["status"] == "applied", "that was the only reason to look at it"
+    client.post("/api/sync")
+    assert client.get(f"/api/cards/{tv}").json()["card"]["status"] == "applied"
+    assert _extra(client)["counts"]["stale"] == 0
+
+
+def test_a_library_turned_on_again_gets_what_it_missed(client, plex, tofa):  # noqa: F811
+    _map(client, four_k={"enabled": False})
+    client.post("/api/sync")
+    tv = _card(client, TV)
+    _send(client, tv)
+    assert _own(tofa, FOUR_K)
+    _map(client, four_k={"enabled": True})
+    client.post("/api/sync")
+    _drain()
+    assert _shows(tofa, FOUR_K) == _render(client, tv)
+
+
+# -- changing a mapping -----------------------------------------------------------------------------------
+
+
+def test_save_asks_before_replacing_cards(client, plex, tofa):  # noqa: F811
+    libs = _main_libs(client)
+    tv, four_k = _card(client, TV), _card(client, FOUR_K)
+    client.post("/api/sync")
+    _send(client, four_k)
+    _send(client, tv)
+    want = {"source_id": libs[FOUR_K]}
+
+    asked = _map(client, four_k=want, name="Attic")
+    assert asked.status_code == 409 and asked.json()["detail"]["replaces"] == 1
+    assert _map(client, four_k=want, replace=2).status_code == 409, "it changed since: asks again"
+    assert _extra(client)["name"] != "Attic" and _shows(tofa, FOUR_K) == _render(client, tv)
+
+    assert _map(client, four_k=want, replace=1).status_code == 200
+    _drain()
+    assert _shows(tofa, FOUR_K) == _render(client, four_k) and _shows(tofa, TV) == _render(client, tv)
+
+    # Restore brings back the server's own picture, not the card that was there in between
+    client.post(f"/api/cards/{four_k}/restore")
+    _drain()
+    assert _own(tofa, FOUR_K) and _shows(tofa, TV) == _render(client, tv)
+
+
+def test_a_card_without_a_replacement_stays(client, plex, tofa):  # noqa: F811
+    libs = _main_libs(client)
+    tv = _card(client, TV)
+    client.post("/api/sync")
+    _send(client, tv)
+    first = _shows(tofa, FOUR_K)
+    assert _map(client, four_k={"source_id": libs[FOUR_K]}).status_code == 200, "nothing to replace it with, so nothing to ask"
+    client.post("/api/sync")
+    _drain()
+    assert _shows(tofa, FOUR_K) == first == _render(client, tv)
+
+    four_k = _card(client, FOUR_K)  # laid out, not sent yet
+    client.post("/api/sync")
+    _drain()
+    assert _shows(tofa, FOUR_K) == first
+    _send(client, four_k)
+    client.post("/api/sync")
+    _drain()
+    assert _shows(tofa, FOUR_K) == _render(client, four_k)
+    client.post(f"/api/cards/{four_k}/restore")
+    _drain()
+    assert _own(tofa, FOUR_K)
+
+
+def test_restoring_a_card_that_stayed(client, plex, tofa):  # noqa: F811
+    libs = _main_libs(client)
+    tv = _card(client, TV)
+    client.post("/api/sync")
+    _send(client, tv)
+    _map(client, four_k={"source_id": libs[FOUR_K]})
+    client.post("/api/sync")
+    client.post(f"/api/cards/{tv}/restore")
+    _drain()
+    assert _own(tofa, TV) and _own(tofa, FOUR_K)
+
+
+def test_a_main_library_that_goes_away(client, plex, tofa):  # noqa: F811
+    """What it was mapped to isn't swapped for Any library: it gets nothing until it's chosen again."""
+    libs = _main_libs(client)
+    _map(client, four_k={"source_id": libs[FOUR_K]})
+    plex.drop_4k()
+    client.get("/api/libraries?refresh=true")
+    client.post("/api/sync")
+    lib = next(x for x in _extra(client)["libraries"] if x["title"] == "4K TV Shows")
+    assert lib["source_id"] is None and lib["source_lost"]
+    tv = _card(client, TV)
+    _send(client, tv)
+    assert _own(tofa, FOUR_K)
+
+    _map(client, four_k={"source_id": None})
+    client.post("/api/sync")
+    _drain()
+    assert _shows(tofa, FOUR_K) == _render(client, tv)
+    assert not any(x["source_lost"] for x in _extra(client)["libraries"])

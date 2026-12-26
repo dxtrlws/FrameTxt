@@ -221,6 +221,7 @@ def save_server(
     old, path = None, media_path(db)
     if existing is not None and (existing.kind != kind or existing.server_uid != server_uid):
         old, existing = existing, None
+        _lose_sources(db, list(db.scalars(select(Library.id).where(Library.server_id == old.id))))
         if catalog is None:
             events.log(db, "plex_server", "server_replaced", old.id, old=old.name, new=name)
             db.delete(old)
@@ -260,6 +261,7 @@ def keep_libraries(db: Session, server: MediaServer, there: list[LibraryInfo], s
     for key, lib in existing.items():
         if key not in found:
             events.log(db, "library", "library_removed_in_plex", lib.id, title=lib.title)
+            _lose_sources(db, [lib.id])
             db.delete(lib)
     for key, info in found.items():
         lib = existing.get(key)
@@ -285,6 +287,14 @@ def choose_libraries(db: Session, server: MediaServer, choices: dict[int, dict[s
             setattr(lib, field, on)
         if changes:
             events.log(db, "library", "library_settings_changed", lib.id, title=lib.title, **changes)
+    db.flush()
+
+
+def _lose_sources(db: Session, main_libraries: list[int]) -> None:
+    """These libraries of the main server are about to go: what's mapped to them waits for the owner to choose again,
+    and never falls back to any library by itself."""
+    for lib in db.scalars(select(Library).where(Library.source_id.in_(main_libraries))):
+        lib.source_id, lib.source_lost = None, True
     db.flush()
 
 

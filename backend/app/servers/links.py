@@ -52,6 +52,7 @@ KEPT = "kept"
 # The server shows the artist's card from AURA. Nothing sends there or restores there, but a send of that one card by hand.
 ARTIST = "artist"
 ARTIST_ACTION = "artist_on_server"
+_ON = EpisodeLink.off.is_(False)  # its library there gets these cards (`settle_off`)
 CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")  # same names as plex_apply's, with server_id in the details
 
 
@@ -130,7 +131,7 @@ class _Catalog:
             for info in eps:
                 self.eps[info.show_remote_id].append(info)
 
-    def copies(self, key: str, info: ShowInfo) -> list[tuple[str, ShowInfo]]:
+    def _copies(self, key: str, info: ShowInfo) -> list[tuple[str, ShowInfo]]:
         """This show there and every other show there with the same TMDB / TVDB / IMDb id."""
         out = {info.remote_id: (key, info)}
         for k in switch._show_keys(info.tmdb_id, info.tvdb_id, info.imdb_id, None, None):
@@ -138,24 +139,32 @@ class _Catalog:
                 out.setdefault(hit[1].remote_id, hit)
         return list(out.values())
 
-    def find(self, show: Show, by_hand: str | None) -> tuple[list[tuple[str, ShowInfo]], str]:
-        """(every copy of the show there, "") or ([], why not): "hand_gone", "title_shared" or "no_match"."""
+    def find(self, show: Show, by_hand: str | None, gets: Callable[[str], bool]) -> tuple[list[tuple[str, ShowInfo]], str]:
+        """(every copy of the show there, "") or ([], why not): "hand_gone", "title_shared", "no_match", or "elsewhere"
+        when it's only in libraries that don't get this show's cards. `gets`: whether a library there does."""
+        def usable(hits: list[tuple[str, ShowInfo]]) -> list[tuple[str, ShowInfo]]:
+            return [hit for hit in hits if gets(hit[0])]
+
         if by_hand:
             hit = self.by_id.get(by_hand)
-            return (self.copies(*hit), "") if hit else ([], "hand_gone")
-        shared = False
+            if hit is None:
+                return [], "hand_gone"
+            out = usable(self._copies(*hit))
+            return out, "" if out else "elsewhere"
+        shared = elsewhere = False
         for k in switch._show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
-            hits = self.by_key.get(k, [])
+            hits = usable(self.by_key.get(k, []))
             if k[0] != "title" and hits:
-                out = {}
+                found = {}
                 for hit in hits:
-                    for c in self.copies(*hit):
-                        out.setdefault(c[1].remote_id, c)
-                return list(out.values()), ""
+                    for c in usable(self._copies(*hit)):
+                        found.setdefault(c[1].remote_id, c)
+                return list(found.values()), ""
             if k[0] == "title" and len(hits) == 1:
-                return self.copies(*hits[0]), ""
+                return usable(self._copies(*hits[0])), ""
             shared = shared or len(hits) > 1
-        return [], "title_shared" if shared else "no_match"
+            elsewhere = elsewhere or (not hits and k in self.by_key)
+        return [], "title_shared" if shared else "elsewhere" if elsewhere else "no_match"
 
 
 def _episodes_in(episodes: list[Episode], theirs: list[EpisodeInfo]) -> dict[int, EpisodeInfo]:
@@ -179,13 +188,107 @@ def _code(ep: Episode) -> str:
     return f"S{ep.season:02d}E{ep.number:02d}" if ep.number is not None else f"S{ep.season:02d} · {ep.title}"
 
 
+def _gets(db: Session, server_id: int) -> Callable[[str | None, int], bool]:
+    """Whether a library on this server (by its id there) gets the cards of one of the main server's libraries."""
+    libs = {lib.remote_key: lib for lib in db.scalars(select(Library).where(Library.server_id == server_id))}
+
+    def gets(key: str | None, main_library: int) -> bool:
+        lib = libs.get(key or "")
+        return lib is None or (lib.enabled and not lib.source_lost and lib.source_id in (None, main_library))
+
+    return gets
+
+
+def settle_off(db: Session, server_id: int) -> None:
+    """After a library there was turned on or off, or gets another library's cards: which of its episodes FrameTxt sends
+    to and checks. A card that waited in review only for one that's left alone now leaves it."""
+    db.flush()
+    gets = _gets(db, server_id)
+    rows = db.execute(
+        select(EpisodeLink, Show.library_id).join(Episode, Episode.id == EpisodeLink.episode_id).join(Show, Show.id == Episode.show_id)
+        .where(EpisodeLink.server_id == server_id)
+    ).all()
+    left = set()
+    for link, main_library in rows:
+        off = not gets(link.library_key, main_library)
+        if off and not link.off and link.state == "stale":
+            left.add(link.episode_id)
+        link.off = off
+    db.flush()
+    for card in db.scalars(select(Card).where(Card.episode_id.in_(left))) if left else ():
+        _leave_review(db, card)
+    db.flush()
+
+
+def _sent_episodes(db: Session) -> set[int]:
+    """Episodes whose card is on the main server as it is now, so other servers can get it."""
+    return set(db.scalars(select(Card.episode_id).where(Card.status == "applied", Card.applied_version_id == Card.current_version_id)))
+
+
+def _give(link: EpisodeLink, episode_id: int, keep: bool = False) -> None:
+    """This item there gets another of FrameTxt's episodes' card from now on. What it shows is the card of the one it
+    had, so it's sent again; the backup of the original stays. `keep`: also "Keep theirs"."""
+    if not (keep and link.state == KEPT):
+        link.state = "sent" if link.state in SENT else "stale" if link.state == ARTIST and link.sent_version_id is not None else ""
+    link.episode_id = episode_id
+    link.artist_there = link.judged_thumb = link.judged_image = None
+    link.sent_version_id = None
+    link.error = None
+
+
+def replace_changed(db: Session, server: MediaServer, changed: set[str]) -> list[EpisodeLink]:
+    """After these libraries there (by their ids) were given other cards: FrameTxt's cards in them that another
+    library's card, already sent to the main server, takes the place of. They're given to it here; sending is up to the
+    caller. The rest stay as they are until there is one (`update_links`)."""
+    db.flush()
+    gets, sent = _gets(db, server.id), _sent_episodes(db)
+    carded = set(db.scalars(select(Card.episode_id)))
+    titles = _library_order(db)
+    shows = {show.id: show for show in db.scalars(select(Show))}
+    by_key: dict[tuple, set[int]] = defaultdict(set)
+    for show in shows.values():
+        for k in switch._show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
+            by_key[k].add(show.id)
+    by_number = {(e.show_id, e.season, e.number): e for e in db.scalars(select(Episode).where(Episode.number.is_not(None)))}
+    out = []
+    for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server.id, EpisodeLink.library_key.in_(changed))):
+        now = db.get(Episode, link.episode_id)
+        if not _has_ours(link) or now.number is None:
+            continue
+        mine = shows[now.show_id]
+        copies = set().union(*(by_key[k] for k in switch._show_keys(mine.tmdb_id, mine.tvdb_id, mine.imdb_id, mine.title, mine.year)))
+        options = [
+            (_rank(e.id, s, carded, titles), e.id) for sid in copies
+            if gets(link.library_key, (s := shows[sid]).library_id) and (e := by_number.get((sid, now.season, now.number)))
+        ]
+        best = min(options)[1] if options else now.id
+        if best != now.id and best in sent:
+            _give(link, best)
+            out.append(link)
+    return out
+
+
+def _library_order(db: Session) -> dict[int, tuple[bool, int]]:
+    """The main server's libraries: (whether it's 4K, its place by name), by id."""
+    main = current_server(db)
+    libs = db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))
+    return {lib.id: (bool(LIB_4K.search(lib.title or "")), i) for i, lib in enumerate(libs)}
+
+
+def _rank(episode_id: int, show: Show, carded: set[int], order: dict[int, tuple[bool, int]]) -> tuple:
+    """When several of FrameTxt's episodes could have the same item there, the lowest gets it."""
+    return (episode_id not in carded, *order.get(show.library_id, (False, len(order))), show.id)
+
+
 def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> dict:
     """Match every show and episode FrameTxt has to `server`'s catalog and keep `episode_link` up to date.
 
     Every copy of a show there gets the card (Tofa's TV and 4K libraries are two shows). When FrameTxt has the
     same series twice (Plex's TV and TV 4K libraries), an episode there gets the card of one of them: one that has
-    a card, then the library that isn't 4K (Dexter, Dec 4, 2026), then the first library by name. A link whose
-    item now belongs to another of FrameTxt's episodes moves to it, keeping its backup of the original.
+    a card, then the library that isn't 4K (Dexter, Dec 4, 2026), then the first library by name. A library there that's
+    mapped to one of the main server's only gets that one's cards (`_gets`). A link whose
+    item now belongs to another of FrameTxt's episodes moves to it, keeping its backup of the original. A card there
+    that the mapping rules out stays until the right one has been sent to the main server.
     Links that weren't found again go, unless something was sent there through them.
 
     Also keeps the server's list of shows with cards that weren't found, and why (`missing_list`)."""
@@ -195,19 +298,23 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
     by_hand = hand_matches(db, server.id)
     main = current_server(db)
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))}
-    lib_pos = {lib_id: i for i, lib_id in enumerate(libs)}
+    order, gets, sent = _library_order(db), _gets(db, server.id), _sent_episodes(db)
     carded = set(db.scalars(select(Episode.id).join(Card, Card.episode_id == Episode.id)))
     shows = list(db.scalars(select(Show).order_by(Show.title)))
 
     # Each item there -> the FrameTxt episodes that could have it, best first.
     wants: dict[str, list[tuple[tuple, int, str, EpisodeInfo]]] = defaultdict(list)
+    library_of: dict[int, int] = {}  # each episode's library on the main server
     missing: list[dict] = []
     found_shows = carded_shows = 0
     for show in shows:
         episodes = list(show.episodes)
         with_card = [ep for ep in episodes if ep.id in carded]
-        copies, why = there.find(show, by_hand.get(show.id))
+        library_of.update({ep.id: show.library_id for ep in episodes})
+        copies, why = there.find(show, by_hand.get(show.id), lambda key, lib_id=show.library_id: gets(key, lib_id))
         lib = libs.get(show.library_id)
+        if not copies and (why == "elsewhere" or not any(gets(info.key, show.library_id) for info in catalog.libraries)):
+            continue  # its cards aren't meant to go there, so it isn't missing
         if with_card:
             carded_shows += 1
             found_shows += bool(copies)
@@ -216,12 +323,10 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
                 missing.append({"show_id": show.id, "title": show.title, "year": show.year, "library": lib.title if lib else None,
                                 "reason": why, "cards": len(with_card), "by_hand": show.id in by_hand})
             continue
-        four_k = bool(lib and LIB_4K.search(lib.title or ""))
         reached: set[int] = set()
         for key, info in copies:
             for ep_id, other in _episodes_in(episodes, there.eps.get(info.remote_id, [])).items():
-                rank = (ep_id not in carded, four_k, lib_pos.get(show.library_id, len(libs)), show.id)
-                wants[other.remote_id].append((rank, ep_id, key, other))
+                wants[other.remote_id].append((_rank(ep_id, show, carded, order), ep_id, key, other))
                 reached.add(ep_id)
         not_there = [ep for ep in with_card if ep.id not in reached]
         if not_there:
@@ -234,7 +339,7 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
     fresh: set[int] = set()  # episodes with an item there that's new since the last sync, or moved to them
     moved = 0
     for remote_id, options in wants.items():
-        _rank, ep_id, key, other = min(options, key=lambda o: o[0])
+        _, ep_id, key, other = min(options, key=lambda o: o[0])
         link = existing.get(remote_id)
         if link is None:
             link = EpisodeLink(episode_id=ep_id, server_id=server.id, remote_id=remote_id)
@@ -243,20 +348,17 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
             if not first:
                 fresh.add(ep_id)
         elif link.episode_id != ep_id:
-            # Another of FrameTxt's episodes has this item now (its TV copy got a card): what's there is the
-            # other episode's card, so it's sent again, and the backup of the original stays.
-            moved += 1
-            link.episode_id = ep_id
-            link.state = "sent" if link.state in SENT else "stale" if link.state == ARTIST and link.sent_version_id is not None else ""
-            link.artist_there = link.judged_thumb = link.judged_image = None
-            link.sent_version_id = None
-            link.error = None
-            fresh.add(ep_id)
+            # Another of FrameTxt's episodes has this item now (its TV copy got a card)
+            mapped_away = link.episode_id in library_of and not gets(key, library_of[link.episode_id])
+            if not (mapped_away and _has_ours(link) and ep_id not in sent):
+                moved += 1
+                _give(link, ep_id, keep=mapped_away)
+                fresh.add(ep_id)
         link.library_key = key
         link.server_thumb = other.thumb_ref
         link.last_seen_at = stamp
-        linked.add(ep_id)
-    db.flush()
+        linked.add(link.episode_id)
+    settle_off(db, server.id)
     # Episodes that lost their item to the episode that won it (the 4K copy, when the TV copy has a card)
     covered = {ep for options in wants.values() for _r, ep, _k, _o in options} - linked
     gone = [
@@ -285,7 +387,7 @@ def late_cards(db: Session, server_id: int, episode_ids: list[int]) -> list[Card
         db.scalars(
             select(Card).join(EpisodeLink, EpisodeLink.episode_id == Card.episode_id)
             .where(
-                EpisodeLink.server_id == server_id, Card.status == "applied", Card.episode_id.in_(episode_ids),
+                EpisodeLink.server_id == server_id, _ON, Card.status == "applied", Card.episode_id.in_(episode_ids),
                 or_(EpisodeLink.state == "", and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None))),
             )
             .distinct()
@@ -443,7 +545,7 @@ def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool, server
     ids = []
     stmt = (
         select(EpisodeLink).join(MediaServer, MediaServer.id == EpisodeLink.server_id)
-        .where(EpisodeLink.episode_id == episode_id, MediaServer.role == "extra").order_by(EpisodeLink.server_id)
+        .where(EpisodeLink.episode_id == episode_id, MediaServer.role == "extra", _ON).order_by(EpisodeLink.server_id)
     )
     if server_id is not None:
         stmt = stmt.where(EpisodeLink.server_id == server_id)
@@ -802,7 +904,7 @@ def _leave_review(db: Session, card: Card) -> None:
     """Out of review, when no server shows something else in the card's place any more."""
     if card.status != "stale":
         return
-    others = db.scalar(select(EpisodeLink.id).where(EpisodeLink.episode_id == card.episode_id, EpisodeLink.state == "stale").limit(1))
+    others = db.scalar(select(EpisodeLink.id).where(EpisodeLink.episode_id == card.episode_id, EpisodeLink.state == "stale", _ON).limit(1))
     if others is None and not _main_changed(db, card):
         card.status = "applied"
 
@@ -902,7 +1004,7 @@ def _check_artists(extras: list[tuple[int, str]], episodes: set[int]) -> None:
                 client = client_for(db, db.get(MediaServer, server_id))
                 rows = [
                     (link.id, link.remote_id)
-                    for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, EpisodeLink.state.in_((*SENT, ARTIST, "", "failed"))))
+                    for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, _ON, EpisodeLink.state.in_((*SENT, ARTIST, "", "failed"))))
                     if link.episode_id in episodes
                 ]
             for i, (link_id, remote_id) in enumerate(rows):
@@ -950,7 +1052,7 @@ def check_links(server_id: int, client) -> dict:
                 link.id, link.episode_id, link.remote_id, link.server_thumb, link.sent_thumb, link.sent_version_id, link.label_changes,
                 link.state, (link.judged_thumb, link.judged_image),
             )
-            for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, wanted).order_by(EpisodeLink.state == "", EpisodeLink.id))
+            for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server_id, _ON, wanted).order_by(EpisodeLink.state == "", EpisodeLink.id))
         ]
     new = sum(was == "" and ep_id in known and judged != (now, known[ep_id].key) for _, ep_id, _, now, _, _, _, was, judged in rows)
     looked = 0
@@ -1086,7 +1188,7 @@ def settled_status(db: Session, card: Card, was: str) -> str:
     if was not in ("stale", "taken_over"):
         return "applied"
     others = db.scalar(
-        select(EpisodeLink.id).where(EpisodeLink.episode_id == card.episode_id, EpisodeLink.state.in_(("stale", "taken_over"))).limit(1)
+        select(EpisodeLink.id).where(EpisodeLink.episode_id == card.episode_id, EpisodeLink.state.in_(("stale", "taken_over")), _ON).limit(1)
     )
     return was if others is not None or _main_changed(db, card) else "applied"
 
@@ -1094,7 +1196,7 @@ def settled_status(db: Session, card: Card, was: str) -> str:
 # -- for the app ---------------------------------------------------------------------------
 
 
-_NEEDS = or_(EpisodeLink.state.in_(("", "failed")), and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None)))
+_NEEDS = and_(_ON, or_(EpisodeLink.state.in_(("", "failed")), and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None))))
 _WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, KEPT: 4, ARTIST: 4, "sent": 5}
 
 
@@ -1131,6 +1233,8 @@ def _covered_by(db: Session, episode_id: int, server_id: int) -> str | None:
 def _state_row(server: MediaServer, mine: list[EpisodeLink], covered_by: str | None) -> dict:
     """What one other server has of an episode's card. With several items there (its TV and 4K copies), the one
     that needs looking at most speaks for them."""
+    off = bool(mine) and all(x.off for x in mine)
+    mine = mine if off else [x for x in mine if not x.off]
     link = min(mine, key=lambda x: (_WORST.get(x.state, 3), x.sent_version_id is not None)) if mine else None
     return {
         "server_id": server.id,
@@ -1138,6 +1242,7 @@ def _state_row(server: MediaServer, mine: list[EpisodeLink], covered_by: str | N
         "kind": server.kind,
         "found": link is not None,
         "copies": len(mine),
+        "off": off,  # a card stayed there, but its library doesn't get this one's cards (any more)
         "covered_by": None if mine else covered_by,
         "state": link.state if link is not None else "",
         "artist_copies": sum(x.state == ARTIST for x in mine),
@@ -1243,7 +1348,7 @@ def server_counts(db: Session, server_id: int) -> dict:
     by_state = dict(
         db.execute(
             select(EpisodeLink.state, func.count(func.distinct(EpisodeLink.episode_id)))
-            .where(EpisodeLink.server_id == server_id).group_by(EpisodeLink.state)
+            .where(EpisodeLink.server_id == server_id, or_(_ON, EpisodeLink.state == "sent")).group_by(EpisodeLink.state)
         ).all()
     )
     unsent = db.scalar(
@@ -1300,7 +1405,7 @@ def has_unsent(db: Session, episode_id: int, by_hand: bool) -> bool:
     return db.scalar(
         select(EpisodeLink.id).join(MediaServer, MediaServer.id == EpisodeLink.server_id)
         .where(
-            EpisodeLink.episode_id == episode_id, MediaServer.role == "extra",
+            EpisodeLink.episode_id == episode_id, MediaServer.role == "extra", _ON,
             or_(EpisodeLink.state.in_(states), and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None))),
         ).limit(1)
     ) is not None
@@ -1319,12 +1424,14 @@ __all__ = [
     "late_cards",
     "main_artist_state",
     "main_states",
+    "settle_off",
     "settled_status",
     "show_states",
     "missing_list",
     "send_late",
     "set_hand_match",
     "settle_artists",
+    "replace_changed",
     "restore",
     "put_upload_back",
     "send",

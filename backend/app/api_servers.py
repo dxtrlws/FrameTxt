@@ -54,7 +54,8 @@ def _timeout() -> float:
 
 def _lib_out(db: Session, lib: Library) -> dict[str, Any]:
     if lib.server.role != "main":  # its shows aren't kept here, only how many there are
-        return {"id": lib.id, "title": lib.title, "enabled": lib.enabled, "show_count": lib.shows_there}
+        return {"id": lib.id, "title": lib.title, "enabled": lib.enabled, "show_count": lib.shows_there,
+                "source_id": lib.source_id, "source_lost": lib.source_lost}
     count = db.scalar(select(func.count(Show.id)).where(Show.library_id == lib.id)) or 0
     return {"id": lib.id, "title": lib.title, "enabled": lib.enabled, "auto_apply": lib.auto_apply, "spoiler_safe": lib.spoiler_safe, "show_count": count}
 

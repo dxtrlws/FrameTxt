@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, timeAgo, type MediaServerRow, type MissingShow, type ShowThere } from "../api";
+import { api, ApiError, timeAgo, type MediaServerRow, type MissingShow, type ServerLibrary, type ShowThere } from "../api";
 import { Link } from "../router";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner } from "../ui";
@@ -30,6 +30,7 @@ export function libraryNames(libraries: { title: string; enabled: boolean }[]): 
  * only source of shows and stills; each other server keeps its own sent state, backup and change check. */
 export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onChanged: () => Promise<void> }) {
   const [extras, setExtras] = useState<MediaServerRow[] | null>(null);
+  const [mainLibraries, setMainLibraries] = useState<ServerLibrary[]>([]);
   const [adding, setAdding] = useState<AddKind | "choose" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -39,8 +40,11 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
 
   const load = () =>
     api
-      .get<{ extras: MediaServerRow[] }>("/api/servers")
-      .then((r) => setExtras(r.extras))
+      .get<{ main: MediaServerRow | null; extras: MediaServerRow[] }>("/api/servers")
+      .then((r) => {
+        setMainLibraries(r.main?.libraries ?? []);
+        setExtras(r.extras);
+      })
       .catch(() => setExtras([]));
 
   useEffect(() => {
@@ -110,6 +114,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                   <div key={s.id} className="border-t border-line first:border-t-0">
                     <EditServer
                       server={s}
+                      mainLibraries={mainLibraries}
                       onSaved={(_server, needsSync) => saved(needsSync)}
                       onClose={() => setEditing(null)}
                       footer={

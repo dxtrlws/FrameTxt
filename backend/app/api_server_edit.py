@@ -16,17 +16,18 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import addresses, crypto, events, servers, settings_store
+from . import addresses, crypto, events, servers, settings_store, worker
 from .api_auth import WithPassword, confirm_password
 from .api_servers import server_out
 from .config import get_settings
-from .db import get_db, write_alone_afresh
-from .models import MediaServer
+from .db import get_db, write_alone, write_alone_afresh
+from .models import Card, Library, MediaServer
 from .plex.account import PlexAccount
 from .plex.client import PlexClient
-from .servers import emby, jellyfin, tofa
+from .servers import emby, jellyfin, links, tofa
 from .servers.plex import PlexServerClient
 
 router = APIRouter(prefix="/api/servers")
@@ -48,13 +49,15 @@ class LibraryChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: int
     enabled: bool | None = None
-    spoiler_safe: bool | None = None
+    spoiler_safe: bool | None = None  # the main server's
+    source_id: int | None = None  # another server's: the main library it gets cards from, or null for any of them
 
 
 class Edit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, max_length=200)  # empty: what the server calls itself
     libraries: list[LibraryChoice] = []
+    replace: int | None = None  # how many cards there the owner agreed to replace
     media_path: str | None = Field(default=None, max_length=500)  # the main server's; empty takes it away
 
 
@@ -200,9 +203,12 @@ def _apply(db: Session, server: MediaServer, body: Edit) -> None:
     if body.name is not None:
         servers.call_it(server, body.name)
     if server.role != "main":
-        if body.libraries or body.media_path is not None:
-            raise HTTPException(422, "Only the main server's libraries and media folder can be changed like this")
+        if body.media_path is not None:
+            raise HTTPException(422, "Only the main server has a media folder")
+        _map_libraries(db, server, body)
         return
+    if any("source_id" in lib.model_fields_set for lib in body.libraries):
+        raise HTTPException(422, "The main server's libraries don't get cards from another library")
     if body.media_path is not None:
         servers.set_media_path(db, body.media_path)
     try:
@@ -211,8 +217,46 @@ def _apply(db: Session, server: MediaServer, body: Edit) -> None:
         raise HTTPException(404, str(exc)) from exc
 
 
+def _map_libraries(db: Session, server: MediaServer, body: Edit) -> None:
+    """Which libraries on another server get cards, and whose. Cards there that others take the place of are sent, once
+    the owner agreed to that many."""
+    main = servers.current_server(db)
+    changed: set[str] = set()
+    for choice in body.libraries:
+        lib = db.get(Library, choice.id)
+        if lib is None or lib.server_id != server.id:
+            raise HTTPException(404, f"Library {choice.id} not found")
+        before = (lib.enabled, lib.source_id, lib.source_lost)
+        if choice.spoiler_safe is not None:
+            raise HTTPException(422, "Spoiler-safe is chosen for the main server's libraries")
+        if choice.enabled is not None:
+            lib.enabled = choice.enabled
+        if "source_id" in choice.model_fields_set:
+            source = db.get(Library, choice.source_id) if choice.source_id is not None else None
+            if choice.source_id is not None and (source is None or main is None or source.server_id != main.id):
+                raise HTTPException(404, "That library isn't on the main server any more")
+            lib.source_id, lib.source_lost = choice.source_id, False
+        if (lib.enabled, lib.source_id, lib.source_lost) != before:
+            changed.add(lib.remote_key)
+            events.log(
+                db, "library", "library_mapping_changed", lib.id, title=lib.title, server=server.name, enabled=lib.enabled,
+                source=source.title if (source := db.get(Library, lib.source_id) if lib.source_id else None) else None,
+            )
+    if not changed:
+        return
+    replaced = links.replace_changed(db, server, changed)
+    links.settle_off(db, server.id)
+    if replaced and body.replace != len(replaced):
+        n = len(replaced)
+        raise HTTPException(409, {"message": f"This replaces {n} {'card' if n == 1 else 'cards'} on {server.name}.", "replaces": n})
+    if replaced:
+        episodes = {link.episode_id for link in replaced}
+        worker.enqueue_server_send(db, list(db.scalars(select(Card).where(Card.episode_id.in_(episodes)))), server.id)
+
+
 @router.put("/{server_id:int}")
 def edit_server(server_id: int, body: Edit, db: Session = Depends(get_db)) -> dict[str, Any]:
+    write_alone(db)
     server = _find(db, server_id)
     _apply(db, server, body)
     db.commit()

@@ -30,6 +30,7 @@ def jpeg(seed: int, size=(1280, 720)) -> bytes:
     img.save(buf, "JPEG", quality=85)
     return buf.getvalue()
 MACHINE_ID = "fake-machine-123"
+SECTIONS = ("/library/sections/1/all", "/library/sections/3/all")
 
 SHOWS = [
     {
@@ -84,12 +85,20 @@ def _episodes() -> list[dict]:
 
 class FakePlex:
     """Also keeps uploaded thumbnails and field locks, and can simulate "Refresh all metadata"
-    (resets every unlocked thumbnail to the agent's) and another app changing a thumbnail."""
+    (resets every unlocked thumbnail to the agent's) and another app changing a thumbnail.
 
-    def __init__(self, machine_id: str = MACHINE_ID) -> None:
+    `four_k`: also a "TV Shows 4K" library, with a copy of Harbor Lights as another show (300, episodes 301 to 303)."""
+
+    def __init__(self, machine_id: str = MACHINE_ID, four_k: bool = False) -> None:
         self.machine_id = machine_id  # another FakePlex can be added as a second server
         self.shows = list(SHOWS)
         self.episodes = _episodes()
+        self.section = {"300": "3"} if four_k else {}  # show rating key -> its library, when it isn't TV Shows
+        if four_k:
+            self.shows.append({**SHOWS[0], "ratingKey": "300", "thumb": "/library/metadata/300/thumb/1700000000"})
+            for e in [e for e in self.episodes if e["grandparentRatingKey"] == "100"]:
+                key = f"3{e['ratingKey'][1:]}"
+                self.episodes.append({**e, "ratingKey": key, "grandparentRatingKey": "300", "thumb": f"/library/metadata/{key}/thumb/1700000100"})
         self.requests: list[str] = []
         self.uploads: dict[str, bytes] = {}  # thumb path -> uploaded bytes
         self.locked: set[str] = set()  # episode rating keys with thumb.locked
@@ -150,7 +159,7 @@ class FakePlex:
                 state.requests.append(f"PUT {self.path}")
                 if not self._authed(qs):
                     return None
-                if url.path == "/library/sections/1/all" and qs.get("type") == "4" and any(k.startswith("label[") for k in qs):
+                if url.path in SECTIONS and qs.get("type") == "4" and any(k.startswith("label[") for k in qs):
                     if state.episode(qs.get("id", "")) is None:
                         return self._send(404, b"not found", "text/plain")
                     if state.fail_labels:
@@ -162,7 +171,7 @@ class FakePlex:
                         keys = [k for k in qs if re.fullmatch(r"label\[\d+\]\.tag\.tag", k)]
                         state.set_labels(qs["id"], [qs[k] for k in sorted(keys, key=lambda k: int(k[6:k.index("]")]))])
                     return self._send(200, b"", "text/plain")
-                if url.path == "/library/sections/1/all" and qs.get("type") == "4" and "thumb.locked" in qs:
+                if url.path in SECTIONS and qs.get("type") == "4" and "thumb.locked" in qs:
                     if qs["thumb.locked"] == "1":
                         state.locked.add(qs["id"])
                     else:
@@ -202,12 +211,14 @@ class FakePlex:
                                 "Directory": [
                                     {"key": "1", "type": "show", "title": "TV Shows", "uuid": "u1"},
                                     {"key": "2", "type": "movie", "title": "Movies", "uuid": "u2"},
+                                    *([{"key": "3", "type": "show", "title": "TV Shows 4K", "uuid": "u3"}] if state.section else []),
                                 ]
                             }
                         }
                     )
-                if url.path == "/library/sections/1/all":
-                    items = state.shows if qs.get("type") == "2" else state.episodes
+                if url.path in SECTIONS:
+                    items, show = (state.shows, "ratingKey") if qs.get("type") == "2" else (state.episodes, "grandparentRatingKey")
+                    items = [i for i in items if state.section.get(i[show], "1") == url.path.split("/")[3]]
                     start = int(qs.get("X-Plex-Container-Start", 0))
                     size = int(qs.get("X-Plex-Container-Size", 50))
                     page = items[start : start + size]
@@ -258,6 +269,12 @@ class FakePlex:
 
     def episode(self, rating_key: str) -> dict | None:
         return next((e for e in self.episodes if e["ratingKey"] == rating_key), None)
+
+    def drop_4k(self) -> None:
+        """Someone deletes the 4K library."""
+        self.section = {}
+        self.shows = [s for s in self.shows if s["ratingKey"] != "300"]
+        self.episodes = [e for e in self.episodes if e["grandparentRatingKey"] != "300"]
 
     def labels(self, rating_key: str) -> list[str]:
         return [t["tag"] for t in self.episode(rating_key).get("Label") or []]

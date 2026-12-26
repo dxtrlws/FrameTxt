@@ -48,6 +48,18 @@ export default async function mediaServers(t) {
   await expect(attic).toBeHidden();
   await expect(page.getByText(servers.tofa.replace("127.0.0.1", "localhost"))).toBeVisible();
 
+  // Each of its libraries gets cards from one of the main server's, or none.
+  await page.getByRole("button", { name: "Edit Attic" }).click();
+  await attic.getByLabel("4K TV Shows gets cards from").selectOption("TV Shows");
+  await attic.getByRole("switch", { name: "Send cards to TV Shows", exact: true }).click();
+  await expect(attic.getByText("1 matched")).toBeVisible();
+  await attic.getByRole("button", { name: "Save" }).click();
+  await expect(attic).toBeHidden();
+  await page.getByRole("button", { name: "Edit Attic" }).click();
+  await expect(attic.getByLabel("4K TV Shows gets cards from")).toHaveValue(/\d+/);
+  await expect(attic.getByRole("switch", { name: "Send cards to TV Shows", exact: true })).not.toBeChecked();
+  await attic.getByRole("button", { name: "Cancel" }).click();
+
   // The main server's libraries are in its own form.
   await page.getByRole("button", { name: "Edit Fake Plex" }).click();
   const main = page.getByRole("form", { name: "Edit Fake Plex" });

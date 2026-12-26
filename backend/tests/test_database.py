@@ -156,7 +156,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -219,7 +219,7 @@ def test_upgrading_keeps_cards(tmp_path, start):
     # 0008: the server is a Plex media server, the ids kept their values, and the library still points at it
     assert con.execute("select kind from media_server").fetchone() == ("plex",)
     assert con.execute("select remote_id from episode").fetchone() == ("101",)
-    assert [r[2] for r in con.execute("pragma foreign_key_list(library)")] == ["media_server"]
+    assert {r[2] for r in con.execute("pragma foreign_key_list(library)")} == {"media_server", "library"}
     # 0009: the existing server is the main one; no other servers yet
     assert con.execute("select role from media_server").fetchone() == ("main",)
     assert con.execute("select count(*) from episode_link").fetchone() == (0,)
