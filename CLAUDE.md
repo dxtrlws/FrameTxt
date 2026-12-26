@@ -124,6 +124,7 @@ copies them into a new worktree, and the real ones are in the main checkout, so 
   asking another server something, read what was saved again before writing (`db.write_alone_afresh`).
 - UI copy: short, plain English, no jargon.
 - Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
+- Before every `git commit` and `git push`, run the `pii-secret-audit` skill. This repo is public. On BLOCK, stop and show Dexter the findings; don't commit or push until they're fixed and the audit has been run again.
 - Git: work on a feature branch. When it's finished, run the `code-review` skill on it and fix what it finds, then Dexter
   tests, then it merges to `main`. End commit messages with a
   `Co-Authored-By:` line for the model you are.
