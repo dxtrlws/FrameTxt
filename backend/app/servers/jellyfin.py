@@ -244,10 +244,15 @@ def try_password(base_url: str, client_id: str, username: str, password: str, ti
         JellyfinClient(base_url, token, f"{client_id}-check", timeout=timeout).tv_libraries()
     finally:
         if token:
-            try:
-                _request(_session(f"{client_id}-check", token), "POST", f"{base_url.rstrip('/')}/Sessions/Logout", timeout=timeout, product=product)
-            except JellyfinError:
-                pass  # it stays on the server's list of devices, and the next try replaces it
+            sign_out(base_url, f"{client_id}-check", token, timeout, product)
+
+
+def sign_out(base_url: str, client_id: str, token: str, timeout: float = 15.0, product: str = "Jellyfin") -> None:
+    """End a sign-in that isn't kept."""
+    try:
+        _request(_session(client_id, token), "POST", f"{base_url.rstrip('/')}/Sessions/Logout", timeout=timeout, product=product)
+    except JellyfinError:
+        pass  # it stays on the server's list of devices, and the next sign-in replaces it
 
 
 def quick_connect_approved(base_url: str, client_id: str, secret: str, timeout: float = 15.0) -> bool:

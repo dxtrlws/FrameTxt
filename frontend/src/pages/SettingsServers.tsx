@@ -3,17 +3,9 @@ import { api, ApiError, timeAgo, type MediaServerRow, type MissingShow, type Ser
 import { Link } from "../router";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner } from "../ui";
+import { AddServer } from "./AddServer";
 import { EditServer } from "./EditServer";
-import { JellyfinConnect, type ServerKind } from "./SetupJellyfin";
 import { inputClass } from "./SignIn";
-
-type AddKind = ServerKind | "plex";
-const KINDS: { kind: AddKind; label: string }[] = [
-  { kind: "jellyfin", label: "Jellyfin" },
-  { kind: "emby", label: "Emby" },
-  { kind: "tofa", label: "Tofa" },
-  { kind: "plex", label: "Plex" },
-];
 
 function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
@@ -31,7 +23,7 @@ export function libraryNames(libraries: { title: string; enabled: boolean }[]): 
 export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onChanged: () => Promise<void> }) {
   const [extras, setExtras] = useState<MediaServerRow[] | null>(null);
   const [mainLibraries, setMainLibraries] = useState<ServerLibrary[]>([]);
-  const [adding, setAdding] = useState<AddKind | "choose" | null>(null);
+  const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -52,7 +44,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
   }, []);
 
   const added = async () => {
-    setAdding(null);
+    setAdding(false);
     setError(null);
     try {
       await api.post("/api/sync"); // finds its episodes
@@ -175,114 +167,19 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
         )
       )}
 
-      {adding === null && (
+      {!adding && (
         <div className="flex items-center gap-4 rounded-2xl border border-dashed border-edge px-5 py-3.5">
           <span className="flex-1 text-[13px] leading-[18px] text-muted">Plex, Jellyfin, Emby or Tofa. It gets every card you send.</span>
-          <Button onClick={() => setAdding("choose")}>Add a server</Button>
+          <Button onClick={() => setAdding(true)}>Add a server</Button>
         </div>
       )}
-      {adding === "choose" && (
-        <div className="flex flex-col gap-3 rounded-2xl bg-surface p-5">
-          <p className="text-sm text-muted">Which kind of server? It gets every card you send to {mainLabel}.</p>
-          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-            {KINDS.map((k) => (
-              <button
-                key={k.kind}
-                onClick={() => setAdding(k.kind)}
-                className="flex items-center gap-3 rounded-xl border border-edge p-3 text-left text-[15px] font-semibold transition-colors hover:border-accent/60 hover:bg-raised/50"
-              >
-                <ServerLogo kind={k.kind} small />
-                {k.label}
-              </button>
-            ))}
-          </div>
-          <Button variant="ghost" className="self-end" onClick={() => setAdding(null)}>
-            Cancel
-          </Button>
-        </div>
-      )}
-      {adding === "plex" && <AddPlex onAdded={added} onBack={() => setAdding("choose")} setError={setError} />}
-      {adding && adding !== "choose" && adding !== "plex" && (
-        <div className="flex flex-col gap-4 rounded-xl border border-line p-4">
-          <JellyfinConnect
-            kind={adding}
-            extra
-            connectWith={async (_label, call) => {
-              await call(false);
-              await added();
-            }}
-            askReplace={async () => false}
-            onConnected={added}
-            onBack={() => setAdding("choose")}
-            setError={setError}
-          />
-        </div>
-      )}
+      {adding && <AddServer mainLabel={mainLabel} mainLibraries={mainLibraries} onAdded={added} onClose={() => setAdding(false)} />}
 
       <p className="px-1 text-xs text-muted">
         Shows, posters and stills come from {mainLabel}. Each sync finds the same episodes on the other servers, by TMDB, TVDB or IMDb
         id, then by title, season and number. Sending a card sends it to all of them; each keeps its own backup of the original.
       </p>
     </div>
-  );
-}
-
-function AddPlex({ onAdded, onBack, setError }: { onAdded: () => Promise<void>; onBack: () => void; setError: (e: string | null) => void }) {
-  const [url, setUrl] = useState("http://");
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post("/api/plex/manual", { base_url: url, token: token.trim(), extra: true });
-      await onAdded();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't connect.");
-    }
-    setBusy(false);
-  };
-
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-xl border border-line p-4">
-      <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="extra-plex-url">
-        Plex address
-        <input
-          id="extra-plex-url"
-          className={cx(inputClass, "font-mono")}
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="http://192.168.1.30:32400"
-          spellCheck={false}
-          autoCapitalize="none"
-          required
-        />
-      </label>
-      <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="extra-plex-token">
-        Plex token
-        <input
-          id="extra-plex-token"
-          type="password"
-          className={cx(inputClass, "font-mono")}
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-          required
-        />
-      </label>
-      <p className="text-xs text-muted">The token of an account that owns the server. FrameTxt keeps it encrypted.</p>
-      <div className="flex items-center gap-4">
-        <Button type="submit" variant="primary" busy={busy} disabled={token.trim().length < 4}>
-          Connect
-        </Button>
-        <button type="button" className="text-sm text-muted hover:text-text" onClick={onBack}>
-          ← Back
-        </button>
-      </div>
-    </form>
   );
 }
 

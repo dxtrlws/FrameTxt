@@ -35,7 +35,7 @@ type SignInWith =
 const same = (a: string, b: string) => a.trim().replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
 /** What's chosen for another server's library and not saved yet. */
-type Mapping = { enabled?: boolean; source_id?: number | null };
+export type Mapping = { enabled?: boolean; source_id?: number | null };
 
 /** An open server in Settings → Media servers. Nothing is saved until Save. */
 export function EditServer({
@@ -294,8 +294,9 @@ export function EditServer({
       )}
 
       {server.role !== "main" && server.libraries.length > 0 && (
-        <OtherLibraries
-          server={server}
+        <LibraryMapping
+          name={server.name}
+          libraries={server.libraries}
           mainLibraries={mainLibraries}
           chosen={mapping}
           onChange={(lib, change) => {
@@ -581,19 +582,21 @@ function isChanged(lib: ServerLibrary, chosen: Mapping | undefined): boolean {
 }
 
 /** Another server's libraries: whether each gets cards, and from which of the main server's. */
-function OtherLibraries({
-  server,
+export function LibraryMapping({
+  name,
+  libraries,
   mainLibraries,
   chosen,
   onChange,
 }: {
-  server: MediaServerRow;
+  name: string;
+  libraries: ServerLibrary[];
   mainLibraries: ServerLibrary[];
   chosen: Record<number, Mapping>;
   onChange: (lib: ServerLibrary, change: Mapping) => void;
 }) {
   const id = useId();
-  const rows = server.libraries.map((lib) => ({
+  const rows = libraries.map((lib) => ({
     lib,
     enabled: chosen[lib.id]?.enabled ?? lib.enabled,
     source: chosen[lib.id]?.source_id !== undefined ? chosen[lib.id].source_id! : (lib.source_id ?? null),
@@ -607,7 +610,7 @@ function OtherLibraries({
     <div className="flex flex-col border-b border-line">
       <div className="flex items-center gap-4 px-5 py-3 text-[13px]">
         <span className="min-w-0 flex-1 text-muted">
-          <span className="font-semibold text-text">Libraries on {server.name}</span>
+          <span className="font-semibold text-text">Libraries on {name}</span>
           {summary && ` · ${summary}`}
         </span>
         <span className="hidden w-[232px] md:block">Gets cards from</span>
@@ -648,11 +651,49 @@ function OtherLibraries({
                     </option>
                   ))}
               </select>
-              {lost && <span className="text-xs text-stale">Its library on the main server is gone. It gets no cards until you choose.</span>}
+              <WhyThisOne lib={lib} source={source} lost={lost} mainLibraries={mainLibraries} onUse={(id) => onChange(lib, { source_id: id })} />
             </div>
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Under a library's choice: how many of its shows that library has too, or the one that goes better with it. */
+function WhyThisOne({
+  lib,
+  source,
+  lost,
+  mainLibraries,
+  onUse,
+}: {
+  lib: ServerLibrary;
+  source: number | null;
+  lost: boolean;
+  mainLibraries: ServerLibrary[];
+  onUse: (id: number) => void;
+}) {
+  const count = (id: number) => `${lib.matches?.[id] ?? 0} of ${lib.show_count} ${lib.show_count === 1 ? "show matches" : "shows match"}`;
+  const suggested = lib.suggested_id !== source ? mainLibraries.find((m) => m.id === lib.suggested_id) : undefined;
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      {lost ? (
+        <span className="text-stale">Its library on the main server is gone. It gets no cards until you choose.</span>
+      ) : !lib.show_count || !lib.matches ? null : source !== null ? (
+        <span className={lib.matches[source] ? "text-approved" : "text-stale"}>{count(source)}</span>
+      ) : (
+        !suggested && <span className="text-muted">No clear match, so any library is used</span>
+      )}
+      {suggested && (
+        <span className="text-muted">
+          <button type="button" className="font-semibold text-text hover:underline" onClick={() => onUse(suggested.id)}>
+            Use {suggested.title}
+          </button>
+          {" · "}
+          {count(suggested.id)}
+        </span>
+      )}
     </div>
   );
 }

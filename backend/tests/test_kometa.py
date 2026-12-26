@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
+from adding import add_server
 from fakeplex import jpeg  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from test_plex_apply import _actions, _drain, _setup  # noqa: E402
@@ -218,7 +219,7 @@ def test_a_second_plex_server_gets_its_labels_changed_too(client, fake_plex):
     card_id = eps[0]["card_id"]
     with FakePlex(machine_id="fake-machine-456") as other:
         other.set_labels("101", ["Overlay"])
-        res = client.post("/api/plex/manual", json={"base_url": other.url, "token": TOKEN, "extra": True})
+        res = add_server(client, "/api/plex/manual", {"base_url": other.url, "token": TOKEN})
         assert res.status_code == 200, res.text
         client.post("/api/sync")
         _kometa_on(client)

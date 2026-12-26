@@ -173,6 +173,17 @@ export type ServerLibrary = {
   source_id?: number | null;
   /** The library it got cards from is gone: it gets nothing until another is chosen. */
   source_lost?: boolean;
+  /** The main library that clearly goes with it, by the shows they share. */
+  suggested_id?: number | null;
+  /** How many of its shows each main library has too, by that library's id. */
+  matches?: Record<string, number>;
+};
+
+/** A server that was signed in to and isn't added yet. */
+export type AddingServer = {
+  adding: string;
+  server: { kind: string; label: string; name: string; base_url: string; version: string | null };
+  libraries: ServerLibrary[];
 };
 
 export type PlexServerResource = {

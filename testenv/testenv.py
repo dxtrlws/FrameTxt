@@ -446,11 +446,13 @@ class FrameTxt:
     def connect(self, kind: str, extra: bool = False) -> None:
         body = {"base_url": URLS[kind], "extra": extra}
         if kind == "plex":
-            self.post("/plex/manual", {**body, "token": PLEX_TOKEN})
+            got = self.post("/plex/manual", {**body, "token": PLEX_TOKEN})
         elif kind == "tofa":
-            self.post("/servers/tofa/api-key", {**body, "api_key": tofa_key()})
+            got = self.post("/servers/tofa/api-key", {**body, "api_key": tofa_key()})
         else:
-            self.post(f"/servers/{kind}/password", {**body, "username": USER, "password": PASSWORD})
+            got = self.post(f"/servers/{kind}/password", {**body, "username": USER, "password": PASSWORD})
+        if extra:
+            self.post(f"/servers/adding/{got['adding']}", {})
 
     def libraries_on(self) -> None:
         """All but TV 4K, so every card a check makes is for the copy in TV."""

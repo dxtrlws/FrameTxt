@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
+from adding import add_server
 from fakejellyfin import gid  # noqa: E402
 from faketofa import uid  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
@@ -387,13 +388,13 @@ def test_restore_on_a_second_plex_and_emby(client, fake_plex, fake_aura, kind): 
     card, n = ep["card_id"], ep["number"]
     with FakePlex(machine_id="second") if kind == "plex" else FakeJellyfin(emby=True) as there:
         if kind == "plex":
-            body = {"base_url": there.url, "token": PLEX_TOKEN, "extra": True}
-            added = client.post("/api/plex/manual", json=body)
+            body = {"base_url": there.url, "token": PLEX_TOKEN}
+            added = add_server(client, "/api/plex/manual", body)
             put = lambda data: there.change_thumb(f"10{n}", data)  # noqa: E731
             shown = lambda: there.uploads[there.episode(f"10{n}")["thumb"]]  # noqa: E731
         else:
-            body = {"base_url": there.url, "username": "admin", "password": "secret", "extra": True}
-            added = client.post("/api/servers/emby/password", json=body)
+            body = {"base_url": there.url, "username": "admin", "password": "secret"}
+            added = add_server(client, "/api/servers/emby/password", body)
             put = lambda data: there.change_picture(gid(100 + n), data)  # noqa: E731
             shown = lambda: there.pictures[gid(100 + n)]  # noqa: E731
         assert added.status_code == 200, added.text
@@ -935,7 +936,7 @@ def test_two_copies_there(client, fake_plex, fake_aura):  # noqa: F811
     ep = _plex_laid_out(client, fake_plex)[0]
     n = ep["number"]
     with FakeTofa(four_k=True) as tofa:
-        client.post("/api/servers/tofa/api-key", json={"base_url": tofa.url, "api_key": TOKEN, "extra": True})
+        add_server(client, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOKEN})
         client.post("/api/sync")
         fake_aura.routes[("GET", "/api/images/mediux/item")] = lambda r: fake_aura._authed(r, lambda _r: (200, _noise(3)))
         fake_aura.show([(1, n)], downloaded=OLD, modified=OLD)

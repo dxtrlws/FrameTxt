@@ -220,7 +220,6 @@ def _apply(db: Session, server: MediaServer, body: Edit) -> None:
 def _map_libraries(db: Session, server: MediaServer, body: Edit) -> None:
     """Which libraries on another server get cards, and whose. Cards there that others take the place of are sent, once
     the owner agreed to that many."""
-    main = servers.current_server(db)
     changed: set[str] = set()
     for choice in body.libraries:
         lib = db.get(Library, choice.id)
@@ -232,10 +231,10 @@ def _map_libraries(db: Session, server: MediaServer, body: Edit) -> None:
         if choice.enabled is not None:
             lib.enabled = choice.enabled
         if "source_id" in choice.model_fields_set:
-            source = db.get(Library, choice.source_id) if choice.source_id is not None else None
-            if choice.source_id is not None and (source is None or main is None or source.server_id != main.id):
-                raise HTTPException(404, "That library isn't on the main server any more")
-            lib.source_id, lib.source_lost = choice.source_id, False
+            try:
+                lib.source_id, lib.source_lost = servers.main_library(db, choice.source_id), False
+            except LookupError as exc:
+                raise HTTPException(404, str(exc)) from exc
         if (lib.enabled, lib.source_id, lib.source_lost) != before:
             changed.add(lib.remote_key)
             events.log(

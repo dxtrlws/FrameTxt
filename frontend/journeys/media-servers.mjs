@@ -20,6 +20,24 @@ export default async function mediaServers(t) {
   await page.getByRole("button", { name: "Check", exact: true }).click();
   await page.getByLabel("API key").fill(TOFA_KEY);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
+
+  // Its libraries are paired by the shows they share before it's added. Going back leaves nothing behind.
+  const adding = page.getByRole("region", { name: "Add a server" });
+  await expect(adding.getByLabel("TV Shows gets cards from", { exact: true })).toHaveValue(/\d+/);
+  await expect(adding.getByText("2 of 2 shows match")).toBeVisible();
+  await adding.getByRole("button", { name: "Back" }).click();
+  await adding.getByRole("button", { name: "Cancel" }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Add a server" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit Tofa" })).toBeHidden();
+  await page.getByRole("button", { name: "Add a server" }).click();
+  await page.getByRole("button", { name: "Tofa", exact: true }).click();
+  await page.getByLabel("Tofa address").fill(servers.tofa);
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await page.getByLabel("API key").fill(TOFA_KEY);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await adding.getByLabel("TV Shows gets cards from", { exact: true }).selectOption("any");
+  await adding.getByRole("button", { name: "Add Tofa" }).click();
   await expect(page.getByText("4K TV Shows and TV Shows")).toBeVisible();
 
   // Changing one. Its name needs no password, and Cancel drops what was typed.

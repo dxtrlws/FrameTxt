@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, type Connected, type JellyfinCheck, type LibraryInfo } from "../api";
+import { api, ApiError, type AddingServer, type Connected, type JellyfinCheck, type LibraryInfo } from "../api";
 import { Button, cx } from "../ui";
 import { StepHead, type AskReplace, type ConnectWith } from "./Setup";
 import { inputClass, PasswordInput } from "./SignIn";
@@ -32,22 +32,23 @@ function problem(e: unknown, method: Method, fallback: string, label: string): s
 /** Setup step 2 for Jellyfin or Emby: check the address, then sign in as an admin. FrameTxt keeps only the token. */
 export function JellyfinConnect({
   kind = "jellyfin",
-  extra = false,
-  connectWith,
-  askReplace,
-  onConnected,
+  onHeld,
+  connectWith = async (_label, call) => onHeld?.((await call(false)) as unknown as AddingServer),
+  askReplace = async () => false,
+  onConnected = async () => undefined,
   onBack,
   setError,
 }: {
   kind?: ServerKind;
-  /** Add it as another server that gets every card (Settings → Media servers), not the main one. */
-  extra?: boolean;
-  connectWith: ConnectWith;
-  askReplace: AskReplace;
-  onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
-  onBack: () => void;
+  /** Settings → Media servers → Add a server: it isn't the main one, and isn't saved yet once it's signed in to. */
+  onHeld?: (server: AddingServer) => Promise<void>;
+  connectWith?: ConnectWith;
+  askReplace?: AskReplace;
+  onConnected?: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
+  onBack?: () => void;
   setError: (e: string | null) => void;
 }) {
+  const extra = !!onHeld;
   const label = LABEL[kind];
   const methods = METHODS.filter((m) => ALLOWED[kind].includes(m.id));
   const [url, setUrl] = useState("http://");
@@ -87,7 +88,7 @@ export function JellyfinConnect({
         </StepHead>
       )}
 
-      <form onSubmit={check} className="flex flex-col gap-2.5 rounded-xl bg-raised/40 p-4">
+      <form onSubmit={check} className={cx("flex flex-col gap-2.5", !extra && "rounded-xl bg-raised/40 p-4")}>
         <label htmlFor="jf-url" className="text-xs text-muted">
           {label} address
         </label>
@@ -129,7 +130,7 @@ export function JellyfinConnect({
       </form>
 
       {server && (
-        <div className="flex flex-col gap-[18px] rounded-xl bg-raised/40 p-4">
+        <div className={cx("flex flex-col gap-[18px]", !extra && "rounded-xl bg-raised/40 p-4")}>
           <div
             role="tablist"
             aria-label="How to sign in"
@@ -157,7 +158,7 @@ export function JellyfinConnect({
             <QuickConnect
               key={server.base_url}
               server={server}
-              extra={extra}
+              onHeld={onHeld}
               askReplace={askReplace}
               onConnected={onConnected}
               usePassword={() => setMethod("password")}
@@ -169,23 +170,25 @@ export function JellyfinConnect({
         </div>
       )}
 
-      <button className="self-start text-sm text-muted hover:text-text" onClick={onBack}>
-        {extra ? "← Back" : "← Choose another server"}
-      </button>
+      {onBack && (
+        <button className="self-start text-sm text-muted hover:text-text" onClick={onBack}>
+          ← Choose another server
+        </button>
+      )}
     </>
   );
 }
 
 function QuickConnect({
   server,
-  extra,
+  onHeld,
   askReplace,
   onConnected,
   usePassword,
   setError,
 }: {
   server: JellyfinCheck;
-  extra: boolean;
+  onHeld?: (server: AddingServer) => Promise<void>;
   askReplace: AskReplace;
   onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
   usePassword: () => void;
@@ -221,7 +224,7 @@ function QuickConnect({
   const start = async () => {
     setError(null);
     // Ask before the code: once Jellyfin approves it, the sign-in can't wait for an answer.
-    if (server.replacing && !replace.current && !extra) {
+    if (server.replacing && !replace.current && !onHeld) {
       if (!(await askReplace(server.replacing, "Jellyfin"))) return;
       replace.current = true;
     }
@@ -237,14 +240,19 @@ function QuickConnect({
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 2000));
         if (round.current !== mine) return;
-        const res = await api.post<{ authorized: boolean } & Partial<Connected>>("/api/servers/jellyfin/quick-connect/finish", {
+        const res = await api.post<{ authorized: boolean } & Partial<Connected & AddingServer>>("/api/servers/jellyfin/quick-connect/finish", {
           base_url: server.base_url,
           secret: started.secret,
           replace: replace.current,
-          extra,
+          extra: !!onHeld,
         });
+        if (onHeld && res.authorized) {
+          round.current++;
+          await onHeld(res as AddingServer); // also after leaving: it's dropped there
+          return;
+        }
         if (round.current !== mine) return;
-        if (res.authorized && (res.libraries || extra)) {
+        if (res.authorized && res.libraries) {
           round.current++;
           await onConnected(res.libraries ?? [], res.switched);
           return;

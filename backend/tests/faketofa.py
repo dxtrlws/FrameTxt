@@ -70,6 +70,7 @@ def _episodes() -> list[dict]:
 
 class FakeTofa:
     def __init__(self, four_k: bool = False) -> None:
+        self.library_names = {LIBRARY_ID: "TV Shows", LIBRARY_4K: "4K TV Shows"}
         self.shows = [s | {"library": LIBRARY_ID} for s in _shows()]
         self.episodes = _episodes()
         if four_k:
@@ -123,11 +124,11 @@ class FakeTofa:
                     return self._json({"version": "0.14.0", "api_version": 264, "server_id": SERVER_ID, "connection_type": "direct"})
                 if method == "GET" and path == "/api/v1/libraries":
                     libs = [
-                        {"id": LIBRARY_ID, "name": "TV Shows", "media_type": "tv", "library_kind": "tv"},
+                        {"id": LIBRARY_ID, "name": state.library_names[LIBRARY_ID], "media_type": "tv", "library_kind": "tv"},
                         {"id": uid(9001), "name": "Films", "media_type": "movie", "library_kind": "movie"},
                     ]
                     if any(s["library"] == LIBRARY_4K for s in state.shows):
-                        libs.insert(0, {"id": LIBRARY_4K, "name": "4K TV Shows", "media_type": "tv", "library_kind": "tv"})
+                        libs.insert(0, {"id": LIBRARY_4K, "name": state.library_names[LIBRARY_4K], "media_type": "tv", "library_kind": "tv"})
                     return self._json(libs)
                 if method == "GET" and path == "/api/v1/media":
                     if "library_id" not in qs:

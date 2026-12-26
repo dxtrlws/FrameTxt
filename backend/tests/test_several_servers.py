@@ -2,6 +2,7 @@
 Their episodes are matched to Plex's on each sync; each keeps its own sent state, backup and change check."""
 
 import pytest
+from adding import add_server
 from fakejellyfin import FakeJellyfin, gid
 from fakeplex import jpeg
 from faketofa import TOKEN as TOFA_TOKEN
@@ -50,13 +51,10 @@ def _plex_laid_out(client, fake_plex):
 
 
 def _add_extras(client, fake_tofa, fake_jellyfin):
-    tofa = client.post("/api/servers/tofa/api-key", json={"base_url": fake_tofa.url, "api_key": TOFA_TOKEN, "extra": True})
+    tofa = add_server(client, "/api/servers/tofa/api-key", {"base_url": fake_tofa.url, "api_key": TOFA_TOKEN})
     assert tofa.status_code == 200, tofa.text
     assert tofa.json()["server"]["role"] == "extra"
-    jf = client.post(
-        "/api/servers/jellyfin/password",
-        json={"base_url": fake_jellyfin.url, "username": "admin", "password": "secret", "extra": True},
-    )
+    jf = add_server(client, "/api/servers/jellyfin/password", {"base_url": fake_jellyfin.url, "username": "admin", "password": "secret"})
     assert jf.status_code == 200, jf.text
     client.post("/api/sync")
     return client.get("/api/servers").json()
@@ -225,7 +223,7 @@ def test_added_later_and_removed(client, fake_plex, fake_tofa):
     _send(client, card_id)
     plex_uploads = len(fake_plex.uploads)
 
-    tofa = client.post("/api/servers/tofa/api-key", json={"base_url": fake_tofa.url, "api_key": TOFA_TOKEN, "extra": True})
+    tofa = add_server(client, "/api/servers/tofa/api-key", {"base_url": fake_tofa.url, "api_key": TOFA_TOKEN})
     server_id = tofa.json()["server"]["id"]
     client.post("/api/sync")
     row = client.get("/api/servers").json()["extras"][0]
@@ -247,14 +245,14 @@ def test_refusals(client, fake_plex, fake_tofa):
     from fakeplex import TOKEN as PLEX_TOKEN
 
     # No main server yet
-    first = client.post("/api/servers/tofa/api-key", json={"base_url": fake_tofa.url, "api_key": TOFA_TOKEN, "extra": True})
+    first = add_server(client, "/api/servers/tofa/api-key", {"base_url": fake_tofa.url, "api_key": TOFA_TOKEN})
     assert first.status_code == 409 and "main media server first" in first.json()["detail"]
     _plex_laid_out(client, fake_plex)
     # The main server can't be added again as another one
-    again = client.post("/api/plex/manual", json={"base_url": fake_plex.url, "token": PLEX_TOKEN, "extra": True})
+    again = add_server(client, "/api/plex/manual", {"base_url": fake_plex.url, "token": PLEX_TOKEN})
     assert again.status_code == 409 and "main server" in again.json()["detail"]
     # Another server can't then be connected as the main one (that would replace Plex with it)
-    client.post("/api/servers/tofa/api-key", json={"base_url": fake_tofa.url, "api_key": TOFA_TOKEN, "extra": True})
+    add_server(client, "/api/servers/tofa/api-key", {"base_url": fake_tofa.url, "api_key": TOFA_TOKEN})
     swap = client.post("/api/servers/tofa/api-key", json={"base_url": fake_tofa.url, "api_key": TOFA_TOKEN, "replace": True})
     assert swap.status_code == 409 and "Remove it" in swap.json()["detail"]
     # The main server can't be removed here
@@ -292,7 +290,7 @@ def test_second_plex_lists_a_picture_it_doesnt_have(client, fake_plex):
     card_id, rk = eps[0]["card_id"], f"10{eps[0]['number']}"
     with FakePlex(machine_id="second") as other:
         other.missing.add(other.episode(rk)["thumb"])
-        assert client.post("/api/plex/manual", json={"base_url": other.url, "token": PLEX_TOKEN, "extra": True}).status_code == 200
+        assert add_server(client, "/api/plex/manual", {"base_url": other.url, "token": PLEX_TOKEN}).status_code == 200
         client.post("/api/sync")
         _send(client, card_id)
         assert _servers(client, card_id)["plex"]["state"] == "sent"
@@ -306,8 +304,8 @@ def test_added_again_starts_afresh(client, fake_plex, fake_tofa):
     """Changes seen on a server before it was removed don't count once it's added again (its id can repeat)."""
     eps = _plex_laid_out(client, fake_plex)
     card_id, number = eps[0]["card_id"], eps[0]["number"]
-    body = {"base_url": fake_tofa.url, "api_key": TOFA_TOKEN, "extra": True}
-    server_id = client.post("/api/servers/tofa/api-key", json=body).json()["server"]["id"]
+    body = {"base_url": fake_tofa.url, "api_key": TOFA_TOKEN}
+    server_id = add_server(client, "/api/servers/tofa/api-key", body).json()["server"]["id"]
     client.post("/api/sync")
     _send(client, card_id)
     fake_tofa.change_picture(uid(100 + number), jpeg(77))
@@ -315,7 +313,7 @@ def test_added_again_starts_afresh(client, fake_plex, fake_tofa):
     assert _servers(client, card_id)["tofa"]["state"] == "stale"
 
     client.delete(f"/api/servers/{server_id}")
-    client.post("/api/servers/tofa/api-key", json=body)
+    add_server(client, "/api/servers/tofa/api-key", body)
     client.post("/api/sync")
     _send(client, card_id)
     assert _servers(client, card_id)["tofa"]["state"] == "sent"
@@ -329,14 +327,14 @@ def test_added_again_with_the_card_still_there(client, fake_plex, fake_jellyfin)
     so Restore takes it off instead of putting it back."""
     eps = _plex_laid_out(client, fake_plex)
     card_id, number = eps[0]["card_id"], eps[0]["number"]
-    body = {"base_url": fake_jellyfin.url, "username": "admin", "password": "secret", "extra": True}
-    server_id = client.post("/api/servers/jellyfin/password", json=body).json()["server"]["id"]
+    body = {"base_url": fake_jellyfin.url, "username": "admin", "password": "secret"}
+    server_id = add_server(client, "/api/servers/jellyfin/password", body).json()["server"]["id"]
     client.post("/api/sync")
     _send(client, card_id)
     render = client.get(f"/api/cards/{card_id}/render").content
     client.delete(f"/api/servers/{server_id}")
 
-    server_id = client.post("/api/servers/jellyfin/password", json=body).json()["server"]["id"]
+    server_id = add_server(client, "/api/servers/jellyfin/password", body).json()["server"]["id"]
     client.post("/api/sync")
     assert client.post(f"/api/servers/{server_id}/send").json()["queued"] == 1
     _drain()
@@ -373,9 +371,7 @@ def test_refused_there_says_why(client, fake_plex, fake_tofa):
 
     with FakeJellyfin(emby=True) as emby:
         emby.read_only_media = True
-        added = client.post(
-            "/api/servers/emby/password", json={"base_url": emby.url, "username": "admin", "password": "secret", "extra": True}
-        )
+        added = add_server(client, "/api/servers/emby/password", {"base_url": emby.url, "username": "admin", "password": "secret"})
         assert added.status_code == 200, added.text
         client.post("/api/sync")
         card_id = eps[0]["card_id"]

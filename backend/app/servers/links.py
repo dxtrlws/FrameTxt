@@ -425,6 +425,8 @@ def sync_extras(job_id: int | None = None, say: Callable[[str], None] | None = N
 
 
 def _sync_extras(job_id: int | None, say: Callable[[str], None]) -> list[dict]:
+    from . import pairs
+
     with session_scope() as db:
         extras = [(s.id, s.name) for s in extra_servers(db)]
     out = []
@@ -440,6 +442,7 @@ def _sync_extras(job_id: int | None, say: Callable[[str], None]) -> list[dict]:
                 if server is None:
                     continue  # removed meanwhile
                 keep_libraries(db, server, catalog.libraries, {key: len(shows) for key, shows in catalog.shows.items()})
+                pairs.keep(db, server_id, pairs.find(db, catalog.libraries, catalog.shows, server_id))
                 note.update(update_links(db, server, catalog))
                 server.last_sync_at = utcnow()
             fresh = note.pop("fresh", [])

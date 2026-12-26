@@ -1,12 +1,13 @@
 """The libraries of the other servers (Settings → Media servers): listed for each server, and kept apart from the main one's."""
 
+from adding import add_server
 from faketofa import TOKEN as TOFA_TOKEN
 from faketofa import FakeTofa
 from test_several_servers import _plex_laid_out, client  # noqa: F401
 
 
 def _add_tofa(client, fake):  # noqa: F811
-    added = client.post("/api/servers/tofa/api-key", json={"base_url": fake.url, "api_key": TOFA_TOKEN, "extra": True})
+    added = add_server(client, "/api/servers/tofa/api-key", {"base_url": fake.url, "api_key": TOFA_TOKEN})
     assert added.status_code == 200, added.text
     return added.json()["server"]
 

@@ -8,6 +8,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 pytest.importorskip("argon2")
 
+from adding import add_server
 from fakehttp import FakeHTTP  # noqa: E402
 from fakejellyfin import FakeJellyfin  # noqa: E402
 from fakeplex import TOKEN as PLEX_TOKEN  # noqa: E402
@@ -45,7 +46,7 @@ def plex(client, fake_plex):
 def jellyfin(client, plex):
     """Another server, signed in to with a password: (its row, the fake)."""
     with FakeJellyfin() as fake:
-        r = client.post("/api/servers/jellyfin/password", json={"base_url": fake.url, "username": "admin", "password": "secret", "extra": True})
+        r = add_server(client, "/api/servers/jellyfin/password", {"base_url": fake.url, "username": "admin", "password": "secret"})
         assert r.status_code == 200, r.text
         yield r.json()["server"], fake
 
@@ -89,7 +90,7 @@ def test_the_owners_name_is_kept_when_signing_in_again(client, plex, fake_plex):
 def test_another_servers_name_too(client, jellyfin):
     row, fake = jellyfin
     client.put(f"/api/servers/{row['id']}", json={"name": "Attic"})
-    client.post("/api/servers/jellyfin/password", json={"base_url": fake.url, "username": "admin", "password": "secret", "extra": True})
+    add_server(client, "/api/servers/jellyfin/password", {"base_url": fake.url, "username": "admin", "password": "secret"})
     assert _row(client, row["id"])["name"] == "Attic"
 
 
@@ -188,7 +189,7 @@ def test_a_method_the_server_doesnt_have(client, plex, jellyfin):
     assert _change(client, plex["id"], sign_in={"method": "quick", "secret": "s"}).status_code == 422
     assert _change(client, row["id"], sign_in={"method": "plex"}).status_code == 422
     with FakeTofa() as tofa:
-        added = client.post("/api/servers/tofa/api-key", json={"base_url": tofa.url, "api_key": TOFA_TOKEN, "extra": True}).json()["server"]
+        added = add_server(client, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOFA_TOKEN}).json()["server"]
         assert _change(client, added["id"], sign_in={"method": "password", "username": "a", "password": "b"}).status_code == 422
         assert _change(client, added["id"], sign_in=_key(TOFA_TOKEN)).status_code == 200
 

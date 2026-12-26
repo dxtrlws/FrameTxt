@@ -53,7 +53,7 @@ STATE_KEYS = {
 def _left_out(key: str) -> bool:
     """Never in a settings file, whichever way: FrameTxt's own records, single sign-on, and "Skip sign-in
     at home" (importing a file must not change who gets in)."""
-    return key in STATE_KEYS or key.startswith((oidc.PREFIX, auth.PREFIX)) or re.fullmatch(r"servers\.\d+\.sync", key) is not None
+    return key in STATE_KEYS or key.startswith((oidc.PREFIX, auth.PREFIX)) or re.fullmatch(r"servers\.\d+\.(sync|pairs)", key) is not None
 
 
 # Kept encrypted; only ever imported from the file's "secrets".

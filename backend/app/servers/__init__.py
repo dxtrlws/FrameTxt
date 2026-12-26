@@ -22,6 +22,7 @@ __all__ = [
     "ServerClient",
     "ServerError",
     "call_it",
+    "can_add",
     "capabilities_of",
     "catalog_for_switch",
     "choose_libraries",
@@ -32,6 +33,7 @@ __all__ = [
     "is_switch",
     "keep_libraries",
     "label",
+    "main_library",
     "media_path",
     "refresh_libraries",
     "replacing",
@@ -76,25 +78,26 @@ def find_extra(db: Session, kind: str, server_uid: str) -> MediaServer | None:
 def save_extra_server(
     db: Session, *, kind: str, name: str, base_url: str, token: str, server_uid: str, version: str | None
 ) -> MediaServer:
-    """Add a server that gets every card too, or update its address and token when it's added again.
-    The main server can't be added again as another one."""
+    """Add a server that gets every card too."""
+    can_add(db, kind, server_uid)
+    server = MediaServer(kind=kind, role="extra", name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version)
+    db.add(server)
+    db.flush()
+    events.log(db, "plex_server", "server_added", server.id, name=name, kind=kind, url=addresses.shown(base_url))
+    return server
+
+
+def can_add(db: Session, kind: str, server_uid: str) -> None:
+    """Refuses a server that's connected already: its address and sign-in are changed with Edit, which asks for the
+    FrameTxt password."""
     main = current_server(db)
     if main is None:
         raise ServerError("Connect your main media server first", kind="not_configured")
     if main.kind == kind and main.server_uid == server_uid:
         raise ServerError(f"That's your main server ({main.name}); it already gets every card", kind="conflict")
-    server = find_extra(db, kind, server_uid)
-    if server is None:
-        server = MediaServer(kind=kind, role="extra", name=name, base_url=base_url, token=crypto.encrypt(token), server_uid=server_uid, version=version)
-        db.add(server)
-        db.flush()
-        events.log(db, "plex_server", "server_added", server.id, name=name, kind=kind, url=addresses.shown(base_url))
-        return server
-    _calls_itself(server, name)
-    server.base_url, server.token, server.version = base_url, crypto.encrypt(token), version
-    db.flush()
-    events.log(db, "plex_server", "server_updated", server.id, name=server.name, url=addresses.shown(base_url))
-    return server
+    there = find_extra(db, kind, server_uid)
+    if there is not None:
+        raise ServerError(f"{there.name} is connected already. Press Edit next to it to change it.", kind="conflict")
 
 
 def call_it(server: MediaServer, name: str) -> None:
@@ -288,6 +291,14 @@ def choose_libraries(db: Session, server: MediaServer, choices: dict[int, dict[s
         if changes:
             events.log(db, "library", "library_settings_changed", lib.id, title=lib.title, **changes)
     db.flush()
+
+
+def main_library(db: Session, library_id: int | None) -> int | None:
+    """A library of the main server that another server's is to get cards from. LookupError when it isn't one."""
+    main, lib = current_server(db), db.get(Library, library_id) if library_id is not None else None
+    if library_id is not None and (lib is None or main is None or lib.server_id != main.id):
+        raise LookupError("That library isn't on the main server any more")
+    return library_id
 
 
 def _lose_sources(db: Session, main_libraries: list[int]) -> None:

@@ -4,6 +4,7 @@ shows not found are listed with why and can be matched by hand, and episodes tha
 card at the next sync."""
 
 import pytest
+from adding import add_server
 from faketofa import TOKEN as TOFA_TOKEN
 from faketofa import FakeTofa, uid
 from test_several_servers import _plex_laid_out, _send, _servers
@@ -24,7 +25,7 @@ def client(monkeypatch):
 
 
 def _add_tofa(client, fake):
-    added = client.post("/api/servers/tofa/api-key", json={"base_url": fake.url, "api_key": TOFA_TOKEN, "extra": True})
+    added = add_server(client, "/api/servers/tofa/api-key", {"base_url": fake.url, "api_key": TOFA_TOKEN})
     assert added.status_code == 200, added.text
     client.post("/api/sync")
     return added.json()["server"]["id"]

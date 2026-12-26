@@ -99,6 +99,8 @@ DOESNT = {line.strip() for line in """
     DELETE /api/servers/{server_id:int}
     POST /api/servers/{server_id:int}/keep
     PUT /api/servers/{server_id:int}
+    POST /api/servers/adding/{adding}
+    DELETE /api/servers/adding/{adding}
     PUT /api/servers/{server_id:int}/match
     POST /api/servers/{server_id:int}/test
     POST /api/servers/{server_id:int}/send

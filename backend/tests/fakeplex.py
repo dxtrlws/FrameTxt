@@ -93,6 +93,7 @@ class FakePlex:
         self.machine_id = machine_id  # another FakePlex can be added as a second server
         self.shows = list(SHOWS)
         self.episodes = _episodes()
+        self.library_names = {"1": "TV Shows", "3": "TV Shows 4K"}
         self.section = {"300": "3"} if four_k else {}  # show rating key -> its library, when it isn't TV Shows
         if four_k:
             self.shows.append({**SHOWS[0], "ratingKey": "300", "thumb": "/library/metadata/300/thumb/1700000000"})
@@ -209,9 +210,9 @@ class FakePlex:
                         {
                             "MediaContainer": {
                                 "Directory": [
-                                    {"key": "1", "type": "show", "title": "TV Shows", "uuid": "u1"},
+                                    {"key": "1", "type": "show", "title": state.library_names["1"], "uuid": "u1"},
                                     {"key": "2", "type": "movie", "title": "Movies", "uuid": "u2"},
-                                    *([{"key": "3", "type": "show", "title": "TV Shows 4K", "uuid": "u3"}] if state.section else []),
+                                    *([{"key": "3", "type": "show", "title": state.library_names["3"], "uuid": "u3"}] if state.section else []),
                                 ]
                             }
                         }
