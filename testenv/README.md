@@ -31,9 +31,20 @@ What they share is in `~/.config/frametxt-testenv/`, outside the repo (`TESTENV_
 |---|---|
 | `.env` | Settings, keys, and your own servers' addresses. `.env.example` says what can be in it |
 | `data/` | The test Tofa's API key, and an original picture while a check on your own servers runs |
-| `media/` | The sample videos (about 90 MB) |
+| `media/` | The sample videos (about 125 MB) |
 
 The first run makes it, and takes over the `.env`, Tofa key and videos from the main checkout's `testenv/` if they're there.
+
+## The libraries
+
+Every server has the same two, to try mapping libraries between servers with:
+
+| Library | Folder | Shows |
+|---|---|---|
+| TV | `/media/TV` | Harbor Lights (3 episodes), Copper Canyon (2) |
+| TV 4K | `/media/TV 4K` | Copper Canyon (2), as separate items. Only 4K by name: the videos are as small as the others |
+
+`up` adds the ones a server hasn't got, also to servers set up before there was a TV 4K. The checks only use TV.
 
 ## What a check does
 
@@ -144,9 +155,12 @@ Tofa has to be claimed with a tofa.tv account, once for all worktrees:
 testenv/servers.sh claim-tofa    # prints a link: open it, sign in and approve
 ```
 
-It then adds the TV library and makes an API key ("Metadata and artwork edits" access), saved in the shared folder as
+It then adds both libraries and makes an API key ("Metadata and artwork edits" access), saved in the shared folder as
 `data/tofa.key`. That's also the key to give FrameTxt when you connect Tofa by hand. To use a key you made yourself (Tofa:
 Settings → API → API keys), put it in the shared `.env` as `TOFA_API_KEY`.
+
+That key can't add libraries. If your Tofa was claimed before there was a TV 4K, `up` says what to add by hand in Tofa. Until
+then everything else works.
 
 Each claim adds a server to your Tofa account, so nothing else claims it or deletes the claim: `reset` keeps it. To claim it
 again, run `testenv/servers.sh forget-tofa` and remove the old server from your account.

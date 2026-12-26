@@ -1,8 +1,8 @@
 """Sets up the test media servers and checks FrameTxt against them. Runs in the `tools` container, started by
 servers.sh (README.md). Someone's own servers are in home.py.
 
-    setup    make the sample videos, finish each server's first-run setup, add the TV library, wait for the scan
-    tofa     claim the Tofa server: prints a link to approve in your browser, then adds the library and an API key
+    setup    make the sample videos, finish each server's first-run setup, add the libraries it hasn't got, wait for the scan
+    tofa     claim the Tofa server: prints a link to approve in your browser, then adds the libraries and an API key
     check    send a card to each real server through FrameTxt, look at what the server shows, and put it back
     status   which servers are up, and their versions
 
@@ -28,12 +28,16 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 sys.path.insert(0, "/app")
 
 USER, PASSWORD = "frametxt", "frametxt-test"  # on every test server
-MEDIA = Path("/media/TV")
+MEDIA = Path("/media")
+TV, TV_4K = "TV", "TV 4K"
 SHOWS = {
     "Harbor Lights (2021)": [(1, 1, "The Long Pier"), (1, 2, "Riptide"), (2, 1, "Low Water")],
     "Copper Canyon (2019)": [(1, 1, "Dust"), (1, 2, "The Stranger at the Well")],
 }
-EPISODES = sum(len(v) for v in SHOWS.values())
+# Each library's shows, in the folder with its name. TV 4K has a show that's in TV too, to try mapping libraries between
+# servers with. The checks only use TV.
+LIBRARIES = {TV: SHOWS, TV_4K: {"Copper Canyon (2019)": SHOWS["Copper Canyon (2019)"]}}
+EPISODES = {library: sum(len(v) for v in shows.values()) for library, shows in LIBRARIES.items()}
 URLS = {
     "jellyfin": "http://jellyfin:8096",
     "emby": "http://emby:8096",
@@ -103,13 +107,17 @@ def scene(rng: random.Random) -> Image.Image:
     return Image.blend(img, noise, 0.08).filter(ImageFilter.SHARPEN)
 
 
-def make_video(folder: str, season: int, number: int, title: str) -> None:
-    show = folder.split(" (")[0]
-    path = MEDIA / folder / f"Season {season:02d}" / f"{show} - S{season:02d}E{number:02d} - {title}.mkv"
+def video_path(library: str, folder: str, season: int, number: int, title: str) -> Path:
+    show, version = folder.split(" (")[0], " [2160p]" if library == TV_4K else ""  # only in the name: they're as small as the others
+    return MEDIA / library / folder / f"Season {season:02d}" / f"{show} - S{season:02d}E{number:02d} - {title}{version}.mkv"
+
+
+def make_video(library: str, folder: str, season: int, number: int, title: str) -> None:
+    path = video_path(library, folder, season, number, title)
     if path.exists():
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    rng = random.Random(path.name)
+    rng = random.Random(path.name)  # so the 4K copy has other pictures than the one in TV
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(6):
             scene(rng).save(f"{tmp}/{i}.png")
@@ -124,20 +132,21 @@ def make_video(folder: str, season: int, number: int, title: str) -> None:
         copy.rename(path)  # a server never sees half a file
 
 
-def make_nfo(folder: str) -> None:
+def make_nfo(library: str, folder: str) -> None:
     """Titles for the made-up shows, which no online database knows (Jellyfin and Emby read these)."""
     show, year = folder[:-1].split(" (")
-    (MEDIA / folder / "tvshow.nfo").write_text(f"<tvshow><title>{show}</title><year>{year}</year></tvshow>\n")
-    for season, number, title in SHOWS[folder]:
-        path = MEDIA / folder / f"Season {season:02d}" / f"{show} - S{season:02d}E{number:02d} - {title}.nfo"
+    (MEDIA / library / folder / "tvshow.nfo").write_text(f"<tvshow><title>{show}</title><year>{year}</year></tvshow>\n")
+    for season, number, title in LIBRARIES[library][folder]:
+        path = video_path(library, folder, season, number, title).with_suffix(".nfo")
         path.write_text(f"<episodedetails><title>{title}</title><season>{season}</season><episode>{number}</episode></episodedetails>\n")
 
 
 def make_media() -> None:
     with ThreadPoolExecutor(4) as pool:
-        list(pool.map(lambda a: make_video(*a), [(f, *e) for f, eps in SHOWS.items() for e in eps]))
-    for folder in SHOWS:
-        make_nfo(folder)
+        list(pool.map(lambda a: make_video(*a), [(lib, f, *e) for lib, shows in LIBRARIES.items() for f, eps in shows.items() for e in eps]))
+    for library, shows in LIBRARIES.items():
+        for folder in shows:
+            make_nfo(library, folder)
 
 
 # -- first-run setup -------------------------------------------------------------------------
@@ -211,10 +220,9 @@ def finish_tofa(api: str, token: str) -> int:
     session.headers["Authorization"] = f"Bearer {token}"
     make_media()
     try:
-        if not ok(session.get(f"{api}/libraries", timeout=30)).json():
-            ok(session.post(f"{api}/libraries", params={"start_scan": "true"}, timeout=60,
-                            json={"name": "TV", "media_type": "tv", "paths": [str(MEDIA)]}))
-            print("Added the TV library.", flush=True)
+        for name in missing([lib["name"] for lib in ok(session.get(f"{api}/libraries", timeout=30)).json()]):
+            ok(add_to_tofa(session, api, name))
+            print(f"Added the {name} library.", flush=True)
         # "Metadata and artwork edits" in Tofa's settings: a read-only key that may change those
         key = ok(session.post(f"{api}/auth/api-keys", timeout=30,
                               json={"name": "FrameTxt test", "read_only": True, "can_edit_metadata": True})).json()["secret"]
@@ -260,22 +268,41 @@ def setup_emby(url: str) -> None:
                          headers={"X-Emby-Token": signed.token}, timeout=30))
 
 
-def add_library(kind: str, server) -> None:
-    if server.tv_libraries():
-        return
-    url = URLS[kind]
+def missing(titles: list[str]) -> list[str]:
+    """The libraries a server with these hasn't got. Any other name counts as TV: someone may have added that one by hand."""
+    there = {TV_4K if title == TV_4K else TV for title in titles}
+    return [name for name in LIBRARIES if name not in there]
+
+
+def add_to_tofa(session: requests.Session, api: str, name: str) -> requests.Response:
+    return session.post(f"{api}/libraries", params={"start_scan": "true"}, timeout=60,
+                        json={"name": name, "media_type": "tv", "paths": [str(MEDIA / name)]})
+
+
+def add_library(kind: str, server, name: str) -> bool:
+    """False if it has to be added by hand: the key `finish_tofa` makes may only change artwork."""
+    url, folder = URLS[kind], str(MEDIA / name)
     if kind == "jellyfin":
         ok(server.session.post(f"{url}/Library/VirtualFolders", timeout=60, json={"LibraryOptions": {}},
-                               params={"name": "TV", "collectionType": "tvshows", "paths": str(MEDIA), "refreshLibrary": "true"}))
+                               params={"name": name, "collectionType": "tvshows", "paths": folder, "refreshLibrary": "true"}))
     elif kind == "emby":
         ok(server.session.post(f"{url}/Library/VirtualFolders", timeout=60, json={
-            "Name": "TV", "CollectionType": "tvshows", "RefreshLibrary": True, "Paths": [str(MEDIA)],
-            "LibraryOptions": {"PathInfos": [{"Path": str(MEDIA)}]}}))
+            "Name": name, "CollectionType": "tvshows", "RefreshLibrary": True, "Paths": [folder],
+            "LibraryOptions": {"PathInfos": [{"Path": folder}]}}))
     elif kind == "plex":
         ok(server.plex.session.post(f"{url}/library/sections", timeout=60, params={
-            "name": "TV", "type": "show", "agent": "tv.plex.agents.none", "scanner": "Plex TV Series", "language": "en-US", "location": str(MEDIA)}))
+            "name": name, "type": "show", "agent": "tv.plex.agents.none", "scanner": "Plex TV Series", "language": "en-US", "location": folder}))
     else:
-        raise Skip(f"add a TV library in Tofa for the folder {MEDIA}, then run setup again")
+        resp = add_to_tofa(server.session, f"{url}/api/v1", name)
+        if resp.status_code == 403:
+            return False
+        ok(resp)
+    return True
+
+
+def by_hand(names: list[str]) -> str:
+    return "This API key can't add libraries. In Tofa, go to Settings → Libraries → Add library and add: " + "; ".join(
+        f'name "{name}", type "TV Shows", folder "{MEDIA / name}"' for name in names)
 
 
 def scanning(kind: str, server) -> bool:
@@ -284,8 +311,18 @@ def scanning(kind: str, server) -> bool:
     return any(task.get("Key") == "RefreshLibrary" and task.get("State") != "Idle" for task in tasks)
 
 
-def scanned(server) -> int:
-    return sum(1 for lib in server.tv_libraries() for _ in server.episodes(lib.key))
+def in_tv(server) -> list:
+    """The server's libraries without TV 4K, whose copy of a show the checks must not use."""
+    return [lib for lib in server.tv_libraries() if lib.title != TV_4K]
+
+
+def scanned(server) -> dict[str, int]:
+    """How many episodes the server has in each library."""
+    return {lib.title: sum(1 for _ in server.episodes(lib.key)) for lib in server.tv_libraries()}
+
+
+def counted(seen: dict[str, int]) -> str:
+    return ", ".join(f"{count} episodes in {title}" for title, count in seen.items()) or "no TV library"
 
 
 def setup_one(kind: str) -> str:
@@ -297,24 +334,29 @@ def setup_one(kind: str) -> str:
     elif kind == "emby":
         setup_emby(url)
     server = until(f"{kind} to accept a sign-in", lambda: _signed_in(kind))
-    add_library(kind, server)
-    seen = 0
+    not_added = [name for name in missing([lib.title for lib in server.tv_libraries()]) if not add_library(kind, server, name)]
+    if TV in not_added:
+        raise Skip(f"{by_hand(not_added)}. Then run `testenv/servers.sh up tofa` again")
+    seen: dict[str, int] = {}
 
     def all_there() -> bool:
         nonlocal seen
         seen = scanned(server)
-        if seen < EPISODES and kind in ("jellyfin", "emby") and not scanning(kind, server):
+        in_4k = seen.get(TV_4K, 0)
+        there = sum(seen.values()) - in_4k >= EPISODES[TV] and (TV_4K in not_added or in_4k >= EPISODES[TV_4K])
+        if not there and kind in ("jellyfin", "emby") and not scanning(kind, server):
             # A library added during the scan a new server starts with is left out of it, and its own scan is dropped
             ok(server.session.post(f"{url}/Library/Refresh", timeout=30))
-        return seen >= EPISODES
+        return there
 
     try:
         until("the scan", all_there, 120)
     except Failed as exc:
-        raise Failed(f"found {seen} of {EPISODES} episodes: {exc}") from exc
+        raise Failed(f"found {counted(seen)}, not {counted(EPISODES)}: {exc}") from exc
     settle(kind, server)
     made = plex_pictures(server) if kind == "plex" else 0
-    return f"{server.identity().version}, {seen} episodes" + (f" ({made} without a picture from Plex got a sample one)" if made else "")
+    return (f"{server.identity().version}, {counted(seen)}" + (f" ({made} without a picture from Plex got a sample one)" if made else "")
+            + (f"\n         {by_hand(not_added)}. The checks work without it." if not_added else ""))
 
 
 def settle(kind: str, server) -> None:
@@ -411,10 +453,11 @@ class FrameTxt:
             self.post(f"/servers/{kind}/password", {**body, "username": USER, "password": PASSWORD})
 
     def libraries_on(self) -> None:
+        """All but TV 4K, so every card a check makes is for the copy in TV."""
         libs = self.get("/libraries")["libraries"]
-        if not libs:
+        if not any(lib["title"] != TV_4K for lib in libs):
             raise Failed("FrameTxt found no TV library")
-        self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": True} for lib in libs]})
+        self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": lib["title"] != TV_4K} for lib in libs]})
 
     def sync(self, seconds: float = 90) -> None:
         job = self.post("/sync")["job"]["id"]
@@ -505,7 +548,7 @@ def shown(server, remote_id: str) -> bytes | None:
 
 
 def find(server, show: str, season: int, number: int) -> str:
-    for lib in server.tv_libraries():
+    for lib in in_tv(server):
         titles = {s.remote_id: s.title for s in server.shows(lib.key)}
         for ep in server.episodes(lib.key):
             if titles.get(ep.show_remote_id, "").startswith(show) and (ep.season, ep.number) == (season, number):
@@ -535,8 +578,8 @@ def expect_shows(server, remote_id: str, want: bytes | None, what: str) -> None:
 
 def pick(app: FrameTxt, show: str, season: int, number: int) -> dict:
     eps = app.episodes()
-    if len(eps) < EPISODES:
-        raise Failed(f"FrameTxt synced {len(eps)} of {EPISODES} episodes")
+    if len(eps) < EPISODES[TV]:
+        raise Failed(f"FrameTxt synced {len(eps)} of {EPISODES[TV]} episodes")
     return next(e for e in eps if e["show"].startswith(show) and (e["season"], e["number"]) == (season, number))
 
 
@@ -607,9 +650,12 @@ def remove_other(kind: str, server, remote: str, other: bytes) -> None:
 
 
 def check_together(kinds: list[str], port: int, step) -> None:
-    """One main server and the rest as other servers: one send reaches them all, one restore puts them all back."""
+    """One main server and the rest as other servers: one send reaches them all, one restore puts them all back.
+
+    With a show that's only in TV: these shows have no TMDB id to match by, and FrameTxt doesn't guess between two shows
+    with the same title on another server."""
     clients = {k: client(k) for k in kinds}
-    remotes = {k: find(c, "Copper Canyon", 1, 1) for k, c in clients.items()}
+    remotes = {k: find(c, "Harbor Lights", 1, 1) for k, c in clients.items()}
     before = {k: shown(c, remotes[k]) for k, c in clients.items()}
     with tempfile.TemporaryDirectory() as tmp:
         app = FrameTxt(port, tmp)
@@ -626,7 +672,7 @@ def check_together(kinds: list[str], port: int, step) -> None:
             until("the other servers to be read", lambda: all(s["last_sync_at"] for s in app.get("/servers")["extras"]), 60, 0.5)
             app.post("/settings/media/detect")
             step("lay out a card")
-            card = app.lay_out(pick(app, "Copper Canyon", 1, 1)["id"])
+            card = app.lay_out(pick(app, "Harbor Lights", 1, 1)["id"])
             render = app.render(card)
             app.post(f"/cards/{card}/approve")
             step("send to all")
@@ -711,7 +757,7 @@ def main() -> int:
     elif command == "check":
         jobs = {k: (lambda step, k=k, port=8800 + i: check_one(k, port, step)) for i, k in enumerate(kinds)}
     else:
-        jobs = {k: (lambda step, k=k: f"{client(k).identity().version}, {scanned(client(k))} episodes") for k in kinds}
+        jobs = {k: (lambda step, k=k: f"{client(k).identity().version}, {counted(scanned(client(k)))}") for k in kinds}
 
     def job(kind: str, step) -> str | None:
         if not running(kind):
