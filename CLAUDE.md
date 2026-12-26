@@ -119,6 +119,9 @@ copies them into a new worktree, and the real ones are in the main checkout, so 
 - A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out. Changes need the
   `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`). One that
   changes something also goes in a list in `tests/test_password_asked.py`: does it ask for the password again?
+- A saved key only goes to the address it was saved for: anything that tests, saves or imports another address asks for
+  the key again (`tests/test_saved_keys.py`; a notification field that says where to send is `address=True`). After
+  asking another server something, read what was saved again before writing (`db.write_alone_afresh`).
 - UI copy: short, plain English, no jargon.
 - Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
 - Git: work on a feature branch. When it's finished, run the `code-review` skill on it and fix what it finds, then Dexter

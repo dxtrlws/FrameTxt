@@ -91,6 +91,14 @@ export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void>
     } else setSettingUp(true);
   };
 
+  // The saved key only goes to the address it was saved for: another one needs it typed again.
+  const sameUrl = (typed: string) => typed.trim().replace(/\/+$/, "") === st?.url;
+  const typeUrl = (typed: string) => {
+    setUrl(typed);
+    setTest(null);
+    if (st?.has_key && !key) setKey(sameUrl(typed) ? null : "");
+  };
+
   const connect = async () => {
     setBusy("save");
     if (await put({ on: true }, { url, key })) setSettingUp(false);
@@ -178,7 +186,7 @@ export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="flex flex-col gap-1.5">
                 <span className="text-[13px] text-muted">Address</span>
-                <input value={url} onChange={(e) => (setUrl(e.target.value), setTest(null))} placeholder="http://192.168.1.20:3000" className={input} spellCheck={false} inputMode="url" />
+                <input value={url} onChange={(e) => typeUrl(e.target.value)} placeholder="http://192.168.1.20:3000" className={input} spellCheck={false} inputMode="url" />
               </label>
               <label className="flex flex-col gap-1.5">
                 <span className="text-[13px] text-muted">API key</span>
@@ -195,7 +203,7 @@ export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void>
                     autoComplete="off"
                     value={key}
                     onChange={(e) => (setKey(e.target.value), setTest(null))}
-                    placeholder={st.has_key ? "New key" : "From AURA's settings"}
+                    placeholder={st.has_key ? (sameUrl(url) ? "New key" : "Type the key again for this address") : "From AURA's settings"}
                     className={input}
                   />
                 )}

@@ -17,6 +17,7 @@ type ImportPlan = {
   exported_at: string | null;
   settings: { key: string; label: string; from: string | null; to: string | null }[];
   secrets: { key: string; label: string }[];
+  keys_to_type: string[]; // saved keys that are forgotten, because the file takes them to another address
   ai_models: { added: string[]; changed: string[] };
   shows: { changed: string[]; missing: string[]; same: number };
   changes: number;
@@ -343,6 +344,13 @@ function ImportDialog({ file, plan, onClose, onDone }: { file: unknown; plan: Im
       {plan.secrets.length > 0 && (
         <Box label="Keys and tokens">
           <span>{plan.secrets.map((s) => s.label).join(", ")}</span>
+        </Box>
+      )}
+      {plan.keys_to_type.length > 0 && (
+        <Box label="Keys to type again">
+          <span>
+            {plan.keys_to_type.join(", ")}: the file has another address, so type the key again in Settings after importing.
+          </span>
         </Box>
       )}
       {models.length > 0 && (

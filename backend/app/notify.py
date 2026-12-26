@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import uuid
 from collections.abc import Callable
@@ -23,6 +24,15 @@ from .db import session_scope
 from .models import Card, Episode, Show, utcnow
 
 log = logging.getLogger("frametxt.notify")
+
+
+def _without_link(record: logging.LogRecord) -> bool:
+    """Apprise logs the whole link when it can't use one, with the token or password in it."""
+    record.msg, record.args = re.sub(r"://.*", "://…", record.getMessage(), flags=re.DOTALL), ()
+    return True
+
+
+logging.getLogger("apprise").addFilter(_without_link)
 
 TARGETS_KEY = "notify.targets"  # secret JSON list: {id, kind, name, fields}
 STATUS_KEY = "notify.status"  # JSON {target id: {at, ok, error, title}}: the last message to each
@@ -48,6 +58,7 @@ class Field:
     placeholder: str = ""
     default: str = ""
     optional: bool = False
+    address: bool = False  # where the secrets are sent: they're only kept while it stays the same
 
 
 @dataclass(frozen=True)
@@ -141,7 +152,7 @@ def _email(f: dict[str, str]) -> str:
     password = _need(f, "password", "password")
     sender = (f.get("from") or user).strip()
     to = _need(f, "to", "address to send to")
-    if "@" not in to or "@" not in sender:
+    if "@" not in to or not re.fullmatch(r"[^@\s]+@\w[\w-]*(\.\w[\w-]*)*", sender):
         raise BadService("Use full email addresses, like you@example.com.")
     mode = "ssl" if port == "465" else "starttls"
     domain = sender.split("@", 1)[1]
@@ -190,15 +201,15 @@ KINDS: dict[str, Kind] = {
         Kind("pushover", "Pushover", "Your user key is on pushover.net after you sign in. Make an application there for its token.",
              (Field("user", "User key", secret=True), Field("token", "App token", secret=True)), _pushover, lambda f: "your devices"),
         Kind("ntfy", "ntfy", "Pick a topic name that's hard to guess, and subscribe to it in the ntfy app.",
-             (Field("server", "Server", default="https://ntfy.sh", placeholder="https://ntfy.sh"),
+             (Field("server", "Server", default="https://ntfy.sh", placeholder="https://ntfy.sh", address=True),
               Field("topic", "Topic", placeholder="frametxt-something-unique"),
               Field("token", "Access token", secret=True, optional=True, placeholder="Only if your server needs one")),
              _ntfy, _ntfy_where),
         Kind("gotify", "Gotify", "In Gotify: Apps → Create application, then copy its token.",
-             (Field("server", "Server address", placeholder="https://gotify.example.com"), Field("token", "App token", secret=True)),
+             (Field("server", "Server address", placeholder="https://gotify.example.com", address=True), Field("token", "App token", secret=True)),
              _gotify, _host_of("server")),
         Kind("email", "Email", "Gmail and most others need an app password here, not your normal one.",
-             (Field("smtp", "Mail server", placeholder="smtp.gmail.com"), Field("port", "Port", default="587"),
+             (Field("smtp", "Mail server", placeholder="smtp.gmail.com", address=True), Field("port", "Port", default="587", address=True),
               Field("user", "Username", placeholder="you@gmail.com"), Field("password", "Password", secret=True),
               Field("to", "Send to", placeholder="you@gmail.com"), Field("from", "From", optional=True, placeholder="The username")),
              _email, lambda f: f.get("to", "")),
@@ -206,7 +217,7 @@ KINDS: dict[str, Kind] = {
              (Field("url", "Webhook link", secret=True, placeholder="https://hooks.slack.com/services/…"),),
              _webhook("https://hooks.slack.com/", "webhook", "https://hooks.slack.com/"), lambda f: "webhook"),
         Kind("homeassistant", "Home Assistant", "In Home Assistant: your profile → Security → Long-lived access tokens → Create token.",
-             (Field("server", "Home Assistant address", placeholder="http://192.168.1.5:8123"), Field("token", "Access token", secret=True)),
+             (Field("server", "Home Assistant address", placeholder="http://192.168.1.5:8123", address=True), Field("token", "Access token", secret=True)),
              _home_assistant, _host_of("server")),
         Kind("webhook", "Webhook", "FrameTxt posts JSON with title, message and type to this address.",
              (Field("url", "Address", placeholder="https://example.com/hooks/frametxt"),), _webhook_json, _host_of("url")),
@@ -239,6 +250,12 @@ def targets(db: Session) -> list[dict[str, Any]]:
     except ValueError:
         return []
     return [t for t in value if isinstance(t, dict) and t.get("kind") in KINDS]
+
+
+def secrets(db: Session) -> set[str]:
+    """Every token and password in the services, also as it's written in a link."""
+    found = {str(t["fields"].get(f.key) or "") for t in targets(db) for f in KINDS[t["kind"]].fields if f.secret}
+    return found | {quote(value, safe="") for value in found}
 
 
 def _save_targets(db: Session, items: list[dict[str, Any]]) -> None:
@@ -274,13 +291,14 @@ def statuses(db: Session) -> dict[str, dict]:
 
 
 def merge_fields(kind: str, new: dict[str, str], old: dict[str, str] | None) -> dict[str, str]:
-    """A secret left blank in the form keeps what was saved; other fields take the form's value or their default."""
-    out: dict[str, str] = {}
-    for f in KINDS[kind].fields:
-        value = str(new.get(f.key) or "").strip()
-        if not value and f.secret and old:
-            value = old.get(f.key, "")
-        out[f.key] = value or f.default
+    """A secret left blank in the form keeps what was saved, unless it would go to another address; other fields take
+    the form's value or their default."""
+    fields = KINDS[kind].fields
+    out = {f.key: str(new.get(f.key) or "").strip() or f.default for f in fields}
+    if old and all(out[f.key].rstrip("/") == str(old.get(f.key) or "").rstrip("/") for f in fields if f.address):
+        for f in fields:
+            if f.secret:
+                out[f.key] = out[f.key] or old.get(f.key, "")
     return out
 
 
@@ -339,7 +357,7 @@ def kinds_public() -> list[dict[str, Any]]:
     return [
         {"key": k.key, "label": k.label, "help": k.help,
          "fields": [{"key": f.key, "label": f.label, "secret": f.secret, "placeholder": f.placeholder, "default": f.default,
-                     "optional": f.optional} for f in k.fields]}
+                     "optional": f.optional, "address": f.address} for f in k.fields]}
         for k in KINDS.values()
     ]
 

@@ -45,6 +45,11 @@ def normalize_base_url(provider: str, base_url: str | None) -> str:
     return url
 
 
+def same_address(provider: str, base_url: str | None, other_provider: str, other_url: str | None) -> bool:
+    """Whether a key saved for one goes to the same place at the other. Nowhere else gets a saved key."""
+    return provider == other_provider and normalize_base_url(provider, base_url) == normalize_base_url(other_provider, other_url)
+
+
 def _post(url: str, headers: dict, body: dict, timeout: float) -> dict:
     try:
         resp = requests.post(url, headers=headers, json=body, timeout=timeout)

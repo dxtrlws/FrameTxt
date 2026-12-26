@@ -6,7 +6,7 @@ import { Banner, Button, cx, Spinner, Toggle } from "../ui";
 import { Card } from "./Settings";
 import { Row } from "./SettingsAppearance";
 
-type KindField = { key: string; label: string; secret: boolean; placeholder: string; default: string; optional: boolean };
+type KindField = { key: string; label: string; secret: boolean; placeholder: string; default: string; optional: boolean; address: boolean };
 type Kind = { key: string; label: string; help: string; fields: KindField[] };
 type Last = { at: string; ok: boolean; error: string | null; title: string } | null;
 type Service = {
@@ -218,6 +218,10 @@ function ServiceDialog({ kinds, service, onClose, onSaved }: { kinds: Kind[]; se
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, busy]);
 
+  // What's saved in a hidden field only goes to the address it was saved for.
+  const tidy = (v: string | undefined) => (v ?? "").trim().replace(/\/+$/, "");
+  const moved = !!service && kind.fields.some((f) => f.address && tidy(fields[f.key] || f.default) !== tidy(service.fields[f.key]));
+
   const pick = (k: Kind) => {
     setKindKey(k.key);
     setFields(blank(k));
@@ -260,7 +264,9 @@ function ServiceDialog({ kinds, service, onClose, onSaved }: { kinds: Kind[]; se
             <p className="text-[13px] text-muted">{!service
                 ? "Pick where messages should go."
                 : kind.fields.some((f) => f.secret)
-                  ? "Leave a hidden field blank to keep what's saved."
+                  ? moved
+                    ? "The address is different, so type the hidden fields again."
+                    : "Leave a hidden field blank to keep what's saved."
                   : `Where ${service.name || "it"} sends messages.`}</p>
           </div>
           <button type="button" aria-label="Close" className="rounded-full p-1 text-muted hover:text-text" onClick={onClose}>
@@ -306,7 +312,7 @@ function ServiceDialog({ kinds, service, onClose, onSaved }: { kinds: Kind[]; se
                 autoComplete="off"
                 spellCheck={false}
                 value={fields[f.key] ?? ""}
-                placeholder={f.secret && service?.has[f.key] ? "Saved: leave blank to keep it" : f.placeholder}
+                placeholder={f.secret && service?.has[f.key] && !moved ? "Saved: leave blank to keep it" : f.placeholder}
                 onChange={(e) => setFields({ ...fields, [f.key]: e.target.value })}
                 className="w-full rounded-[10px] border border-line bg-raised px-3 py-2.5 font-mono text-[13px] text-text outline-none placeholder:font-sans placeholder:text-muted focus:border-edge-strong"
               />

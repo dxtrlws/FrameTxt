@@ -14,6 +14,8 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 - **Backups, Start over and keys ask for your password.** Going back to a backup, starting over, and exporting your
   settings with keys and tokens now need your FrameTxt password. Before, anyone let in by Skip sign-in at home could do
   these without it. Forgot it? Run `frametxt reset-password`.
+- **Saved keys stay at their own address.** Changing the address of an AI model, AURA or a notification service means
+  typing its key again, also after importing a settings file. Before, FrameTxt would send the saved key to the new address.
 
 ## 2.4.0 · Dec 25, 2026
 

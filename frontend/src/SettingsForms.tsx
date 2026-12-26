@@ -161,10 +161,10 @@ export function TestResult({ test }: { test: ModelTest }) {
 
 function providerChoice(m: AIModel): ProviderChoice {
   if (m.provider !== "openai_compatible") return m.provider;
-  return m.base_url && !m.base_url.includes("api.openai.com") ? "local" : "openai";
+  return m.base_url && !/^https:\/\/api\.openai\.com(\/|$)/.test(m.base_url) ? "local" : "openai";
 }
 
-/** Add a model, or change a saved one (`editing`): a blank API key keeps the saved key. */
+/** Add a model, or change a saved one (`editing`): a blank API key keeps the saved key, at the same address. */
 export function AiModelForm({
   onSaved,
   onCancel,
@@ -187,16 +187,19 @@ export function AiModelForm({
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const sameProvider = !!editing && provider === providerChoice(editing);
   const body = () => ({
     provider: apiProvider(provider),
-    base_url: provider === "local" ? baseUrl : null,
+    base_url: provider === "local" ? baseUrl : sameProvider ? editing.base_url : null,
     api_key: apiKey || null,
     model,
     model_id: editing?.id ?? null,
   });
 
-  // When changing a saved model, its key is reused if the field is left blank (same provider).
-  const keepsKey = !!editing?.api_key && apiProvider(provider) === editing.provider;
+  // When changing a saved model, its key is reused if the field is left blank (only at the same address).
+  const tidy = (url: string | null) => (url ?? "").trim().replace(/\/+$/, "");
+  const keepsKey = !!editing?.api_key && sameProvider && (provider !== "local" || tidy(baseUrl) === tidy(editing.base_url));
+  const keepsHint = keepsKey ? `Saved key ${editing?.api_key ?? ""} (leave blank to keep it)` : undefined;
   const ready = provider === "local" ? baseUrl.length > 8 : apiKey.length > 8 || keepsKey;
 
   const loadModels = async () => {
@@ -248,6 +251,7 @@ export function AiModelForm({
               type="button"
               onClick={() => {
                 setProvider(p.id);
+                setApiKey(""); // it's for the other one
                 setAvailable([]);
                 setTest(null);
               }}
@@ -277,7 +281,7 @@ export function AiModelForm({
               onChange={(e) => setApiKey(e.target.value)}
               onBlur={loadModels}
               autoComplete="off"
-              placeholder={keepsKey ? `Saved key ${editing?.api_key ?? ""} (leave blank to keep it)` : undefined}
+              placeholder={keepsHint}
             />
           </Field>
         )}
@@ -309,6 +313,20 @@ export function AiModelForm({
           </div>
         </Field>
       </div>
+
+      {provider === "local" && (
+        <Field label="API key" hint="Only if your server needs one.">
+          <input
+            className={field}
+            type="password"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            onBlur={loadModels}
+            autoComplete="off"
+            placeholder={keepsHint ?? (editing?.api_key && sameProvider ? "Type the key again for this address" : undefined)}
+          />
+        </Field>
+      )}
 
       {test && <TestResult test={test} />}
       <ErrorLine text={error} />
