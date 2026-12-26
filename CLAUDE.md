@@ -36,7 +36,7 @@ Not obvious from the code:
   `frontend/journey-failures/`.
 - Backend tests in Docker: `docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx pytest-xdist && pytest -q -n auto"`
   (`-e PUID=` keeps it root so pip can install. Not `docker compose run`: that container is read-only.)
-- Real servers and a real sign-in provider, an update from a published version (`testenv/upgrade.sh`), and a copy to try by
+- Real servers and a real sign-in provider (`testenv/servers.sh`, shared by every worktree), an update from a published version (`testenv/upgrade.sh`), and a copy to try by
   hand that keeps its data (`testenv/copy.sh`): `testenv/README.md`.
 - Release: `docs/RELEASE.md`; pushing a `v*.*.*` tag publishes the image (ask Dexter first).
 - Dev: `uvicorn app.main:app --reload --port 8789` in `backend/`; `npm run dev` in `frontend/`.

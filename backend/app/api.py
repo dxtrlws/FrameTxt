@@ -72,7 +72,7 @@ def job_out(job: Job | None) -> dict[str, Any] | None:
 
 
 def _account(db: Session) -> PlexAccount:
-    return PlexAccount(settings_store.client_identifier(db), timeout=get_settings().plex_timeout)
+    return PlexAccount(settings_store.plex_client_identifier(db), timeout=get_settings().plex_timeout)
 
 
 def _require_server(db: Session):
@@ -246,7 +246,7 @@ def connect_server(machine_id: str, replace: bool = False, extra: bool = False, 
     if match is None:
         raise HTTPException(404, "That server isn't on your Plex account any more")
     token = match.access_token or account_token
-    client_id = settings_store.client_identifier(db)
+    client_id = settings_store.plex_client_identifier(db)
     found = find_working_connection(match, token, client_id)
     if found is None:
         raise PlexError(
@@ -277,7 +277,7 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
         addresses.kept(base_url, None)  # connecting starts afresh, so the login has to be typed
     except addresses.BadAddress as exc:
         raise HTTPException(422, str(exc)) from exc
-    client = PlexClient(base_url, body.token.strip(), settings_store.client_identifier(db), timeout=get_settings().plex_timeout)
+    client = PlexClient(base_url, body.token.strip(), settings_store.plex_client_identifier(db), timeout=get_settings().plex_timeout)
     ident = client.identity()
     name = client.server_name()  # fails with 401 if the token is wrong
     return _finish_connect(

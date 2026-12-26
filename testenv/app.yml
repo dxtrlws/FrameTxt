@@ -1,0 +1,79 @@
+# FrameTxt built from this checkout, Dex, and the tools that set up and check the servers in compose.yml. Each checkout and
+# worktree has its own image and database, so one branch never runs another's code. Started by testenv/servers.sh.
+services:
+  # To click around in: http://localhost:8790
+  frametxt:
+    image: ${TESTENV_IMAGE:?start this with testenv/servers.sh}
+    build:
+      context: ..
+      labels:
+        frametxt.worktree: ${TESTENV_WORKTREE}
+    ports:
+      - "${TESTENV_BIND:-127.0.0.1}:${FRAMETXT_TEST_PORT:-8790}:8789"
+      - "${TESTENV_BIND:-127.0.0.1}:${DEX_TEST_PORT:-5556}:${DEX_TEST_PORT:-5556}"  # Dex, below
+    environment:
+      - PUID=
+      - FRAMETXT_UPDATE_CHECK=0
+      - FRAMETXT_SYNC_HOURS=0
+      - FRAMETXT_PLEX_CLIENT_ID=${FRAMETXT_PLEX_CLIENT_ID:-}
+    volumes:
+      - frametxt-config:/config
+      - frametxt-assets:/assets
+      - ${TESTENV_SHARED}/media:/media
+
+  # A sign-in provider for single sign-on. The browser and FrameTxt have to reach it at the same address, so it shares
+  # FrameTxt's network: http://localhost:5556/dex is Dex for both. That's also why its port is opened above.
+  dex:
+    image: ghcr.io/dexidp/dex:${DEX_TAG:-v2.46.1}
+    command: [dex, serve, /etc/dex/frametxt.yaml]
+    network_mode: service:frametxt
+    environment:
+      - DEX_TEST_PORT=${DEX_TEST_PORT:-5556}
+      - FRAMETXT_TEST_PORT=${FRAMETXT_TEST_PORT:-8790}
+    volumes:
+      - ./dex.yaml:/etc/dex/frametxt.yaml:ro
+
+  tools: &tools
+    image: ${TESTENV_IMAGE}
+    profiles: [tools]
+    entrypoint: ["python", "/testenv/testenv.py"]
+    environment: &tools-environment
+      PLEX_URL: http://${TESTENV_NET:-172.31.79}.10:32400
+      TOFA_API_KEY: ${TOFA_API_KEY:-}
+      TESTENV_SHARED: ${TESTENV_SHARED}
+      FRAMETXT_UPDATE_CHECK: 0
+      FRAMETXT_PLEX_CLIENT_ID: ${FRAMETXT_PLEX_CLIENT_ID:-}
+    volumes:
+      - .:/testenv
+      - ${TESTENV_SHARED}/data:/shared
+      - ${TESTENV_SHARED}/media:/media
+
+  # `servers.sh check home`. The only one that's told about your own servers.
+  home:
+    <<: *tools
+    entrypoint: ["python", "/testenv/home.py"]
+    network_mode: bridge  # not the test servers' network, which is only there after `up`
+    environment:
+      <<: *tools-environment
+      HOME_EPISODE: ${HOME_EPISODE:-}
+      HOME_PLEX_URL: ${HOME_PLEX_URL:-}
+      HOME_PLEX_TOKEN: ${HOME_PLEX_TOKEN:-}
+      HOME_JELLYFIN_URL: ${HOME_JELLYFIN_URL:-}
+      HOME_JELLYFIN_API_KEY: ${HOME_JELLYFIN_API_KEY:-}
+      HOME_EMBY_URL: ${HOME_EMBY_URL:-}
+      HOME_EMBY_API_KEY: ${HOME_EMBY_API_KEY:-}
+      HOME_TOFA_URL: ${HOME_TOFA_URL:-}
+      HOME_TOFA_API_KEY: ${HOME_TOFA_API_KEY:-}
+
+volumes:
+  frametxt-config:
+    labels:
+      frametxt.worktree: ${TESTENV_WORKTREE}
+  frametxt-assets:
+    labels:
+      frametxt.worktree: ${TESTENV_WORKTREE}
+
+networks:
+  default:
+    external: true
+    name: frametxt-testenv_default

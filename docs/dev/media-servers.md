@@ -31,10 +31,12 @@ job (`episode.local_thumb_error`). Needs `/media` mounted read-write.
 
 ## Checking on real servers
 
-After changing `servers/`, `plex/client.py` or `plex_apply.py`, in `testenv/` (guide: `testenv/README.md`):
+After changing `servers/`, `plex/client.py` or `plex_apply.py` (guide: `testenv/README.md`):
 
 ```bash
-docker compose build frametxt && docker compose run --rm tools check
+testenv/servers.sh up       # if they aren't running
+testenv/servers.sh check
 ```
 
-It tests the built image, so build first. It sends a card to each running server and restores it.
+It builds this checkout, sends a card to each test server and restores it. `check home` does that on the owner's own servers:
+only when they ask for it. Never run `claim-tofa` or `forget-tofa` for them: each claim adds a server to their Tofa account.
