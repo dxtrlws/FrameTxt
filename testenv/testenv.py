@@ -28,6 +28,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 sys.path.insert(0, "/app")
 
 USER, PASSWORD = "frametxt", "frametxt-test"  # on every test server
+FRAMETXT_PASSWORD = "a-long-test-password-7"  # in the FrameTxt a check starts
 MEDIA = Path("/media")
 TV, TV_4K = "TV", "TV 4K"
 SHOWS = {
@@ -35,7 +36,7 @@ SHOWS = {
     "Copper Canyon (2019)": [(1, 1, "Dust"), (1, 2, "The Stranger at the Well")],
 }
 # Each library's shows, in the folder with its name. TV 4K has a show that's in TV too, to try mapping libraries between
-# servers with. The checks only use TV.
+# servers with. Every check but `swap` only uses TV.
 LIBRARIES = {TV: SHOWS, TV_4K: {"Copper Canyon (2019)": SHOWS["Copper Canyon (2019)"]}}
 EPISODES = {library: sum(len(v) for v in shows.values()) for library, shows in LIBRARIES.items()}
 URLS = {
@@ -432,7 +433,7 @@ class FrameTxt:
             return requests.get(f"{self.url}/health", timeout=3).ok
 
         until("FrameTxt to start", up, 60, 0.3)
-        self.post("/auth/setup", {"username": USER, "password": "a-long-test-password-7"})
+        self.post("/auth/setup", {"username": USER, "password": FRAMETXT_PASSWORD})
 
     def call(self, method: str, path: str, body=None, **kw):
         return ok(self.session.request(method, self.url + path, json=body, timeout=90, **kw))
@@ -454,12 +455,29 @@ class FrameTxt:
         if extra:
             self.post(f"/servers/adding/{got['adding']}", {})
 
-    def libraries_on(self) -> None:
-        """All but TV 4K, so every card a check makes is for the copy in TV."""
+    def libraries_on(self, in_4k: bool = False) -> None:
+        """All, or all but TV 4K, so every card a check makes is for the copy in TV."""
         libs = self.get("/libraries")["libraries"]
         if not any(lib["title"] != TV_4K for lib in libs):
             raise Failed("FrameTxt found no TV library")
-        self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": lib["title"] != TV_4K} for lib in libs]})
+        self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": in_4k or lib["title"] != TV_4K} for lib in libs]})
+
+    def others(self) -> list[dict]:
+        return self.get("/servers")["extras"]
+
+    def looks_right(self) -> None:
+        """The other servers' library mappings are as they should be."""
+        for server in self.others():
+            self.call("PUT", f"/servers/{server['id']}", {"checked": True})
+
+    def make_main(self, kind: str) -> dict:
+        path = f"/servers/{next(s['id'] for s in self.others() if s['kind'] == kind)}/main"
+        plan = self.post(f"{path}/preview")
+        agreed = {k: plan[k] for k in ("kept", "there", "to_send", "deleted")}
+        self.post(path, {"password": FRAMETXT_PASSWORD, "agreed": agreed})
+        self.sync()
+        until("the other servers to be read", lambda: all(s["last_sync_at"] for s in self.others()), 60, 0.5)
+        return plan
 
     def sync(self, seconds: float = 90) -> None:
         job = self.post("/sync")["job"]["id"]
@@ -484,7 +502,7 @@ class FrameTxt:
         out = []
         for show in self.get("/shows")["shows"]:
             for season in self.get(f"/shows/{show['id']}")["seasons"]:
-                out += [{**ep, "show": show["title"]} for ep in season["episodes"]]
+                out += [{**ep, "show": show["title"], "library": show["library_title"]} for ep in season["episodes"]]
         return out
 
     def card(self, card_id: int) -> dict:
@@ -549,13 +567,13 @@ def shown(server, remote_id: str) -> bytes | None:
         raise
 
 
-def find(server, show: str, season: int, number: int) -> str:
-    for lib in in_tv(server):
+def find(server, show: str, season: int, number: int, library: str = TV) -> str:
+    for lib in in_tv(server) if library == TV else [lib for lib in server.tv_libraries() if lib.title == library]:
         titles = {s.remote_id: s.title for s in server.shows(lib.key)}
         for ep in server.episodes(lib.key):
             if titles.get(ep.show_remote_id, "").startswith(show) and (ep.season, ep.number) == (season, number):
                 return ep.remote_id
-    raise Failed(f"{show} S{season:02d}E{number:02d} isn't on {server.label}")
+    raise Failed(f"{show} S{season:02d}E{number:02d} isn't in {library} on {server.label}")
 
 
 def expect_shows(server, remote_id: str, want: bytes | None, what: str) -> None:
@@ -697,6 +715,98 @@ def check_together(kinds: list[str], port: int, step) -> None:
             app.close()
 
 
+def check_swap(kinds: list[str], port: int, step) -> str:
+    """Maps TV to TV and TV 4K to TV 4K on the other servers, so a show that's in both gets the card of its own library, then
+    makes each server the main one in turn. No picture may change by that, and every card is still sent. Then restores all."""
+    clients = {k: client(k) for k in kinds}
+    has_4k = [k for k, c in clients.items() if any(lib.title == TV_4K for lib in c.tv_libraries())]
+    if len(has_4k) < 2:
+        raise Skip(f"it needs two servers with {TV_4K}")
+    items = {(k, lib): find(c, "Copper Canyon", 1, 1, lib) for k, c in clients.items() for lib in LIBRARIES if lib == TV or k in has_4k}
+    before = {(k, lib): shown(clients[k], remote) for (k, lib), remote in items.items()}
+    first, *rest = has_4k
+    with tempfile.TemporaryDirectory() as tmp:
+        app = FrameTxt(port, tmp)
+        cards: list[int] = []
+        try:
+            step("start FrameTxt")
+            app.start()
+            step(f"connect {first} and add the rest")
+            app.connect(first)
+            app.libraries_on(in_4k=True)
+            app.sync()
+            for kind in kinds:
+                if kind != first:
+                    app.connect(kind, extra=True)
+            step("map the libraries")
+            main = {lib["title"] == TV_4K: lib["id"] for lib in app.get("/servers")["main"]["libraries"]}
+            for server in app.others():
+                chosen = [{"id": lib["id"], "source_id": main[lib["title"] == TV_4K]} for lib in server["libraries"]]
+                app.call("PUT", f"/servers/{server['id']}", {"libraries": chosen})
+            app.sync()
+            until("the other servers to be read", lambda: all(s["last_sync_at"] for s in app.others()), 60, 0.5)
+            app.post("/settings/media/detect")
+
+            step("lay out both cards")
+            card_of = {}
+            for ep in app.episodes():
+                if ep["show"].startswith("Copper Canyon") and (ep["season"], ep["number"]) == (1, 1):
+                    card = app.lay_out(ep["id"])
+                    cards.append(card)
+                    card_of[TV_4K if ep["library"] == TV_4K else TV] = card
+            if len(card_of) != 2:
+                raise Failed(f"expected a card in each library, got {sorted(card_of)}")
+            renders = {lib: app.render(card) for lib, card in card_of.items()}
+            if looks_like(renders[TV], renders[TV_4K]):
+                raise Failed("the two cards look the same, so this can't tell them apart")
+
+            def all_right(what: str) -> None:
+                for (kind, lib), remote in items.items():
+                    until(f"{kind} to show its card in {lib} {what}", lambda k=kind, r=remote, w=renders[lib]: looks_like(shown(clients[k], r), w), 30)
+                states = [e["status"] for e in app.episodes() if e["card_id"]]
+                if states != ["applied", "applied"]:
+                    raise Failed(f"{what} the cards are {states}")
+
+            step("send both")
+            for card in cards:
+                app.post(f"/cards/{card}/approve")
+                app.post(f"/cards/{card}/apply")
+            for card in cards:
+                app.wait_card(card, "applied")
+            all_right("after sending")
+            for kind in rest:
+                step(f"make {kind} the main server")
+                plan = app.make_main(kind)
+                if (plan["kept"], plan["there"], plan["to_send"], plan["deleted"]) != (2, 2, 0, 0):
+                    raise Failed(f"it said {plan}")
+                all_right("after the swap")
+                left = {i["id"]: i["done"] for i in app.get("/servers")["finish"]["items"]}
+                if left != {"media": True, "mappings": False} or not all(s["held"] for s in app.others()):
+                    raise Failed(f"what's left to do is {left}")
+                app.looks_right()
+                if app.get("/servers")["finish"]:
+                    raise Failed("something is still left to do")
+                app.sync()
+                all_right("after checking the mappings")
+            step("restore both")
+            for card in {e["card_id"] for e in app.episodes() if e["card_id"]}:
+                app.restore(card)
+            for (kind, lib), remote in items.items():
+                expect_shows(clients[kind], remote, before[kind, lib], f"after restoring {lib}")
+        except Exception:
+            try:
+                cards = [e["card_id"] for e in app.episodes() if e["card_id"]]
+            except (Failed, requests.RequestException):
+                pass
+            for card in cards:
+                restore_after_failure(app, card)
+            keep_log(app, "swap")
+            raise
+        finally:
+            app.close()
+    return " → ".join(has_4k) + "".join(f". {k} has no {TV_4K}, so it was only another server" for k in kinds if k not in has_4k)
+
+
 def restore_after_failure(app: FrameTxt, card: int) -> None:
     """After a failed check: leave the server as it was if possible. The check's own error is what gets reported."""
     try:
@@ -773,6 +883,7 @@ def main() -> int:
         up = [k for k, r in results.items() if r != "skipped"]
         if len(up) > 1:
             results["together"] = report("together", lambda step: check_together(up, 8810, step))
+            results["swap"] = report("swap", lambda step: check_swap(up, 8811, step))
     if "ok" not in results.values():
         return 1  # nothing was tried, so nothing passed
     return 1 if "failed" in results.values() else 0

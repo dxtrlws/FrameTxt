@@ -33,6 +33,7 @@ from .ai.providers import normalize_base_url, same_address
 from .db import write_alone_afresh
 from .models import AIModel, Card, CardVersion, Setting, Show
 from .models import Theme as ThemeRow
+from .servers import finish
 
 log = logging.getLogger("frametxt.data")
 
@@ -45,6 +46,7 @@ STATE_KEYS = {
     settings_store.WEBHOOK_LAST_KEY,
     settings_store.SYNC_CHECK_KEY,
     settings_store.AURA_LAST_KEY,
+    finish.KEY,
     "updates.last",
     "whats_new.seen",
 }

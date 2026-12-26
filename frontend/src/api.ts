@@ -143,6 +143,8 @@ export type Status = {
   version: string;
   server: { kind: string; label: string; can_lock: boolean; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
   /** The other servers that get every card too. */
+  /** Something is left to do after another server was made the main one. */
+  finish_switching: boolean;
   /** `held`: nothing is sent there until its library mapping is checked. */
   extras: { id: number; kind: string; label: string; name: string; held: boolean }[];
   libraries_total: number;
@@ -254,6 +256,16 @@ export type MediaServerRow = {
   held?: boolean;
   counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; artist: number; failed: number; failed_why: string | null; to_send: number };
   sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
+};
+
+/** What's left to do after another server was made the main one. `old`: the main server before. */
+export type FinishSwitching = {
+  old: string;
+  items: { id: "media" | "webhook" | "mappings"; done: boolean }[];
+  media_path: string | null;
+  /** Servers whose library mapping has to be checked, of all the others. */
+  to_check: string[];
+  others: number;
 };
 
 /** A show with cards that wasn't found on another server (or only some of its episodes), and why. */

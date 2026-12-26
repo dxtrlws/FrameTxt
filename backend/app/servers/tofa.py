@@ -40,6 +40,7 @@ from .base import (
     ServerError,
     ShowInfo,
     WebhookEvent,
+    webhook_server,
 )
 
 PER_PAGE = 100
@@ -139,7 +140,7 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
         about = "Test message"
     else:
         about = show or event
-    return WebhookEvent("tofa", event, about, event == WEBHOOK_ADDED and not body.get("sample"))
+    return WebhookEvent("tofa", event, about, event == WEBHOOK_ADDED and not body.get("sample"), webhook_server(data.get("server"), "id"))
 
 
 def is_webhook(data: dict[str, Any], headers: dict[str, str] | None = None) -> bool:

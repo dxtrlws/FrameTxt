@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, ApiError, hasPlex, timeAgo, type LibraryInfo, type MediaServerRow, type Status } from "../api";
+import { api, ApiError, hasPlex, timeAgo, type FinishSwitching as Left, type LibraryInfo, type MediaServerRow, type Status } from "../api";
 import { Link, navigate } from "../router";
 import { ServerLogo } from "../ServerLogo";
 import { Banner, Button, Spinner } from "../ui";
 import { EditServer, MainBadge } from "./EditServer";
+import { FinishSwitching } from "./FinishSwitching";
 import { KometaSection } from "./SettingsKometa";
 import { libraryNames, OtherServers } from "./SettingsServers";
 
@@ -14,6 +15,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
   const canLock = status?.server?.can_lock ?? true;
   const [libs, setLibs] = useState<LibraryInfo[] | null>(null);
   const [main, setMain] = useState<MediaServerRow | null>(null);
+  const [left, setLeft] = useState<Left | null>(null);
   const [editing, setEditing] = useState(() => new URLSearchParams(window.location.search).get("edit") === "main");
   const [round, setRound] = useState(0); // the other servers are read again when another one is made main
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
@@ -28,8 +30,11 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
 
   const loadMain = () =>
     api
-      .get<{ main: MediaServerRow | null }>("/api/servers")
-      .then((r) => setMain(r.main))
+      .get<{ main: MediaServerRow | null; finish: Left | null }>("/api/servers")
+      .then((r) => {
+        setMain(r.main);
+        setLeft(r.finish);
+      })
       .catch(() => undefined);
 
   const loadLibraries = (refresh: boolean) =>
@@ -43,9 +48,14 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
 
   useEffect(() => {
     loadPlex();
-    loadMain();
     loadLibraries(true);
   }, []);
+
+  // Also when a server's mapping was checked, or a sync has read the main server (it looks for the videos too).
+  const heldNow = status?.extras.map((s) => `${s.id}${s.held}`).join();
+  useEffect(() => {
+    loadMain();
+  }, [heldNow, status?.server?.last_sync_at, status?.finish_switching]);
 
   const checkPlex = async () => {
     setChecking(true);
@@ -80,6 +90,17 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
   return (
     <>
       {message && <Banner tone={message.tone} title={message.text} />}
+
+      {left && main && (
+        <FinishSwitching
+          left={left}
+          main={main}
+          onDismissed={async (now) => {
+            setLeft(now);
+            await onChanged();
+          }}
+        />
+      )}
 
       <div className="flex flex-col gap-3">
         <span className="label-caps">Main server</span>

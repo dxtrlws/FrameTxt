@@ -24,7 +24,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,7 +35,7 @@ from . import addresses, events, servers, settings_store, worker
 from .config import get_settings
 from .db import get_db, write_alone
 from .models import Card, Episode, Library, MediaServer, Show
-from .servers import emby, jellyfin, links, pairs, tofa
+from .servers import emby, finish, jellyfin, links, pairs, tofa
 from .servers.base import LibraryInfo
 
 log = logging.getLogger(__name__)
@@ -328,12 +328,21 @@ def dont_add(adding: str) -> dict[str, Any]:
 
 @router.get("")
 def list_media_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
-    """The main server and the other servers that get every card."""
+    """The main server, the other servers that get every card, and what's left to do after the main one changed."""
     main = servers.current_server(db)
     return {
         "main": server_out(db, main) if main is not None else None,
         "extras": [server_out(db, s) for s in servers.extra_servers(db)],
+        "finish": finish.state(db),
     }
+
+
+@router.post("/finish/{item}/dismiss")
+def dismiss_finish(item: Literal["media", "webhook"], db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Take something off "Finish switching" that the owner doesn't want to do."""
+    finish.done(db, item)
+    db.commit()
+    return {"finish": finish.state(db)}
 
 
 def _extra(db: Session, server_id: int) -> MediaServer:
@@ -351,6 +360,7 @@ def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     for key in (links.sync_key(server.id), links.missing_key(server.id), links.matches_key(server.id), pairs.pairs_key(server.id)):
         settings_store.delete(db, key)
     db.delete(server)  # its links go with it
+    finish.mappings(db)
     events.log(db, "plex_server", "server_removed", server_id, name=name, kind=kind, left_on_server=counts["sent"] + counts["stale"] + counts["taken_over"])
     log.info("Removed %s %s; cards already sent there stay there", servers.label(kind), name)
     return {"removed": True}

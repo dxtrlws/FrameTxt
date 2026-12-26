@@ -44,14 +44,16 @@ Every server has the same two, to try mapping libraries between servers with:
 | TV | `/media/TV` | Harbor Lights (3 episodes), Copper Canyon (2) |
 | TV 4K | `/media/TV 4K` | Copper Canyon (2), as separate items. Only 4K by name: the videos are as small as the others |
 
-`up` adds the ones a server hasn't got, also to servers set up before there was a TV 4K. The checks only use TV.
+`up` adds the ones a server hasn't got, also to servers set up before there was a TV 4K. Every check but `swap` only uses TV.
 
 ## What a check does
 
 For each server it connects, syncs, lays out a card, approves and sends it, and compares the picture the server
 shows with the card. Then it syncs again (the card must still count as sent), replaces the picture as another app would
 (the card must go back to Review), and restores (the first picture must be back). Last, `together` connects one main
-server with the rest as other servers, sends one card to all of them and restores it.
+server with the rest as other servers, sends one card to all of them and restores it. And `swap` maps TV and TV 4K on every
+server, sends a different card to each, makes every server with a TV 4K the main one in turn (no picture may change by that),
+and restores them all.
 
 It uses its own empty FrameTxt, so the one in your browser stays as it is. If a check fails, FrameTxt's log is in
 `testenv/data/logs/`. A server that isn't running or ready says `SKIPPED`, which is not a pass. One you ask for by name has to
@@ -160,7 +162,7 @@ It then adds both libraries and makes an API key ("Metadata and artwork edits" a
 Settings → API → API keys), put it in the shared `.env` as `TOFA_API_KEY`.
 
 That key can't add libraries. If your Tofa was claimed before there was a TV 4K, `up` says what to add by hand in Tofa. Until
-then everything else works.
+then everything else works, and `swap` uses Tofa only as another server.
 
 Each claim adds a server to your Tofa account, so nothing else claims it or deletes the claim: `reset` keeps it. To claim it
 again, run `testenv/servers.sh forget-tofa` and remove the old server from your account.

@@ -42,6 +42,12 @@ as it was.
 - Episodes AURA has a card for are looked at where nothing was sent too, for the show page's badges (`artist_there`,
   `main_artist_state`). A long look says how far it is (`aura.show_progress`).
 
+## Libraries and making another server the main one
+
+AURA's sets name a library by its title on the server. A main library is found by its own name, or by one of a library mapped to
+it (`_library_names`), so they're still found after Make main when the names differ. A card that was sent on the old main server
+but stood against the artist's there, or where nobody has looked yet, goes to Review and isn't sent by the swap.
+
 ## Frontend
 
 - `artist.tsx`: shared bits. `SettingsAura.tsx`: the settings page.

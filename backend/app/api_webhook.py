@@ -35,6 +35,7 @@ from .body import whole_body
 from .db import get_db, session_scope, write_alone
 from .models import Library, utcnow
 from .servers import emby as emby_server
+from .servers import finish
 from .servers import jellyfin as jellyfin_server
 from .servers import plex as plex_server
 from .servers import tofa as tofa_server
@@ -219,7 +220,7 @@ def _receive(request: Request, body: bytes) -> dict[str, Any]:
     with session_scope() as db:
         on = settings_store.get(db, settings_store.WEBHOOK_ON_KEY, "0") == "1"
         server = servers.current_server(db)
-        connected = server.kind if server else None
+        connected, uid = (server.kind, server.server_uid) if server else (None, None)
     try:
         hook = _parse(_payload(body, request.headers.get("content-type", "")), dict(request.headers))
     except (ValueError, UnicodeError) as exc:
@@ -235,6 +236,8 @@ def _receive(request: Request, body: bytes) -> dict[str, Any]:
         write_alone(db)  # calls come several at once
         last = {"at": iso(utcnow()), "kind": hook.kind, "event": hook.event, "about": hook.about, "action": action}
         settings_store.put(db, settings_store.WEBHOOK_LAST_KEY, json.dumps(last))
+        if on and hook.kind == connected and hook.server_uid in (None, uid):
+            finish.done(db, "webhook")
         if action == "sync":
             events.log(db, "job", "plex_webhook", None, event=hook.event, about=hook.about, server=hook.kind)
     if action == "sync":

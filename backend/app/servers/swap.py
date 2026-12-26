@@ -40,7 +40,15 @@ from ..models import (
     Still,
     Theme,
 )
-from . import contents, current_server, extra_servers, hold_sending, links, pairs
+from . import (
+    contents,
+    current_server,
+    extra_servers,
+    finish,
+    hold_sending,
+    links,
+    pairs,
+)
 from .base import EpisodeInfo
 
 log = logging.getLogger("frametxt.servers.swap")
@@ -343,6 +351,7 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
         db, "plex_server", "main_server_changed", new.id, old=old.name, new=new.name, kept_cards=p.kept, there=p.there, to_send=p.to_send,
         lost_cards=p.deleted, lost_shows=[*p.missing, *p.fewer][:20],
     )
+    finish.start(db, old)
     db.flush()
     log.info("%s is the main server now, and %s one of the others: %s (%d shows)", new.name, old.name, p.out(), len(shows))
 

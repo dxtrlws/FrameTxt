@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .base import Capabilities, WebhookEvent
+from .base import Capabilities, WebhookEvent, webhook_server
 from .jellyfin import JellyfinClient, JellyfinError, SignIn, _int
 from .jellyfin import public_info as _public_info
 from .jellyfin import sign_in_with_password as _sign_in
@@ -64,7 +64,7 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
     else:
         about = name or str(data.get("Title") or item_type)
     added = event == WEBHOOK_ADDED and (item_type in WEBHOOK_TYPES or not item)
-    return WebhookEvent("emby", event, about, added)
+    return WebhookEvent("emby", event, about, added, webhook_server(data.get("Server"), "Id"))
 
 
 class EmbyClient(JellyfinClient):

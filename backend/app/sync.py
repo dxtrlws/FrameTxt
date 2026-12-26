@@ -349,9 +349,11 @@ def _run_sync(job_id: int) -> None:
             log.exception("Checking the cards on Plex failed")
 
         # The other servers that get every card: match their episodes, check what was sent there.
-        from .servers import links
+        from .servers import finish, links
 
         links.sync_extras(job_id)
+        with session_scope() as db:
+            finish.look_for_videos(db)
     except ServerError as exc:
         log.warning("Sync %s failed: %s", job_id, exc)
         _fail(job_id, str(exc), exc.kind)

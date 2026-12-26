@@ -105,6 +105,7 @@ DOESNT = {line.strip() for line in """
     PUT /api/servers/{server_id:int}/match
     POST /api/servers/{server_id:int}/test
     POST /api/servers/{server_id:int}/main/preview
+    POST /api/servers/finish/{item}/dismiss
     POST /api/servers/{server_id:int}/send
     PUT /api/settings/display
     PUT /api/settings/local-thumbs

@@ -30,7 +30,7 @@ from .db import get_db, write_alone, write_alone_afresh
 from .models import Card, Library, MediaServer
 from .plex.account import PlexAccount
 from .plex.client import PlexClient
-from .servers import contents, emby, jellyfin, links, swap, tofa
+from .servers import contents, emby, finish, jellyfin, links, swap, tofa
 from .servers.plex import PlexServerClient
 
 router = APIRouter(prefix="/api/servers")
@@ -215,6 +215,7 @@ def _apply(db: Session, server: MediaServer, body: Edit) -> None:
             raise HTTPException(409, f"Choose where {' and '.join(lost)} {'gets' if len(lost) == 1 else 'get'} cards from first")
         if changed:
             _send_replacements(db, server, body, changed)
+        finish.mappings(db)
         return
     if any("source_id" in lib.model_fields_set for lib in body.libraries):
         raise HTTPException(422, "The main server's libraries don't get cards from another library")
@@ -270,6 +271,8 @@ def edit_server(server_id: int, body: Edit, db: Session = Depends(get_db)) -> di
     server = _find(db, server_id)
     _apply(db, server, body)
     db.commit()
+    if body.media_path is not None:
+        finish.look_for_videos(db)
     return {"server": server_out(db, server)}
 
 
@@ -289,6 +292,8 @@ def edit_connection(server_id: int, body: EditConnection, request: Request, db: 
     _apply(db, server, body)
     events.log(db, "plex_server", "server_updated", server.id, name=server.name, url=addresses.shown(base))
     db.commit()
+    if body.media_path is not None:
+        finish.look_for_videos(db)
     return {"server": server_out(db, server)}
 
 
@@ -351,5 +356,6 @@ def make_main(server_id: int, body: MakeMain, request: Request, db: Session = De
             db.commit()
     except swap.Busy as exc:
         raise HTTPException(409, str(exc)) from exc
+    finish.look_for_videos(db)
     sync.start_sync("main server changed", again_if_running=True)
     return {"server": server_out(db, _find(db, server_id)), "plan": plan.out()}

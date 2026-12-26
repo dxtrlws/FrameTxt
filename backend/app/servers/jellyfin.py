@@ -36,6 +36,7 @@ from .base import (
     ServerError,
     ShowInfo,
     WebhookEvent,
+    webhook_server,
 )
 
 PAGE_SIZE = 500
@@ -142,7 +143,7 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
         about = f"{series} {name}".strip()
     else:
         about = name or item_type
-    return WebhookEvent("jellyfin", event, about, event == WEBHOOK_ADDED and item_type in WEBHOOK_TYPES)
+    return WebhookEvent("jellyfin", event, about, event == WEBHOOK_ADDED and item_type in WEBHOOK_TYPES, webhook_server(data, "ServerId"))
 
 
 def _request(

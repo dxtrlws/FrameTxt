@@ -34,6 +34,7 @@ from .db import get_db, write_alone_afresh
 from .fonts import get_registry
 from .imaging.faces import get_detector
 from .models import AIModel, Episode, Job, Library, Show
+from .servers import finish
 from .tmdb import TMDB, TMDBError
 
 router = APIRouter(prefix="/api")
@@ -349,6 +350,7 @@ def put_media(body: MediaBody, db: Session = Depends(get_db)) -> dict[str, Any]:
         # Frame grabs off: video frames can't be what's tried first any more.
         settings_store.put(db, settings_store.STILLS_PREFER_KEY, "tmdb")
     events.log(db, "settings", "media_settings_saved", prefix=body.plex_prefix, frames=body.frames)
+    finish.look_for_videos(db)
     return _media_out(db)
 
 
@@ -366,6 +368,7 @@ def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
         )
     servers.set_media_path(db, prefix)
     events.log(db, "settings", "media_prefix_detected", prefix=prefix)
+    finish.look_for_videos(db)
     return _media_out(db)
 
 

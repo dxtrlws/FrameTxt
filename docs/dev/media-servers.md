@@ -1,10 +1,45 @@
 # Sending cards to media servers
 
 Plex, Jellyfin, Emby and Tofa sit behind one interface in `servers/`. One is the main server; `servers/links.py` keeps
-the others up to date, each with its own state per episode (`episode_link`). `servers/swap.py` makes another one the
-main one. `api_servers.py` connects every server but Plex, which has its routes in `api.py`; `api_server_edit.py` changes one
-that's connected. The `library` table has every server's libraries, but only the main one's have shows: a query
-for "the libraries" has to ask for the main server's.
+the others up to date, each with its own state per episode (`episode_link`). The `library` table has every server's libraries,
+but only the main one's have shows: a query for "the libraries" has to ask for the main server's.
+
+## Connecting and changing servers
+
+- `api_servers.py` connects every server but Plex, which has its routes in `api.py`. Setup connects the main one, and only
+  while nothing from a main server is in FrameTxt (`servers.can_connect`): after that these routes would be a way around the
+  password.
+- Another server is added in two steps: signing in only holds it in memory (`hold`), and `POST /api/servers/adding/{id}`
+  adds it with what was chosen for its libraries.
+- `api_server_edit.py` changes a connected one. It has to stay the same server (`server_uid`), and a new address or sign-in
+  asks for the FrameTxt password.
+
+## Which library gets whose cards
+
+A library on another server has `enabled` and `source_id`: the main library it gets cards from, or None for any of them
+(then a show that's in a TV and a 4K library gets the TV one's card). `links.find_items` is the one place that decides which
+card an item gets. `servers/pairs.py` suggests the pairs by the shows they share.
+
+- Turned off, or mapped to another library: cards already there stay, and Restore still works. A card is only replaced once
+  another one is sent in its place, and Save asks how many that is (`links.replace_changed`).
+- A mapped main library that goes away sets `source_lost`. That never turns into "any library" by itself.
+
+**Held servers** (`MediaServer.held`, set by `servers.hold_sending`) get nothing until someone checks the mapping: not by hand,
+in bulk or automatically. Syncs still read them and Restore works. `servers.mapping_checked` ends it, and the cards that waited
+are for the Send button, never sent by the next sync. A new way to send has to ask for `held` too.
+
+## Make main
+
+`servers/swap.py` makes another server the main one, and the main one another server. What's known about each changes places:
+the main server's is on `episode` / `card`, another's in `episode_link`. A new column in one of them that's about a server
+needs its counterpart there.
+
+- Everything is read before, and written in one transaction with nothing else running (`swap.quiet`). `make` plans again, and the
+  route refuses when the numbers aren't the ones the owner agreed to.
+- Each item on the new main server becomes an episode of its own. A TV and a 4K copy with the same card each get a copy of
+  it (`_copy`), so both stay sent and can be restored.
+- The first sync afterwards finds nothing new, so it lays out nothing. Every other server is held.
+- `servers/finish.py` is the "Finish switching" list on the page.
 
 ## Send, restore, check
 
@@ -40,5 +75,5 @@ testenv/servers.sh up       # if they aren't running
 testenv/servers.sh check
 ```
 
-It builds this checkout, sends a card to each test server and restores it. `check home` does that on the owner's own servers:
+It builds this checkout, sends a card to each test server and restores it, and makes each one the main server in turn. `check home` does that on the owner's own servers:
 only when they ask for it. Never run `claim-tofa` or `forget-tofa` for them: each claim adds a server to their Tofa account.

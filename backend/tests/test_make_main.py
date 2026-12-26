@@ -1,12 +1,15 @@
 """Make main: another server becomes the main one, and the main one becomes another server. Cards, originals and what was
 sent are kept for each."""
 
+import shutil
+
 import pytest
 from adding import add_server
 from fakejellyfin import TOKEN as JELLYFIN_TOKEN
 from fakejellyfin import FakeJellyfin, gid
 from fakeplex import TOKEN as PLEX_TOKEN
 from fakeplex import FakePlex, jpeg
+from faketofa import SERVER_ID as TOFA_ID
 from faketofa import TOKEN as TOFA_TOKEN
 from faketofa import FakeTofa, uid
 from test_several_servers import client  # noqa: F401
@@ -475,3 +478,119 @@ def test_two_copies_on_both_sides_keep_both_cards(owner):
         owner.post(f"/api/cards/{cards['TV Shows 4K']}/restore")
         _drain()
         assert tofa.episode(uid(301))["uploads"] == [], "its own picture, not the card that was there in between"
+
+
+# -- Finish switching ------------------------------------------------------------------------
+
+
+def _finish(client):  # noqa: F811
+    left = client.get("/api/servers").json()["finish"]
+    assert client.get("/api/status").json()["finish_switching"] == (left is not None)
+    return None if left is None else {i["id"]: i["done"] for i in left["items"]}
+
+
+def _looks_right(client, kind):  # noqa: F811
+    assert client.put(f"/api/servers/{_other(client, kind)['id']}", json={"checked": True}).status_code == 200
+
+
+def test_mappings_are_left_until_every_server_was_checked(owner, plex, tofa):
+    assert _finish(owner) is None
+    with FakeJellyfin() as jellyfin:
+        add_server(owner, "/api/servers/jellyfin/api-key", {"base_url": jellyfin.url, "api_key": JELLYFIN_TOKEN})
+        owner.post("/api/sync")
+        assert _make_main(owner, "tofa").status_code == 200
+        assert _finish(owner) == {"mappings": False}, "no media folder and no webhook"
+        left = owner.get("/api/servers").json()["finish"]
+        assert (left["old"], sorted(left["to_check"]), left["others"]) == ("Fake Plex", ["Fake Jellyfin", "Fake Plex"], 2)
+        _looks_right(owner, "plex")
+        assert _finish(owner) == {"mappings": False}
+        assert owner.delete(f"/api/servers/{_other(owner, 'jellyfin')['id']}").status_code == 200
+        assert _finish(owner) is None
+
+    # A mapping to check for another reason later isn't part of switching.
+    from app import servers
+    from app.db import session_scope
+    from app.models import MediaServer
+
+    with session_scope() as db:
+        servers.hold_sending(db, db.query(MediaServer).filter(MediaServer.role == "extra").one())
+    assert _finish(owner) is None
+
+
+def test_webhook_is_left_until_the_new_main_server_calls(owner, plex, tofa):
+    state = owner.put("/api/settings/plex-webhook", json={"on": True}).json()
+    _make_main(owner, "tofa")
+    assert _finish(owner) == {"webhook": False, "mappings": False}
+
+    def call(server_id):
+        body = {"data": {"sample": True}, "event": "episode.imported", "server": {"id": server_id, "name": "tofa"}, "version": 2}
+        assert owner.post(f"/api/servers/webhook?code={state['code']}", json=body).status_code == 200
+
+    old = {"event": "library.new", "Metadata": {"type": "episode", "title": "Riptide"}}
+    owner.post(f"/api/plex/webhook?code={state['code']}", json=old)
+    call("another-tofa")
+    assert _finish(owner)["webhook"] is False
+    call(TOFA_ID)
+    assert _finish(owner) == {"webhook": True, "mappings": False}
+    _looks_right(owner, "plex")
+    assert _finish(owner) is None
+
+
+def test_webhook_can_be_dismissed(owner, plex, tofa):
+    owner.put("/api/settings/plex-webhook", json={"on": True})
+    _make_main(owner, "tofa")
+    _looks_right(owner, "plex")
+    assert owner.post("/api/servers/finish/mappings/dismiss").status_code == 422
+    assert owner.post("/api/servers/finish/webhook/dismiss").json() == {"finish": None}
+    assert _finish(owner) is None
+
+
+@pytest.fixture
+def media_folder(owner, tmp_path, monkeypatch):
+    from app.config import get_settings
+
+    root = tmp_path / "videos"
+    root.mkdir()
+    monkeypatch.setenv("FRAMETXT_MEDIA", str(root))
+    get_settings.cache_clear()
+    yield root
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+def _video(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"video")
+
+
+def test_media_folder_is_found_by_itself(owner, plex, tofa, media_folder):
+    for show in ("Harbor Lights", "The Quiet Year"):
+        _video(media_folder / show / "Season 01" / f"{show} - S01E01.mkv")
+    _make_main(owner, "tofa")
+    assert _finish(owner) == {"media": True, "mappings": False}
+    assert owner.get("/api/servers").json()["finish"]["media_path"] == _servers(owner)[0]["media_path"] == "/media/tv"
+
+
+def test_media_folder_is_left_until_its_videos_are_there(owner, plex, tofa, media_folder):
+    _video(media_folder / "other.mkv")
+    _make_main(owner, "tofa")
+    assert _finish(owner) == {"media": False, "mappings": False}
+    owner.post("/api/sync")
+    assert _finish(owner)["media"] is False
+    for show in ("Harbor Lights", "The Quiet Year"):
+        _video(media_folder / "Series" / show / "Season 01" / f"{show} - S01E01.mkv")
+    main = _servers(owner)[0]
+    assert owner.put(f"/api/servers/{main['id']}", json={"media_path": "/media/tv/nope"}).status_code == 200
+    assert _finish(owner)["media"] is False
+    assert owner.put("/api/settings/media", json={"plex_prefix": None}).status_code == 200
+    owner.post("/api/sync")
+    assert _finish(owner)["media"] is False, "the videos are in a folder the paths there don't have"
+    shutil.move(media_folder / "Series" / "Harbor Lights", media_folder / "Harbor Lights")
+    shutil.move(media_folder / "Series" / "The Quiet Year", media_folder / "The Quiet Year")
+    owner.post("/api/sync")
+    assert _finish(owner) == {"media": True, "mappings": False}
+
+
+def test_whats_left_isnt_in_a_settings_file(owner, plex, tofa):
+    _make_main(owner, "tofa")
+    assert "finish_switching" not in owner.post("/api/data/export", json={}).text

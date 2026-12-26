@@ -50,7 +50,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         page: (p) => <PlexSettings {...p} />,
         dot: (status) => {
           const held = status?.extras.filter((s) => s.held).map((s) => s.name) ?? [];
-          return held.length ? { state: "warning", label: `Check the library mapping of ${held.join(" and ")}` } : null;
+          if (held.length) return { state: "warning", label: `Check the library mapping of ${held.join(" and ")}` };
+          return status?.finish_switching ? { state: "warning", label: `Finish switching to ${status.server?.name}` } : null;
         },
       },
       {

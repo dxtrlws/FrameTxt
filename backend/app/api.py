@@ -32,7 +32,7 @@ from .db import get_db
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show, utcnow
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
-from .servers import links
+from .servers import finish, links
 from .servers.base import ServerError
 from .servers.plex import PlexServerClient
 from .titles import waiting_among
@@ -130,6 +130,7 @@ def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
         "extras": [
             {"id": s.id, "kind": s.kind, "label": servers.label(s.kind), "name": s.name, "held": s.held} for s in servers.extra_servers(db)
         ],
+        "finish_switching": finish.left(db),
         "libraries_total": len(libs),
         "libraries_enabled": len(enabled),
         "setup_complete": server is not None and bool(enabled),

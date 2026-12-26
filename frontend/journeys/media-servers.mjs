@@ -1,5 +1,5 @@
 import { makeAccount, PASSWORD } from "./steps/account.mjs";
-import { connectPlex, layOut, TOFA_KEY } from "./steps/servers.mjs";
+import { connectPlex, layOut, send, TOFA_KEY } from "./steps/servers.mjs";
 
 /** Settings → Media servers: every server with its logo and its own libraries, and changing one. */
 export default async function mediaServers(t) {
@@ -90,6 +90,7 @@ export default async function mediaServers(t) {
   await main.getByRole("button", { name: "Cancel" }).click();
 
   // Make main: says what happens to the cards first, and asks for the password.
+  await send(t, "PUT", "/api/settings/plex-webhook", { on: true });
   await page.getByRole("button", { name: "Edit Attic" }).click();
   await attic.getByRole("button", { name: "Make main" }).click();
   const ask = page.getByRole("alertdialog", { name: "Make Attic your main server?" });
@@ -104,9 +105,14 @@ export default async function mediaServers(t) {
 
   // The old main server stays, and waits until its mapping is checked.
   await expect(page.getByText("Check mapping")).toBeVisible();
+  const left = page.getByRole("region", { name: "Finish switching to Attic" });
+  await expect(left.getByText("0 of 2 done")).toBeVisible();
   await page.getByRole("button", { name: "Edit Fake Plex" }).click();
   await expect(main.getByText("Your main server changed")).toBeVisible();
   await main.getByRole("button", { name: "Looks right" }).click();
   await expect(main).toBeHidden();
   await expect(page.getByText("Check mapping")).toBeHidden();
+  await expect(left.getByText("1 of 2 done")).toBeVisible();
+  await left.getByRole("button", { name: "Dismiss" }).click();
+  await expect(left).toBeHidden();
 }
