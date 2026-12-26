@@ -104,6 +104,10 @@ function describe(e: EventRow): { title: string; note?: string } {
         title: `Changed ${d.title} on ${d.server}`,
         note: d.enabled === false ? "Gets no cards" : `Gets cards from ${d.source ?? "any library"}`,
       };
+    case "server_mapping_needs_check":
+      return { title: `Check ${d.name}'s library mapping`, note: "Nothing is sent there until you do." };
+    case "server_mapping_checked":
+      return { title: `Checked ${d.name}'s library mapping` };
     case "library_removed_in_plex":
       return { title: `${d.title} no longer exists in ${server().label}` };
     case "card_laid_out":

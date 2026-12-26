@@ -96,6 +96,8 @@ const SERVER_STATE: Record<OtherState, { text: string; tone: string }> = {
 function stateText(o: CardOnServer, version: number | null): string {
   const st = stateOf(o, version);
   if (st === "covered") return `gets the ${o.covered_by} card`;
+  if (o.off) return "not updated there any more";
+  if (o.held && (st === "unsent" || st === "old" || st === "failed")) return "waits until you check its library mapping";
   return o.copies > 1 ? `${SERVER_STATE[st].text} (${o.copies} copies)` : SERVER_STATE[st].text;
 }
 
@@ -694,7 +696,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const onPlex = detail.card.applied_version_id != null;
   const others = detail.card.servers ?? [];
   // Another server still needs this version (added later, a failed send, or replaced there)
-  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && o.state !== "sent" && o.state !== "kept" && o.state !== "artist");
+  const othersNeed = status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && others.some((o) => o.found && !o.off && !o.held && !["sent", "kept", "artist"].includes(stateOf(o, detail.card.current_version_id)));
   const canSend = status === "approved" || ((status === "stale" || status === "taken_over") && onPlex) || othersNeed;
   const change = detail.card.plex_change;
   // Not on the main server any more, but another one still has FrameTxt's card (a problem there, or an artist's card came back here)
@@ -866,17 +868,17 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           {others.map((o) => (
             <span key={o.server_id} className={cx(SERVER_STATE[stateOf(o, detail.card.current_version_id)].tone)}>
               <b className="font-semibold text-text">{o.name}</b> · {stateText(o, detail.card.current_version_id)}
-              {(o.state === "stale" || o.state === "taken_over") && onPlex && (
+              {(o.state === "stale" || o.state === "taken_over") && !o.off && onPlex && (
                 <button type="button" onClick={() => keepTheirs(o)} disabled={!!working || !!busy} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Keep the picture ${o.name} shows now and stop sending this card there`}>
                   Keep theirs
                 </button>
               )}
-              {o.state === "artist" && status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && (
+              {o.state === "artist" && !o.off && !o.held && status === "applied" && detail.card.applied_version_id === detail.card.current_version_id && (
                 <button type="button" onClick={() => useOursThere(o)} disabled={!!working || !!busy || dirty} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Replace the artist's card on ${o.name}`}>
                   Use FrameTxt's card
                 </button>
               )}
-              {o.state === "kept" && onPlex && !choice && (
+              {o.state === "kept" && !o.off && !o.held && onPlex && !choice && (
                 <button type="button" onClick={() => sendOursAgain(o)} disabled={!!working || !!busy || dirty} className="ml-2 font-semibold text-text hover:underline disabled:opacity-50" title={`Put this card back on ${o.name}`}>
                   Send ours again
                 </button>

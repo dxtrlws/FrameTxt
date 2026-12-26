@@ -30,10 +30,12 @@ __all__ = [
     "current_server",
     "extra_servers",
     "find_extra",
+    "hold_sending",
     "is_switch",
     "keep_libraries",
     "label",
     "main_library",
+    "mapping_checked",
     "media_path",
     "refresh_libraries",
     "replacing",
@@ -306,7 +308,26 @@ def _lose_sources(db: Session, main_libraries: list[int]) -> None:
     and never falls back to any library by itself."""
     for lib in db.scalars(select(Library).where(Library.source_id.in_(main_libraries))):
         lib.source_id, lib.source_lost = None, True
+        if lib.enabled:
+            hold_sending(db, lib.server)
     db.flush()
+
+
+def hold_sending(db: Session, server: MediaServer) -> None:
+    """Nothing is sent to this other server until its library mapping is checked."""
+    if not server.held:
+        server.mapping_check = "needed"
+        events.log(db, "plex_server", "server_mapping_needs_check", server.id, name=server.name)
+
+
+def mapping_checked(db: Session, server: MediaServer) -> list[str]:
+    """The owner looked at the mapping: cards can go there again. The ones that waited are for Send in Settings, so the next
+    sync sends none by itself. Not while a library that's on has lost its main library: returns those."""
+    lost = list(db.scalars(select(Library.title).where(Library.server_id == server.id, Library.enabled.is_(True), Library.source_lost.is_(True))))
+    if server.held and not lost:
+        server.mapping_check = "done"
+        events.log(db, "plex_server", "server_mapping_checked", server.id, name=server.name)
+    return lost
 
 
 def replace_message(gone: dict, new_label: str) -> str:

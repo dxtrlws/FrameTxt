@@ -53,6 +53,7 @@ KEPT = "kept"
 ARTIST = "artist"
 ARTIST_ACTION = "artist_on_server"
 _ON = EpisodeLink.off.is_(False)  # its library there gets these cards (`settle_off`)
+_GETS_CARDS = and_(MediaServer.role == "extra", MediaServer.mapping_check != "needed")  # not held until its mapping is checked
 CHANGE_ACTIONS = ("plex_changed", "plex_taken_over")  # same names as plex_apply's, with server_id in the details
 
 
@@ -293,7 +294,10 @@ def update_links(db: Session, server: MediaServer, catalog: switch.Catalog) -> d
 
     Also keeps the server's list of shows with cards that weren't found, and why (`missing_list`)."""
     stamp = utcnow()
-    first = server.last_sync_at is None  # the first read of a server sends nothing by itself ("Send N cards" does)
+    # The first read of a server, or after its mapping was checked, sends nothing by itself ("Send N cards" does)
+    first = server.last_sync_at is None or server.mapping_check != ""
+    if server.mapping_check == "done":
+        server.mapping_check = ""
     there = _Catalog(catalog)
     by_hand = hand_matches(db, server.id)
     main = current_server(db)
@@ -401,6 +405,8 @@ def send_late(server_id: int, name: str, episode_ids: list[int]) -> int:
     from ..worker import enqueue_apply
 
     with session_scope() as db:
+        if (server := db.get(MediaServer, server_id)) is None or server.held:
+            return 0
         cards = late_cards(db, server_id, episode_ids)
         if not cards:
             return 0
@@ -548,7 +554,7 @@ def to_send(db: Session, episode_id: int, version_id: int, by_hand: bool, server
     ids = []
     stmt = (
         select(EpisodeLink).join(MediaServer, MediaServer.id == EpisodeLink.server_id)
-        .where(EpisodeLink.episode_id == episode_id, MediaServer.role == "extra", _ON).order_by(EpisodeLink.server_id)
+        .where(EpisodeLink.episode_id == episode_id, _GETS_CARDS, _ON).order_by(EpisodeLink.server_id)
     )
     if server_id is not None:
         stmt = stmt.where(EpisodeLink.server_id == server_id)
@@ -1199,7 +1205,9 @@ def settled_status(db: Session, card: Card, was: str) -> str:
 # -- for the app ---------------------------------------------------------------------------
 
 
-_NEEDS = and_(_ON, or_(EpisodeLink.state.in_(("", "failed")), and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None))))
+# It has a card there, but not the one that's on the main server now: another copy's, or an older version
+_BEHIND = and_(EpisodeLink.state == "sent", or_(EpisodeLink.sent_version_id.is_(None), EpisodeLink.sent_version_id != Card.applied_version_id))
+_NEEDS = and_(_ON, or_(EpisodeLink.state.in_(("", "failed")), _BEHIND))
 _WORST = {"failed": 0, "taken_over": 1, "stale": 2, "": 3, KEPT: 4, ARTIST: 4, "sent": 5}
 
 
@@ -1244,6 +1252,7 @@ def _state_row(server: MediaServer, mine: list[EpisodeLink], covered_by: str | N
         "name": server.name,
         "kind": server.kind,
         "found": link is not None,
+        "held": server.held,  # nothing is sent there until its library mapping is checked
         "copies": len(mine),
         "off": off,  # a card stayed there, but its library doesn't get this one's cards (any more)
         "covered_by": None if mine else covered_by,
@@ -1291,7 +1300,7 @@ def show_states(db: Session, show: Show, episodes: list[Episode]) -> tuple[list[
         ]
         for ep in episodes
     }
-    return [{"server_id": s.id, "name": s.name, "kind": s.kind, "show_found": s.id in found} for s in servers], by_ep
+    return [{"server_id": s.id, "name": s.name, "kind": s.kind, "held": s.held, "show_found": s.id in found} for s in servers], by_ep
 
 
 def main_states(db: Session, cards: list[Card], cover: aura.Cover) -> dict[int, dict]:
@@ -1407,9 +1416,9 @@ def has_unsent(db: Session, episode_id: int, by_hand: bool) -> bool:
     states = ("", "failed", "stale", "taken_over", ARTIST) if by_hand else ("", "failed", "stale")
     return db.scalar(
         select(EpisodeLink.id).join(MediaServer, MediaServer.id == EpisodeLink.server_id)
+        .join(Card, Card.episode_id == EpisodeLink.episode_id)
         .where(
-            EpisodeLink.episode_id == episode_id, MediaServer.role == "extra", _ON,
-            or_(EpisodeLink.state.in_(states), and_(EpisodeLink.state == "sent", EpisodeLink.sent_version_id.is_(None))),
+            EpisodeLink.episode_id == episode_id, _GETS_CARDS, _ON, or_(EpisodeLink.state.in_(states), _BEHIND),
         ).limit(1)
     ) is not None
 

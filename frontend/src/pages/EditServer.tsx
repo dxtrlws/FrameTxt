@@ -108,12 +108,16 @@ export function EditServer({
     setBusy(null);
   };
 
+  // "Looks right" was pressed, not Save: also after the question about replacing cards.
+  const looksRight = useRef(false);
+  const lost = server.libraries.filter((l) => l.source_lost && (mapping[l.id]?.enabled ?? l.enabled) && mapping[l.id]?.source_id === undefined);
+
   /** `replace`: how many cards on this server the owner agreed to replace. */
   const save = async (replace?: number) => {
-    if (!changed) return onClose();
+    if (!changed && !looksRight.current) return onClose();
     setBusy("save");
     edited();
-    const body = { ...(renamed ? { name } : {}), ...(repathed ? { media_path: mediaPath } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}), ...(replace ? { replace } : {}) };
+    const body = { ...(renamed ? { name } : {}), ...(repathed ? { media_path: mediaPath } : {}), ...(changedLibs.length ? { libraries: changedLibs } : {}), ...(replace ? { replace } : {}), ...(looksRight.current ? { checked: true } : {}) };
     try {
       const r = signingIn
         ? await api.put<{ server: MediaServerRow }>(`/api/servers/${server.id}/connection`, { ...body, ...connection, password })
@@ -141,6 +145,7 @@ export function EditServer({
     <form
       onSubmit={(e: FormEvent) => {
         e.preventDefault();
+        looksRight.current = false;
         save();
       }}
       aria-label={`Edit ${server.name}`}
@@ -174,6 +179,7 @@ export function EditServer({
           <span className="flex items-center gap-2.5 text-[15px] leading-5 font-semibold">
             <span className="truncate">{server.name}</span>
             {server.role === "main" && <MainBadge />}
+            {server.held && <CheckBadge />}
           </span>
           <span className="truncate font-mono text-xs text-muted">{server.base_url}</span>
           <span role="status" className="text-[13px] leading-[18px] text-muted">
@@ -293,6 +299,31 @@ export function EditServer({
         />
       )}
 
+      {server.held && (
+        <div className="px-5 pt-4 pb-1">
+          <div className="flex flex-wrap items-center gap-4 rounded-xl bg-stale/[0.12] px-4 py-3.5">
+            <p className="min-w-0 flex-1 basis-60 text-[13px] leading-[19px] text-stale-soft">
+              {lost.length > 0
+                ? `The library ${lost.map((l) => l.title).join(" and ")} got cards from is gone. Choose where cards come from now and save. Nothing is sent to ${server.name} until you do.`
+                : `Check where each library gets its cards from. Nothing is sent to ${server.name} until you do.`}
+            </p>
+            {!lost.length && (
+              <Button
+                type="button"
+                variant="primary"
+                disabled={!!busy || incomplete || (signingIn && !password)}
+                onClick={() => {
+                  looksRight.current = true;
+                  save();
+                }}
+              >
+                Looks right
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {server.role !== "main" && server.libraries.length > 0 && (
         <LibraryMapping
           name={server.name}
@@ -340,6 +371,11 @@ export function EditServer({
 
 export function MainBadge() {
   return <span className="shrink-0 rounded-full border border-edge px-[9px] py-0.5 text-xs leading-4 font-normal text-muted">Main</span>;
+}
+
+/** Nothing is sent to this server until its library mapping is checked. */
+export function CheckBadge() {
+  return <span className="shrink-0 rounded-full border border-stale/60 px-[9px] py-0.5 text-xs leading-4 font-semibold text-stale">Check mapping</span>;
 }
 
 function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
@@ -679,7 +715,7 @@ function WhyThisOne({
   return (
     <div className="flex flex-col gap-1 text-xs">
       {lost ? (
-        <span className="text-stale">Its library on the main server is gone. It gets no cards until you choose.</span>
+        <span className="text-stale">Its library on the main server is gone</span>
       ) : !lib.show_count || !lib.matches ? null : source !== null ? (
         <span className={lib.matches[source] ? "text-approved" : "text-stale"}>{count(source)}</span>
       ) : (

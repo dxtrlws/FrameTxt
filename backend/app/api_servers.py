@@ -214,6 +214,7 @@ def server_out(db: Session, server: MediaServer) -> dict[str, Any]:
     if server.role == "main":
         out["media_path"] = server.media_path
     else:
+        out["held"] = server.held
         out["counts"] = links.server_counts(db, server.id)
         out["sync"] = links.sync_note(db, server.id)
     return out
@@ -382,6 +383,8 @@ def send_missing(server_id: int, body: SendTo | None = None, db: Session = Depen
     With `episode_id` or `show_id`: only that card or that show's cards, and only to this server (also the
     ones replaced there)."""
     server = _extra(db, server_id)
+    if server.held:
+        raise HTTPException(409, f"Check {server.name}'s library mapping first, in Settings → Media servers")
     if body is None or (body.episode_id is None and body.show_id is None):
         return worker.enqueue_apply(db, links.cards_to_send(db, server_id))
     stmt = select(Card).join(Episode, Episode.id == Card.episode_id)

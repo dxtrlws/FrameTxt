@@ -263,6 +263,7 @@ def test_a_main_library_that_goes_away(client, plex, tofa):  # noqa: F811
 
     _map(client, four_k={"source_id": None})
     client.post("/api/sync")
+    client.post(f"/api/servers/{_extra(client)['id']}/send")
     _drain()
     assert _shows(tofa, FOUR_K) == _render(client, tv)
     assert not any(x["source_lost"] for x in _extra(client)["libraries"])

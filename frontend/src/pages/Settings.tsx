@@ -48,6 +48,10 @@ const GROUPS: { name: string; sections: Section[] }[] = [
         title: "Media servers",
         subtitle: "FrameTxt reads its library from your main server and sends cards to all of them.",
         page: (p) => <PlexSettings {...p} />,
+        dot: (status) => {
+          const held = status?.extras.filter((s) => s.held).map((s) => s.name) ?? [];
+          return held.length ? { state: "warning", label: `Check the library mapping of ${held.join(" and ")}` } : null;
+        },
       },
       {
         slug: "media-servers",

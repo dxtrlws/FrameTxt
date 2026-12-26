@@ -133,7 +133,8 @@ export type Status = {
   version: string;
   server: { kind: string; label: string; can_lock: boolean; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
   /** The other servers that get every card too. */
-  extras: { id: number; kind: string; label: string; name: string }[];
+  /** `held`: nothing is sent there until its library mapping is checked. */
+  extras: { id: number; kind: string; label: string; name: string; held: boolean }[];
   libraries_total: number;
   libraries_enabled: number;
   setup_complete: boolean;
@@ -212,9 +213,11 @@ export type CardOnServer = {
   kind: string;
   found: boolean;
   copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
-  covered_by: string | null;
+  covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
   /** A card stayed there, but its library there doesn't get this one's cards any more. */
-  off: boolean; // not found itself, but another copy's card goes there (that library's)
+  off: boolean;
+  /** Nothing is sent there until its library mapping is checked. */
+  held: boolean;
   state: "" | "sent" | "stale" | "taken_over" | "kept" | "artist" | "failed"; // artist: the artist's card shows there
   artist_there: boolean | null; // whether it shows the artist's card (null: not looked at yet, or it couldn't be told)
   artist_copies: number; // how many of `copies` show the artist's card
@@ -238,6 +241,8 @@ export type MediaServerRow = {
   libraries: ServerLibrary[];
   /** The main server's: where it has the folder that's mounted at /media here. */
   media_path?: string | null;
+  /** Another server's: nothing is sent there until its library mapping is checked. */
+  held?: boolean;
   counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; artist: number; failed: number; failed_why: string | null; to_send: number };
   sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
 };
@@ -295,7 +300,7 @@ export type OnMainServer = {
 };
 
 /** Another server, on the show page: `show_found` is false when none of the show's episodes was found there. */
-export type ShowServer = { server_id: number; name: string; kind: string; show_found: boolean };
+export type ShowServer = { server_id: number; name: string; kind: string; held: boolean; show_found: boolean };
 
 /** A show's episodes by whose card they have (only with Settings → AURA on). */
 export type Coverage = { artist: number; frametxt: number; missing: number };

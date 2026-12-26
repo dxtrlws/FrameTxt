@@ -58,6 +58,7 @@ class Edit(BaseModel):
     name: str | None = Field(default=None, max_length=200)  # empty: what the server calls itself
     libraries: list[LibraryChoice] = []
     replace: int | None = None  # how many cards there the owner agreed to replace
+    checked: bool = False  # another server's mapping looks right as it is saved now
     media_path: str | None = Field(default=None, max_length=500)  # the main server's; empty takes it away
 
 
@@ -205,7 +206,12 @@ def _apply(db: Session, server: MediaServer, body: Edit) -> None:
     if server.role != "main":
         if body.media_path is not None:
             raise HTTPException(422, "Only the main server has a media folder")
-        _map_libraries(db, server, body)
+        changed = _map_libraries(db, server, body)
+        lost = servers.mapping_checked(db, server) if changed or body.checked else []
+        if lost and body.checked:
+            raise HTTPException(409, f"Choose where {' and '.join(lost)} {'gets' if len(lost) == 1 else 'get'} cards from first")
+        if changed:
+            _send_replacements(db, server, body, changed)
         return
     if any("source_id" in lib.model_fields_set for lib in body.libraries):
         raise HTTPException(422, "The main server's libraries don't get cards from another library")
@@ -217,9 +223,8 @@ def _apply(db: Session, server: MediaServer, body: Edit) -> None:
         raise HTTPException(404, str(exc)) from exc
 
 
-def _map_libraries(db: Session, server: MediaServer, body: Edit) -> None:
-    """Which libraries on another server get cards, and whose. Cards there that others take the place of are sent, once
-    the owner agreed to that many."""
+def _map_libraries(db: Session, server: MediaServer, body: Edit) -> set[str]:
+    """Which libraries on another server get cards, and whose. Returns the ones that changed, by their ids there."""
     changed: set[str] = set()
     for choice in body.libraries:
         lib = db.get(Library, choice.id)
@@ -241,8 +246,11 @@ def _map_libraries(db: Session, server: MediaServer, body: Edit) -> None:
                 db, "library", "library_mapping_changed", lib.id, title=lib.title, server=server.name, enabled=lib.enabled,
                 source=source.title if (source := db.get(Library, lib.source_id) if lib.source_id else None) else None,
             )
-    if not changed:
-        return
+    return changed
+
+
+def _send_replacements(db: Session, server: MediaServer, body: Edit, changed: set[str]) -> None:
+    """Cards there that others take the place of are sent, once the owner agreed to that many."""
     replaced = links.replace_changed(db, server, changed)
     links.settle_off(db, server.id)
     if replaced and body.replace != len(replaced):

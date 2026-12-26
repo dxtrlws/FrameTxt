@@ -4,7 +4,7 @@ import { Link } from "../router";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner } from "../ui";
 import { AddServer } from "./AddServer";
-import { EditServer } from "./EditServer";
+import { CheckBadge, EditServer } from "./EditServer";
 import { inputClass } from "./SignIn";
 
 function plural(n: number, one: string, many = `${one}s`) {
@@ -122,7 +122,10 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                 <div className="flex flex-wrap items-center gap-4 px-5 py-4">
                   <ServerLogo kind={s.kind} />
                   <div className="flex min-w-0 flex-1 basis-60 flex-col gap-[3px]">
-                    <span className="text-[15px] leading-5 font-semibold">{s.name}</span>
+                    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[15px] leading-5 font-semibold">
+                      {s.name}
+                      {s.held && <CheckBadge />}
+                    </span>
                     <span className="truncate font-mono text-xs text-muted">{s.base_url}</span>
                     {s.libraries.length > 0 && <span className="text-[13px] leading-[18px]">{libraryNames(s.libraries)}</span>}
                     <span className="text-[13px] leading-[18px] text-muted">
@@ -150,7 +153,7 @@ export function OtherServers({ mainLabel, onChanged }: { mainLabel: string; onCh
                     )}
                     {!s.sync?.error && c && c.failed > 0 && c.failed_why && <span className="text-xs leading-5 text-failed">{c.failed_why}</span>}
                   </div>
-                  {c && c.to_send > 0 && (
+                  {c && c.to_send > 0 && !s.held && (
                     <Button onClick={() => sendMissing(s)} busy={busy === s.id} title={`Send cards already on ${mainLabel} to ${s.name}`}>
                       Send {plural(c.to_send, "card")}
                     </Button>

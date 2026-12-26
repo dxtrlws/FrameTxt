@@ -128,7 +128,7 @@ def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
             "last_sync_at": iso(server.last_sync_at),
         },
         "extras": [
-            {"id": s.id, "kind": s.kind, "label": servers.label(s.kind), "name": s.name} for s in servers.extra_servers(db)
+            {"id": s.id, "kind": s.kind, "label": servers.label(s.kind), "name": s.name, "held": s.held} for s in servers.extra_servers(db)
         ],
         "libraries_total": len(libs),
         "libraries_enabled": len(enabled),

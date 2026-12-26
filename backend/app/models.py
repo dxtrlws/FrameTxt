@@ -71,10 +71,18 @@ class MediaServer(Base):
     server_uid: Mapped[str | None] = mapped_column(String(100))  # the server's own id (Plex: machine identifier)
     version: Mapped[str | None] = mapped_column(String(50))
     media_path: Mapped[str | None] = mapped_column(String(500))  # where it has the folder that's mounted at /media here
+    # Another server's: "needed" while its library mapping waits for the owner to look at it (nothing is sent there until
+    # then), "done" once they have, until the next sync has read it (that one sends nothing there by itself), else "".
+    mapping_check: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     libraries: Mapped[list[Library]] = relationship(back_populates="server", cascade="all, delete-orphan", passive_deletes=True)
+
+    @property
+    def held(self) -> bool:
+        """Nothing is sent there until its library mapping is checked."""
+        return self.role != "main" and self.mapping_check == "needed"
 
     # Not stored: what connecting this server kept from the one it replaced (servers.save_server).
     switched = None
