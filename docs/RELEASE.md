@@ -7,7 +7,7 @@ the minor version and `latest`.
 ## Checklist
 
 1. **On `main`, everything merged,** each feature branch reviewed (`code-review` skill) before it was. `git pull` and check
-   `docs/STATUS.md` is current.
+   `docs/STATUS.md` is current, with a line for the release in `docs/local/history.md`.
 2. **Checks pass locally:** `scripts/check.sh`
 3. **Version:** set `__version__` in `backend/app/__init__.py` and `version` in `frontend/package.json`
    (and the two `version` lines at the top of `frontend/package-lock.json`) to the new version (e.g. `1.0.0`).

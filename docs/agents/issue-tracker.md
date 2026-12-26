@@ -4,7 +4,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 ## This repo is public
 
-Every issue and comment is visible to anyone. Never copy in contents from the gitignored notes (`docs/STATUS.md`, `docs/*-Plan.md`, `docs/SecurityAudit-*.md`), secrets, or details of an unfixed security problem. Raise those with the user instead.
+Every issue and comment is visible to anyone. Never copy in contents from the gitignored notes (`docs/STATUS.md`, `docs/local/`, `docs/*-Plan.md`, `docs/SecurityAudit-*.md`), secrets, or details of an unfixed security problem. Raise those with the user instead.
 
 ## Conventions
 

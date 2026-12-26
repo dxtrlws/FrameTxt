@@ -2,8 +2,9 @@
 
 Self-hosted Docker app that adds designed episode-title text to Plex per-episode thumbnails.
 Owner: Dexter. Read `docs/STATUS.md` (where things stand) and `docs/FrameTxt-Plan.md`
-(architecture and the locked decisions table) before changing behaviour. Git ignores both: `.worktreeinclude` copies them
-into a new worktree, and the real ones are in the main checkout, so `STATUS.md` changes go there.
+(architecture and the locked decisions table) before changing behaviour. `docs/local/` has the longer notes `STATUS.md` links
+to (history, what's still to test, designs, drafts that can't be public yet). Git ignores all of these: `.worktreeinclude`
+copies them into a new worktree, and the real ones are in the main checkout, so changes to them go there.
 
 ## Layout
 
