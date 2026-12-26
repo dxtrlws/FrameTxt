@@ -2,7 +2,7 @@
 
 It holds what Settings → About shows, the settings (secret ones left out), the media servers and AI models without
 their tokens and keys, and the app log. Every secret FrameTxt keeps (TMDB key, Plex tokens, AI keys, the webhook
-code) is also taken out of any text where it turns up, and so is anything that looks like a token in a web address.
+code) is also taken out of any text where it turns up, and so is a login or anything that looks like a token in a web address.
 Nothing is sent anywhere: the zip is downloaded by the person, who decides what to do with it."""
 
 from __future__ import annotations
@@ -18,7 +18,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import __version__, about, applog, crypto, notify
+from . import (
+    __version__,
+    about,
+    addresses,
+    applog,
+    crypto,
+    data_io,
+    notify,
+    settings_store,
+)
 from .models import AIModel, MediaServer, Setting
 
 log = logging.getLogger("frametxt")
@@ -65,9 +74,11 @@ def secrets(db: Session) -> list[str]:
     except crypto.SecretUnreadable:
         pass
     for server in db.scalars(select(MediaServer)):
-        found.add(_plain(server.token) or "")
+        found |= {_plain(server.token) or "", *addresses.passwords(server.base_url)}
     for model in db.scalars(select(AIModel)):
-        found.add(_plain(model.api_key) or "")
+        found |= {_plain(model.api_key) or "", *addresses.passwords(model.base_url or "")}
+    for key in data_io.ADDRESS_KEYS:
+        found |= addresses.passwords(settings_store.get(db, key) or "")
     return sorted((s for s in found if len(s) >= MIN_SECRET), key=len, reverse=True)
 
 
@@ -76,21 +87,26 @@ def redact(text: str, values: list[str]) -> str:
         text = text.replace(value, HIDDEN)
     for pattern, repl in _PATTERNS:
         text = pattern.sub(repl, text)
-    return text
+    return addresses.hide(text)
 
 
 def _settings(db: Session) -> dict[str, Any]:
-    return {row.key: HIDDEN if row.encrypted else row.value for row in db.scalars(select(Setting).order_by(Setting.key))}
+    def out(row: Setting) -> str | None:
+        if row.encrypted:
+            return HIDDEN
+        return addresses.shown(row.value) if row.value and row.key in data_io.ADDRESS_KEYS else row.value
+
+    return {row.key: out(row) for row in db.scalars(select(Setting).order_by(Setting.key))}
 
 
 def _servers(db: Session) -> dict[str, Any]:
     return {
         "media_servers": [
-            {"kind": s.kind, "role": s.role, "name": s.name, "base_url": s.base_url, "version": s.version}
+            {"kind": s.kind, "role": s.role, "name": s.name, "base_url": addresses.shown(s.base_url), "version": s.version}
             for s in db.scalars(select(MediaServer).order_by(MediaServer.id))
         ],
         "ai_models": [
-            {"name": m.name, "provider": m.provider, "base_url": m.base_url, "model": m.model,
+            {"name": m.name, "provider": m.provider, "base_url": addresses.shown(m.base_url or "") or None, "model": m.model,
              "supports_vision": m.supports_vision, "is_default": m.is_default, "has_key": bool(m.api_key)}
             for m in db.scalars(select(AIModel).order_by(AIModel.id))
         ],

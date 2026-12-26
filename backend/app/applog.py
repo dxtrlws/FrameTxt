@@ -13,6 +13,7 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from . import addresses
 from .config import get_settings
 
 FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -23,6 +24,17 @@ LEVELS = {"debug": 10, "info": 20, "warning": 30, "error": 40}
 QUIET = ("uvicorn.access",)
 
 _LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}) (DEBUG|INFO|WARNING|ERROR|CRITICAL) ([^:\s]+): (.*)$")
+
+
+class _Formatter(logging.Formatter):
+    """Another formatter's lines, without the logins in addresses."""
+
+    def __init__(self, inner: logging.Formatter | None = None) -> None:
+        super().__init__()
+        self._inner = inner or logging.Formatter(FORMAT)
+
+    def format(self, record: logging.LogRecord) -> str:
+        return addresses.hide(self._inner.format(record))
 
 
 class _Quiet(logging.Filter):
@@ -40,9 +52,12 @@ def configure() -> None:
     root.setLevel(os.environ.get("FRAMETXT_LOG_LEVEL", "INFO").upper())
     if not any(getattr(h, "_frametxt", "") == "console" for h in root.handlers):
         console = logging.StreamHandler()
-        console.setFormatter(logging.Formatter(FORMAT))
+        console.setFormatter(_Formatter())
         console._frametxt = "console"  # type: ignore[attr-defined]
         root.addHandler(console)
+    for h in logging.getLogger("uvicorn").handlers:  # its own way to docker logs, tracebacks included
+        if not isinstance(h.formatter, _Formatter):
+            h.setFormatter(_Formatter(h.formatter))
 
 
 def start_file() -> Path | None:
@@ -59,7 +74,7 @@ def start_file() -> Path | None:
     except OSError as exc:
         logging.getLogger("frametxt").warning("Can't write the log file %s: %s", path, exc)
         return None
-    handler.setFormatter(logging.Formatter(FORMAT))
+    handler.setFormatter(_Formatter())
     handler.addFilter(_Quiet())
     handler._frametxt = "file"  # type: ignore[attr-defined]
     root.addHandler(handler)
@@ -71,6 +86,11 @@ def files() -> list[Path]:
     path = log_path()
     rotated = [path.with_name(f"{path.name}.{i}") for i in range(BACKUPS, 0, -1)]
     return [p for p in [*rotated, path] if p.exists()]
+
+
+def _text(path: Path) -> str:
+    """Older versions wrote addresses with the login in them."""
+    return addresses.hide(path.read_text(encoding="utf-8", errors="replace"))
 
 
 def _iso(ts: str) -> str:
@@ -85,7 +105,7 @@ def _iso(ts: str) -> str:
 def _entries(path: Path) -> list[dict]:
     out: list[dict] = []
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _text(path)
     except OSError:
         return out
     for line in text.splitlines():
@@ -119,7 +139,7 @@ def full_text() -> str:
     parts = []
     for path in files():
         try:
-            parts.append(path.read_text(encoding="utf-8", errors="replace"))
+            parts.append(_text(path))
         except OSError:
             continue
     return "".join(parts)

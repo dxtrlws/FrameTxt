@@ -30,6 +30,7 @@ from urllib.parse import urlencode
 
 import requests
 
+from ..addresses import shown
 from .base import (
     Capabilities,
     EpisodeInfo,
@@ -82,7 +83,7 @@ def _request(
     try:
         resp = session.request(method, url, timeout=timeout, **kw)
     except requests.RequestException as exc:
-        server = "/".join(url.split("/", 3)[:3])
+        server = "/".join(shown(url).split("/", 3)[:3])
         raise TofaError(f"Can't reach Tofa at {server}: {exc.__class__.__name__}", kind="unreachable") from exc
     if resp.status_code == 401:
         raise TofaError("Tofa refused the API key (401)", status=401, kind="unauthorized")

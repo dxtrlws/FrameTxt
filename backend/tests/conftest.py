@@ -53,6 +53,21 @@ def notifications_stay_here(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def reading_saves_nothing():
+    """Fails any test in which a GET route changes the database, unless it's in `reading.SAVES`."""
+    try:
+        import fastapi  # noqa: F401
+    except ImportError:
+        yield set()
+        return
+    from reading import watch
+
+    with watch() as caught:
+        yield caught
+    assert not caught, "These GET routes saved something: make them a POST, or see reading.SAVES"
+
+
+@pytest.fixture(autouse=True)
 def no_docker_desktop_lookup(monkeypatch):
     """`auth.docker_desktop_networks` asks DNS and the kernel; tests never do. A test that needs Docker Desktop
     sets `_resolve` / `_kernel_release` itself and clears the cache."""

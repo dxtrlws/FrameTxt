@@ -1,4 +1,4 @@
-# Tests, lint, typecheck, build, the pixel test and the browser tests. Runs on every pull request and every push to main,
+# Secrets, tests, lint, typecheck, build, the pixel test and the browser tests. Runs on every pull request and every push to main,
 # and the release workflow runs it before building the image.
 name: Checks
 
@@ -18,6 +18,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The same scan as the push hook (.githooks/pre-push), for a push from somewhere the hook isn't on.
+  secrets:
+    name: No keys or private files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # every commit
+      - run: python3 scripts/scan_secrets.py HEAD
+
   backend:
     name: Backend tests and lint
     runs-on: ubuntu-latest
@@ -32,7 +42,7 @@ jobs:
         working-directory: backend
         run: |
           pip install -q -r requirements-dev.txt ruff
-          ruff check app tests
+          ruff check app tests ../scripts
       - name: Tests
         working-directory: backend
         env:

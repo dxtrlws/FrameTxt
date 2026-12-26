@@ -1,6 +1,7 @@
 // Browser tests: the built web UI on the real backend, used in headless Chromium the way a person would.
 //
-//   npm run test:browser           (first time: npx playwright install chromium)
+//   npm run test:browser                         (first time: npx playwright install chromium)
+//   npm run test:browser -- saved-keys sign-in   just these
 //
 // Each .mjs file in journeys/ is one journey: a function that gets { page, base, provider, expect } and throws when something isn't right.
 // Every journey has its own FrameTxt (backend/tests/browser_server.py) with an empty data folder and no account yet, and
@@ -93,6 +94,14 @@ async function run(name, journey, browser, tmp, web) {
   }
 }
 
+const every = readdirSync(path.join(frontend, "journeys")).filter((f) => f.endsWith(".mjs")).map((f) => path.basename(f, ".mjs")).sort();
+const asked = process.argv.slice(2);
+const unknown = asked.filter((name) => !every.includes(name));
+if (unknown.length) {
+  console.error(`No such journey: ${unknown.join(", ")}. Journeys: ${every.join(", ")}`);
+  process.exit(2);
+}
+
 const tmp = mkdtempSync(path.join(tmpdir(), "frametxt-browser-"));
 const clean = () => rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
@@ -117,10 +126,9 @@ try {
     handleSIGHUP: false,
     args: ["--no-proxy-server", `--host-resolver-rules=MAP * ~NOTFOUND, ${HERE.map((h) => `EXCLUDE ${h}`).join(", ")}`],
   });
-  for (const file of readdirSync(path.join(frontend, "journeys")).filter((f) => f.endsWith(".mjs")).sort()) {
-    const name = path.basename(file, ".mjs");
+  for (const name of asked.length ? asked : every) {
     try {
-      const { default: journey } = await import(pathToFileURL(path.join(frontend, "journeys", file)).href);
+      const { default: journey } = await import(pathToFileURL(path.join(frontend, "journeys", `${name}.mjs`)).href);
       await run(name, journey, browser, tmp, web);
       console.log(` ok  ${name}`);
     } catch (e) {
@@ -128,7 +136,7 @@ try {
       console.log(`FAIL ${name}\n${e.stack}`);
     }
   }
-  console.log(failed ? `\n${failed} failed.` : "\nEvery journey works.");
+  console.log(failed ? `\n${failed} failed.` : asked.length ? "\nWorks." : "\nEvery journey works.");
 } finally {
   await browser?.close();
   clean();

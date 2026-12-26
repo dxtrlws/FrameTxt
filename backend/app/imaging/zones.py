@@ -1,7 +1,7 @@
 """The places a title may go, and how suitable each is on a given still.
 
 Only bottom-left, bottom-right, middle-left and middle-right are picked automatically;
-bottom-centre is used when a show's style asks for it (never the top). A spot is ruled out if a face, padded for hair and chin, falls inside it.
+bottom-centre is used when a show's style, the editor or AI placement asks for it (never the top). A spot is ruled out if a face, padded for hair and chin, falls inside it.
 The rest are ranked by how calm (few edges), unremarkable (low saliency) and dark
 the area is.
 """
@@ -17,7 +17,7 @@ from PIL import Image
 from .faces import Box
 
 ZONES = ("bottom_left", "bottom_right", "middle_left", "middle_right")  # the automatic layout picks from these
-ALL_ZONES = (*ZONES, "bottom_center")  # bottom_center only when the show's style (or the editor) asks for it
+ALL_ZONES = (*ZONES, "bottom_center")  # bottom_center only when the show's style, the editor or AI placement asks for it
 MARGIN_X = 0.05
 MARGIN_Y = 0.05
 BLOCK_W = 0.40

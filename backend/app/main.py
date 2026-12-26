@@ -209,7 +209,7 @@ def _mount_ui(application: FastAPI, static_dir: Path) -> None:
         application.mount("/assets", StaticFiles(directory=assets), name="ui-assets")
 
     @application.get("/{full_path:path}", include_in_schema=False)
-    async def spa(full_path: str):
+    def spa(full_path: str):
         if full_path.startswith("api/"):
             raise HTTPException(404)
         candidate = (static_dir / full_path).resolve()

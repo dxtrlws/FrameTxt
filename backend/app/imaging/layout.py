@@ -7,8 +7,7 @@ Rules (from the plan and the round 4 decisions):
   width at that size instead of shrinking. Only if even that fails (e.g. one long word in
   a wide poster font) does it shrink (to 9%, flagged), then go to three lines.
 - Label ("S02 · E05") about 4.5% of the height, letter-spaced, above the title.
-- Scrim: a soft vignette sized to the text block; a corner gradient for bright
-  bottom spots. Never a big dark area.
+- Scrim: the show's `scrim_style`, as light as it can be. Never a big dark area.
 - Title colour and font are the show's, identical on every episode. If the colour
   doesn't reach 4.5:1 contrast on a still, the scrim behind the text gets stronger
   (and a shadow is added); the colour itself never changes per episode.

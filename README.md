@@ -299,16 +299,12 @@ yourself if you want it. On Unraid, change the port mapping instead of `FRAMETXT
 ## Tests
 
 ```bash
+scripts/setup.sh                 # once: installs what the checks need, and looks for keys in what you push
 scripts/check.sh                 # everything GitHub checks, one line each
-scripts/check.sh lint backend    # only these: lint, backend, typecheck, build, pixels, browser
+scripts/check.sh lint backend    # only these: secrets, lint, backend, typecheck, build, pixels, browser
 ```
 
-This runs on macOS or Linux (on Windows, use WSL) and needs the setup under **Develop without Docker**, plus:
-
-```bash
-backend/.venv/bin/pip install ruff
-(cd frontend && npx playwright install chromium)    # for pixels and browser
-```
+This runs on macOS or Linux (on Windows, use WSL) and needs Python 3.12+ and Node 20+.
 
 `pixels` checks that the editor's preview matches the finished card, and `browser` uses the web UI the way a person would.
 
@@ -362,7 +358,7 @@ backend/app/migrations/  database schema versions (applied on start)
 backend/tests/        pytest suite with fake media servers
 frontend/src/         React + Tailwind web UI; src/card is the browser copy of the renderer
 docker/               container start script, Unraid template
-scripts/              check.sh, which runs every check
+scripts/              setup.sh, check.sh (every check) and the scan for keys and private files
 testenv/              real media servers and a sign-in provider in Docker, to test with
 docs/                 developer notes (docs/dev), release checklist, README screenshots
 ```

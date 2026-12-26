@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import (
+    addresses,
     crypto,
     display,
     events,
@@ -129,7 +130,7 @@ def _model_out(m: AIModel) -> dict[str, Any]:
         "name": m.name,
         "provider": m.provider,
         "model": m.model,
-        "base_url": m.base_url,
+        "base_url": addresses.shown(m.base_url) if m.base_url else m.base_url,
         "api_key": _mask(crypto.decrypt(m.api_key)) if m.api_key else None,
         "supports_vision": m.supports_vision,
         "is_default": m.is_default,
@@ -144,11 +145,19 @@ def _saved_key(row: AIModel | None, cfg: ModelConfig) -> str | None:
     return crypto.decrypt(row.api_key)
 
 
-def _config(db: Session, body: ProbeBody | ModelBody, model: str | None = None) -> ModelConfig:
+def _config(db: Session, body: ProbeBody | ModelBody, model: str | None = None, *, row: AIModel | None = None) -> ModelConfig:
+    """What the form means. `row`: the saved model it's about, for what the form leaves out or can't show."""
     if body.provider not in PROVIDERS:
         raise HTTPException(400, f"Provider must be one of {', '.join(PROVIDERS)}")
+    model_id = getattr(body, "model_id", None)
+    if row is None and model_id:
+        row = db.get(AIModel, model_id)
     try:
-        base_url = normalize_base_url(body.provider, body.base_url)
+        base_url = addresses.kept(
+            normalize_base_url(body.provider, body.base_url), normalize_base_url(row.provider, row.base_url) if row else None
+        )
+    except addresses.BadAddress as exc:
+        raise HTTPException(400, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, "That server address doesn't look right.") from exc
     cfg = ModelConfig(
@@ -158,9 +167,7 @@ def _config(db: Session, body: ProbeBody | ModelBody, model: str | None = None) 
         api_key=body.api_key or None,
         timeout=90,
     )
-    model_id = getattr(body, "model_id", None)
-    if not cfg.api_key and model_id:
-        cfg.api_key = _saved_key(db.get(AIModel, model_id), cfg)
+    cfg.api_key = cfg.api_key or _saved_key(row, cfg)
     return cfg
 
 
@@ -224,8 +231,7 @@ def update_model(model_id: int, body: ModelBody, db: Session = Depends(get_db)) 
     row = db.get(AIModel, model_id)
     if row is None:
         raise HTTPException(404, "Model not found")
-    cfg = _config(db, body)
-    cfg.api_key = cfg.api_key or _saved_key(row, cfg)
+    cfg = _config(db, body, row=row)
     follows_model = row.name == row.model
     before = (row.provider, row.base_url, row.api_key)
     db.commit()  # nothing to hold open while the model is tested
@@ -430,7 +436,7 @@ def _local_out(db: Session) -> dict[str, Any]:
         "job": {"id": job.id, "mode": job.message if job.message in ("save", "remove") else None, "progress": job.progress}
         if job
         else None,
-        "last_job": {"error": last.error, "finished_at": last.finished_at.isoformat() if last.finished_at else None} if last else None,
+        "last_job": {"error": addresses.hide(last.error or "") or None, "finished_at": last.finished_at.isoformat() if last.finished_at else None} if last else None,
     }
 
 
