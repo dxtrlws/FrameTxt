@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -31,6 +31,7 @@ from . import (
 )
 from . import style as style_mod
 from .api_layout import card_detail
+from .body import whole_body
 from .db import get_db, session_scope
 from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
@@ -94,15 +95,14 @@ def font_library() -> dict[str, Any]:
 
 
 @router.post("/fonts/upload")
-async def upload_font(
-    request: Request, name: str = Query("", max_length=200), family: str = Query("", max_length=200)
+def upload_font(
+    data: bytes = Depends(whole_body), name: str = Query("", max_length=200), family: str = Query("", max_length=200)
 ) -> dict[str, Any]:
     """Add your own font (the .ttf/.otf file is the request body; `name` is the file's name,
     `family` the name you give it, else the one inside the font). It's saved in
     /config/fonts/uploads and can be used straight away."""
     from .fonts import MAX_FONT_BYTES, FontRejected, install_upload
 
-    data = await request.body()
     if not data:
         raise HTTPException(400, "No file was sent")
     if len(data) > MAX_FONT_BYTES:
@@ -755,10 +755,9 @@ _REJECTED = {
 
 
 @router.post("/episodes/{episode_id}/stills/upload")
-async def upload_still(episode_id: int, request: Request) -> dict[str, Any]:
+def upload_still(episode_id: int, data: bytes = Depends(whole_body)) -> dict[str, Any]:
     """Add your own still to the episode (the file is the request body). Nothing on the card
     changes until you pick it, and it's preferred when the card is laid out again."""
-    data = await request.body()
     if not data:
         raise HTTPException(400, "No file was sent")
     if len(data) > MAX_UPLOAD:

@@ -31,7 +31,8 @@ from sqlalchemy.orm import Session
 
 from . import events, servers, settings_store, sync
 from .api import iso
-from .db import get_db, session_scope
+from .body import whole_body
+from .db import get_db, session_scope, write_alone
 from .models import Library, utcnow
 from .servers import emby as emby_server
 from .servers import jellyfin as jellyfin_server
@@ -56,6 +57,7 @@ WEBHOOK_PATHS = {
 }
 
 def _code(db: Session) -> str:
+    """Made the first time Settings shows it."""
     code = settings_store.get(db, settings_store.WEBHOOK_CODE_KEY)
     if not code:
         code = secrets.token_urlsafe(18)
@@ -199,16 +201,21 @@ def _sync_soon(reason: str) -> None:
         _timer.start()
 
 
-async def _receive(request: Request, code: str) -> dict[str, Any]:
+def _right_code(code: str = Query(default="")) -> None:
+    """Comes first in both routes, so a caller without the code is turned away before its body is read."""
+    with session_scope() as db:
+        right = settings_store.get(db, settings_store.WEBHOOK_CODE_KEY)
+        # Bytes, not text: compare_digest raises TypeError on non-ASCII text (a 500 instead of a 403).
+        if not right or not secrets.compare_digest(code.encode("utf-8", "replace"), right.encode("utf-8", "replace")):
+            raise HTTPException(403, "Wrong webhook code")
+
+
+def _receive(request: Request, body: bytes) -> dict[str, Any]:
     """Always answers quickly; the sync runs in the background."""
     with session_scope() as db:
-        # Bytes, not text: compare_digest raises TypeError on non-ASCII text (a 500 instead of a 403).
-        if not secrets.compare_digest(code.encode("utf-8", "replace"), _code(db).encode("utf-8", "replace")):
-            raise HTTPException(403, "Wrong webhook code")
         on = settings_store.get(db, settings_store.WEBHOOK_ON_KEY, "0") == "1"
         server = servers.current_server(db)
         connected = server.kind if server else None
-    body = await request.body()
     try:
         hook = _parse(_payload(body, request.headers.get("content-type", "")), dict(request.headers))
     except (ValueError, UnicodeError) as exc:
@@ -221,6 +228,7 @@ async def _receive(request: Request, code: str) -> dict[str, Any]:
     else:
         action = "sync" if hook.added else "ignored"
     with session_scope() as db:
+        write_alone(db)  # calls come several at once
         last = {"at": iso(utcnow()), "kind": hook.kind, "event": hook.event, "about": hook.about, "action": action}
         settings_store.put(db, settings_store.WEBHOOK_LAST_KEY, json.dumps(last))
         if action == "sync":
@@ -230,13 +238,13 @@ async def _receive(request: Request, code: str) -> dict[str, Any]:
     return {"ok": True, "action": action}
 
 
-@router.post("/plex/webhook")
-async def plex_webhook(request: Request, code: str = Query(default="")) -> dict[str, Any]:
+@router.post("/plex/webhook", dependencies=[Depends(_right_code)])
+def plex_webhook(request: Request, body: bytes = Depends(whole_body)) -> dict[str, Any]:
     """Plex's address (kept from before Jellyfin support); takes a Jellyfin call too."""
-    return await _receive(request, code)
+    return _receive(request, body)
 
 
-@router.post("/servers/webhook")
-async def server_webhook(request: Request, code: str = Query(default="")) -> dict[str, Any]:
+@router.post("/servers/webhook", dependencies=[Depends(_right_code)])
+def server_webhook(request: Request, body: bytes = Depends(whole_body)) -> dict[str, Any]:
     """Jellyfin, Emby and Tofa's address; takes a Plex call too."""
-    return await _receive(request, code)
+    return _receive(request, body)

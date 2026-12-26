@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -16,6 +17,7 @@ from PIL import ImageFont
 from .config import get_settings
 
 log = logging.getLogger("frametxt.fonts")
+_upload_lock = threading.Lock()  # one upload at a time touches the folder
 
 FONTS_DIR = Path(os.environ.get("FRAMETXT_FONTS", str(Path(__file__).resolve().parent.parent / "fonts")))
 
@@ -295,14 +297,15 @@ def install_upload(data: bytes, filename: str = "", name: str | None = None) -> 
     weight = _style_weight(style or "")
     slug = re.sub(r"[^a-z0-9]+", "-", family.lower()).strip("-") or "font"
     folder = get_settings().config_dir / "fonts" / "uploads" / slug
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "family.txt").write_text(family)  # files are named <slug>-<weight>.<ext>
     dest = folder / f"{slug}-{weight}{ext}"
-    replaced = dest.exists()
-    for old in folder.glob(f"{slug}-{weight}.*"):  # a .ttf replacing an .otf of the same weight
-        old.unlink()
-    dest.write_bytes(data)
-    reload_fonts()
+    with _upload_lock:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "family.txt").write_text(family)  # files are named <slug>-<weight>.<ext>
+        replaced = dest.exists()
+        for old in folder.glob(f"{slug}-{weight}.*"):  # a .ttf replacing an .otf of the same weight
+            old.unlink()
+        dest.write_bytes(data)
+        reload_fonts()
     log.info("Added uploaded font %s %s (%s) from %s", family, style, weight, filename or "upload")
     return InstalledFont(family=family, weight=weight, replaced=replaced)
 

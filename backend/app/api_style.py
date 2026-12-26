@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel
@@ -29,6 +29,7 @@ from . import (
 )
 from . import style as style_mod
 from .ai.providers import AIError
+from .body import whole_body
 from .config import get_settings
 from .db import get_db
 from .fonts import get_registry
@@ -123,12 +124,11 @@ def get_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/shows/{show_id}/style/label-icon")
-async def upload_label_icon(show_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def upload_label_icon(show_id: int, data: bytes = Depends(whole_body), db: Session = Depends(get_db)) -> dict[str, Any]:
     """A picture to draw in place of the separator in the S/E line (the request body is the file,
     ideally a PNG with a transparent background). Returns the style fields to set; it's only used
     once the style is saved."""
     _show_or_404(db, show_id)
-    data = await request.body()
     if not data:
         raise HTTPException(400, "No file was sent")
     if len(data) > 10 * 1024 * 1024:

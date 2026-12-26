@@ -7,13 +7,13 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import backups, data_io, events, worker
 from .api_auth import WithPassword, confirm_password
+from .body import whole_body
 from .db import get_db
 from .models import Card
 
@@ -88,8 +88,7 @@ def export_with_keys(body: WithPassword, request: Request, db: Session = Depends
     return _settings_file(db, with_keys=True)
 
 
-async def _read_file(request: Request) -> dict:
-    raw = await request.body()
+def _sent_file(raw: bytes = Depends(whole_body)) -> dict:
     if len(raw) > MAX_SETTINGS_FILE:
         raise HTTPException(413, "That file is too big to be a FrameTxt settings file.")
     try:
@@ -99,22 +98,17 @@ async def _read_file(request: Request) -> dict:
 
 
 @router.post("/data/import/preview")
-async def import_preview(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def import_preview(data: dict = Depends(_sent_file), db: Session = Depends(get_db)) -> dict[str, Any]:
     """What importing this file (the request body) would change. Nothing is changed."""
-    return data_io.plan(db, await _read_file(request))
+    return data_io.plan(db, data)
 
 
 @router.post("/data/import")
-async def import_settings(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    data = await _read_file(request)
-
-    def run() -> dict[str, Any]:
-        done = data_io.apply(db, data)
-        events.log(db, "settings", "settings_imported", None, changes=done["changes"])
-        db.commit()
-        return done
-
-    return await run_in_threadpool(run)  # it may have to wait for another save, which mustn't stop everything else
+def import_settings(data: dict = Depends(_sent_file), db: Session = Depends(get_db)) -> dict[str, Any]:
+    done = data_io.apply(db, data)
+    events.log(db, "settings", "settings_imported", None, changes=done["changes"])
+    db.commit()
+    return done
 
 
 # -- Restore all and Start over -------------------------------------------------------------
