@@ -317,6 +317,10 @@ class Card(Base):
     # The Plex labels sending this card changed on the main server, {"added": [...], "removed": [...]},
     # so Restore can undo them (kometa.py). None = nothing changed.
     label_changes: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # It was sent and is laid out again for a new default title style: it goes out again without review (follow_style.py).
+    send_again: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # The default title style changed during a job for this card: it's laid out again after it.
+    redo_after: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     episode: Mapped[Episode] = relationship(back_populates="card")
 

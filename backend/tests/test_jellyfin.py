@@ -398,6 +398,7 @@ def test_switching_servers_keeps_cards_for_shows_it_finds(client, fake_jellyfin,
     show, eps = _plex_with_cards(client, fake_plex)
     with session_scope() as db:
         versions = {c.id: c.current_version_id for c in db.query(Card).all()}
+        db.query(Card).update({"send_again": True, "redo_after": True})  # as when a new default style is on its way
         assert db.query(Theme).filter(Theme.show_id == show["id"]).count() == 1
 
     body = {"base_url": fake_jellyfin.url, "api_key": TOKEN}
@@ -410,6 +411,8 @@ def test_switching_servers_keeps_cards_for_shows_it_finds(client, fake_jellyfin,
     done = client.post("/api/servers/jellyfin/api-key", json={**body, "replace": True})
     assert done.status_code == 200, done.text
     assert done.json()["switched"]["cards"] == len(eps) and done.json()["switched"]["to_send"] == 1
+    with session_scope() as db:  # nothing goes to the new server without being asked for
+        assert not db.query(Card).filter(Card.send_again | Card.redo_after).count()
     libs = client.get("/api/libraries").json()["libraries"]
     assert [(lib["title"], lib["enabled"]) for lib in libs] == [("Shows", True)]  # turned on for the show it holds
 

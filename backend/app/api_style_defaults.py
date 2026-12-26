@@ -3,7 +3,8 @@
 Only the fields in style.DEFAULT_KEYS (where the text goes, sizes, the shadow, the S/E line) are
 covered; the title font and colour still come from each show's poster and genres. A show with no
 saved style of its own follows these (theme.effective_style); a saved show style and an episode's
-hand edits still win. Saving the defaults lays nothing out again by itself.
+hand edits still win. Saving them can lay out again the cards that follow them (`redo`, follow_style.py);
+the page asks first, with the numbers from /cards.
 
 The sample card is laid out here with the built-in rules (no AI request) on a made-up picture or
 a still you already have, and drawn by the browser renderer."""
@@ -20,7 +21,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, events
+from . import assets, events, follow_style
 from . import style as style_mod
 from .db import get_db
 from .fonts import get_registry
@@ -102,8 +103,12 @@ def _sample_path():
     return path
 
 
-class DefaultsBody(BaseModel):
+class CountBody(BaseModel):
     defaults: dict[str, Any]
+
+
+class DefaultsBody(CountBody):
+    redo: bool = False  # also lay out again the cards that follow them
 
 
 @router.get("/settings/title-style")
@@ -111,20 +116,31 @@ def get_defaults(db: Session = Depends(get_db)) -> dict[str, Any]:
     return _out(db)
 
 
+@router.post("/settings/title-style/cards")
+def count_cards(body: CountBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """How many cards saving these defaults with `redo` would lay out again, send again, and ask the AI about."""
+    return follow_style.count(db, body.defaults)
+
+
+def _save(db: Session, values: dict[str, Any], action: str, redo: bool) -> dict[str, Any]:
+    fonts = get_registry()
+    before = user_defaults(db, fonts)
+    clean = put_user_defaults(db, values, fonts)
+    db.commit()  # follow_style.redo needs them saved
+    done = follow_style.redo(db) if redo and clean != before else {"queued": 0, "send": 0}
+    events.log(db, "settings", action, None, changed=sorted(clean), cards=done["queued"])
+    return {**_out(db), **done}
+
+
 @router.put("/settings/title-style")
 def put_defaults(body: DefaultsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Save the defaults. Nothing is laid out again: shows without a style of their own use them
-    from their next layout on."""
-    clean = put_user_defaults(db, body.defaults, get_registry())
-    events.log(db, "settings", "style_defaults_saved", None, changed=sorted(clean))
-    return _out(db)
+    """Save the defaults. Without `redo`, shows without a style of their own use them from their next layout on."""
+    return _save(db, body.defaults, "style_defaults_saved", body.redo)
 
 
 @router.delete("/settings/title-style")
-def reset_defaults(db: Session = Depends(get_db)) -> dict[str, Any]:
-    put_user_defaults(db, {}, get_registry())
-    events.log(db, "settings", "style_defaults_reset", None)
-    return _out(db)
+def reset_defaults(redo: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _save(db, {}, "style_defaults_reset", redo)
 
 
 @router.get("/settings/title-style/sample.jpg")

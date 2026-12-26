@@ -770,6 +770,12 @@ export type StyleDefaultsInfo = {
   sample_title: string;
 };
 
+/** What saving the defaults did to the cards that follow them. */
+export type StyleDefaultsSaved = StyleDefaultsInfo & { queued: number; send: number };
+
+/** What saving them would lay out again, before it does. */
+export type StyleDefaultsCards = { cards: number; waiting: number; send: number; ai_requests: number; model: string | null };
+
 export type StyleDefaultsSample = { doc: CardDoc; flags: string[]; background: string };
 
 // -- Settings → About and What's new -----------------------------------------------

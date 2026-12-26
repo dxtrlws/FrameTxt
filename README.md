@@ -35,7 +35,8 @@ and can always be put back.
   outside the rules, with a note).
 - **Title style:** colour, font and size come from the show poster and are the same on every
   episode, new ones included. **Settings → Default title style** sets what a new show starts with (where the text
-  goes, sizes, the shadow, the S/E line), with a sample card. You can still change one episode by hand in the
+  goes, sizes, the shadow, the S/E line), with a sample card. Change it later and the cards you already have can follow,
+  except the ones you changed by hand. You can still change one episode by hand in the
   editor, or use that change for the whole show. Your AI model can copy the lettering off the poster.
 - **Review:** an editor per episode (drag the text, change the still, wording, shadow; undo; versions),
   a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all". In the editor, **Pick a

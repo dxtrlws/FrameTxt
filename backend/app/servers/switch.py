@@ -206,6 +206,7 @@ def move(db: Session, old: MediaServer, new: MediaServer, catalog: Catalog) -> d
         card.applied_version_id = None
         card.applied_at = None
         card.applied_thumb_url = None
+        card.send_again = card.redo_after = False
         db.execute(
             delete(Job)
             .where(Job.card_id == card.id, Job.type.in_(("apply", "restore")), Job.status == "queued")

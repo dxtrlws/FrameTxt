@@ -404,6 +404,7 @@ def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_
     card.current_version_id = version.id
     aura.by_hand(db, card.episode, picked=False)
     card.status = "needs_review"
+    card.send_again = False
     events.log(db, "card", "card_edited", card.id, episode_id=card.episode_id, version=version_no, zone=doc["zone"], flags=version.flags)
     db.commit()
     return card_detail(card.id, db)
@@ -426,6 +427,7 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
     card.current_version_id = version.id
     aura.by_hand(db, card.episode, picked=False)
     card.status = "needs_review"
+    card.send_again = False
     events.log(db, "card", "card_version_restored", card.id, episode_id=card.episode_id, version=version.version_no)
     db.commit()
     return card_detail(card.id, db)
@@ -455,6 +457,7 @@ def unapprove(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     card = _card(db, card_id)
     if card.status == "approved":
         card.status = "needs_review"
+        card.send_again = False
         events.log(db, "card", "card_unapproved", card.id, episode_id=card.episode_id)
         db.commit()
     return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}

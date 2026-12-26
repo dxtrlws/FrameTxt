@@ -117,6 +117,7 @@ DOESNT = {line.strip() for line in """
     PUT /api/settings/stills
     DELETE /api/settings/title-style
     PUT /api/settings/title-style
+    POST /api/settings/title-style/cards
     POST /api/settings/title-style/sample
     DELETE /api/settings/tmdb
     PUT /api/settings/tmdb

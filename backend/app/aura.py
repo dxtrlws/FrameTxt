@@ -649,7 +649,7 @@ def _check() -> None:
 
 
 def arrived(card_id: int) -> bool:
-    """Right before FrameTxt sends a new episode's card by itself: ask AURA about that show once more. True when
+    """Right before FrameTxt sends a card without review: ask AURA about that show once more. True when
     the card must not be sent: the artist's came meanwhile, or AURA can't say."""
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -726,6 +726,7 @@ def step_aside(db: Session, card: Card, row: ArtistCard | None, *, action: str =
     was = card.status
     card.status = "artist" if card.current_version_id is not None else "none"
     card.applied_version_id = card.applied_at = card.applied_thumb_url = None
+    card.send_again = False
     at = row.downloaded_at if row is not None else None
     events.log(
         db, "card", action, card.id, episode_id=card.episode_id, creator=row.creator if row is not None else "", was=was,
@@ -896,13 +897,13 @@ def waited(db: Session) -> list[int]:
 
 def library_counts(db: Session) -> dict[str, int]:
     """Settings → AURA, "In your library now"."""
-    from .new_episodes import _library_ids
+    from .new_episodes import turned_on
     from .titles import waiting_among
 
     cover = Cover(db)
     rows = db.execute(
         select(Episode, Card, Show).join(Show, Show.id == Episode.show_id).outerjoin(Card, Card.episode_id == Episode.id)
-        .where(Show.library_id.in_(_library_ids(db)))
+        .where(Show.library_id.in_(turned_on(db)))
     ).all()
     untitled = waiting_among((e.id, e.show_id, e.season, e.title) for e, _, _ in rows)
     out: Counter[str] = Counter(artist=0, frametxt=0, missing=0)
