@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import time
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -52,7 +52,7 @@ def same_address(provider: str, base_url: str | None, other_provider: str, other
 
 def _post(url: str, headers: dict, body: dict, timeout: float) -> dict:
     try:
-        resp = requests.post(url, headers=headers, json=body, timeout=timeout)
+        resp = requests.post(url, headers=headers, json=body, timeout=timeout, allow_redirects=False)
     except requests.Timeout as exc:
         raise AIError(f"The model didn't answer within {timeout:.0f} s", "timeout") from exc
     except requests.RequestException as exc:
@@ -62,13 +62,15 @@ def _post(url: str, headers: dict, body: dict, timeout: float) -> dict:
 
 def _get(url: str, headers: dict, timeout: float) -> dict:
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False)
     except requests.RequestException as exc:
         raise AIError(f"Can't reach the model server: {exc.__class__.__name__}", "unreachable") from exc
     return _check(resp)
 
 
 def _check(resp: requests.Response) -> dict:
+    if 300 <= resp.status_code < 400:  # not followed: the key would go along to wherever it points
+        raise AIError("The model server sends FrameTxt to another address. Enter that address instead.", "unreachable")
     if resp.status_code in (401, 403):
         raise AIError("The model server refused the API key", "unauthorized")
     if resp.status_code == 404:
@@ -160,7 +162,7 @@ def ask_vision(cfg: ModelConfig, image_jpeg: bytes, system: str, prompt: str, me
             "contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/jpeg", "data": b64}}, {"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json"},
         }
-        data = _post(f"{base}/v1beta/models/{cfg.model}:generateContent", headers, body, cfg.timeout)
+        data = _post(f"{base}/v1beta/models/{quote(cfg.model, safe='')}:generateContent", headers, body, cfg.timeout)
         meta["model"] = _answered_by(data)
         meta["cut_off"] = _first(data.get("candidates")).get("finishReason") == "MAX_TOKENS"
         try:

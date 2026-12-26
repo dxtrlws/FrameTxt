@@ -14,6 +14,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from email.utils import parseaddr
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -152,10 +153,11 @@ def _email(f: dict[str, str]) -> str:
     password = _need(f, "password", "password")
     sender = (f.get("from") or user).strip()
     to = _need(f, "to", "address to send to")
-    if "@" not in to or not re.fullmatch(r"[^@\s]+@\w[\w-]*(\.\w[\w-]*)*", sender):
+    address = parseaddr(sender)[1]  # "FrameTxt <me@example.com>" is fine too
+    if "@" not in to or not re.fullmatch(r"[^@\s]+@\w[\w-]*(\.\w[\w-]*)*", address):
         raise BadService("Use full email addresses, like you@example.com.")
     mode = "ssl" if port == "465" else "starttls"
-    domain = sender.split("@", 1)[1]
+    domain = address.split("@", 1)[1]
     return (
         f"mailtos://{quote(user, safe='')}:{quote(password, safe='')}@{domain}"
         f"?smtp={quote(host, safe='')}&port={port}&from={quote(sender, safe='')}&to={quote(to, safe='')}&mode={mode}"
@@ -249,7 +251,7 @@ def targets(db: Session) -> list[dict[str, Any]]:
         value = json.loads(raw) if raw else []
     except ValueError:
         return []
-    return [t for t in value if isinstance(t, dict) and t.get("kind") in KINDS]
+    return [t for t in value if isinstance(t, dict) and t.get("kind") in KINDS and isinstance(t.get("fields"), dict)]
 
 
 def secrets(db: Session) -> set[str]:

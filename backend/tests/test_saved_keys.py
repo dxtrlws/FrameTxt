@@ -2,6 +2,7 @@
 settings, and must not get a key sent to a server of their own by testing, saving or importing another address."""
 
 import json
+import time
 
 import pytest
 
@@ -200,6 +201,15 @@ def test_an_emails_from_address_cant_change_the_mail_server():
         notify.apprise_url("email", notify.merge_fields("email", fields, None))
 
 
+@pytest.mark.parametrize("sender", ["FrameTxt <me@example.com>", "me@example.com", "me@nas.local"])
+def test_an_email_can_come_from_a_name(sender):
+    from app import notify
+
+    fields = {**SERVICES["email"][0], "from": sender}
+    link = notify.apprise_url("email", notify.merge_fields("email", fields, None))
+    assert f"@{'nas.local' if 'nas' in sender else 'example.com'}?smtp=smtp.example.com" in link
+
+
 @pytest.mark.parametrize("wrong", [{"user": "x@"}, {"from": "x@"}, {"from": "x@."}, {"user": "@"}])
 def test_a_notification_secret_never_gets_in_the_log(client, wrong):
     from app.config import get_settings
@@ -236,6 +246,15 @@ def test_diagnostics_know_each_notification_secret(client):
     client.post("/api/settings/notifications/services", json={"kind": "email", "name": "Mine", "fields": fields})
     with session_scope() as db:
         assert {f"{KEY} x", f"{KEY}%20x"} <= set(diagnostics.secrets(db))
+
+
+def test_diagnostics_still_open_with_a_damaged_service(client):
+    from app import diagnostics, notify, settings_store
+    from app.db import session_scope
+
+    with session_scope() as db:
+        settings_store.put(db, notify.TARGETS_KEY, '[{"kind": "email"}, {"kind": "email", "fields": 5}]', secret=True)
+        diagnostics.secrets(db)
 
 
 # -- the settings file --------------------------------------------------------------------------------
@@ -281,7 +300,8 @@ def test_importing_the_same_aura_address_written_another_way_keeps_the_key(clien
     for same in (f"{home.url}/", home.url.removeprefix("http://")):
         file = {"format": "frametxt-settings", "version": 1, "settings": {"aura.url": same}}
         assert client.post("/api/data/import", json=file).json()["keys_to_type"] == []
-    assert client.get("/api/aura").json()["has_key"]
+        assert client.post("/api/aura/test", json={"url": client.get("/api/aura").json()["url"]}).status_code == 200
+        assert client.put("/api/aura", json={"on": False, "url": client.get("/api/aura").json()["url"]}).json()["has_key"]
 
 
 def test_only_secrets_come_in_as_secrets(client, home, elsewhere):
@@ -300,3 +320,68 @@ def test_a_damaged_ai_model_in_a_file_is_refused(client, home, wrong):
     for route in ("import/preview", "import"):
         r = client.post(f"/api/data/{route}", json=file)
         assert r.status_code == 400 and r.json()["detail"] == "Part of that settings file is damaged."
+
+
+def test_an_aura_address_that_isnt_text_changes_nothing(client, home):
+    _aura(home)
+    file = {"format": "frametxt-settings", "version": 1, "settings": {"aura.url": 5}}
+    assert client.post("/api/data/import", json=file).json()["changes"] == 0
+    assert client.get("/api/aura").json()["has_key"]
+
+
+def test_an_import_that_waits_for_another_save_leaves_the_rest_running(client):
+    """Waiting on the event loop would keep the other save from finishing."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.db import session_scope, write_alone
+
+    file = {"format": "frametxt-settings", "version": 1, "settings": {"stills.prefer": "frame"}}
+    with ThreadPoolExecutor(2) as pool:
+        with session_scope() as db:
+            write_alone(db)
+            importing = pool.submit(client.post, "/api/data/import", json=file)
+            time.sleep(0.5)
+            assert pool.submit(client.get, "/api/health").result(timeout=5).status_code == 200
+            assert not importing.done()
+        assert importing.result(timeout=10).json()["changes"] == 1
+
+
+# -- redirects ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("provider", ["openai_compatible", "anthropic", "google"])
+def test_an_ai_key_doesnt_follow_a_redirect(client, elsewhere, provider):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    class Sends(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(307)
+            self.send_header("Location", elsewhere.url + self.path)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.do_GET()
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Sends)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        body = {"provider": provider, "model": "m", "base_url": f"http://127.0.0.1:{server.server_port}", "api_key": KEY}
+        listed = client.post("/api/ai-models/available", json=body).json()
+        assert "sends FrameTxt to another address" in listed["error"]
+        client.post("/api/ai-models/test", json=body)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert not elsewhere.requests
+
+
+def test_a_model_name_stays_in_its_place_in_the_address(client, home):
+    body = {"provider": "google", "model": "../../go?to=x", "base_url": home.url, "api_key": KEY}
+    client.post("/api/ai-models/test", json=body)
+    assert home.requests and all(r["path"].endswith(":generateContent") and "to" not in r["query"] for r in home.requests)

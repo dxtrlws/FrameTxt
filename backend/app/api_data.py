@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -106,9 +107,14 @@ async def import_preview(request: Request, db: Session = Depends(get_db)) -> dic
 @router.post("/data/import")
 async def import_settings(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     data = await _read_file(request)
-    done = data_io.apply(db, data)
-    events.log(db, "settings", "settings_imported", None, changes=done["changes"])
-    return done
+
+    def run() -> dict[str, Any]:
+        done = data_io.apply(db, data)
+        events.log(db, "settings", "settings_imported", None, changes=done["changes"])
+        db.commit()
+        return done
+
+    return await run_in_threadpool(run)  # it may have to wait for another save, which mustn't stop everything else
 
 
 # -- Restore all and Start over -------------------------------------------------------------

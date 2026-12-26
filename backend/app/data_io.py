@@ -201,9 +201,10 @@ def _moves(m: AIModel, item: dict) -> bool:
 def _moves_aura(db: Session, data: dict) -> bool:
     """Whether importing `data` takes AURA to another address without a key for it."""
     settings = data.get("settings") or {}
-    if settings_store.AURA_URL_KEY not in settings or isinstance((data.get("secrets") or {}).get(settings_store.AURA_KEY), str):
+    url = settings.get(settings_store.AURA_URL_KEY, 0)  # neither text nor None: `plan` doesn't import it
+    if not isinstance(url, str | None) or isinstance((data.get("secrets") or {}).get(settings_store.AURA_KEY), str):
         return False
-    return aura.clean_url(str(settings[settings_store.AURA_URL_KEY] or "")) != aura.clean_url(aura.config(db).url)
+    return aura.clean_url(url or "") != aura.config(db).url
 
 
 def plan(db: Session, data: dict) -> dict[str, Any]:
