@@ -441,6 +441,7 @@ def run_card(
                 "text_box": result.block.as_dict() if result.block else None,
                 "contrast": result.contrast,
                 "still_source": cand.source,
+                "by_hand": ai or still_id is not None,  # someone asked for this one: it doesn't follow a new default style
             },
             layout_source=source,
             model_used=model_name if source == "vision_model" or any(f.startswith("ai_") for f in flags) else None,

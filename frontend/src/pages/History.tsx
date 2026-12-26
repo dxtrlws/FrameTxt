@@ -111,8 +111,14 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: d.bulk ? "Approved (several at once)" : "Approved" };
     case "card_unapproved":
       return { title: "Approval taken back" };
+    case "style_defaults_saved":
+    case "style_defaults_reset":
+      return {
+        title: e.action === "style_defaults_saved" ? "Changed the default title style" : "Default title style back to the built-in one",
+        note: Number(d.cards) > 0 ? `${Number(d.cards).toLocaleString()} ${d.cards === 1 ? "card" : "cards"} laid out again` : undefined,
+      };
     case "card_auto_approved":
-      return { title: "Approved automatically", note: `auto-apply is on for ${d.library}` };
+      return { title: "Approved automatically", note: d.again ? "sent before, redone for the new default title style" : `auto-apply is on for ${d.library}` };
     case "show_approved":
       return { title: `Approved ${d.cards} cards`, note: d.ticked ? "ticked ones" : d.season != null ? `season ${d.season}` : "whole show" };
     case "show_skipped":

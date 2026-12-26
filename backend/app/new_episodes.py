@@ -23,7 +23,8 @@ from .worker import BUSY_STATUSES
 NEW_SHOW_DAYS = 7
 
 
-def _library_ids(db: Session) -> list[int]:
+def turned_on(db: Session) -> list[int]:
+    """The libraries of the current server that are on in Settings."""
     server = servers.current_server(db)
     if server is None:
         return []
@@ -42,7 +43,7 @@ def _laid_out_show_ids(db: Session, library_ids: list[int]):
 
 def to_lay_out(db: Session, library_ids: list[int] | None = None) -> list[Episode]:
     """Episodes of laid-out shows with no card yet (see the module note), in show and episode order."""
-    libs = _library_ids(db) if library_ids is None else library_ids
+    libs = turned_on(db) if library_ids is None else library_ids
     if not libs:
         return []
     rows = list(
@@ -70,7 +71,7 @@ def counts_by_show(db: Session, library_ids: list[int] | None = None) -> Counter
 
 def summary(db: Session) -> dict:
     """For /api/status (the sidebar count) and Review's bar."""
-    libs = _library_ids(db)
+    libs = turned_on(db)
     eps = to_lay_out(db, libs)
     per_show = Counter(ep.show_id for ep in eps)
     titles = {s.id: s.title for s in db.scalars(select(Show).where(Show.id.in_(list(per_show))))} if per_show else {}

@@ -22,7 +22,8 @@ changing the module, and keep it true. These have a page to read first:
 
 Not obvious from the code:
 
-- Sending without review (`worker._auto_apply`) is only for layouts a sync queued for new episodes, never ones started by hand.
+- Sending without review (`worker._auto_apply`) is only for layouts a sync queued for new episodes, and sent cards
+  laid out again for a new default title style (`follow_style.py`), never ones started by hand.
 - History (`events.log`) is the short record for the user; the app log says *why* something happened.
 - The phone and tablet layouts (`Sidebar.tsx`) are designed in Paper, page "09 Mobile and tablet".
 

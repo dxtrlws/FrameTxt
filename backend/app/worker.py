@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import aura, events, notify, settings_store
 from .ai.providers import AIError
-from .db import session_scope
+from .db import session_scope, write_alone
 from .models import ArtistCard, Card, Episode, Job, Library, Show, utcnow
 from .pipeline import PipelineError, run_card
 from .plex_apply import ApplyError, apply_card, restore_card
@@ -111,10 +111,11 @@ def enqueue_layout(
     ai: bool = False,
     any_title: bool = False,
     auto: bool = False,
+    send_again: bool = False,
 ) -> dict:
     """Queue layout for these episodes. Skips episodes of a skipped show or season, with an artist's card (or
     waiting for one), and waiting for a real title (unless any_title: one laid out by hand), cards already queued/running, and (unless
-    force) cards that already have a layout."""
+    force) cards that already have a layout. `send_again`: sent before, so they go out again without review."""
     queued = skipped_title = skipped_done = skipped_busy = skipped_show = skipped_artist = 0
     waiting = set() if any_title else waiting_ids(db, episodes)
     cover = aura.Cover.of(db, episodes)
@@ -130,6 +131,8 @@ def enqueue_layout(
             skipped_title += 1
             continue
         if skip == "busy":
+            if force and not send_again:
+                ep.card.send_again = False  # asked for in another way meanwhile: that waits in Review
             skipped_busy += 1
             continue
         if skip == "done":
@@ -143,6 +146,7 @@ def enqueue_layout(
             db.add(card)
             db.flush()
         card.status = "queued"
+        card.send_again, card.redo_after = send_again, False
         db.add(Job(type="layout", card_id=card.id, status="queued", message=_options(refresh_stills, still_id, ai, auto)))
         queued += 1
     db.flush()
@@ -270,6 +274,15 @@ def _undo_status(cover: aura.Cover, card: Card, kind: str, was: str | None = Non
         card.status = "applied" if sent else "artist" if cover.artist(card.episode) is not None else was or "approved"
 
 
+def _undo_layout(card: Card) -> None:
+    """A failed or cancelled layout is given up. A sent card that was only being redone for a new style is still sent."""
+    if card.send_again and card.applied_version_id is not None and card.applied_version_id == card.current_version_id:
+        card.status = "applied"
+    else:
+        card.status = "needs_review" if card.current_version_id else "none"
+    card.send_again = card.redo_after = False
+
+
 def is_paused(db: Session) -> bool:
     return settings_store.get(db, settings_store.QUEUE_PAUSED_KEY) == "1"
 
@@ -294,6 +307,9 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
         if job.type == "apply" and card is not None and cover.hands_off(card.episode, card):
             job.status = "cleared"
             skipped_artist += 1
+            continue
+        if job.type == "apply" and card is not None and card.send_again and card.status in ("queued", "generating"):
+            job.status = "cleared"  # it's being laid out again, and goes out after that
             continue
         if (job.message or "") in NO_RETRY_KINDS:
             skipped += 1
@@ -322,7 +338,7 @@ def clear_failed(db: Session, job_ids: list[int] | None = None) -> int:
         job.status = "cleared"
         card = db.get(Card, job.card_id) if job.card_id else None
         if card is not None and card.status == "failed":
-            card.status = "needs_review" if card.current_version_id else "none"
+            _undo_layout(card)
         n += 1
     if n:
         events.log(db, "queue", "queue_cleared", cleared=n)
@@ -341,8 +357,9 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
         card = db.get(Card, job.card_id) if job.card_id else None
         if card is not None and job.type in ("apply", "restore"):
             _undo_status(cover, card, job.type, _parse_options(job.message).get("was") if job.type == "restore" else None)
+            card.send_again = card.redo_after = False
         elif card is not None and card.status == "queued":
-            card.status = "needs_review" if card.current_version_id else "none"
+            _undo_layout(card)
         n += 1
     return n
 
@@ -469,9 +486,10 @@ def process_one() -> bool:
                 progress=progress,
             )
             _artist_meanwhile(card_id)
-            if options.get("auto"):  # a new episode's layout; anything started by hand goes to Review
-                _auto_apply(card_id)
-                notify.note_ready(card_id)
+            if not _style_changed(job_id, card_id, options):  # else it's laid out once more first
+                _auto_apply(card_id, new=bool(options.get("auto")))
+                if options.get("auto"):
+                    notify.note_ready(card_id)
         _finish(job_id, card_id, **fin)
     except (PipelineError, ApplyError) as exc:
         _finish(job_id, card_id, error=str(exc), kind=exc.kind, **fin)
@@ -484,6 +502,11 @@ def process_one() -> bool:
     except Exception as exc:  # noqa: BLE001
         log.exception("%s job %s crashed", job_type.capitalize(), job_id)
         _finish(job_id, card_id, error=f"Unexpected error: {exc.__class__.__name__}: {exc}", kind="error", **fin)
+    if card_id is not None:
+        try:
+            _style_changed(job_id, card_id, options)
+        except Exception:  # noqa: BLE001 - the job itself is done
+            log.exception("Couldn't check whether card %s needs the new default style", card_id)
     if options.get("auto"):
         try:
             notify.flush_ready(_layouts_busy)
@@ -505,31 +528,48 @@ def _artist_meanwhile(card_id: int) -> None:
             aura.settle(db, [card.episode.show_id])
 
 
-def _auto_card(db: Session, card_id: int) -> tuple[Card, Library] | None:
+def _style_changed(job_id: int, card_id: int, options: dict) -> bool:
+    """The default title style changed while this ran: the card was queued to be laid out again."""
+    from . import follow_style
+
+    return follow_style.redo_after(job_id, card_id, auto=bool(options.get("auto")))
+
+
+def _auto_card(db: Session, card_id: int, new: bool) -> tuple[Card, Library] | None:
+    from . import follow_style
+
     card = db.get(Card, card_id)
     if card is None or card.status != "needs_review":
         return None
+    if card.send_again and not follow_style.follows(db, card):
+        card.send_again = False  # say the show got a style of its own meanwhile: that's reviewed
     show = db.get(Show, card.episode.show_id)
     library = db.get(Library, show.library_id) if show else None
-    return (card, library) if library is not None and library.auto_apply else None
+    return (card, library) if library is not None and (card.send_again or (new and library.auto_apply)) else None
 
 
-def _auto_apply(card_id: int) -> None:
-    """A new episode's card in a library set to "Lay out and send" (Settings → New episodes) skips review: it's
-    approved and sent. Only layouts a sync queued for new episodes come here (layouts started by hand don't).
+def _auto_apply(card_id: int, *, new: bool) -> None:
+    """Approves and sends a card that skips review: a `new` episode's (its layout was queued by a sync) in a library set
+    to "Lay out and send" (Settings → New episodes), and one that was sent and only laid out again for a new default title
+    style (`card.send_again`). Any other layout waits in Review.
     For a show with a set in AURA, AURA is asked once more first, so an artist's card isn't replaced."""
     with session_scope() as db:
-        if _auto_card(db, card_id) is None:
+        if _auto_card(db, card_id, new) is None:
             return
-    if aura.arrived(card_id):
-        return
+    left = aura.arrived(card_id)
     with session_scope() as db:
-        found = _auto_card(db, card_id)
+        write_alone(db)  # it may have been queued again meanwhile
+        found = _auto_card(db, card_id, new)
         if found is None:
             return
         card, library = found
+        if left:
+            card.send_again = False  # from here on it's like any card in Review
+            return
         card.status = "approved"
-        events.log(db, "card", "card_auto_approved", card.id, episode_id=card.episode_id, library=library.title)
+        events.log(
+            db, "card", "card_auto_approved", card.id, episode_id=card.episode_id, library=library.title, again=card.send_again,
+        )
         enqueue_apply(db, [card])
 
 

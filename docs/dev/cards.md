@@ -22,7 +22,7 @@ The rules for laying out and drawing a card. `pipeline.py` lays one out; the mod
 
 - Built-in style < Settings → Default title style < the show's saved Title style < an episode's hand edits (`theme.effective_style`, `theme.card_style`).
 - Title colour, font and size are the same on every episode of a show, unless one was changed by hand in the editor (`card.style_overrides`, kept on every re-layout).
-- Changing the defaults never lays cards out again by itself. Font and colour aren't defaults.
+- When the defaults change, the page asks whether the cards already made follow (`follow_style.py`). A card changed by hand (an edit, its own style, Ask AI, going back to an older version) stays as it is, and so does a show with its own Title style. A card that was sent goes out again without review (`card.send_again`); the rest wait in Review, also one another app replaced. Importing a settings file never lays cards out again. Font and colour aren't defaults.
 - The AI reads the lettering off the show's own poster, or the latest season's if the show has none, and only when asked in the Title style window. It styles the lettering only: the label wording stays `S02 · E01` unless the user changes it.
 
 ## Two renderers

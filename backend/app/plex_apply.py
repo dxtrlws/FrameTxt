@@ -122,7 +122,8 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
     if up_to_date:
         log.info("Card %s: version %s is already on the main server; sending it to the other servers only", card_id, version_id)
         with session_scope() as db:
-            db.get(Card, card_id).status = "applied"
+            card = db.get(Card, card_id)
+            card.status, card.send_again = "applied", False
         links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)
         return
 
@@ -149,6 +150,7 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
         card = db.get(Card, card_id)
         ep = card.episode
         card.status = "applied"
+        card.send_again = False
         card.applied_version_id = version_id
         card.applied_at = utcnow()
         card.applied_thumb_url = thumb
@@ -233,6 +235,7 @@ def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
         card = db.get(Card, card_id)
         ep = card.episode
         card.status = "approved" if card.current_version_id else "none"
+        card.send_again = False
         card.applied_version_id = None
         card.applied_at = None
         card.applied_thumb_url = None

@@ -3,15 +3,18 @@
 // laid out by the built-in rules on the server: no AI request.
 
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, flagText, type StyleDefaults, type StyleDefaultsInfo, type StyleDefaultsSample } from "../api";
+import { aiCostText, api, ApiError, flagText, type StyleDefaults, type StyleDefaultsCards, type StyleDefaultsInfo, type StyleDefaultsSample, type StyleDefaultsSaved } from "../api";
 import { CardStage, type StageSources } from "../card/CardStage";
 import type { CardDoc } from "../card/doc";
 import { loadDocFonts } from "../card/render";
 import { fontBook, loadImage } from "../card/sources";
-import { Button, cx, Spinner } from "../ui";
+import { server } from "../server";
+import { Button, cx, Dialog, Spinner } from "../ui";
 import { Card } from "./Settings";
 import { Field, field, PositionPicker, PRESET_NAMES, SCRIM_NAMES, Select, WEIGHTS } from "./TitleStyle";
 
+const API = "/api/settings/title-style";
+const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
 const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
 const same = (a: StyleDefaults, b: StyleDefaults) => (Object.keys(a) as (keyof StyleDefaults)[]).every((k) => a[k] === b[k]);
 
@@ -21,7 +24,8 @@ export function DefaultTitleStyle() {
   const [customFormat, setCustomFormat] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"" | "save" | "reset">("");
-  const [savedNote, setSavedNote] = useState(false);
+  const [savedNote, setSavedNote] = useState("");
+  const [asking, setAsking] = useState<{ next: StyleDefaults | null; cards: StyleDefaultsCards } | null>(null);
 
   const [title, setTitle] = useState("");
   const [picture, setPicture] = useState(0); // 0: the made-up picture; then your latest stills
@@ -73,7 +77,7 @@ export function DefaultTitleStyle() {
   if (!info || !values) return <Card>{error ? <span className="text-xs text-failed">{error}</span> : <Spinner className="text-muted" />}</Card>;
 
   const set = <K extends keyof StyleDefaults>(k: K, v: StyleDefaults[K]) => {
-    setSavedNote(false);
+    setSavedNote("");
     setValues({ ...values, [k]: v });
   };
   const dirty = !same(values, info.defaults);
@@ -83,26 +87,28 @@ export function DefaultTitleStyle() {
   const presetKey = customFormat || !matched ? "custom" : matched;
   const pictures = 1 + info.stills.length;
 
-  const save = async () => {
-    setBusy("save");
+  /** Saves the defaults (null: back to the built-in ones), after asking when cards already made follow them. */
+  const save = async (next: StyleDefaults | null, redo?: boolean) => {
+    setBusy(next ? "save" : "reset");
     setError(null);
     try {
-      loaded(await api.put<StyleDefaultsInfo>("/api/settings/title-style", { defaults: values }));
-      setSavedNote(true);
+      if (redo === undefined) {
+        const cards = await api.post<StyleDefaultsCards>(`${API}/cards`, { defaults: next ?? {} });
+        if (cards.cards > 0) {
+          setAsking({ next, cards });
+          setBusy("");
+          return;
+        }
+      }
+      const r = next
+        ? await api.put<StyleDefaultsSaved>(API, { defaults: next, redo: !!redo })
+        : await api.del<StyleDefaultsSaved>(`${API}?redo=${!!redo}`);
+      loaded(r);
+      setSavedNote(r.queued > 0 ? `✓ Saved. Laying out ${plural(r.queued, "card")} again.` : "✓ Saved");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save.");
     }
-    setBusy("");
-  };
-  const reset = async () => {
-    setBusy("reset");
-    setError(null);
-    try {
-      loaded(await api.del<StyleDefaultsInfo>("/api/settings/title-style"));
-      setSavedNote(true);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't reset.");
-    }
+    setAsking(null);
     setBusy("");
   };
 
@@ -240,24 +246,67 @@ export function DefaultTitleStyle() {
 
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" onClick={save} busy={busy === "save"} disabled={!dirty || !values.label_format.trim()}>
+          <Button variant="primary" onClick={() => save(values)} busy={busy === "save"} disabled={!dirty || !!busy || !values.label_format.trim()}>
             Save defaults
           </Button>
           <Button variant="ghost" onClick={() => loaded(info)} disabled={!dirty || !!busy}>
             Undo changes
           </Button>
-          <Button variant="ghost" onClick={reset} busy={busy === "reset"} disabled={builtIn && info.changed.length === 0}>
+          <Button variant="ghost" onClick={() => save(null)} busy={busy === "reset"} disabled={!!busy || (builtIn && info.changed.length === 0)}>
             Back to the built-in style
           </Button>
-          {savedNote && !dirty && <span className="text-xs text-approved">✓ Saved</span>}
+          {savedNote && !dirty && <span className="text-xs text-approved">{savedNote}</span>}
           {error && <span className="text-xs text-failed">{error}</span>}
         </div>
         <p className="text-xs text-muted">
           A show without a title style of its own uses these. Shows you've styled in Title style keep their own, and so do
-          episodes you've changed by hand. Saving doesn't change any cards: a show picks the defaults up the next time its
-          cards are laid out.
+          episodes you've changed by hand. When you save, FrameTxt asks before it lays out the cards you already have again.
         </p>
       </div>
+      {asking && (
+        <RedoDialog cards={asking.cards} busy={!!busy} onSave={(redo) => save(asking.next, redo)} onClose={() => setAsking(null)} />
+      )}
     </>
+  );
+}
+
+/** Asks whether the cards already made follow the new defaults too, and says what that does. */
+function RedoDialog({ cards, busy, onSave, onClose }: { cards: StyleDefaultsCards; busy: boolean; onSave: (redo: boolean) => void; onClose: () => void }) {
+  const rest = cards.cards - cards.send;
+  const cost = aiCostText(cards.ai_requests, cards.model);
+  return (
+    <Dialog
+      title={`Redo ${plural(cards.cards, "card")} too?`}
+      onClose={onClose}
+      busy={busy}
+      buttons={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button onClick={() => onSave(false)} disabled={busy}>
+            Only save
+          </Button>
+          <Button variant="primary" onClick={() => onSave(true)} busy={busy}>
+            Save and redo
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-[15px] leading-[22px] text-muted">
+        <p>
+          {cards.cards === 1 ? "This card follows" : "These cards follow"} the default style, so {cards.cards === 1 ? "it's" : "they're"} laid out again.
+        </p>
+        {cards.send > 0 && (
+          <p className="text-text">
+            {plural(cards.send, "card")} already sent to {server().label} {cards.send === 1 ? "is" : "are"} sent again straight away, without review.
+          </p>
+        )}
+        {rest > 0 && <p>{cards.send > 0 ? `The other ${rest.toLocaleString()}` : rest === 1 ? "It" : "They"} will wait in Review.</p>}
+        {cards.waiting > 0 && <p>{plural(cards.waiting, "card")} already in the queue will get the new style either way.</p>}
+        <p>Cards you changed by hand and shows with their own title style stay as they are.</p>
+        {cost && <p className="text-text">{cost}</p>}
+      </div>
+    </Dialog>
   );
 }
