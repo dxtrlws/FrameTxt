@@ -84,7 +84,7 @@ copies them into a new worktree, and the real ones are in the main checkout, so 
     FastAPI in it the API and pipeline tests are skipped.
   - `pixels`: the browser preview against the server's picture. `npm run test:pixels -- --images` keeps pictures in
     `frontend/pixel-diffs/`.
-  - `browser`: the journeys in `frontend/journeys/` (sign-in only so far), each on its own empty FrameTxt with a fake
+  - `browser`: the journeys in `frontend/journeys/` (sign-in and backups so far), each on its own empty FrameTxt with a fake
     sign-in provider (`backend/tests/browser_server.py`). A failed one leaves a screenshot in `frontend/journey-failures/`.
 - Backend tests in Docker: `docker build -t frametxt:test . && docker run --rm -e PUID= frametxt:test sh -c "pip install -q pytest httpx pytest-xdist && pytest -q -n auto"`
   (`-e PUID=` keeps it root so pip can install. Not `docker compose run`: that container is read-only.)
@@ -117,7 +117,8 @@ copies them into a new worktree, and the real ones are in the main checkout, so 
 - Migrations run with foreign keys off (`migrations/env.py`): a batch table rebuild with them on deletes every row
   pointing at that table. A new migration needs `test_upgrading_keeps_cards` to cover its revision.
 - A new /api route is signed-in only by default; add it to `main.OPEN` only if it must work signed out. Changes need the
-  `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`).
+  `X-FrameTxt: 1` header (the frontend's `api.ts` sends it; raw `fetch` calls must add `FRAMETXT_HEADER`). One that
+  changes something also goes in a list in `tests/test_password_asked.py`: does it ask for the password again?
 - UI copy: short, plain English, no jargon.
 - Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
 - Git: work on a feature branch. When it's finished, run the `code-review` skill on it and fix what it finds, then Dexter

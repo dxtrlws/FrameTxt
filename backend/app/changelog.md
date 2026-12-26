@@ -8,6 +8,13 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.4.1 · Dec 25, 2026
+
+### Fixed
+- **Backups, Start over and keys ask for your password.** Going back to a backup, starting over, and exporting your
+  settings with keys and tokens now need your FrameTxt password. Before, anyone let in by Skip sign-in at home could do
+  them, and so change who gets in. Forgot it? Run `frametxt reset-password`.
+
 ## 2.4.0 · Dec 25, 2026
 
 ### New

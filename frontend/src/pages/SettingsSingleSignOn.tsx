@@ -4,7 +4,7 @@ import { api, ApiError, type SignedInBrowser } from "../api";
 import { isElsewhere, Link, navigate, useSearch, useShownAgain } from "../router";
 import { formatDate } from "../time";
 import { Banner, Button, caps, copyText, cx, Dialog, PageHeader, Spinner } from "../ui";
-import { inputClass, PasswordInput } from "./SignIn";
+import { ConfirmPassword, inputClass, PasswordInput } from "./SignIn";
 
 type SingleSignOn = {
   saved: boolean;
@@ -135,15 +135,8 @@ function DisconnectDialog({ name, linked, onClose, onDone }: { name: string; lin
         {signedOut} This browser stays signed in, and your password keeps working. To use {name} again, you'll type its details in again.
       </p>
       <form id="sso-disconnect" onSubmit={go} className="flex">
-        <Field id="sso-disconnect-password" label="Your FrameTxt password">
-          <PasswordInput id="sso-disconnect-password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus invalid={!!error} />
-        </Field>
+        <ConfirmPassword id="sso-disconnect-password" value={password} onChange={setPassword} error={error} autoFocus />
       </form>
-      {error && (
-        <p role="alert" className="text-sm text-failed">
-          {error}
-        </p>
-      )}
     </Dialog>
   );
 }

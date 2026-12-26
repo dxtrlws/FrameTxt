@@ -45,6 +45,21 @@ export function PasswordInput({
   );
 }
 
+/** "Your FrameTxt password", for what needs it typed again, with what was wrong with it. */
+export function ConfirmPassword({ id, value, onChange, error, autoFocus }: { id: string; value: string; onChange: (v: string) => void; error: string | null; autoFocus?: boolean }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-2 text-xs text-muted">
+      <label htmlFor={id}>Your FrameTxt password</label>
+      <PasswordInput id={id} value={value} onChange={onChange} autoComplete="current-password" autoFocus={autoFocus} invalid={!!error} />
+      {error && (
+        <p role="alert" className="text-sm text-failed">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const alertClass = "rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text";
 export const inputClass = "w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-sm text-text outline-none focus:border-accent";
 

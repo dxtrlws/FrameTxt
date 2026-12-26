@@ -2,6 +2,7 @@
 // ZIP export), and ag-psd puts them together into a Photoshop file in the browser.
 
 import { api } from "../api";
+import { saveFile } from "../saveFile";
 import { loadImage } from "./sources";
 
 type LayerInfo = { index: number; id: string; name: string; hidden: boolean };
@@ -38,12 +39,5 @@ export async function downloadPsd(cardId: number): Promise<void> {
     canvas: flat,
     children: info.layers.map((ly, i) => ({ name: ly.name, canvas: canvases[i], hidden: ly.hidden, top: 0, left: 0 })),
   });
-  const url = URL.createObjectURL(new Blob([buffer], { type: "image/vnd.adobe.photoshop" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${info.name}.psd`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  saveFile(new Blob([buffer], { type: "image/vnd.adobe.photoshop" }), `${info.name}.psd`);
 }
