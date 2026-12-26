@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import backups, data_io, events, worker
-from .api_auth import PasswordOnly, confirm_password
+from .api_auth import WithPassword, confirm_password
 from .db import get_db
 from .models import Card
 
@@ -47,7 +47,7 @@ def restore_preview(name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/data/backups/{name}/restore")
-def restore_backup(name: str, body: PasswordOnly, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def restore_backup(name: str, body: WithPassword, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Go back to a backup: FrameTxt restarts and puts it in place at start-up (backups.apply_pending). The password,
     signed-in browsers and single sign-on go back too, so it asks for the password."""
     b = _backup(name)
@@ -69,6 +69,7 @@ def _settings_file(db: Session, *, with_keys: bool) -> Response:
     body = json.dumps(data_io.export(db, with_keys=with_keys), indent=2, ensure_ascii=False)
     name = f"frametxt-settings-{datetime.now():%Y%m%d}.json"
     events.log(db, "settings", "settings_exported", None, with_keys=with_keys)
+    db.commit()  # before the file goes out: a slow download would keep everyone else from writing
     return Response(body, media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
@@ -80,7 +81,7 @@ def export_settings(db: Session = Depends(get_db)) -> Response:
 
 
 @router.post("/data/export")
-def export_with_keys(body: PasswordOnly, request: Request, db: Session = Depends(get_db)) -> Response:
+def export_with_keys(body: WithPassword, request: Request, db: Session = Depends(get_db)) -> Response:
     """The settings file with the keys and tokens in it, readable, so it asks for the password."""
     confirm_password(request, db, body.password)
     return _settings_file(db, with_keys=True)
@@ -122,7 +123,7 @@ def restore_all(db: Session = Depends(get_db)) -> dict[str, Any]:
     return res
 
 
-class StartOver(PasswordOnly):
+class StartOver(WithPassword):
     confirm: str
 
 

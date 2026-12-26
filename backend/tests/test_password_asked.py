@@ -3,7 +3,7 @@ open, can use every other one.
 
 A new route that changes something fails here until it's in one of the two lists below. It belongs in ASKS when it
 changes the password or single sign-on, replaces the whole database, or gives out keys: call
-`api_auth.confirm_password` in it."""
+`api_auth.confirm_password` in it. GET routes aren't looked at, so one must never give out keys."""
 
 import pytest
 

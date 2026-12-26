@@ -7,7 +7,7 @@ import { Banner, Button, cx, Dialog, PageHeader, Spinner } from "../ui";
 import { saveFile } from "../saveFile";
 import { server } from "../server";
 import { formatBytes } from "./SettingsStorage";
-import { ConfirmPassword } from "./SignIn";
+import { ConfirmPassword, refusal, type Refusal } from "./SignIn";
 
 export type Backup = { name: string; kind: "update" | "daily" | "manual" | "restore" | "reset"; made_at: string; revision: string | null; bytes: number };
 type Backups = { folder: string; backups: Backup[]; keep: Record<Backup["kind"], number> };
@@ -124,7 +124,7 @@ function RestoreDialog({ backup, onClose, onRestarting }: { backup: Backup; onCl
   const [since, setSince] = useState<Since | null>(null);
   const [unreadable, setUnreadable] = useState<string | null>(null);
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     api.get<Since>(`/api/data/backups/${encodeURIComponent(backup.name)}`).then(setSince, (e) =>
@@ -139,7 +139,7 @@ function RestoreDialog({ backup, onClose, onRestarting }: { backup: Backup; onCl
       await api.post(`/api/data/backups/${encodeURIComponent(backup.name)}/restore`, { password });
       onRestarting();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't go back to that backup.");
+      setError(refusal(err, "Couldn't go back to that backup."));
       setBusy(false);
     }
   };
@@ -373,7 +373,7 @@ function ImportDialog({ file, plan, onClose, onDone }: { file: unknown; plan: Im
 function ExportKeysDialog({ onClose }: { onClose: () => void }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const go = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -383,7 +383,7 @@ function ExportKeysDialog({ onClose }: { onClose: () => void }) {
       saveFile(file, file.name);
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't export the settings.");
+      setError(refusal(err, "Couldn't export the settings."));
       setBusy(false);
     }
   };
@@ -507,7 +507,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
   const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const label = server().label;
 
@@ -536,7 +536,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
       });
       load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't start.");
+      setError(refusal(e, "Couldn't start."));
     }
     setBusy(false);
   };
@@ -549,7 +549,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
       await api.post("/api/data/start-over", { confirm: typed, password });
       onRestarting("Starting over…", "/");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't start over.");
+      setError(refusal(err, "Couldn't start over."));
       setBusy(false);
     }
   };
@@ -609,7 +609,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
             Each episode on {label} gets back the picture it had before FrameTxt, one at a time in the queue. Your cards stay here as they are, so
             you can send them again.
           </p>
-          {error && <Banner tone="error" title={error} />}
+          {error && <Banner tone="error" title={error.text} />}
         </Dialog>
       )}
       {ask === "reset" && (

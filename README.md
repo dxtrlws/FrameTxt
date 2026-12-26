@@ -173,8 +173,8 @@ password: FrameTxt saves the database as it is first, then restarts by itself. Y
 single sign-on setup go back to what they were in that backup too. If FrameTxt won't start, do it by hand: stop the
 container, copy the backup over `/config/frametxt.db`, delete `frametxt.db-wal` and `frametxt.db-shm`, and start it
 again. Keep `secret.key`: the backup needs it. The same page saves your settings and title styles to a file you can
-load on another install. With your keys and tokens in it, that asks for your password too. These copies are on the same disk, so still back up
-`/config` and `/assets` somewhere else.
+load on another install. Saving it with your keys and tokens asks for your password too. These copies are on the same
+disk, so still back up `/config` and `/assets` somewhere else.
 
 ### Notifications
 
@@ -207,7 +207,8 @@ encrypted with `secret.key`.
   every browser, and ends the link with your sign-in provider if you use one. On Unraid the container is `FrameTxt`:
   `docker exec -it FrameTxt frametxt reset-password`. Going back to a backup and starting over in Settings ask for the
   password, so set a new one first, or put the backup back by hand with FrameTxt stopped
-  ([Database backups](#database-backups)).
+  ([Database backups](#database-backups)). A backup brings back the password it had then: if you don't know that one,
+  run `reset-password` again afterwards.
 - **Settings → Sign-in and security**: change the password, see the signed-in browsers and sign them out,
   and (off by default) **Skip sign-in at home** for browsers on your home network. A browser that signs in from
   outside your home network for the first time puts a dot on that page until you say it was you (or sign it out),

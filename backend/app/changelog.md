@@ -13,7 +13,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 ### Fixed
 - **Backups, Start over and keys ask for your password.** Going back to a backup, starting over, and exporting your
   settings with keys and tokens now need your FrameTxt password. Before, anyone let in by Skip sign-in at home could do
-  them, and so change who gets in. Forgot it? Run `frametxt reset-password`.
+  these without it. Forgot it? Run `frametxt reset-password`.
 
 ## 2.4.0 · Dec 25, 2026
 

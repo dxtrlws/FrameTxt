@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from . import auth, events, oidc, oidc_flow
 from .api_auth import (
-    PasswordOnly,
+    WithPassword,
     confirm_password,
     let_in,
     note_refused,
@@ -55,8 +55,7 @@ def read(db: Session = Depends(get_db)) -> dict[str, Any]:
     return _info(db)
 
 
-class Details(BaseModel):
-    password: str = Field(max_length=1000)
+class Details(WithPassword):
     name: str = Field(max_length=200)
     issuer: str = Field(max_length=500)
     client_id: str = Field(max_length=500)
@@ -95,7 +94,7 @@ def _end_link(request: Request, db: Session, user: User, provider: oidc.Provider
 
 
 @router.post("/disconnect")
-def disconnect(body: PasswordOnly, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def disconnect(body: WithPassword, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Ends the link and forgets the provider's details."""
     user = confirm_password(request, db, body.password)
     provider = oidc.saved(db)
@@ -134,7 +133,7 @@ def _send_there(request: Request, response: Response, url: str, browser: str) ->
 
 
 @router.post("/link")
-def start_linking(body: PasswordOnly, request: Request, response: Response) -> dict[str, str]:
+def start_linking(body: WithPassword, request: Request, response: Response) -> dict[str, str]:
     """Where to send the owner's browser to sign in at the saved provider. `come_back` finishes it."""
     started_at = utcnow()
     with session_scope() as db:
