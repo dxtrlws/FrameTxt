@@ -8,7 +8,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
-## 2.6.0 · Not out yet
+## 2.6.0 · Dec 27, 2026
 
 ### New
 - **No more black bars on cards.** FrameTxt cuts them off video frames, TMDB stills and your media server's pictures, on all
