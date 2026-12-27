@@ -19,6 +19,7 @@ from . import (
     new_episodes,
     placement,
     plex_apply,
+    stills,
     storage,
     worker,
 )
@@ -60,7 +61,7 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
         raise HTTPException(404, "Episode not found")
     if body.still_id is not None:
         still = db.get(Still, body.still_id)
-        if still is None or still.episode_id != ep.id or still.hidden:
+        if still is None or still.episode_id != ep.id or stills.in_choices(db, still) is None:
             raise HTTPException(404, "That still doesn't belong to this episode")
     # One episode laid out by hand: its title is used as it is, even one that looks like a placeholder.
     out = worker.enqueue_layout(
@@ -175,7 +176,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     ep = card.episode
     versions = list(db.scalars(select(CardVersion).where(CardVersion.card_id == card.id).order_by(CardVersion.version_no.desc())))
     current = next((v for v in versions if v.id == card.current_version_id), versions[0] if versions else None)
-    stills = list(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False)).order_by(Still.quality_score.desc())))
+    offered = list(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.offered()).order_by(Still.quality_score.desc())))
     last_job = db.scalars(select(Job).where(Job.card_id == card.id).order_by(Job.id.desc())).first()
     return {
         "card": {
@@ -196,7 +197,7 @@ def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         "versions": [{"id": v.id, "version_no": v.version_no, "created_at": iso(v.created_at), "layout_source": v.layout_source} for v in versions],
         "stills": [
             {"id": s.id, "source": s.source, "width": s.width, "height": s.height, "quality": s.quality_score, "chosen": s.chosen}
-            for s in stills
+            for s in offered
         ],
         "last_error": (addresses.hide(last_job.error or "") or None) if last_job and last_job.status == "failed" else None,
         "style": _style_out(card),

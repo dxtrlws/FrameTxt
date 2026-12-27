@@ -297,7 +297,9 @@ def run_card(
         label = format_label(style["label_format"], season, number)
         if still_id is not None:
             picked = db.get(Still, still_id)
-            if picked is None or picked.episode_id != ep.id or not picked.asset_id or picked.hidden:
+            stills.trim_saved(db, ep.id)
+            picked = stills.in_choices(db, picked) if picked is not None and picked.episode_id == ep.id else None
+            if picked is None or not picked.asset_id:
                 raise PipelineError("That still isn't available any more", "not_found")
             gathered = stills.Gathered([picked])
         else:

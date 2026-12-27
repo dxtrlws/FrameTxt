@@ -23,6 +23,7 @@ from . import (
     health,
     local_thumbs,
     oidc,
+    stills,
     updates,
     worker,
 )
@@ -87,7 +88,10 @@ async def lifespan(_app: FastAPI):
     doctor.start()
     pool = worker.WorkerPool()
     pool.start()
+    trimmer = stills.BarTrimmer()
+    trimmer.start()
     yield
+    trimmer.stop()
     pool.stop()
     scheduler.stop()
     daily.stop()

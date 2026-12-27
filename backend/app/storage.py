@@ -83,13 +83,16 @@ def _kept_renders(db: Session) -> set[int]:
 
 
 def _deleted_stills(db: Session) -> list[Asset]:
-    """Files of stills the user deleted that no saved version uses."""
-    in_use = select(CardVersion.still_id).where(CardVersion.still_id.is_not(None))
-    shown = select(Still.asset_id).where(Still.hidden.is_(False), Still.asset_id.is_not(None))
+    """Files of stills the user deleted, or that a trimmed copy replaced, that no saved version uses. It's the file that
+    mustn't be in use: two episodes can share one (servers/swap.py), and a picture saved again after its file was freed
+    has a second row for the same path."""
+    path = select(Asset.path).join(Still, Still.asset_id == Asset.id)
+    in_use = path.join(CardVersion, CardVersion.still_id == Still.id)
+    shown = path.where(Still.offered())
     stmt = (
         select(Asset)
         .join(Still, Still.asset_id == Asset.id)
-        .where(Still.hidden.is_(True), Still.id.not_in(in_use), Asset.id.not_in(shown))
+        .where(or_(Still.hidden.is_(True), Still.replaced.is_(True)), Asset.path.not_in(in_use), Asset.path.not_in(shown))
         .distinct()
     )
     return list(db.scalars(stmt))
@@ -118,7 +121,7 @@ def measure(db: Session) -> dict[str, Any]:
     # Stills, by where they came from; the deleted ones whose files are still there.
     by_source: dict[str, int] = {}
     for source, n in db.execute(
-        select(Still.source, func.count()).where(Still.hidden.is_(False), Still.asset_id.is_not(None)).group_by(Still.source)
+        select(Still.source, func.count()).where(Still.offered(), Still.asset_id.is_not(None)).group_by(Still.source)
     ):
         by_source[source] = n
     stills_bytes, stills_files = folder_size(root / "still")

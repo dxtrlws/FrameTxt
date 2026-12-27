@@ -22,7 +22,8 @@ export function clock(seconds: number, tenths = true): string {
 }
 
 function frameUrl(episodeId: number, t: number, w: number): string {
-  return `/api/episodes/${episodeId}/video/frame?t=${t.toFixed(1)}&w=${w}`;
+  // `cut`: a new address, because browsers keep a frame for a day and the ones from before still had their black bars.
+  return `/api/episodes/${episodeId}/video/frame?t=${t.toFixed(1)}&w=${w}&cut=1`;
 }
 
 export function FramePicker({
@@ -145,7 +146,7 @@ export function FramePicker({
         ) : (
           <>
             <div className="relative aspect-video overflow-hidden rounded-lg bg-raised">
-              {shown && <img src={shown} alt={`The episode at ${clock(t)}`} className="h-full w-full object-contain" />}
+              {shown && <img src={shown} alt={`The episode at ${clock(t)}`} className="h-full w-full object-cover" />}
               {(!video || (loading && !shown)) && (
                 <div className="absolute inset-0 flex items-center justify-center text-sm text-muted">
                   <Spinner />

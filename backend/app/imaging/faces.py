@@ -17,6 +17,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .render import framed
+
 log = logging.getLogger("frametxt.faces")
 
 MODEL_PATH = Path(
@@ -66,7 +68,8 @@ class FaceDetector:
         self._lock = threading.Lock()  # the OpenCV detector isn't thread-safe
 
     def detect(self, img: Image.Image, max_width: int = 960) -> list[Box]:
-        rgb = img.convert("RGB")
+        """The faces on the part of the still the card shows, as fractions of the card."""
+        rgb = framed(img).convert("RGB")
         scale = min(1.0, max_width / rgb.width)
         w, h = max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale))
         bgr = cv2.cvtColor(np.asarray(rgb.resize((w, h))), cv2.COLOR_RGB2BGR)

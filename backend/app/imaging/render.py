@@ -29,6 +29,17 @@ def cover(img: Image.Image, size: tuple[int, int] = CANVAS) -> Image.Image:
     return img.crop((left, top, left + W, top + H))
 
 
+def framed(img: Image.Image) -> Image.Image:
+    """The part of the still that's on the card, at its own size: what `cover` keeps. Where a face or a calm corner is has to
+    be looked for in this, or it's somewhere else on the card. A still that's (nearly) 16:9 is returned as it is."""
+    w, h = img.size
+    if abs(w * CANVAS[1] / (h * CANVAS[0]) - 1) < 0.01:
+        return img
+    keep_w, keep_h = min(w, round(h * CANVAS[0] / CANVAS[1])), min(h, round(w * CANVAS[1] / CANVAS[0]))
+    left, top = (w - keep_w) // 2, (h - keep_h) // 2
+    return img.crop((left, top, left + keep_w, top + keep_h))
+
+
 # -- scrims ----------------------------------------------------------------------
 
 

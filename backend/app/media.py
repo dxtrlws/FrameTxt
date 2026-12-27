@@ -4,17 +4,28 @@ Plex reports each episode's path as *it* sees it, e.g. "/data/tv/Show/S01E01.mkv
 or "D:\\Media\\TV\\Show\\S01E01.mkv". FrameTxt maps that to the container by
 swapping a prefix: "/data/tv" -> "/media". The prefix can be detected
 automatically from a few episodes.
+
+A wide or 4:3 video has black bars in the file. `video_shape` finds them from several moments, remembers them, and
+every frame taken from the file loses the same ones.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
 import shutil
 import subprocess
+import threading
+import time
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
+
+from PIL import Image
+
+from .imaging import bars
 
 log = logging.getLogger("frametxt.media")
 
@@ -88,18 +99,27 @@ def tools_available() -> bool:
     return bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
 
-def probe_duration(path: Path, timeout: float = 30) -> float:
+def _probe(path: Path, *entries: str, timeout: float = 30) -> dict:
     try:
         out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
-            capture_output=True, text=True, timeout=timeout, check=True,
+            ["ffprobe", "-v", "error", *entries, "-of", "json", str(path)], capture_output=True, text=True, timeout=timeout, check=True,
         )
-        return float(json.loads(out.stdout)["format"]["duration"])
-    except (subprocess.SubprocessError, KeyError, ValueError, OSError) as exc:
+        return json.loads(out.stdout)
+    except (subprocess.SubprocessError, ValueError, OSError) as exc:
         raise MediaError(f"ffprobe couldn't read {path.name}") from exc
 
 
-def grab_frame(path: Path, seconds: float, timeout: float = 60, width: int = 1920, quality: int = 2) -> bytes:
+def probe_duration(path: Path, timeout: float = 30) -> float:
+    try:
+        return float(_probe(path, "-show_entries", "format=duration", timeout=timeout)["format"]["duration"])
+    except (KeyError, ValueError) as exc:
+        raise MediaError(f"ffprobe couldn't read {path.name}") from exc
+
+
+STILL_WIDTH = 1920
+
+
+def grab_frame(path: Path, seconds: float, timeout: float = 60, width: int = STILL_WIDTH, quality: int = 2) -> bytes:
     """One frame as JPEG, scaled to `width` (1920 for a still; smaller for a preview while picking a frame),
     keeping the aspect; tone-mapped colour left to ffmpeg."""
     cmd = [
@@ -114,6 +134,104 @@ def grab_frame(path: Path, seconds: float, timeout: float = 60, width: int = 192
     if not out.stdout:
         raise MediaError(f"ffmpeg returned no frame for {path.name} at {seconds:.0f}s")
     return out.stdout
+
+
+@dataclass(frozen=True)
+class VideoShape:
+    bars: bars.Bars = bars.NONE
+    width: int = 0  # 0: not known
+
+
+@dataclass(frozen=True)
+class Frame:
+    whole: bytes  # as it is in the video
+    cut: bytes | None = None  # what goes on the card instead: without black bars, or from a bigger frame
+    checked: bool = True  # False: it may have bars, but the rest of the video couldn't be read. Compared with other saved frames later
+
+
+_FileKey = tuple[str, int, int]  # path, size, time changed
+_shapes: dict[_FileKey, VideoShape] = {}
+_unreadable: dict[_FileKey, float] = {}  # when it was last tried
+_looking: dict[_FileKey, threading.Lock] = {}  # Pick a frame asks for a dozen previews at once: one looks, the rest wait
+MAX_SHAPES = 500
+TRY_AGAIN = 60  # seconds
+LOOK_WAIT = 20  # seconds a request waits for another one's look
+
+
+def video_shape(path: Path, duration: float) -> VideoShape | None:
+    """The video's black bars, found by comparing frames from all over it (never shown, so spoilers don't matter), and
+    its width. Remembered until the file changes. None when too few frames can be read, say from a disk that's waking
+    up: that's tried again after a minute."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key not in _shapes:
+        lock = _looking.setdefault(key, threading.Lock())
+        if not lock.acquire(timeout=LOOK_WAIT):
+            return None
+        try:
+            if key not in _shapes and time.monotonic() - _unreadable.get(key, -TRY_AGAIN) >= TRY_AGAIN:
+                shape = _look(path, duration)
+                for known in (_shapes, _unreadable):
+                    if len(known) >= MAX_SHAPES:
+                        known.pop(next(iter(known)), None)
+                if shape is None:
+                    _unreadable[key] = time.monotonic()
+                else:
+                    _shapes[key] = shape
+        finally:
+            _looking.pop(key, None)
+            lock.release()
+    return _shapes.get(key)
+
+
+def _look(path: Path, duration: float) -> VideoShape | None:
+    times = frame_times(duration, spoiler_safe=False)
+    frames: list[Image.Image] = []
+    for i, t in enumerate(times):
+        if len(frames) + len(times) - i < bars.MIN_FRAMES:
+            return None  # the ones left can't make up for it
+        try:
+            frames.append(Image.open(io.BytesIO(grab_frame(path, t, timeout=15))).convert("RGB"))
+        except (MediaError, OSError) as exc:
+            log.info("Looking for black bars in %s: %s", path.name, exc)
+    if len(frames) < bars.MIN_FRAMES:
+        return None
+    try:
+        width = int(_probe(path, "-select_streams", "v:0", "-show_entries", "stream=width")["streams"][0]["width"])
+    except (MediaError, LookupError, ValueError):
+        width = 0
+    return VideoShape(bars.of_frames(frames), width)
+
+
+def grab_still(path: Path, seconds: float, shape: VideoShape | None) -> Frame:
+    """One frame for a card. `whole` is always grabbed the same way, because its fingerprint is how a deleted frame is
+    recognised. A frame that has to be zoomed in to fill the card is cut from a bigger one, when the video has more to
+    give. With `shape` not known, bars are only cut when this frame shows them clearly."""
+    whole = grab_frame(path, seconds)
+    img = Image.open(io.BytesIO(whole))
+    found = shape.bars if shape else bars.of_picture(img)
+    more = shape is not None and shape.width > STILL_WIDTH and (bool(found) or img.height < STILL_WIDTH * 9 // 16)
+    if more:
+        try:
+            img = Image.open(io.BytesIO(grab_frame(path, seconds, width=2 * STILL_WIDTH)))
+        except MediaError as exc:
+            log.info("%s; using the smaller one", exc)
+            more = False
+    if not found and not more:
+        return Frame(whole, checked=shape is not None)
+    return Frame(whole, bars.to_jpeg(bars.trim(img, found)))
+
+
+def grab_preview(path: Path, seconds: float, shape: VideoShape | None, width: int) -> bytes:
+    """A small, quick frame `width` wide, without its black bars, while picking one."""
+    across = 1 - shape.bars.left - shape.bars.right if shape else 1
+    data = grab_frame(path, seconds, timeout=30, width=round(width / across), quality=5)
+    img = Image.open(io.BytesIO(data))
+    found = shape.bars if shape else bars.of_picture(img)
+    return bars.to_jpeg(bars.trim(img, found), quality=80) if found else data
 
 
 def frame_times(duration: float, spoiler_safe: bool, offset: float = 0.0) -> list[float]:
