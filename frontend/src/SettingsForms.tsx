@@ -642,7 +642,7 @@ export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: n
         <Toggle label={`Use ${server().label} thumbnails`} checked={st.use_plex} onChange={(on) => save({ use_plex: on })} />
       </div>
       <p className="text-xs text-muted">
-        Changes apply to new layouts. To fetch new stills for cards you already have, use "Redo with fresh TMDB stills" on a show,
+        Changes apply to new layouts. To fetch new stills for cards you already have, use "Fresh TMDB stills" on a show,
         or "Fresh TMDB still" on a card.
       </p>
     </div>
@@ -768,7 +768,7 @@ function ArrivalChoice({
         <span className="text-sm">When a new episode arrives</span>
         <span className="text-xs text-muted">
           Of a show you've already laid out. Episodes without a real title yet wait for it. Layouts you start yourself (Lay out
-          again, Redo all, Ask AI) always go to Review.
+          again, Lay out all again, Ask AI) always go to Review.
         </span>
       </div>
       <div className="flex flex-col gap-2" role="radiogroup" aria-label="When a new episode arrives">

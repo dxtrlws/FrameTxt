@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, fmt } from "../api";
+import { api, ApiError, byHandText, fmt } from "../api";
 import { Button, cx, Dialog } from "../ui";
 import { server } from "../server";
 
@@ -10,6 +10,8 @@ export type BulkCount = {
   redo: number;
   ai_layout: number;
   ai_redo: number;
+  /** Cards changed by hand that "Lay out again" replaces. */
+  by_hand: number;
   episodes: number;
   skipped: number;
   cards: number;
@@ -255,6 +257,7 @@ function Confirm({ action, count: c, busy, error, onClose, onGo }: { action: Act
             {plural(ai, "AI request")}.
           </span>
         )}
+        {redo && c.by_hand > 0 && <span className="text-stale">{byHandText(c.by_hand)}</span>}
         {action === "layout" && <span className="text-subtle">Skipped shows and seasons, and episodes that already have a card, are left alone.</span>}
         {redo && <span className="text-subtle">Hand edits to the title style are kept. Skipped shows and seasons are left alone.</span>}
         {action === "send" && <span>Only approved cards are sent. Cards still waiting for review stay here.</span>}

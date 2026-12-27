@@ -581,6 +581,19 @@ def test_a_failed_layout_keeps_the_choice(client, fake_plex, fake_aura, monkeypa
     assert _eps(client)[1, 1]["artist_pick"]
 
 
+def test_a_covered_card_changed_by_hand_isnt_counted_as_replaced(client, fake_plex, fake_aura):
+    """Laying out the show again leaves the episode alone, so there's nothing to warn about."""
+    from app.db import session_scope
+    from app.models import Card, CardVersion
+
+    row, card_id = _handover(client, fake_plex, fake_aura, mode="wins")
+    with session_scope() as db:
+        db.get(CardVersion, db.get(Card, card_id).current_version_id).layout_source = "user"
+    assert _eps(client)[1, 1]["artist_covers"]
+    count = client.get(f"/api/shows/{row['id']}/layout/count?force=true").json()
+    assert (count["episodes"], count["by_hand"]) == (1, 0)  # E2
+
+
 def test_a_card_to_pick_isnt_counted_as_sent(client, fake_plex, fake_aura):
     from app import local_thumbs
     from app.db import session_scope
