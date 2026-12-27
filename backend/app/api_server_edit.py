@@ -306,18 +306,10 @@ def edit_connection(server_id: int, body: EditConnection, request: Request, db: 
 
 
 class Agreed(BaseModel):
-    """What the owner was told happens, and to which server."""
+    """Which server the owner was told about, and what happens to which cards."""
 
     added_at: datetime  # a server's id can be another one's once it's removed
-    kept: int
-    there: int
-    to_send: int
-    deleted: int
-    left: int
-
-    @classmethod
-    def to(cls, server: MediaServer, plan: swap.Plan) -> Agreed:
-        return cls(added_at=server.created_at, **{k: getattr(plan, k) for k in cls.model_fields if k != "added_at"})
+    digest: str = Field(max_length=64)
 
 
 class MakeMain(WithPassword):
@@ -380,7 +372,7 @@ def make_main(server_id: int, body: MakeMain, request: Request, db: Session = De
         with swap.quiet(db):
             if server.created_at != body.agreed.added_at:
                 raise HTTPException(409, "That isn't the server you looked at any more. Close this and look again.")
-            if Agreed.to(server, plan) != body.agreed:
+            if plan.digest != body.agreed.digest:
                 raise HTTPException(409, {"message": "This changed since you looked. Check the numbers again.", "plan": _plan_out(server, plan)})
             swap.make(db, server, catalog, plan)
             db.commit()

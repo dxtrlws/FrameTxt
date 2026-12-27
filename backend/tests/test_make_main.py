@@ -100,7 +100,7 @@ def _numbers(plan):
 
 
 def _agree(plan):
-    return {**_numbers(plan), "left": plan["left"], "added_at": plan["added_at"]}
+    return {k: plan[k] for k in ("added_at", "digest")}
 
 
 def _make_main(client, kind, **body):  # noqa: F811
@@ -160,6 +160,28 @@ def test_it_needs_the_password_and_the_same_numbers(owner, plex, tofa):
     changed = _make_main(owner, "tofa", agreed=agreed)
     assert changed.status_code == 409 and _numbers(changed.json()["detail"]["plan"]) == {"kept": 1, "there": 0, "to_send": 1, "deleted": 0}
     assert _servers(owner)[0]["kind"] == "plex"
+
+
+def test_it_needs_the_same_cards_too(owner, plex, tofa):
+    """The numbers can stay the same while they're about other cards. Matching a show by hand doesn't need the password."""
+    lights, quiet = _card(owner, 1), _card(owner, 1, "The Quiet Year")
+    there = {s["title"]: s for s in tofa.shows}
+    tofa.shows = [there["Harbor Lights"]]
+    tofa.episodes = [e for e in tofa.episodes if e["show"] == there["Harbor Lights"]["id"]]
+    before = _preview(owner, "tofa")
+    assert before["deleted"] == 1 and before["missing"] == ["The Quiet Year"]
+    there["Harbor Lights"].update(there["The Quiet Year"] | {"id": there["Harbor Lights"]["id"]})
+    after = _make_main(owner, "tofa", agreed=_agree(before))
+    assert after.status_code == 409 and after.json()["detail"]["plan"]["missing"] == ["Harbor Lights"]
+    assert _numbers(after.json()["detail"]["plan"]) == _numbers(before)
+    assert all(owner.get(f"/api/cards/{c}").status_code == 200 for c in (lights, quiet))
+
+
+def test_an_episode_it_doesnt_have(owner, plex, tofa):
+    _card(owner, 1), _card(owner, 2)
+    tofa.episodes = [e for e in tofa.episodes if e["id"] != uid(102)]
+    got = _preview(owner, "tofa")
+    assert (got["deleted"], got["missing"], got["fewer"]) == (1, [], ["Harbor Lights"])
 
 
 # -- the swap ---------------------------------------------------------------------------------------------
@@ -635,6 +657,40 @@ def test_back_to_a_server_where_the_show_has_another_name_now(owner):
                 plex.shows[i] = {**s, "title": "Havenlichten"}
         assert _numbers(_preview(owner, "plex")) == {"kept": 1, "there": 1, "to_send": 0, "deleted": 0}
         assert _make_main(owner, "plex").status_code == 200 and _status(owner, card) == "applied"
+
+
+@pytest.mark.parametrize("case", ["no other card", "another waits", "mapped"])
+def test_the_card_thats_there_is_kept(owner, case):
+    """Tofa shows the TV card. The 4K library's isn't sent, so it doesn't take its place, whatever the mapping says by now."""
+    with FakePlex(four_k=True) as plex, FakeTofa() as tofa:
+        owner.post("/api/plex/manual", json={"base_url": plex.url, "token": PLEX_TOKEN})
+        libs = owner.get("/api/libraries").json()["libraries"]
+        owner.put("/api/libraries", json={"libraries": [{"id": x["id"], "enabled": True} for x in libs]})
+        owner.post("/api/sync")
+        add_server(owner, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOFA_TOKEN})
+        owner.post("/api/sync")
+        cards = {}
+        for title in ["TV Shows"] + ["TV Shows 4K"] * (case != "no other card"):
+            show = next(s for s in owner.get("/api/shows").json()["shows"] if (s["title"], s["library_title"]) == ("Harbor Lights", title))
+            ep = owner.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"][0]
+            owner.post(f"/api/episodes/{ep['id']}/layout", json={})
+            _drain()
+            cards[title] = owner.get(f"/api/shows/{show['id']}").json()["seasons"][0]["episodes"][0]["card_id"]
+            if title == "TV Shows":
+                _send(owner, cards[title])
+        render = _render(owner, cards["TV Shows"])
+        assert tofa.picture(uid(101)) == render
+        if case != "another waits":
+            four_k = next(x["id"] for x in libs if x["title"] == "TV Shows 4K")
+            server = _other(owner, "tofa")
+            assert owner.put(f"/api/servers/{server['id']}", json={"libraries": [{"id": server["libraries"][0]["id"], "source_id": four_k}]}).status_code == 200
+        owner.post("/api/sync")
+        assert _preview(owner, "tofa")["there"] == 1
+        assert _make_main(owner, "tofa").status_code == 200
+        assert _status(owner, cards["TV Shows"]) == "applied" and _render(owner, cards["TV Shows"]) == render
+        owner.post(f"/api/cards/{cards['TV Shows']}/restore")
+        _drain()
+        assert tofa.episode(uid(101))["uploads"] == []
 
 
 def test_a_copy_of_a_card_thats_queued_waits_for_nothing(owner, plex):

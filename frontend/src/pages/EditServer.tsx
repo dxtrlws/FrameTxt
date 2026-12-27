@@ -114,8 +114,8 @@ export function EditServer({
 
   /** `replace`: how many cards on this server the owner agreed to replace. */
   const save = async (replace?: number) => {
-    // Saving a mapping that was to be checked says it's right too
-    const checked = looksRight.current || (server.held && !lost.length);
+    // Saving a mapping that was to be checked says it's right too, but not a save that's only about something else
+    const checked = looksRight.current || (server.held && !lost.length && (!changed || changedMapping.length > 0));
     if (!changed && !checked) return onClose();
     setBusy("save");
     edited();

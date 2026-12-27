@@ -28,6 +28,8 @@ export type MainPlan = {
   left: number;
   missing: string[];
   fewer: string[];
+  /** Which cards the numbers are about. */
+  digest: string;
   /** Which server it's about: an id can be another one's once it's removed. */
   added_at: string;
 };

@@ -16,7 +16,7 @@ from .. import settings_store
 from ..models import Library, Show
 from . import contents, current_server
 from .base import LibraryInfo, ShowInfo
-from .links import _Catalog, hand_matches
+from .links import _Catalog, hand_matches, matches_key, missing_key, sync_key
 
 COVERS = 0.9  # of the shows there that the main server has too: less, and mapping it to one library leaves shows out
 CLOSE = 0.1  # libraries whose scores are this close are a tie, and neither is suggested
@@ -69,6 +69,12 @@ def _best(size: int, shared: dict[int, set[str]], mains: dict[int, int]) -> int 
 
 def keep(db: Session, server_id: int, found: dict[str, dict]) -> None:
     settings_store.put(db, pairs_key(server_id), json.dumps(found))
+
+
+def forget(db: Session, server_id: int) -> None:
+    """Everything kept in the settings about another server, which is removed or becomes the main one."""
+    for key in (sync_key(server_id), missing_key(server_id), matches_key(server_id), pairs_key(server_id)):
+        settings_store.delete(db, key)
 
 
 def kept(db: Session, server_id: int) -> dict[str, dict]:

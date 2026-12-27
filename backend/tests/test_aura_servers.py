@@ -972,7 +972,7 @@ def _make_main(s, kind="tofa"):
     from unittest.mock import patch
 
     plan = s.client.post(f"/api/servers/{s.ids[kind]}/main/preview").json()
-    agreed = {k: plan[k] for k in ("kept", "there", "to_send", "deleted", "left", "added_at")}
+    agreed = {k: plan[k] for k in ("added_at", "digest")}
     with patch("app.api_server_edit.confirm_password"):  # nobody signs in here; test_make_main.py does
         r = s.client.post(f"/api/servers/{s.ids[kind]}/main", json={"password": "x", "agreed": agreed})
     assert r.status_code == 200, r.text

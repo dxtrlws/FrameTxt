@@ -36,9 +36,9 @@ export function MakeMain({
     setBusy(true);
     setWrong(null);
     setError(null);
-    const { missing: _missing, fewer: _fewer, ...agreed } = plan;
+    const { added_at, digest } = plan;
     try {
-      await api.post(`/api/servers/${server.id}/main`, { password, agreed });
+      await api.post(`/api/servers/${server.id}/main`, { password, agreed: { added_at, digest } });
     } catch (err) {
       const why = refusal(err, "Couldn't change the main server.");
       if (err instanceof ApiError && err.plan) setPlan(err.plan);

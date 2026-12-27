@@ -268,6 +268,29 @@ def test_upgrading_keeps_cards(tmp_path, start):
         assert [r[2] for r in con.execute(f"pragma foreign_key_list({table})")] == ["app_user"]
 
 
+def test_the_first_sync_after_an_upgrade_sends_nothing(tmp_path):
+    """See test_library_mapping.py's test_a_sync_that_only_reads for what "done" does."""
+    import sqlite3
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    path = tmp_path / "old.db"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(dbmod.__file__).parent / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.upgrade(cfg, "0022")  # 2.4.2
+    con = sqlite3.connect(path)
+    for server_id, role in ((1, "main"), (2, "extra")):
+        con.execute("insert into media_server (id, kind, role, name, base_url, token, created_at) values (?, 'plex', ?, 'P', 'http://x', 't', '2026-12-01')", (server_id, role))
+    con.commit()
+    con.close()
+    dbmod.run_migrations(f"sqlite:///{path}")
+    con = sqlite3.connect(path)
+    assert con.execute("select mapping_check from media_server order by id").fetchall() == [("",), ("done",)]
+
+
 def test_upgrading_gives_the_media_folder_path_to_the_main_server(tmp_path):
     import sqlite3
     from pathlib import Path

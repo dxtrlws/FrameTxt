@@ -118,6 +118,7 @@ class WebhookBody(BaseModel):
 
 @router.put("/settings/plex-webhook")
 def put_webhook(body: WebhookBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    write_alone(db)
     if body.on is not None:
         settings_store.put(db, settings_store.WEBHOOK_ON_KEY, "1" if body.on else "0")
     if body.base_url is not None:

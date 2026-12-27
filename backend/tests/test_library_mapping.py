@@ -119,6 +119,46 @@ def test_any_library_goes_by_the_shows(client, plex, tofa, names):  # noqa: F811
     assert tofa.picture(uid(101)) == tofa.picture(uid(301)) == _render(client, tv)
 
 
+def test_shows_coming_and_going_replace_nothing(client, plex, tofa):  # noqa: F811
+    """Which library shares the most shows can change with any sync. The card that's there stays."""
+    tv, four_k = _card(client, TV), _card(client, FOUR_K)
+    client.post("/api/sync")
+    _send(client, four_k)
+    _send(client, tv)
+    render = _render(client, tv)
+    assert tofa.picture(uid(101)) == render
+    uploads = len(tofa.files)
+    plex.section["200"] = "3"  # The Quiet Year goes to the 4K library, so that one has more of Tofa's shows
+    for _ in range(2):
+        client.post("/api/sync")
+        _drain()
+    got = next(x for x in _extra(client)["libraries"] if x["title"] == "TV Shows")["matches"]
+    libs = _main_libs(client)
+    assert got[str(libs[FOUR_K])] > got[str(libs[TV])]
+    assert tofa.picture(uid(101)) == render and len(tofa.files) == uploads
+
+
+def test_a_sync_that_only_reads(client, plex, tofa):  # noqa: F811
+    """Right after an update, or a mapping that was checked: an item that goes with another card now waits for Send."""
+    from app.db import session_scope
+    from app.models import EpisodeLink, MediaServer
+
+    tv, four_k = _card(client, TV), _card(client, FOUR_K)
+    client.post("/api/sync")
+    _send(client, tv), _send(client, four_k)
+    uploads = len(tofa.files)
+    ep = client.get(f"/api/cards/{four_k}").json()["episode"]["id"]
+    with session_scope() as db:
+        for link in db.query(EpisodeLink):  # what they went with before, with nothing sent yet
+            link.state, link.sent_version_id, link.sent_thumb = "", None, None
+            link.episode_id = ep if link.remote_id.endswith(uid(101)) else link.episode_id
+        db.query(MediaServer).filter_by(role="extra").one().mapping_check = "done"
+    for _ in range(2):
+        client.post("/api/sync")
+        _drain()
+    assert len(tofa.files) == uploads and _extra(client)["counts"]["to_send"] > 0
+
+
 def test_two_libraries_can_use_the_same_one(client, plex, tofa):  # noqa: F811
     libs = _main_libs(client)
     _map(client, tv={"source_id": libs[TV]}, four_k={"source_id": libs[TV]})

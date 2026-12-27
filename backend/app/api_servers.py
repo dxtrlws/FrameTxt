@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from . import addresses, events, servers, settings_store, worker
 from .config import get_settings
-from .db import get_db, write_alone
+from .db import get_db, write_alone, write_alone_afresh
 from .models import Card, Episode, Library, MediaServer, Show
 from .servers import emby, finish, jellyfin, links, pairs, tofa
 from .servers.base import LibraryInfo
@@ -90,6 +90,8 @@ def _connect(db: Session, *, kind: str = "jellyfin", base_url: str, token: str, 
     if extra:
         return keep_sign_in(db, client, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version, signed_in=signed_in)
     there = client.tv_libraries()  # admin only: refuses (403) before anything is saved
+    db.commit()
+    write_alone_afresh(db)
     server = servers.save_server(db, kind=kind, name=name, base_url=base_url, token=token, server_uid=ident.server_uid, version=ident.version)
     libs = servers.keep_libraries(db, server, there)
     log.info("Connected to %s %s at %s (%d TV libraries)", client.label, name, addresses.shown(base_url), len(libs))
@@ -361,8 +363,7 @@ def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     write_alone(db)  # it could be about to become the main server
     server = _extra(db, server_id)
     name, kind, counts = server.name, server.kind, links.server_counts(db, server.id)
-    for key in (links.sync_key(server.id), links.missing_key(server.id), links.matches_key(server.id), pairs.pairs_key(server.id)):
-        settings_store.delete(db, key)
+    pairs.forget(db, server.id)
     db.delete(server)  # its links go with it
     finish.mappings(db)
     events.log(db, "plex_server", "server_removed", server_id, name=name, kind=kind, left_on_server=counts["sent"] + counts["stale"] + counts["taken_over"])

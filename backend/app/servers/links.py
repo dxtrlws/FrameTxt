@@ -270,7 +270,7 @@ def replace_changed(db: Session, server: MediaServer, changed: set[str]) -> list
         mine = shows[now.show_id]
         copies = set().union(*(by_key[k] for k in contents.show_keys(mine.tmdb_id, mine.tvdb_id, mine.imdb_id, mine.title, mine.year)))
         options = [
-            (_rank(e.id, s, carded, shares(link.library_key)), e.id) for sid in copies
+            (_rank(e.id, s, carded, shares(link.library_key), link), e.id) for sid in copies
             if gets(link.library_key, (s := shows[sid]).library_id) and (e := by_number.get((sid, now.season, now.number)))
         ]
         best = min(options)[1] if options else now.id
@@ -288,10 +288,12 @@ def _shares(db: Session, server_id: int) -> Callable[[str | None], dict[int, int
     return lambda key: found[key]["shares"] if key in found else {}
 
 
-def _rank(episode_id: int, show: Show, carded: set[int], shares: dict[int, int]) -> tuple:
+def _rank(episode_id: int, show: Show, carded: set[int], shares: dict[int, int], link: EpisodeLink | None) -> tuple:
     """When several of FrameTxt's episodes could have the same item there, the lowest gets it: one with a card, then the one
-    whose library has the most shows in common with the item's (`shares`), then the library that was added first."""
-    return (episode_id not in carded, -shares.get(show.library_id, 0), show.library_id, show.id)
+    whose card is there already (`link`), so nothing is replaced because shows came or went, then the one whose library has
+    the most shows in common with the item's (`shares`), then the library that was added first."""
+    there = link is not None and link.episode_id == episode_id and (_has_ours(link) or link.state == KEPT)
+    return (episode_id not in carded, not there, -shares.get(show.library_id, 0), show.library_id, show.id)
 
 
 @dataclass
@@ -312,6 +314,7 @@ def find_items(db: Session, server: MediaServer, catalog: contents.Catalog) -> F
     main = current_server(db)
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))}
     shares, gets = _shares(db, server.id), _gets(db, server.id)
+    linked = {link.remote_id: link for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == server.id))}
     mapped: dict[int, set[str]] = defaultdict(set)  # main library -> the libraries there mapped to it
     for lib in db.scalars(select(Library).where(Library.server_id == server.id, Library.source_id.is_not(None))):
         mapped[lib.source_id].add(lib.remote_key)
@@ -342,7 +345,7 @@ def find_items(db: Session, server: MediaServer, catalog: contents.Catalog) -> F
         reached: set[int] = set()
         for key, info in copies:
             for ep_id, other in _episodes_in(episodes, there.eps.get(info.remote_id, [])).items():
-                wants[other.remote_id].append((_rank(ep_id, show, carded, shares(key)), ep_id, key, other))
+                wants[other.remote_id].append((_rank(ep_id, show, carded, shares(key), linked.get(other.remote_id)), ep_id, key, other))
                 reached.add(ep_id)
         not_there = [ep for ep in with_card if ep.id not in reached]
         if not_there:
@@ -359,8 +362,8 @@ def update_links(db: Session, server: MediaServer, catalog: contents.Catalog) ->
 
     Every copy of a show there gets the card (Tofa's TV and 4K libraries are two shows). When FrameTxt has the
     same series twice (Plex's TV and TV 4K libraries), an episode there gets the card of one of them: one that has
-    a card, then the library that shares the most shows with the item's, then the one added first (`_rank`; never by what
-    they're called: Dexter, Dec 27, 2026). A library there that's mapped to one of the main server's only gets that one's cards (`_gets`). A link whose
+    a card, then the one whose card is there already, then the library that shares the most shows with the item's, then the
+    one added first (`_rank`; never by what they're called: Dexter, Dec 27, 2026). A library there that's mapped to one of the main server's only gets that one's cards (`_gets`). A link whose
     item now belongs to another of FrameTxt's episodes moves to it, keeping its backup of the original. A card there
     that the mapping rules out stays until the right one has been sent to the main server.
     Links that weren't found again go, unless something was sent there through them.
@@ -395,7 +398,7 @@ def update_links(db: Session, server: MediaServer, catalog: contents.Catalog) ->
             if not (mapped_away and _has_ours(link) and ep_id not in sent):
                 moved += 1
                 _give(link, ep_id)
-                if link.state != KEPT:
+                if link.state != KEPT and not first:
                     fresh.add(ep_id)
         link.library_key = key
         link.server_thumb = other.thumb_ref

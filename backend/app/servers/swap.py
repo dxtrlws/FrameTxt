@@ -15,6 +15,7 @@ versions, title styles and hand edits stay. Cards for episodes the new main serv
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Set
@@ -25,7 +26,7 @@ from typing import Any
 from sqlalchemy import delete, inspect, select, text, update
 from sqlalchemy.orm import Session
 
-from .. import aura, events, settings_store, sync
+from .. import aura, events, sync
 from ..models import (
     ANOTHER_CARD,
     ArtistCard,
@@ -113,6 +114,7 @@ class Plan:
     missing: list[str] = field(default_factory=list)  # shows with cards that aren't there, or not in a library that gets cards
     fewer: list[str] = field(default_factory=list)  # shows it has fewer copies of than there are cards for
     left: int = 0  # cards in its libraries that are off: they stay there, and FrameTxt can't restore them any more
+    digest: str = ""  # which cards these are, and what becomes of each: the same numbers can be about others
 
     def fit(self, key: str, main_library: int) -> tuple[bool, int]:
         """How well a library there goes with one of the main server's, by their shows. The lowest is best."""
@@ -122,7 +124,7 @@ class Plan:
     def out(self) -> dict[str, Any]:
         return {
             "kept": self.kept, "there": self.there, "to_send": self.to_send, "deleted": self.deleted, "left": self.left,
-            "missing": self.missing, "fewer": self.fewer,
+            "missing": self.missing, "fewer": self.fewer, "digest": self.digest,
         }
 
 
@@ -140,17 +142,19 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
         for _r, option, _k, _i in choices:
             out.options.setdefault(option, []).append(remote_id)
 
-    # An item FrameTxt sent a card to is that card's episode, also when its show can't be told by id or title any more.
+    # An item FrameTxt sent a card to is that card's episode, also when its show can't be told by id or title any more, or its
+    # library is to get another one's cards from now on: that one hasn't been sent, or the item would be its episode's.
     there = {info.remote_id: (key, info) for key, infos in catalog.episodes.items() for info in infos}
-    gets, reached = links._gets(db, new.id), set(out.options)
+    on = set(db.scalars(select(Library.remote_key).where(Library.server_id == new.id, Library.enabled.is_(True))))
     for remote_id, link in linked.items():
         ep_id = link.episode_id
-        if ep_id not in cards or ep_id in reached or remote_id in out.items or remote_id not in there or link.state not in (*links.SENT, links.KEPT):
+        if ep_id not in cards or remote_id not in there or not (links._has_ours(link) or link.state == links.KEPT):
             continue
         key, info = there[remote_id]
-        if gets(key, found.library_of[ep_id]):
+        if key in on:
             out.items[remote_id] = Item(key, info, ep_id, link)
-            out.options.setdefault(ep_id, []).append(remote_id)
+            if remote_id not in out.options.setdefault(ep_id, []):
+                out.options[ep_id].append(remote_id)
 
     # A card whose episode only has items that get another copy's card takes one of those that has several, so it's kept:
     # in the library that goes with its own, or else shares the most shows with it.
@@ -179,19 +183,26 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
     # The numbers for the question
     known = aura.known(db).keys()
     after: dict[int, set[str]] = defaultdict(set)
-    for item in out.items.values():
+    said = []
+    for remote_id, item in out.items.items():
         card = cards.get(item.episode_id)
         if card is not None:
-            after[item.episode_id].add(_on_new_main(card, item, known)["status"])
+            status = _on_new_main(card, item, known)["status"]
+            after[item.episode_id].add(status)
+            said.append(("card", remote_id, card.id, status))
     out.kept = len(after)
     out.there = sum(states == {"applied"} for states in after.values())
     out.to_send = sum("approved" in states for states in after.values())
     out.deleted = len(cards) - out.kept
-    show_of = dict(db.execute(select(Episode.id, Show.title).join(Show, Show.id == Episode.show_id)).all())
+    show_of = {ep: (show, title) for ep, show, title in db.execute(select(Episode.id, Show.id, Show.title).join(Show, Show.id == Episode.show_id))}
     gone = cards.keys() - after.keys()
-    out.missing = sorted({show_of[i] for i in gone if i not in out.options}, key=str.casefold)
-    out.fewer = sorted({show_of[i] for i in gone if i in out.options}, key=str.casefold)
-    out.left = sum(1 for remote_id, link in linked.items() if remote_id not in out.items and links._has_ours(link))
+    partly = {show_of[i][0] for i in out.options}  # the show is there, but not this episode, or not enough copies of it
+    out.missing = sorted({show_of[i][1] for i in gone if show_of[i][0] not in partly}, key=str.casefold)
+    out.fewer = sorted({show_of[i][1] for i in gone if show_of[i][0] in partly}, key=str.casefold)
+    left = [remote_id for remote_id, link in linked.items() if remote_id not in out.items and links._has_ours(link)]
+    out.left = len(left)
+    said += [("deleted", cards[i].id) for i in gone] + [("left", remote_id) for remote_id in left]
+    out.digest = hashlib.sha256(repr(sorted(said, key=repr)).encode()).hexdigest()
     return out
 
 
@@ -357,8 +368,7 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
     new.role, new.mapping_check, old.role = "main", "", "extra"
     new.last_sync_at = None  # the first sync as the main server finds nothing new (`sync._run_sync`)
     db.flush()
-    for key in (links.sync_key(new.id), links.missing_key(new.id), links.matches_key(new.id), pairs.pairs_key(new.id)):
-        settings_store.delete(db, key)
+    pairs.forget(db, new.id)
     pairs.keep(db, old.id, {
         lib.remote_key: {"shares": {i: len(both) for i, both in shares["both"].get(lib.id, {}).items()}, "suggested": goes_with.get(lib.id)}
         for lib in old_libraries.values()

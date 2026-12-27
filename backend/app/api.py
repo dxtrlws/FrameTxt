@@ -28,7 +28,7 @@ from . import (
 )
 from . import health as health_checks  # `health` is also the /api/health route below
 from .config import get_settings
-from .db import get_db, write_alone
+from .db import get_db, write_alone, write_alone_afresh
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show, utcnow
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
@@ -222,6 +222,8 @@ def _finish_connect(
 
         return keep_sign_in(db, adapter, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
     there = adapter.tv_libraries()
+    db.commit()
+    write_alone_afresh(db)
     server = servers.save_server(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
     libs = servers.keep_libraries(db, server, there)
     return {

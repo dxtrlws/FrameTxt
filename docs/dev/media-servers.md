@@ -18,8 +18,9 @@ but only the main one's have shows: a query for "the libraries" has to ask for t
 ## Which library gets whose cards
 
 A library on another server has `enabled` and `source_id`: the main library it gets cards from, or None for any of them
-(then a show that's in two main libraries gets the card of the one that shares more shows with it, or else was added first). `links.find_items` is the one place that decides which
-card an item gets. `servers/pairs.py` suggests the pairs by the shows they share. Nothing goes by what a library is called.
+(then a show that's in two main libraries keeps the card that's there, or gets the one of the library that shares more shows
+with it, or else was added first). `links.find_items` is the one place that decides which card an item gets. `servers/pairs.py`
+suggests the pairs by the shows they share. Nothing goes by what a library is called.
 
 - Several shows there with the same title and no ids are one show when each is in another library and all of those are mapped to
   the show's (`links._one_show`). FrameTxt doesn't guess about any others, and never by what a library is called.
@@ -38,7 +39,7 @@ the main server's is on `episode` / `card`, another's in `episode_link`. A new c
 needs its counterpart there.
 
 - Everything is read before, and written in one transaction with nothing else running (`swap.quiet`). `make` plans again, and the
-  route refuses when the numbers aren't the ones the owner agreed to, or it's another server (`added_at`: ids are used again).
+  route refuses when it isn't about the cards the owner agreed to (`digest`), or it's another server (`added_at`: ids are used again).
 - A library there is included when it's like one that was. One that was off stays off, and its shows and cards are kept.
 - "Keep theirs" goes along: the card waits in Review, and `episode.keeps_theirs` makes it kept again if its server goes back to
   being another one before anything is sent.
