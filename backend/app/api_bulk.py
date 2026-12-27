@@ -46,7 +46,7 @@ def _to_approve(card: Card, cover: aura.Cover) -> bool:
 
 def _to_send(card: Card, cover: aura.Cover) -> bool:
     # Like worker.enqueue_apply without the "another server still needs it" case (the show page covers that).
-    return card.current_version_id is not None and (
+    return card.reviewed and (
         card.status == "approved" or (card.status == "stale" and card.applied_version_id is not None)
     ) and not cover.hands_off(card.episode, card)
 
@@ -106,7 +106,7 @@ def bulk_action(body: BulkBody, db: Session = Depends(get_db)) -> dict[str, Any]
         cover = aura.Cover(db, [s.id for s in shows])
         for card in _cards(db, shows):
             if _to_approve(card, cover):
-                card.status = "approved"
+                card.approve()
                 approved += 1
                 events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, bulk=True)
         out["approved"] = approved

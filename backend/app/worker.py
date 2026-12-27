@@ -53,13 +53,6 @@ def _options(refresh_stills: bool | list[str], still_id: int | None, ai: bool = 
     return "opts:" + json.dumps(opts) if opts else None
 
 
-def _restore_options(card: Card) -> str | None:
-    """Only other places are cleared and nobody approved the card yet: Restore mustn't make it approved."""
-    if card.applied_version_id is None and card.status in ("needs_review", "failed", "none"):
-        return "opts:" + json.dumps({"was": card.status})
-    return None
-
-
 def _parse_options(message: str | None) -> dict:
     if message and message.startswith("opts:"):
         try:
@@ -176,6 +169,8 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
     cover = None if restore or taken_over or not aura.config(db).on else aura.Cover.of(db, [c.episode for c in cards])
     can_restore = {c.id for c in restorable(db, cards)} if restore else set()
     for card in cards:
+        if not restore:
+            card.check_approval()
         if restore:
             ok = card.id in can_restore
         elif cover is not None and cover.hands_off(card.episode, card):
@@ -192,7 +187,7 @@ def enqueue_apply(db: Session, cards: list[Card], *, restore: bool = False, take
         if not ok:
             skipped += 1
             continue
-        message = _restore_options(card) if restore else "opts:" + json.dumps({"by_hand": True}) if taken_over else None
+        message = "opts:" + json.dumps({"by_hand": True}) if taken_over and not restore else None
         card.status = JOB_STATUS[kind]
         db.add(Job(type=kind, card_id=card.id, status="queued", message=message))
         queued += 1
@@ -263,15 +258,18 @@ def enqueue_server_send(db: Session, cards: list[Card], server_id: int, *, by_ha
     return {"queued": queued, "skipped": skipped}
 
 
-def _undo_status(cover: aura.Cover, card: Card, kind: str, was: str | None = None) -> None:
+def _undo_status(cover: aura.Cover, card: Card, kind: str) -> None:
     """A failed or cancelled apply/restore leaves the card as it was (back to picking one, with the artist's card there)."""
     sent = card.applied_version_id is not None
     if (kind == "apply" or sent) and aura.back_to_review(cover, card):
         return
     if kind == "apply":
-        card.status = "applied" if sent and card.applied_version_id == card.current_version_id else "approved"
+        card.status = "applied" if sent and card.applied_version_id == card.current_version_id else card.off_server()
     elif kind == "restore":
-        card.status = "applied" if sent else "artist" if cover.artist(card.episode) is not None else was or "approved"
+        if sent and card.applied_version_id == card.current_version_id:
+            card.status = "applied"
+        else:
+            card.status = "artist" if not sent and cover.artist(card.episode) is not None else card.off_server()
 
 
 def _undo_layout(card: Card) -> None:
@@ -297,7 +295,11 @@ def set_paused(db: Session, paused: bool) -> None:
 def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
     """Re-queue failed jobs, except ones that need a setting fixed first. A failed send isn't tried again over an
     artist's card that's there now: it's cleared, and the card waits for a pick (or stepped aside). Nor over a picture
-    that's kept on what became the main server after it failed, unless the card was approved again."""
+    that's kept on what became the main server after it failed, unless the card was approved again. Nor a card that was
+    made anew since: nobody has reviewed that one. A layout isn't tried again over an edit made since. A busy card gets no
+    second job: what failed stays until the card is done, and Retry looks at it again then."""
+    from . import follow_style
+
     stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "failed")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
@@ -305,6 +307,10 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
     cover = aura.Cover(db)
     for job in db.scalars(stmt):
         card = db.get(Card, job.card_id) if job.card_id else None
+        if card is not None and card.status in BUSY_STATUSES:
+            if job.type == "apply" and card.send_again and card.status in ("queued", "generating"):
+                job.status = "cleared"  # it's being laid out again, and goes out after that
+            continue
         if job.type == "apply" and card is not None and cover.hands_off(card.episode, card):
             job.status = "cleared"
             skipped_artist += 1
@@ -312,15 +318,19 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
         if job.type == "apply" and card is not None and card.episode.keeps_theirs and card.status != "approved":
             job.status = "cleared"
             continue
-        if job.type == "apply" and card is not None and card.send_again and card.status in ("queued", "generating"):
-            job.status = "cleared"  # it's being laid out again, and goes out after that
+        if job.type == "apply" and card is not None:
+            if card.status in ("needs_review", "failed") or not card.reviewed:
+                job.status = "cleared"
+                continue
+        if job.type == "layout" and card is not None and card.status != "failed" and card.episode_id in follow_style.changed_by_hand(db, [card.episode.show_id]):
+            job.status = "cleared"  # someone edited the card since
             continue
         if (job.message or "") in NO_RETRY_KINDS:
             skipped += 1
             continue
         job.status = "queued"
         job.error = None
-        job.message = _restore_options(card) if job.type == "restore" and card is not None else None
+        job.message = None
         job.finished_at = None
         if card is not None:
             card.status = JOB_STATUS.get(job.type, "queued")
@@ -360,7 +370,7 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
         job.finished_at = utcnow()
         card = db.get(Card, job.card_id) if job.card_id else None
         if card is not None and job.type in ("apply", "restore"):
-            _undo_status(cover, card, job.type, _parse_options(job.message).get("was") if job.type == "restore" else None)
+            _undo_status(cover, card, job.type)
             card.send_again = card.redo_after = False
         elif card is not None and card.status == "queued":
             _undo_layout(card)
@@ -414,7 +424,7 @@ def _claim() -> tuple[int, int | None, dict, str] | None:
 
 
 def _finish(
-    job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout", was: str | None = None
+    job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout"
 ) -> None:
     if error:
         log.warning("Job %s failed: %s for card %s: %s (%s)", job_id, job_type, card_id, error, kind)
@@ -437,7 +447,7 @@ def _finish(
         if error and card_id and job_type in ("apply", "restore"):
             card = db.get(Card, card_id)
             if card is not None:
-                _undo_status(aura.Cover(db, [card.episode.show_id]), card, job_type, was)
+                _undo_status(aura.Cover(db, [card.episode.show_id]), card, job_type)
                 events.log(db, "card", f"card_{job_type}_failed", card_id, error=error, kind=kind, episode_id=card.episode_id)
             return
         if error and card_id:
@@ -470,7 +480,7 @@ def process_one() -> bool:
             log.debug("Couldn't update progress for job %s", job_id)
 
     refresh = options.get("refresh", False)
-    fin = {"job_type": job_type, "was": options.get("was") if job_type == "restore" else None}
+    fin = {"job_type": job_type}
     try:
         if card_id is None:
             raise PipelineError("Job has no card", "error")
@@ -480,9 +490,9 @@ def process_one() -> bool:
                 server_id=options.get("server_id"), was=options.get("was") or "applied",
             )
         elif job_type == "restore":
-            restore_card(card_id, progress, was=options.get("was"))
+            restore_card(card_id, progress)
         else:
-            run_card(
+            version_id = run_card(
                 card_id,
                 refresh_stills=set(refresh) if isinstance(refresh, list) else bool(refresh),
                 still_id=options.get("still_id"),
@@ -491,7 +501,7 @@ def process_one() -> bool:
             )
             _artist_meanwhile(card_id)
             if not _style_changed(job_id, card_id, options):  # else it's laid out once more first
-                _auto_apply(card_id, new=bool(options.get("auto")))
+                _auto_apply(card_id, version_id, new=bool(options.get("auto")))
                 if options.get("auto"):
                     notify.note_ready(card_id)
         _finish(job_id, card_id, **fin)
@@ -539,12 +549,14 @@ def _style_changed(job_id: int, card_id: int, options: dict) -> bool:
     return follow_style.redo_after(job_id, card_id, auto=bool(options.get("auto")))
 
 
-def _auto_card(db: Session, card_id: int, new: bool) -> tuple[Card, Library] | None:
+def _auto_card(db: Session, card_id: int, new: bool, version_id: int | None) -> tuple[Card, Library] | None:
     from . import follow_style
 
     card = db.get(Card, card_id)
     if card is None or card.status != "needs_review" or card.episode.keeps_theirs:
         return None
+    if card.current_version_id != version_id:
+        return None  # edited or laid out again meanwhile: that one is reviewed
     if card.send_again and not follow_style.follows(db, card):
         card.send_again = False  # say the show got a style of its own meanwhile: that's reviewed
     show = db.get(Show, card.episode.show_id)
@@ -552,25 +564,25 @@ def _auto_card(db: Session, card_id: int, new: bool) -> tuple[Card, Library] | N
     return (card, library) if library is not None and (card.send_again or (new and library.auto_apply)) else None
 
 
-def _auto_apply(card_id: int, *, new: bool) -> None:
-    """Approves and sends a card that skips review: a `new` episode's (its layout was queued by a sync) in a library set
+def _auto_apply(card_id: int, version_id: int, *, new: bool) -> None:
+    """Approves and sends a version that skips review: a `new` episode's (its layout was queued by a sync) in a library set
     to "Lay out and send" (Settings → New episodes), and one that was sent and only laid out again for a new default title
     style (`card.send_again`). Any other layout waits in Review.
     For a show with a set in AURA, AURA is asked once more first, so an artist's card isn't replaced."""
     with session_scope() as db:
-        if _auto_card(db, card_id, new) is None:
+        if _auto_card(db, card_id, new, version_id) is None:
             return
     left = aura.arrived(card_id)
     with session_scope() as db:
         write_alone(db)  # it may have been queued again meanwhile
-        found = _auto_card(db, card_id, new)
+        found = _auto_card(db, card_id, new, version_id)
         if found is None:
             return
         card, library = found
         if left:
             card.send_again = False  # from here on it's like any card in Review
             return
-        card.status = "approved"
+        card.approve()
         events.log(
             db, "card", "card_auto_approved", card.id, episode_id=card.episode_id, library=library.title, again=card.send_again,
         )

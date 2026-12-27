@@ -313,6 +313,16 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
+  /** Sends the card. When that's refused, the page shows why, and the card as it is now (say back in Review). */
+  const sendIt = async () => {
+    try {
+      return await api.post(`/api/cards/${cardId}/apply`);
+    } catch (e) {
+      await load();
+      throw e;
+    }
+  };
+
   const scrim = doc ? scrimOf(doc) : undefined;
   const title = doc ? textLayer(doc, "title") : undefined;
   const artLayer = doc?.layers.find((l) => l.type === "art");
@@ -424,7 +434,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       ? `\n\nThis episode carries Kometa's "Overlay" label; Kometa may replace the thumbnail on its next run.`
       : "";
     if (!window.confirm(`Send this card to ${server().label}?${sendNote(false)}${kometa}`)) return;
-    const ok = await run("send", () => api.post(`/api/cards/${cardId}/apply`));
+    const ok = await run("send", sendIt);
     if (ok) {
       await load();
       onChanged?.();
@@ -448,7 +458,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     if (!window.confirm(`Send this card to ${o.name} again? It replaces the picture there now.`)) return;
     const ok = await run("keep", async () => {
       await api.post(`/api/servers/${o.server_id}/keep`, { episode_id: detail.episode.id, keep: false });
-      return api.post(`/api/cards/${cardId}/apply`);
+      return sendIt();
     });
     if (ok) {
       await load();

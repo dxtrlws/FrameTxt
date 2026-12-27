@@ -451,7 +451,7 @@ def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         raise HTTPException(409, "The media server shows an artist's card for this episode. Pick which one to use")
     aura.by_hand(db, card.episode)
     if card.status != "applied":
-        card.status = "approved"
+        card.approve()
     events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, version=version.version_no)
     db.commit()
     return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}
@@ -835,7 +835,7 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
     for card, ep in db.execute(stmt).all():
         if cover.hands_off(ep, card, show):
             continue  # an artist's card is there: picked one by one
-        card.status = "approved"
+        card.approve()
         approved += 1
         events.log(db, "card", "card_approved", card.id, episode_id=ep.id, bulk=True)
     events.log(db, "show", "show_approved", show.id, season=body.season, cards=approved, ticked=body.card_ids is not None)

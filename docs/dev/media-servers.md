@@ -18,6 +18,8 @@ but only the main one's have shows: a query for "the libraries" has to ask for t
   can't see, such as writes to cards and jobs: check those by reading.
 - So does a route that decides which cards to send, restore or try again: a card's status is about the main server. Where
   someone chose a card (Approve, a pick), use `servers.hold_main`, which refuses when another server became the main one.
+- Only the version someone approved goes to a server (`Card.approved_version_id`, asked through `Card.reviewed`). The status alone
+  isn't proof: a restart, a Restore, an artist's card or two things at once change it too. Approve with `Card.approve()`.
 
 ## Which library gets whose cards
 

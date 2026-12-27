@@ -727,7 +727,7 @@ def back_to_review(cover: Cover, card: Card) -> bool:
     server doesn't show an artist's card."""
     if card.current_version_id is None or not cover.showing(card.episode, card):
         return False
-    card.status = "stale" if card.applied_version_id is not None else "needs_review"
+    card.status = "stale" if card.applied_version_id == card.current_version_id else "needs_review"
     return True
 
 

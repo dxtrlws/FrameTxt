@@ -31,6 +31,9 @@ def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Send one approved card to Plex (backs up the original first, then locks the thumbnail)."""
     write_alone(db)
     card = _card(db, card_id)
+    if card.check_approval():
+        db.commit()  # so its page offers Approve
+        raise HTTPException(409, "Approve the card first")
     if card.status != "artist":
         aura.by_hand(db, card.episode)
     res = worker.enqueue_apply(db, [card], taken_over=True)

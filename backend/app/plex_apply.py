@@ -88,12 +88,18 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
     """Send the card to the main server, then to every other server that has the episode. The main
     server is skipped when it already shows this version (only another server needed it).
     `server_id`: send it to that other server only (the card is already on the main server); `was` is the
-    card's status before, so a card still changed somewhere else stays in review."""
+    card's status before, so a card still changed somewhere else stays in review.
+    Nothing is sent when nobody approved the card as it is now."""
     say = progress or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
         if card is None:
             raise ApplyError("Card no longer exists", "not_found")
+        if card.current_version_id is not None and not card.reviewed:
+            log.info("Card %s: it was made anew after it was approved; not sent", card_id)
+            if card.status == "applying":
+                card.status = "needs_review"
+            return
         if not by_hand and server_id is None and aura.back_to_review(aura.Cover(db, [card.episode.show_id]), card):
             # Queued before the artist's card came: only a pick on the episode itself goes over that
             log.info("Card %s: an artist's card is on the main server now; not sent", card_id)
@@ -116,14 +122,14 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
         links.send(card_id, version_id, jpeg, by_hand=by_hand, server_id=server_id, say=say)  # problems stay on the link
         with session_scope() as db:
             card = db.get(Card, card_id)
-            card.status = links.settled_status(db, card, was)
+            card.status = links.settled_status(db, card, was) if card.current_version_id == version_id else "needs_review"
         return
 
     if up_to_date:
         log.info("Card %s: version %s is already on the main server; sending it to the other servers only", card_id, version_id)
         with session_scope() as db:
             card = db.get(Card, card_id)
-            card.status, card.send_again = "applied", False
+            card.status, card.send_again = "applied" if card.current_version_id == version_id else "needs_review", False
         links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)
         return
 
@@ -149,7 +155,7 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
-        card.status = "applied"
+        card.status = "applied" if card.current_version_id == version_id else "needs_review"
         card.send_again = False
         card.applied_version_id = version_id
         card.applied_at = utcnow()
@@ -174,8 +180,8 @@ def apply_card(card_id: int, progress=None, by_hand: bool = False, server_id: in
     links.send(card_id, version_id, jpeg, by_hand=by_hand, say=say)  # problems stay on each server's link
 
 
-def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
-    """`was`: the status to go back to when only other places are cleared (a card nobody approved yet)."""
+def restore_card(card_id: int, progress=None) -> None:
+    """The card can be sent again after this when it was approved as it is now. Otherwise it waits in Review."""
     say = progress or (lambda _m: None)
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -197,7 +203,7 @@ def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
         with session_scope() as db:
             card = db.get(Card, card_id)
             artist = aura.Cover(db, [card.episode.show_id]).artist(card.episode)
-            card.status = "artist" if artist is not None else was or "approved"
+            card.status = "artist" if artist is not None else card.off_server()
         return
     with session_scope() as db:
         card = db.get(Card, card_id)
@@ -234,7 +240,7 @@ def restore_card(card_id: int, progress=None, was: str | None = None) -> None:
     with session_scope() as db:
         card = db.get(Card, card_id)
         ep = card.episode
-        card.status = "approved" if card.current_version_id else "none"
+        card.status = card.off_server()
         card.send_again = False
         card.applied_version_id = None
         card.applied_at = None

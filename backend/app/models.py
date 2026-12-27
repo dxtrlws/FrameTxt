@@ -28,7 +28,13 @@ from sqlalchemy import (
     false,
     true,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+    validates,
+)
 from sqlalchemy.sql.elements import ColumnElement
 
 
@@ -346,6 +352,9 @@ class Card(Base):
     # artist (FrameTxt's card is kept while an artist's card from AURA is on the server)
     status: Mapped[str] = mapped_column(String(20), default="none", nullable=False, index=True)
     current_version_id: Mapped[int | None] = mapped_column(Integer)
+    # The version someone approved, or an automatic send did. Nothing else is sent, whatever the status says: that one also
+    # changes for other reasons (a restart, a Restore, an artist's card, two things at once).
+    approved_version_id: Mapped[int | None] = mapped_column(Integer)
     # 0 (`ANOTHER_CARD`): the server shows another of FrameTxt's cards for this episode, so it needs sending.
     applied_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -363,6 +372,35 @@ class Card(Base):
     redo_after: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     episode: Mapped[Episode] = relationship(back_populates="card")
+
+    @validates("status")
+    def _status(self, _key: str, value: str) -> str:
+        if value == "needs_review":
+            self.approved_version_id = None  # going back to Review takes the approval back
+        elif value == "applied" and self.current_version_id is not None and self.current_version_id == self.applied_version_id:
+            self.approved_version_id = self.current_version_id  # out of Review again, as it was sent
+        return value
+
+    @property
+    def reviewed(self) -> bool:
+        """It may be sent as it is now: this version was approved, or sent before."""
+        return self.current_version_id is not None and self.current_version_id in (self.approved_version_id, self.applied_version_id)
+
+    def approve(self) -> None:
+        self.status, self.approved_version_id = "approved", self.current_version_id
+
+    def check_approval(self) -> bool:
+        """Back to Review when its status says it can be sent, but nobody approved it as it is now. True when it went."""
+        if self.status not in ("approved", "stale", "taken_over") or self.current_version_id is None or self.reviewed:
+            return False
+        self.status = "needs_review"
+        return True
+
+    def off_server(self) -> str:
+        """Its status when it isn't on the server and nothing is going on with it."""
+        if self.current_version_id is None:
+            return "none"
+        return "approved" if self.current_version_id == self.approved_version_id else "needs_review"
 
 
 class CardVersion(Base):

@@ -207,6 +207,15 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
 
 
 def _on_new_main(card: Card, item: Item, known: Set[int]) -> dict[str, Any]:
+    """`_there`, and the version that counts as approved: the one it has now, when that was approved or sent before. That
+    it was sent can't be told any more on a server that didn't get it."""
+    out = _there(card, item, known)
+    if out["status"] in ("approved", "applied", "stale", "taken_over") and card.reviewed:
+        out["approved_version_id"] = card.current_version_id
+    return out
+
+
+def _there(card: Card, item: Item, known: Set[int]) -> dict[str, Any]:
     """The card as it is on the new main server: what was sent there, and the status that goes with it. `known`: the
     episodes AURA has an artist's card for."""
     link, was = item.link, card.status
@@ -230,7 +239,8 @@ def _on_new_main(card: Card, item: Item, known: Set[int]) -> dict[str, Any]:
     elif was in ("needs_review", "failed"):
         return out  # it waits for the same thing as before
     elif state in ("stale", "taken_over"):
-        out["status"] = state
+        seen = card.reviewed or version == card.current_version_id  # else nobody approved it as it is now
+        out["status"] = state if seen else "needs_review"
     elif was == "artist":
         out["status"] = was  # AURA's part (aura.settle) says whether the artist's card shows on this server too
     else:
@@ -455,6 +465,8 @@ def _build(
                     setattr(card, name, value)
                 if sent and (ep.id, sent) in versions:
                     card.applied_version_id = versions[(ep.id, sent)]
+                if twin:
+                    card.approved_version_id = versions.get((ep.id, card.approved_version_id))
                 card.send_again = card.send_again and sent is not None
                 if twin and card.status in ("queued", "generating"):  # the job in the queue is for the other one
                     card.status = "needs_review" if card.current_version_id is not None else "none"
