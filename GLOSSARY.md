@@ -44,6 +44,10 @@ _Avoid_: Done, complete
 An episode whose **main server** is **showing** the **artist's card**, where nobody **picked** or worked on **FrameTxt's card**. What an **other server** is showing doesn't change it.
 _Avoid_: Artist episode, taken over
 
+**Pick a still**:
+The mark on a card when no TMDB still has room for its text where the show puts it, without covering a face. Someone chooses another still, or moves the text.
+_Avoid_: Needs still, still missing
+
 **Changed there**:
 A server that was sent **FrameTxt's card** and is now **showing** a picture that is neither that card nor the **artist's card**.
 _Avoid_: Out of sync, overwritten

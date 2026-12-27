@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { aiCostText, api, ApiError, byHandText, cardImage, epLabel, plexImage, type EpisodeRow, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
+import { aiCostText, api, ApiError, byHandText, cardImage, epLabel, flagText, freshStillsNext, freshStillsText, plexImage, type EpisodeRow, type FreshStills, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
 import { artistName, showsArtist, waitingText } from "../artist";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner, useMedia } from "../ui";
@@ -126,6 +126,7 @@ function EpisodeTile({ ep, onOpen, pills }: { ep: EpisodeRow; onOpen: () => void
         </span>
         <span className="text-[13px] leading-[18px] text-muted">{epLabel(ep.season, ep.number)}</span>
         {artist && <span className="text-xs leading-[18px] font-semibold text-artist">{ep.artist_pick ? "Pick a card" : "Artist card"}</span>}
+        {!artist && !busy && ep.flags?.includes("pick_a_still") && <span className="text-xs leading-[18px] font-semibold text-stale">{flagText("pick_a_still")}</span>}
         {ep.kometa_overlay && <span className="text-[11px] text-stale">Has a Kometa overlay label</span>}
       </div>
     </button>
@@ -144,6 +145,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const [approving, setApproving] = useState(false);
   const [sending, setSending] = useState(false);
   const [skipping, setSkipping] = useState(false);
+  const [freshRun, setFreshRun] = useState<number | null>(null); // the Fresh TMDB stills this page has seen going
   const [askPutBack, setAskPutBack] = useState(false); // "Use AURA again" with FrameTxt's cards still over the artist's
 
   const posterSrc = plexImage(data?.show.poster ?? null, 300, 450);
@@ -173,8 +175,9 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   }, [load]);
 
   const all = data?.seasons.flatMap((s) => s.episodes) ?? [];
-  const working = all.filter((e) => e.status in BUSY_TEXT).length;
+  const working = all.filter((e) => e.status in BUSY_TEXT).length || (data?.fresh_stills?.left ?? 0);
   useEffect(() => {
+    if (data?.fresh_stills?.left) setFreshRun(data.fresh_stills.id);
     if (!working) return;
     const t = window.setTimeout(load, 2500);
     return () => window.clearTimeout(t);
@@ -189,6 +192,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     );
 
   const { show, seasons } = data;
+  const fresh = data.fresh_stills?.id === freshRun ? data.fresh_stills : null;
   // Artists' cards from AURA (null: AURA is off or has nothing for this show)
   const aura = data.aura && !data.aura.off ? data.aura : null;
   const current = seasons.find((s) => s.season === season) ?? seasons[0];
@@ -213,6 +217,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     );
   const todo = all.filter((e) => noCard(e) && !e.artist_days_left).length;
   const covered = all.filter(theirs).length;
+  const allArtists = all.length > 0 && all.every((e) => e.artist_covers); // also the ones waiting for a pick
   const missing = all.filter(noCard).length;
   const ready = all.filter((e) => !e.waiting_title && !showsArtist(e) && e.version_id && ["needs_review", "stale"].includes(e.status)).length;
 
@@ -248,6 +253,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     try {
       const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/restore`, {});
       setNotice(`The originals are being put back (${r.queued} ${r.queued === 1 ? "episode" : "episodes"}).`);
+      if (!fresh?.left) setFreshRun(null); // the old cards don't stay there
       await load();
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't restore the originals.");
@@ -261,6 +267,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     try {
       const r = await api.post<{ approved: number }>(`/api/shows/${show.id}/approve`, {});
       setNotice(`${r.approved} cards approved.`);
+      if (!fresh?.left) setFreshRun(null); // its cards don't wait in Review any more
       await load();
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't approve the cards.");
@@ -284,15 +291,16 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const caps = status?.capabilities;
 
   const placement = data.placement;
-  const layout = async (force: boolean, refreshTmdb = false) => {
+  const layout = async (force: boolean) => {
     setBusy(true);
+    setFreshRun(null);
     try {
       if (placement.ai || force) {
         // Say first what it costs (one AI request per card) and which work of yours it replaces.
-        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?force=${force || refreshTmdb}`);
+        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?force=${force}`);
         const cost = aiCostText(n.ai_requests, n.model);
         const warnings = [byHandText(n.by_hand), cost].filter(Boolean).join(" ");
-        const what = refreshTmdb ? "Lay out with fresh TMDB stills" : force ? "Lay out all again" : "Lay out";
+        const what = force ? "Lay out all again" : "Lay out";
         if (warnings && !window.confirm(`${what}: ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${show.title}. ${warnings} Continue?`)) {
           setBusy(false);
           return;
@@ -300,7 +308,6 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       }
       const r = await api.post<{ queued: number; skipped_waiting_title: number; skipped_show: number }>(`/api/shows/${show.id}/layout`, {
         force,
-        refresh_tmdb: refreshTmdb,
       });
       setNotice(
         r.queued
@@ -374,6 +381,28 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't queue the layout.");
     }
+  };
+
+  /** Put TMDB's stills on the show's cards. The result comes with the page once every card had its turn. */
+  const freshStills = async () => {
+    setBusy(true);
+    try {
+      if (placement.ai) {
+        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?fresh=true`);
+        const cost = aiCostText(n.ai_requests, n.model, true);
+        if (cost && !window.confirm(`Fresh TMDB stills: ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${show.title}. ${cost} Cards that stay the same don't use one. Continue?`)) {
+          setBusy(false);
+          return;
+        }
+      }
+      const r = await api.post<{ fresh_stills: FreshStills }>(`/api/shows/${show.id}/layout`, { refresh_tmdb: true });
+      setNotice(null);
+      setFreshRun(r.fresh_stills.id);
+      await load();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't look for TMDB stills.");
+    }
+    setBusy(false);
   };
 
   const pageStyle = {
@@ -518,14 +547,14 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             )}
             <button
               className={tool}
-              onClick={() => layout(true, true)}
-              disabled={busy || !!working || !caps?.tmdb}
+              onClick={freshStills}
+              disabled={busy || !!working || !caps?.tmdb || allArtists}
               title={
                 !caps?.tmdb
                   ? "Add a TMDB key in Settings first"
-                  : done > 0
-                    ? "Download new stills from TMDB, then lay out every episode again"
-                    : "Download new stills from TMDB, then lay out every episode"
+                  : allArtists
+                    ? "Every episode has an artist's card, and those are left alone"
+                    : "Put TMDB's stills on this show's cards. Cards you changed by hand stay as they are."
               }
             >
               {ToolIcon.stills} Fresh TMDB stills
@@ -567,6 +596,11 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       </div>
 
       {notice && <Banner tone="info" title={notice} />}
+      {fresh && (
+        <Banner tone="info" title={fresh.left ? `Looking for stills on TMDB: ${fresh.left} to go` : `Fresh TMDB stills: ${freshStillsText(fresh)}`}>
+          {!fresh.left && freshStillsNext(fresh, server().label)}
+        </Banner>
+      )}
 
       {/* Seasons: plain tabs on a thin line; the open one is underlined in the poster's colour, with its episode count */}
       {/* On a phone they scroll sideways. Nothing may hang below the row there: it would scroll up and down too. */}

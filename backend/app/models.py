@@ -26,6 +26,7 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     false,
+    or_,
     true,
 )
 from sqlalchemy.orm import (
@@ -192,6 +193,10 @@ class Episode(Base):
     # When a sync first found it (None: from the library's first sync, or from before 1.14): New this week.
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
+    # What TMDB listed so far (file paths), so one it adds later is noticed however low it ranks. Not the ones that couldn't
+    # be downloaded: they're tried again.
+    tmdb_listed: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+
     # AURA: someone picked or worked on FrameTxt's card (the artist's doesn't cover this episode then), and since when a new
     # episode is held back to give the artist time (None: not held).
     own_card: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
@@ -315,7 +320,15 @@ class Still(Base):
     bars_checked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
     # A trimmed copy took its place in the still choices. Kept for the cards made from it (stills.trim_saved).
     replaced: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
+    # TMDB has this picture too, though it came from elsewhere first (the server's picture often is TMDB's).
+    on_tmdb: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
+    # Fresh TMDB stills found it, and the card hasn't had its turn with it: still new when that failed or was cancelled.
+    tmdb_new: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    @classmethod
+    def from_tmdb(cls) -> ColumnElement[bool]:
+        return or_(cls.source == "tmdb", cls.on_tmdb.is_(True))
 
     @classmethod
     def offered(cls) -> ColumnElement[bool]:
@@ -449,6 +462,13 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Only for Fresh TMDB stills on a whole show (fresh_stills.py): the run it's part of (an event), the status its card goes
+    # back to when nothing changes, and how it went.
+    run_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    was: Mapped[str | None] = mapped_column(String(20))
+    # Someone asked for an ordinary layout meanwhile (a new Title style, say): the card gets that after this.
+    then_lay_out: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Event(Base):

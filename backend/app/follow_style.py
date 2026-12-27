@@ -71,12 +71,19 @@ def _following(db: Session, card_ids: list[int] | None = None) -> list[Card]:
     ]
 
 
-def _sent(card: Card) -> bool:
-    return card.send_again or (card.status == "applied" and card.applied_version_id == card.current_version_id)
+def _sent(card: Card, was: dict[int, str] | None = None) -> bool:
+    status = (was or {}).get(card.id, card.status)  # waiting for Fresh TMDB stills, it goes back to that
+    return card.send_again or (status == "applied" and card.applied_version_id == card.current_version_id)
 
 
-def _goes_out(card: Card) -> bool:
-    return _sent(card) or card.status == "applying"
+def _goes_out(card: Card, was: dict[int, str]) -> bool:
+    return _sent(card, was) or card.status == "applying"
+
+
+def _before_fresh(db: Session) -> dict[int, str]:
+    from . import fresh_stills
+
+    return fresh_stills.was(db)
 
 
 def count(db: Session, defaults: dict[str, Any]) -> dict[str, Any]:
@@ -85,13 +92,14 @@ def count(db: Session, defaults: dict[str, Any]) -> dict[str, Any]:
     fonts = get_registry()
     new = style_mod.clean_defaults(defaults, fonts)
     cards = [] if new == user_defaults(db, fonts) else [c for c in _following(db) if c.status != "restoring"]
+    was = _before_fresh(db)
     model = placement.model_status(db)
     # The same for all: none of them has a style of its own.
     ai = model["usable"] and placement.uses_ai(db, {**style_mod.BUILTIN_DEFAULTS, **new})
     return {
         "cards": len(cards),
-        "waiting": sum(c.status == "queued" for c in cards),
-        "send": sum(_goes_out(c) for c in cards),
+        "waiting": sum(c.status == "queued" and c.id not in was for c in cards),
+        "send": sum(_goes_out(c, was) for c in cards),
         "ai_requests": len(cards) if ai else 0,
         "model": model["model"] if ai else None,
     }
@@ -114,7 +122,7 @@ def _jobs(db: Session, card_ids: list[int]) -> dict[int, list[Job]]:
 def redo(db: Session) -> dict[str, int]:
     """Lay out again every card that follows the defaults, which have to be saved (and committed) by now. Says how many,
     and how many of them go out again. One with a job now is done after it (`card.redo_after`), except a layout that hasn't
-    started: that one finds the new defaults by itself."""
+    started: that one finds the new defaults by itself (not one for Fresh TMDB stills, which may leave the card alone)."""
     ids = [c.id for c in _following(db)]
     done = {"queued": 0, "send": 0}
     for i in range(0, len(ids), AT_ONCE):
@@ -123,10 +131,11 @@ def redo(db: Session) -> dict[str, int]:
             cards = [c for c in _following(one, ids[i : i + AT_ONCE]) if c.status != "restoring"]
             jobs = _jobs(one, [c.id for c in cards])
             done["queued"] += len(cards)
-            done["send"] += sum(_goes_out(c) for c in cards)
+            was = _before_fresh(one)
+            done["send"] += sum(_goes_out(c, was) for c in cards)
             for card in cards:
                 mine = jobs.get(card.id, [])
-                card.redo_after = bool(mine) and not any(j.type == "layout" and j.status == "queued" for j in mine)
+                card.redo_after = bool(mine) and not any(j.type == "layout" and j.status == "queued" and not j.run_id for j in mine)
             _queue(one, [c for c in cards if c.id not in jobs])
     db.expire_all()
     return done

@@ -53,7 +53,7 @@ router = APIRouter(prefix="/api")
 
 BUSY = ("queued", "generating", "applying", "restoring")
 # Flags that describe where the text sits; they're worked out again for an edited card.
-PLACEMENT_FLAGS = {"low_contrast", "covers_face", "moved_for_readability", "ai_choice_overridden", "faces_everywhere"}
+PLACEMENT_FLAGS = {"low_contrast", "covers_face", "moved_for_readability", "ai_choice_overridden", "faces_everywhere", "pick_a_still"}
 
 
 # -- files for the browser preview -------------------------------------------------

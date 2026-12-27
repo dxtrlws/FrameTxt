@@ -108,7 +108,10 @@ def enqueue_layout(
 ) -> dict:
     """Queue layout for these episodes. Skips episodes of a skipped show or season, with an artist's card (or
     waiting for one), and waiting for a real title (unless any_title: one laid out by hand), cards already queued/running, and (unless
-    force) cards that already have a layout. `send_again`: sent before, so they go out again without review."""
+    force) cards that already have a layout. `send_again`: sent before, so they go out again without review. A card that waits
+    for Fresh TMDB stills, which may leave it as it is, is laid out after that."""
+    from . import fresh_stills
+
     queued = skipped_title = skipped_done = skipped_busy = skipped_show = skipped_artist = 0
     waiting = set() if any_title else waiting_ids(db, episodes)
     cover = aura.Cover.of(db, episodes)
@@ -126,6 +129,9 @@ def enqueue_layout(
         if skip == "busy":
             if force and not send_again:
                 ep.card.send_again = False  # asked for in another way meanwhile: that waits in Review
+                if not any_title and fresh_stills.lay_out_after(db, ep.card):
+                    queued += 1
+                    continue
             skipped_busy += 1
             continue
         if skip == "done":
@@ -297,18 +303,25 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
     artist's card that's there now: it's cleared, and the card waits for a pick (or stepped aside). Nor over a picture
     that's kept on what became the main server after it failed, unless the card was approved again. Nor a card that was
     made anew since: nobody has reviewed that one. A layout isn't tried again over an edit made since. A busy card gets no
-    second job: what failed stays until the card is done, and Retry looks at it again then."""
-    from . import follow_style
+    second job: what failed stays until the card is done, and Retry looks at it again then. Of several failed Fresh TMDB
+    stills only the last is tried again: its result is the one on the show's page."""
+    from . import follow_style, fresh_stills
 
     stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "failed")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
     retried = skipped = skipped_artist = 0
     cover = aura.Cover(db)
-    for job in db.scalars(stmt):
+    waiting = set(fresh_stills.was(db))
+    for job in db.scalars(stmt.order_by(Job.run_id.desc(), Job.id)):
         card = db.get(Card, job.card_id) if job.card_id else None
+        if job.run_id and (job.message or "") not in NO_RETRY_KINDS:
+            if fresh_stills.again(db, job):
+                retried += 1
+                waiting.add(job.card_id)
+            continue
         if card is not None and card.status in BUSY_STATUSES:
-            if job.type == "apply" and card.send_again and card.status in ("queued", "generating"):
+            if job.type == "apply" and card.send_again and card.status in ("queued", "generating") and card.id not in waiting:
                 job.status = "cleared"  # it's being laid out again, and goes out after that
             continue
         if job.type == "apply" and card is not None and cover.hands_off(card.episode, card):
@@ -344,22 +357,32 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
 def clear_failed(db: Session, job_ids: list[int] | None = None) -> int:
     """Take failed jobs off the Queue page (kept as "cleared" until the database is compacted).
     A card left "failed" goes back to its last good state."""
+    from . import fresh_stills
+
     stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "failed")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
-    n = 0
+    n, runs = 0, set()
     for job in db.scalars(stmt):
         job.status = "cleared"
+        runs.add(job.run_id)
         card = db.get(Card, job.card_id) if job.card_id else None
-        if card is not None and card.status == "failed":
+        if card is not None and fresh_stills.status(db, card) == "failed":
+            now, redo = card.status, card.redo_after
             _undo_layout(card)
+            if now != "failed":  # it waits for Fresh TMDB stills, and goes back to this
+                good, card.status, card.redo_after = card.status, now, redo
+                fresh_stills.set_status(db, card, good)
         n += 1
+    fresh_stills.recount(db, runs)
     if n:
         events.log(db, "queue", "queue_cleared", cleared=n)
     return n
 
 
 def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
+    from . import fresh_stills
+
     stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "queued")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
@@ -369,7 +392,9 @@ def cancel_queued(db: Session, job_ids: list[int] | None = None) -> int:
         job.status = "cancelled"
         job.finished_at = utcnow()
         card = db.get(Card, job.card_id) if job.card_id else None
-        if card is not None and job.type in ("apply", "restore"):
+        if job.run_id:
+            fresh_stills.cancelled(db, job)
+        elif card is not None and job.type in ("apply", "restore"):
             _undo_status(cover, card, job.type)
             card.send_again = card.redo_after = False
         elif card is not None and card.status == "queued":
@@ -418,7 +443,7 @@ def _claim() -> tuple[int, int | None, dict, str] | None:
         job.status = "running"
         job.started_at = utcnow()
         job.attempts += 1
-        options = _parse_options(job.message)
+        options = {"fresh": True} if job.run_id else _parse_options(job.message)
         job.message = "Starting"
         return job.id, job.card_id, options, job.type
 
@@ -426,11 +451,14 @@ def _claim() -> tuple[int, int | None, dict, str] | None:
 def _finish(
     job_id: int, card_id: int | None, *, error: str | None = None, kind: str | None = None, job_type: str = "layout"
 ) -> None:
+    from . import fresh_stills
+
     if error:
         log.warning("Job %s failed: %s for card %s: %s (%s)", job_id, job_type, card_id, error, kind)
     else:
         log.info("Job %s done: %s for card %s", job_id, job_type, card_id)
     with session_scope() as db:
+        write_alone(db)
         job = db.get(Job, job_id)
         if job is not None:
             job.status = "failed" if error else "succeeded"
@@ -438,32 +466,57 @@ def _finish(
             job.message = kind if error else None
             job.progress = 1.0
             job.finished_at = utcnow()
-        if not error and card_id:
-            # The same work went through this time: older failures for this card are fixed.
-            for old in db.scalars(
-                select(Job).where(Job.card_id == card_id, Job.type == job_type, Job.status == "failed", Job.id != job_id)
-            ):
-                old.status = "cleared"
-        if error and card_id and job_type in ("apply", "restore"):
-            card = db.get(Card, card_id)
-            if card is not None:
-                _undo_status(aura.Cover(db, [card.episode.show_id]), card, job_type)
-                events.log(db, "card", f"card_{job_type}_failed", card_id, error=error, kind=kind, episode_id=card.episode_id)
-            return
-        if error and card_id:
-            card = db.get(Card, card_id)
-            if card is not None and not aura.back_to_review(aura.Cover(db, [card.episode.show_id]), card):
-                card.status = "failed"
-            ep = db.get(Episode, card.episode_id) if card else None
-            show = db.get(Show, ep.show_id) if ep else None
-            events.log(
-                db, "card", "card_failed", card_id, error=error, kind=kind,
-                show=show.title if show else None, season=ep.season if ep else None, number=ep.number if ep else None,
-            )
+        _settle(db, job, card_id, error, kind, job_type)
+        if job is not None and job.run_id is not None:
+            fresh_stills.follow_up(db, job)
+
+
+def _settle(db: Session, job: Job | None, card_id: int | None, error: str | None, kind: str | None, job_type: str) -> None:
+    """What the end of a job means for its card, and for the card's older failed jobs."""
+    from . import fresh_stills
+
+    fresh = job is not None and job.run_id is not None
+    if fresh and fresh_stills.finished(db, job, error):
+        return
+    if not error and card_id:
+        # The same work went through this time: older failures for this card are fixed.
+        runs = set()
+        for old in db.scalars(
+            select(Job).where(Job.card_id == card_id, Job.type == job_type, Job.status == "failed", Job.id != (job.id if job else None))
+        ):
+            if fresh and job.details.get("outcome") not in fresh_stills.MADE and not old.run_id:
+                continue  # it left the card alone, so what failed before still did
+            if old.run_id and not fresh:
+                continue  # TMDB still hasn't been asked
+            old.status = "cleared"
+            if fresh and old.run_id and old.run_id > job.run_id:
+                old.details = dict(job.details)  # retried by way of an older run: the newest one's result is the one shown
+            runs.add(old.run_id)
+        fresh_stills.recount(db, runs)
+        if job_type == "layout" and not fresh:
+            fresh_stills.replaced(db, card_id)
+    if error and card_id and job_type in ("apply", "restore"):
+        card = db.get(Card, card_id)
+        if card is not None:
+            _undo_status(aura.Cover(db, [card.episode.show_id]), card, job_type)
+            events.log(db, "card", f"card_{job_type}_failed", card_id, error=error, kind=kind, episode_id=card.episode_id)
+        return
+    if error and card_id:
+        card = db.get(Card, card_id)
+        if card is not None and not aura.back_to_review(aura.Cover(db, [card.episode.show_id]), card):
+            card.status = "failed"
+        ep = db.get(Episode, card.episode_id) if card else None
+        show = db.get(Show, ep.show_id) if ep else None
+        events.log(
+            db, "card", "card_failed", card_id, error=error, kind=kind,
+            show=show.title if show else None, season=ep.season if ep else None, number=ep.number if ep else None,
+        )
 
 
 def process_one() -> bool:
     """Run the next queued job. Returns False when there was nothing to do."""
+    from . import fresh_stills
+
     claimed = _claim()
     if claimed is None:
         return False
@@ -491,6 +544,9 @@ def process_one() -> bool:
             )
         elif job_type == "restore":
             restore_card(card_id, progress)
+        elif options.get("fresh"):
+            fresh_stills.run(job_id, say=progress)
+            _artist_meanwhile(card_id)
         else:
             version_id = run_card(
                 card_id,

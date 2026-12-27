@@ -313,11 +313,13 @@ def _clear_folder(path: Path) -> tuple[int, int]:
 
 
 def compact_database(db: Session) -> tuple[int, int]:
-    """Drop finished jobs older than DAYS days, then VACUUM. Returns (bytes freed, jobs removed)."""
+    """Drop finished jobs older than DAYS days (not ones a Retry would count again: fresh_stills.py), then VACUUM.
+    Returns (bytes freed, jobs removed)."""
     before = sum(_size(p) for p in _db_files())
     cutoff = utcnow() - timedelta(days=DAYS)
+    unfinished = select(Job.run_id).where(Job.run_id.is_not(None), Job.status.in_(("queued", "running", "failed")))
     old = db.execute(
-        Job.__table__.delete().where(Job.status.in_(("succeeded", "cancelled", "cleared")), Job.finished_at < cutoff)
+        Job.__table__.delete().where(or_(Job.run_id.is_(None), Job.run_id.not_in(unfinished)), Job.status.in_(("succeeded", "cancelled", "cleared")), Job.finished_at < cutoff)
     ).rowcount or 0
     db.commit()
     engine = db.get_bind()
