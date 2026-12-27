@@ -8,7 +8,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
-## 2.5.0 · Dec 27, 2026
+## 2.5.0 · Dec 26, 2026
 
 ### New
 - **Change a server without setting it up again.** Press **Edit** next to a server in Settings → Media servers to change
@@ -20,6 +20,9 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
   need sending or are deleted. Both servers stay connected and keep their cards and originals. Afterwards, check each
   other server's libraries and press **Looks right**: it gets no cards until you do.
 - **Server logos and libraries.** Settings → Media servers shows each server's logo and its own libraries.
+- **Cards can follow a new default title style.** When you save Settings → Default title style, FrameTxt says how many of
+  your cards it can lay out again. The ones already sent go out again without review. Cards you changed by hand, and shows
+  with their own title style, stay as they are.
 
 ### Changed
 - **Change server is gone.** Add the new server next to the old one, then choose Make main.
