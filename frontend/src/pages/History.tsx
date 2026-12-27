@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, cardImage, epLabel, fmt, REPLACED_BY, type EventRow, type ShowRow } from "../api";
+import { api, ApiError, cardImage, epLabel, fmt, freshStillsText, REPLACED_BY, type EventRow, type FreshStills, type ShowRow } from "../api";
 import { artistCard, artistName } from "../artist";
 import { Link } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
@@ -179,6 +179,8 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: "Couldn't put the original back", note: d.error };
     case "card_failed":
       return { title: "Layout failed", note: d.error };
+    case "fresh_stills":
+      return { title: "Fresh TMDB stills", note: d.left ? `${d.left} to go` : freshStillsText(d as FreshStills) };
     case "stills_fetched":
       return { title: `Fresh TMDB stills: ${d.added} new` };
     case "still_deleted":

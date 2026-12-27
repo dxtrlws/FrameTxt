@@ -156,7 +156,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029", "0030", "0031"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -342,3 +342,30 @@ def test_upgrading_gives_the_media_folder_path_to_the_main_server(tmp_path):
     con = sqlite3.connect(path)
     assert con.execute("select id, media_path from media_server order by id").fetchall() == [(1, None), (2, "/data/tv")]
     assert con.execute("select count(*) from setting").fetchone() == (0,)
+
+
+def test_upgrading_keeps_what_was_approved(tmp_path):
+    """0030: a card ready to send stays so. One that waits in Review only counts as approved in the version that was sent."""
+    import sqlite3
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    path = tmp_path / "old.db"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(dbmod.__file__).parent / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.upgrade(cfg, "0029")
+    con = sqlite3.connect(path)
+    for n, (status, sent) in enumerate((("approved", None), ("approved", 5), ("applying", 5), ("applied", 9), ("needs_review", 5), ("needs_review", None), ("stale", 9), ("stale", 5), ("taken_over", 5), ("stale", 0))):
+        con.execute(
+            "insert into card (episode_id, status, current_version_id, applied_version_id, style_overrides) values (?, ?, 9, ?, '{}')", (n, status, sent)
+        )
+    # The one that was replaced again: another server has its newer version, so that was approved.
+    con.execute("insert into episode_link (episode_id, server_id, remote_id, state, locked, sent_version_id, last_seen_at) values (8, 2, 'x', 'sent', 0, 9, '2026-12-04')")
+    con.commit()
+    con.close()
+    dbmod.run_migrations(f"sqlite:///{path}")
+    con = sqlite3.connect(path)
+    assert [r[0] for r in con.execute("select approved_version_id from card order by id")] == [9, 9, 9, 9, 5, None, 9, 5, 9, 0]

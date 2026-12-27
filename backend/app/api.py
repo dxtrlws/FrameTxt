@@ -19,6 +19,7 @@ from . import (
     auth,
     display,
     events,
+    fresh_stills,
     new_episodes,
     placement,
     servers,
@@ -552,6 +553,7 @@ def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         "placement": placement.show_info(db, show),
         "servers": others,  # the other servers (empty with the main server alone)
         "aura": _show_aura(db, show, cover, pairs),
+        "fresh_stills": fresh_stills.latest(db, show),  # the last Fresh TMDB stills, and how far it is
         # Cards "Restore originals" puts an original back for, on any server (not the ones waiting for a pick)
         "restorable": sum(not cover.to_pick(c.episode, c, show) for c in worker.restorable(db, [c for _, c in pairs if c is not None])),
     }
@@ -606,7 +608,7 @@ EVENT_KINDS: dict[str, tuple[str, ...]] = {
     ),
     "review": (
         "artist_ask", "own_card_picked", "artist_waited", "card_approved", "card_unapproved", "card_edited", "card_version_restored", "show_approved",
-        "card_laid_out", "card_failed", "still_deleted", "stills_fetched", "show_skipped", "show_unskipped",
+        "card_laid_out", "card_failed", "still_deleted", "stills_fetched", "fresh_stills", "show_skipped", "show_unskipped",
     ),
     "sync": ("sync_started", "sync_finished", "sync_failed"),
 }
@@ -625,6 +627,10 @@ def _event_query(db: Session, show_id: int | None, kind: str | None):
             | ((Event.entity_type == "show") & (Event.entity_id == show_id))
         )
     return stmt
+
+
+def _details(db: Session, e: Event) -> dict[str, Any]:
+    return fresh_stills.up_to_date(db, e) if e.action == fresh_stills.ACTION else e.details or {}
 
 
 def _event_rows(db: Session, rows: list[Event]) -> list[dict[str, Any]]:
@@ -648,7 +654,7 @@ def _event_rows(db: Session, rows: list[Event]) -> list[dict[str, Any]]:
                 "entity_type": e.entity_type,
                 "entity_id": e.entity_id,
                 "action": e.action,
-                "details": {k: addresses.hide(v) if isinstance(v, str) else v for k, v in (e.details or {}).items()},
+                "details": {k: addresses.hide(v) if isinstance(v, str) else v for k, v in _details(db, e).items()},
                 "show": {"id": show.id, "title": show.title} if show else None,
                 "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number} if ep else None,
                 "card_id": card.id if card else None,

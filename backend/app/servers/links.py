@@ -953,11 +953,13 @@ def _shows_artists(db: Session, link: EpisodeLink, thumb: str, theirs: aura.Thei
 
 def _leave_review(db: Session, card: Card) -> None:
     """Out of review, when no server shows something else in the card's place any more."""
-    if card.status != "stale":
+    from .. import fresh_stills
+
+    if fresh_stills.status(db, card) != "stale":
         return
     others = db.scalar(select(EpisodeLink.id).where(EpisodeLink.episode_id == card.episode_id, EpisodeLink.state == "stale", _ON).limit(1))
     if others is None and not _main_changed(db, card):
-        card.status = "applied"
+        fresh_stills.set_status(db, card, "applied")
 
 
 def back_to_review(db: Session) -> None:
@@ -1007,6 +1009,8 @@ def _artist_now(client, link_id: int, pictures: aura.Pictures, *, ignored: bool 
 def settle_artists(db: Session, show_ids: list[int] | None = None) -> None:
     """After AURA was switched on or off (for a show, or altogether), or no longer has a card: what was already
     worked out about the other servers' pictures counts again, or doesn't."""
+    from .. import fresh_stills
+
     known = aura.known(db)
     stmt = select(EpisodeLink).where(
         or_(
@@ -1027,8 +1031,8 @@ def settle_artists(db: Session, show_ids: list[int] | None = None) -> None:
         elif theirs is None:
             link.state = "stale" if link.sent_version_id is not None else ""
             card = db.scalars(select(Card).where(Card.episode_id == link.episode_id)).first()
-            if link.state and card is not None and card.status == "applied":
-                card.status = "stale"
+            if link.state and card is not None and fresh_stills.status(db, card) == "applied":
+                fresh_stills.set_status(db, card, "stale")
     db.flush()
 
 
@@ -1097,6 +1101,7 @@ def check_links(server_id: int, client) -> dict:
     When it's the artist's card from AURA, nothing is wrong: the link is "artist", and the card isn't sent back to
     review. Cards already marked as replaced are looked at again for that. If the artist's image can't be read,
     everything stays as it was until the next check."""
+    from .. import fresh_stills
     from ..plex_apply import SAME_PICTURE, picture_diff, what_replaced
 
     changed = checked = taken = by_artist = 0
@@ -1196,8 +1201,8 @@ def check_links(server_id: int, client) -> dict:
                 events.log(db, "card", "plex_taken_over", card.id, **details)
             else:
                 link.state = "stale"
-                if card.status == "applied":
-                    card.status = "stale"
+                if fresh_stills.status(db, card) == "applied":
+                    fresh_stills.set_status(db, card, "stale")
                 log.warning("Card %s: %s now shows a different picture (difference %.1f); back to review", card.id, name, diff)
                 events.log(db, "card", "plex_changed", card.id, **details)
     return {"checked": checked, "changed": changed, "taken_over": taken, "artist": by_artist}

@@ -6,9 +6,11 @@ The result is a new card version with status needs_review. Nothing touches Plex.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from . import (
     assets,
@@ -25,7 +27,7 @@ from .db import session_scope
 from .fonts import get_registry
 from .imaging import layout, render, zones
 from .imaging.faces import get_detector
-from .models import Card, CardVersion, Still
+from .models import Card, CardVersion, Episode, Still
 from .servers.base import ServerError
 from .style import format_label
 from .theme import card_style, ensure_theme, layout_theme_for
@@ -41,7 +43,7 @@ class PipelineError(Exception):
 
 
 @dataclass
-class _Candidate:
+class Candidate:
     still_id: int
     asset_id: int
     quality: float
@@ -78,24 +80,27 @@ def zone_name(zone: str) -> str:
 
 
 @dataclass
-class _Analysed:
-    cand: _Candidate
+class Analysed:
+    cand: Candidate
     img: object
     faces: list
     scores: dict
 
 
-def _combined(cand: _Candidate, top: zones.ZoneScore) -> float:
+Pick = tuple[Analysed, str, layout.LayoutResult]  # a still, the spot on it, and the card that makes
+
+
+def _combined(cand: Candidate, top: zones.ZoneScore) -> float:
     """Still quality and free space together."""
     return 0.5 * cand.quality + 0.5 * (top.score if top.eligible else top.score * 0.3)
 
 
-def _auto_scores(scores: dict) -> dict:
+def auto_scores(scores: dict) -> dict:
     """The spots the automatic layout chooses from (bottom centre only when the style asks for it)."""
     return {z: sc for z, sc in scores.items() if z in zones.ZONES}
 
 
-def _fit_position(analysed: list[_Analysed], position: str, build_at):
+def fit_position(analysed: list[Analysed], position: str, build_at):
     """For a show-wide text position: (the best still where the text there is clear of faces and
     readable, or None; the best still where it is at least clear of faces, or None), each as
     (analysed still, layout)."""
@@ -110,7 +115,7 @@ def _fit_position(analysed: list[_Analysed], position: str, build_at):
     return None, free
 
 
-def _more_stills(card_id: int, src: stills.StillSources, known: set[int]) -> list[tuple[_Candidate, object]]:
+def _more_stills(card_id: int, src: stills.StillSources, known: set[int]) -> list[tuple[Candidate, assets.Asset]]:
     """New stills for a card from TMDB (fetched again) and Plex (every thumbnail it offers that an
     app didn't upload), for when no still has room at the show's text position. Commits per download."""
     with session_scope() as db:
@@ -123,17 +128,20 @@ def _more_stills(card_id: int, src: stills.StillSources, known: set[int]) -> lis
             got += stills.gather(db, ep, ep.show, src, refresh={"tmdb"}).stills
         except TMDBError as exc:
             log.info("Fresh TMDB stills for card %s failed: %s", card_id, exc)
-        if src.plex is not None and src.allowed("plex") and ep.remote_id:
-            try:
-                got += stills.fetch_plex_choices(db, ep, src.plex, src.prefer)[0]
-            except ServerError as exc:
-                log.info("Plex stills for card %s failed: %s", card_id, exc)
-        out = []
-        for st in sorted(got, key=lambda s: -(s.quality_score or 0.0)):
-            if st.asset_id and not st.hidden and st.id not in known:
-                known.add(st.id)
-                out.append((_Candidate(st.id, st.asset_id, st.quality_score or 0.0, st.source), db.get(assets.Asset, st.asset_id)))
-        return out
+        try:
+            got += server_stills(db, ep, src)
+        except ServerError as exc:
+            log.info("Plex stills for card %s failed: %s", card_id, exc)
+        new = {s.id: s for s in got if not s.hidden and s.id not in known}
+        return candidates(db, list(new.values()))
+
+
+def server_stills(db: Session, ep: Episode, src: stills.StillSources, silent: list[ServerError] | None = None) -> list[Still]:
+    """Every picture the media server offers for the episode that an app didn't upload. None when Settings leave them out.
+    Raises ServerError. `silent` collects the pictures it didn't answer about."""
+    if src.plex is None or not src.allowed("plex") or not ep.remote_id:
+        return []
+    return stills.fetch_plex_choices(db, ep, src.plex, src.prefer, silent=silent)[0]
 
 
 def rules_layout(
@@ -199,7 +207,7 @@ def still_sources(db, show, plex, tmdb_key: str | None) -> stills.StillSources:
 MAX_OPTIONS_PER_STILL = 3  # so the contact sheet shows several stills, not five spots on one
 
 
-def _ai_options(analysed: list[_Analysed], build_at) -> list[tuple[_Analysed, str, layout.LayoutResult]]:
+def ai_options(analysed: list[Analysed], build_at) -> list[tuple[Analysed, str, layout.LayoutResult]]:
     """Every still x spot the rules allow (clear of faces, readable at full contrast), best first."""
     found = []
     for a in analysed:
@@ -228,7 +236,7 @@ def _ai_pick(analysed, build_at, cfg, model_name, why_not, show_title, title, ca
             return None, None, f"AI placement: {model_name} can't read images, so the rules picked."
         flags.append("ai_no_model")
         return None, None, "AI placement: there's no default AI model in Settings, so the rules picked."
-    options = _ai_options(analysed, build_at)
+    options = ai_options(analysed, build_at)
     if not options:
         flags.append("ai_nothing_to_pick")
         return None, None, "AI placement: no spot on any still was clear of faces and readable, so the rules picked."
@@ -252,6 +260,102 @@ def _ai_pick(analysed, build_at, cfg, model_name, why_not, show_title, title, ca
     return options[choice.index], f"AI ({who}): {zone_name(z)}, option {choice.index + 1} of {len(options)}. {why}", None
 
 
+@dataclass
+class Plan:
+    """What a card's layout goes by, read once at the start: its text and style, where stills come from, and who picks."""
+
+    card_id: int
+    title: str
+    label: str
+    show_name: str
+    theme: layout.Theme
+    scale: float
+    position: str
+    use_ai: bool
+    model: tuple  # the default AI model: (config or None, its name, why it can't be used)
+    src: stills.StillSources
+    who: str  # what to call the media server
+    say: Callable[[str], None]
+    flags: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.fonts = get_registry()
+        self.block = layout.measure(self.title, self.label, self.theme, self.fonts, self.scale)
+        self.detector = get_detector()
+        if self.detector is None:
+            self.flags.append("no_face_detection")
+        self.allowed = zones.ZONES if self.position in ("auto", *zones.ZONES) else (*zones.ZONES, self.position)
+        if self.use_ai:
+            self.allowed = zones.ALL_ZONES  # the AI may pick any spot the rules allow, bottom centre included
+
+    def analyse(self, found: list[tuple[Candidate, assets.Asset]]) -> list[Analysed]:
+        out = []
+        for c, asset in found:
+            im = assets.open_image(asset)
+            fs = self.detector.detect(im) if self.detector else []
+            out.append(Analysed(c, im, fs, zones.analyse(im, fs, allowed=self.allowed, block=self.block)))
+        return out
+
+    def build_at(self, a: Analysed, z: str) -> layout.LayoutResult:
+        return layout.build(
+            a.img, title=self.title, label=self.label, zone=z, theme=self.theme, fonts=self.fonts, title_scale=self.scale, faces=a.faces,
+        )
+
+    def ask_ai(self, analysed: list[Analysed]) -> tuple[Pick | None, str | None, str | None]:
+        return _ai_pick(
+            analysed, self.build_at, *self.model, self.show_name, self.title, self.card_id, self.flags, self.say,
+            render_one=lambda a, res: render.render(res.doc, a.img, self.fonts),
+        )
+
+
+def candidates(db: Session, found: list[Still]) -> list[tuple[Candidate, assets.Asset]]:
+    """The stills and their files, best first."""
+    ranked = sorted(found, key=lambda s: -(s.quality_score or 0.0))
+    return [(Candidate(s.id, s.asset_id, s.quality_score or 0.0, s.source), db.get(assets.Asset, s.asset_id)) for s in ranked if s.asset_id]
+
+
+def prepare(db: Session, card_id: int, *, ai: bool = False, say: Callable[[str], None] | None = None) -> Plan:
+    """Start laying out the card: marks it as being laid out and reads what its layout goes by. Commits."""
+    fonts = get_registry()
+    say = say or (lambda _msg: None)
+    card = db.get(Card, card_id)
+    if card is None:
+        raise PipelineError("Card no longer exists", "not_found")
+    ep = card.episode
+    show = ep.show
+    card.status = "generating"
+    db.commit()  # keep write transactions short: network work follows
+    server = servers.current_server(db)
+    plex = servers.client_for(db, server) if server else None
+    who = servers.label(server.kind) if server else "the media server"
+    src = still_sources(db, show, plex, settings_store.get(db, settings_store.TMDB_KEY))
+    src.say = say
+    theme_row = ensure_theme(db, show, plex)
+    db.commit()
+    # The show's style, plus anything changed by hand for this one episode (kept on every re-layout).
+    overrides = dict(card.style_overrides or {})
+    style = card_style(theme_row, fonts, overrides)
+    return Plan(
+        card_id=card_id, title=ep.title, label=format_label(style["label_format"], ep.season, ep.number), show_name=show.title,
+        theme=layout_theme_for(style, overrides), scale=style["title_scale"], position=style.get("text_position", "auto"),
+        use_ai=ai or placement.uses_ai(db, style), model=default_model_config(db), src=src, who=who, say=say,
+    )
+
+
+def pick_by_rules(plan: Plan, pool: list[Analysed]) -> Pick:
+    """The still with the best mix of quality and free space, and the best spot on it."""
+    best = max(pool, key=lambda a: _combined(a.cand, zones.best_zone(auto_scores(a.scores))))
+    scores = auto_scores(best.scores)
+    top = zones.best_zone(scores)
+    if not top.eligible:
+        plan.flags.append("faces_everywhere")
+    # Readability of each spot with the show's colour and the normal shadow.
+    trial = {z: plan.build_at(best, z) for z, sc in scores.items() if sc.eligible or not top.eligible}
+    readable = {z: r.contrast >= layout.TARGET_CONTRAST for z, r in trial.items()}
+    ranked = sorted(trial, key=lambda z: (not scores[z].eligible, not readable[z], -scores[z].score))
+    return best, ranked[0], trial[ranked[0]]
+
+
 def run_card(
     card_id: int,
     *,
@@ -259,6 +363,7 @@ def run_card(
     still_id: int | None = None,
     ai: bool = False,
     progress=None,
+    also: Callable[[Session, CardVersion], None] | None = None,
 ) -> int:
     """Lay out the card and return the new version id. Raises PipelineError.
 
@@ -267,103 +372,47 @@ def run_card(
     ai: ask the AI model to pick the still and spot whatever the show's setting ("Ask AI" in the
         editor). Otherwise it's asked only when the show uses AI placement (placement.uses_ai).
     progress: optional callback(str) for the Queue screen.
+    also: called with the new version, to save something together with it.
     """
-    fonts = get_registry()
-    say = progress or (lambda _msg: None)
-
     # 1. Inputs, theme and stills (DB + network).
     with session_scope() as db:
-        card = db.get(Card, card_id)
-        if card is None:
-            raise PipelineError("Card no longer exists", "not_found")
-        ep = card.episode
-        show = ep.show
-        card.status = "generating"
-        db.commit()  # keep write transactions short: network work follows
-        title, season, number = ep.title, ep.season, ep.number
-        server = servers.current_server(db)
-        plex = servers.client_for(db, server) if server else None
-        who = servers.label(server.kind) if server else "the media server"
-        tmdb_key = settings_store.get(db, settings_store.TMDB_KEY)
-        src = still_sources(db, show, plex, tmdb_key)
-        src.say = say
-        theme_row = ensure_theme(db, show, plex)
-        db.commit()
-        # The show's style, plus anything changed by hand for this one episode (kept on every re-layout).
-        overrides = dict(card.style_overrides or {})
-        style = card_style(theme_row, fonts, overrides)
-        theme = layout_theme_for(style, overrides)
-        scale = style["title_scale"]
-        label = format_label(style["label_format"], season, number)
+        plan = prepare(db, card_id, ai=ai, say=progress)
+        ep = db.get(Card, card_id).episode
         if still_id is not None:
-            picked = db.get(Still, still_id)
+            chosen = db.get(Still, still_id)
             stills.trim_saved(db, ep.id)
-            picked = stills.in_choices(db, picked) if picked is not None and picked.episode_id == ep.id else None
-            if picked is None or not picked.asset_id:
+            chosen = stills.in_choices(db, chosen) if chosen is not None and chosen.episode_id == ep.id else None
+            if chosen is None or not chosen.asset_id:
                 raise PipelineError("That still isn't available any more", "not_found")
-            gathered = stills.Gathered([picked])
+            gathered = stills.Gathered([chosen])
         else:
-            say("Collecting stills")
-            gathered = stills.gather(db, ep, show, src, refresh=refresh_stills)
-        all_candidates = [
-            _Candidate(s.id, s.asset_id, s.quality_score or 0.0, s.source)
-            for s in sorted(gathered.stills, key=lambda s: -(s.quality_score or 0.0))
-            if s.asset_id
-        ][:MAX_POSITION_STILLS]
-        candidates = all_candidates[:3]
-        if not candidates:
-            why = " · ".join(_NOTES.get(n, n).format(server=who) for n in gathered.notes) or "no source returned an image"
+            plan.say("Collecting stills")
+            gathered = stills.gather(db, ep, ep.show, plan.src, refresh=refresh_stills)
+        found = candidates(db, gathered.stills)[:MAX_POSITION_STILLS]
+        if not found:
+            why = " · ".join(_NOTES.get(n, n).format(server=plan.who) for n in gathered.notes) or "no source returned an image"
             raise PipelineError(f"No usable still found ({why})", "no_still")
-        asset_rows = {c.asset_id: db.get(assets.Asset, c.asset_id) for c in all_candidates}
-        model_cfg, model_name, model_why_not = default_model_config(db)
-        use_ai = ai or placement.uses_ai(db, style)
-        show_name = show.title
 
     # 2. Pick the still with the best mix of quality and free space.
-    say("Finding faces and open space")
-    block = layout.measure(title, label, theme, fonts, scale)
-    detector = get_detector()
-    flags: list[str] = [] if detector else ["no_face_detection"]
-    position = style.get("text_position", "auto")
-    allowed = zones.ZONES if position in ("auto", *zones.ZONES) else (*zones.ZONES, position)
-    if use_ai:
-        allowed = zones.ALL_ZONES  # the AI may pick any spot the rules allow, bottom centre included
-
-    def analyse(cands: list[_Candidate]) -> list[_Analysed]:
-        out = []
-        for c in cands:
-            im = assets.open_image(asset_rows[c.asset_id])
-            fs = detector.detect(im) if detector else []
-            out.append(_Analysed(c, im, fs, zones.analyse(im, fs, allowed=allowed, block=block)))
-        return out
-
-    def build_at(a: _Analysed, z: str) -> layout.LayoutResult:
-        return layout.build(
-            a.img, title=title, label=label, zone=z, theme=theme, fonts=fonts, title_scale=scale, faces=a.faces,
-        )
-
-    analysed = analyse(candidates if position == "auto" and not use_ai else all_candidates)
-    picked: tuple[_Analysed, str, layout.LayoutResult] | None = None
+    plan.say("Finding faces and open space")
+    position = plan.position
+    analysed = plan.analyse(found[:3] if position == "auto" and not plan.use_ai else found)
+    picked: Pick | None = None
     position_note = None
     ai_reason: str | None = None  # set when the AI model's pick (or the only option) is used
     ai_note: str | None = None  # why the rules picked when the AI was meant to
-    if use_ai:
-        picked, ai_reason, ai_note = _ai_pick(
-            analysed, build_at, model_cfg, model_name, model_why_not, show_name, title, card_id, flags, say,
-            render_one=lambda a, res: render.render(res.doc, a.img, fonts),
-        )
+    if plan.use_ai:
+        picked, ai_reason, ai_note = plan.ask_ai(analysed)
     if picked is None and position != "auto":
         # The show's style names one spot: find a still where the text follows the rules there
         # (no face in the way, readable). If none does, pull new stills from TMDB and Plex.
         where = zone_name(position)
-        fit, face_free = _fit_position(analysed, position, build_at)
-        pulled: list[_Analysed] = []
+        fit, face_free = fit_position(analysed, position, plan.build_at)
+        pulled: list[Analysed] = []
         if fit is None and still_id is None:
-            say(f"Looking for a still with room at {where}")
-            more = _more_stills(card_id, src, {a.cand.still_id for a in analysed})
-            asset_rows.update({c.asset_id: row for c, row in more})
-            pulled = analyse([c for c, _ in more])
-            fit, more_free = _fit_position(pulled, position, build_at)
+            plan.say(f"Looking for a still with room at {where}")
+            pulled = plan.analyse(_more_stills(card_id, plan.src, {a.cand.still_id for a in analysed}))
+            fit, more_free = fit_position(pulled, position, plan.build_at)
             face_free = face_free or more_free
             analysed += pulled
         if fit is None and face_free is not None:
@@ -371,32 +420,38 @@ def run_card(
         if fit is not None:
             picked = (fit[0], position, fit[1])
             if any(fit[0] is a for a in pulled):
-                flags.append("position_new_still")
-                origin = {"tmdb": "TMDB", "plex": who, "frame": "the video file"}.get(fit[0].cand.source, fit[0].cand.source)
+                plan.flags.append("position_new_still")
+                origin = {"tmdb": "TMDB", "plex": plan.who, "frame": "the video file"}.get(fit[0].cand.source, fit[0].cand.source)
                 position_note = f"No still had room for the text at {where}, so a new still was pulled from {origin}."
         else:
-            flags.append("position_moved")
-            tried = "this still" if still_id is not None else f"any still (new ones from TMDB and {who} included)"
+            plan.flags.append("position_moved")
+            tried = "this still" if still_id is not None else f"any still (new ones from TMDB and {plan.who} included)"
             position_note = f"The text would cover a face at {where} on {tried}, so the rules picked another spot."
 
     if picked is None:
-        first = {c.still_id for c in candidates}
-        pool = [a for a in analysed if a.cand.still_id in first] or analysed
-        best = max(pool, key=lambda a: _combined(a.cand, zones.best_zone(_auto_scores(a.scores))))
-        scores = _auto_scores(best.scores)
-        top = zones.best_zone(scores)
-        if not top.eligible:
-            flags.append("faces_everywhere")
-        # 3. Readability of each spot with the show's colour and the normal shadow.
-        trial = {z: build_at(best, z) for z, sc in scores.items() if sc.eligible or not top.eligible}
-        readable = {z: r.contrast >= layout.TARGET_CONTRAST for z, r in trial.items()}
-        ranked = sorted(trial, key=lambda z: (not scores[z].eligible, not readable[z], -scores[z].score))
-        picked = (best, ranked[0], trial[ranked[0]])
+        first = {c.still_id for c, _ in found[:3]}
+        picked = pick_by_rules(plan, [a for a in analysed if a.cand.still_id in first] or analysed)
+    return save(
+        plan, picked, ai_reason=ai_reason, notes=[n for n in (position_note, ai_note) if n], fallback=gathered.fallback,
+        by_hand=ai or still_id is not None, also=also,
+    )
 
-    # 4. The rules pick the spot (changed Nov 21, 2026: the AI model no longer does), or the
-    #    show's style names it. Font, colour and size are the show's style (plus this episode's own changes).
+
+def save(
+    plan: Plan,
+    picked: Pick,
+    *,
+    ai_reason: str | None = None,
+    notes: list[str] | None = None,
+    fallback: set[str] | None = None,
+    by_hand: bool = False,
+    also: Callable[[Session, CardVersion], None] | None = None,
+) -> int:
+    """Draw the picked still and spot, and save them as the card's new version, in Review. Returns its id."""
+    # The rules pick the spot (changed Nov 21, 2026: the AI model no longer does), or the
+    # show's style names it. Font, colour and size are the show's style (plus this episode's own changes).
     chosen, zone, result = picked
-    cand, img, faces, scores = chosen.cand, chosen.img, chosen.faces, chosen.scores
+    cand, scores = chosen.cand, chosen.scores
     source = "vision_model" if ai_reason and ai_reason.startswith("AI") else "rules"
     z = scores[zone]
     readable_here = result.contrast >= layout.TARGET_CONTRAST
@@ -404,28 +459,24 @@ def run_card(
     name = zone_name(zone)
     if ai_reason is not None:
         reason = ai_reason
-    elif position == zone:
+    elif plan.position == zone and z.eligible:
         reason = f"Rules: {name} is the show's text position, and it's clear of faces on this still."
     elif readable_here:
         reason = f"Rules: {name} is {why}, readable, and the calmest background (busyness {z.busy:.2f})."
     else:
         reason = f"Rules: {name} is {why}; no spot gives full contrast on this still, so the letters get a shadow."
-    if position_note and ai_reason is None:
-        reason = f"{reason} {position_note}"
-    if ai_note:
-        reason = f"{reason} {ai_note}"
+    reason = " ".join([reason, *(notes or [])])
 
-    say("Rendering")
-    flags.extend(result.flags)
-    if cand.source in gathered.fallback:
+    plan.say("Rendering")
+    flags = [*plan.flags, *result.flags]
+    if cand.source in (fallback or ()):
         flags.append(f"{cand.source}_still_fallback")
-        reason = f"{reason} {_FALLBACK_NOTES[cand.source].format(server=who)}"
+        reason = f"{reason} {_FALLBACK_NOTES[cand.source].format(server=plan.who)}"
     result.doc["layers"][0]["still_id"] = cand.still_id
-    jpeg = render.to_jpeg(render.render(result.doc, img, fonts))
+    jpeg = render.to_jpeg(render.render(result.doc, chosen.img, plan.fonts))
 
-    # 4. Save the version.
     with session_scope() as db:
-        card = db.get(Card, card_id)
+        card = db.get(Card, plan.card_id)
         assert card is not None
         render_asset = assets.save_image(db, "render", jpeg)
         for s in db.scalars(select(Still).where(Still.episode_id == card.episode_id)):
@@ -438,15 +489,15 @@ def run_card(
             layers=result.doc,
             safe_zones={
                 "zones": {k: v.as_dict() for k, v in scores.items()},
-                "faces": [f.as_dict() for f in faces],
-                "block": [round(block[0], 4), round(block[1], 4)],
+                "faces": [f.as_dict() for f in chosen.faces],
+                "block": [round(plan.block[0], 4), round(plan.block[1], 4)],
                 "text_box": result.block.as_dict() if result.block else None,
                 "contrast": result.contrast,
                 "still_source": cand.source,
-                "by_hand": ai or still_id is not None,  # someone asked for this one: it doesn't follow a new default style
+                "by_hand": by_hand,  # someone asked for this one: it doesn't follow a new default style
             },
             layout_source=source,
-            model_used=model_name if source == "vision_model" or any(f.startswith("ai_") for f in flags) else None,
+            model_used=plan.model[1] if source == "vision_model" or any(f.startswith("ai_") for f in flags) else None,
             reason=reason,
             flags=sorted(set(flags)),
             render_asset_id=render_asset.id,
@@ -455,5 +506,7 @@ def run_card(
         db.flush()
         card.current_version_id = version.id
         card.status = "needs_review"
+        if also:
+            also(db, version)
         events.log(db, "card", "card_laid_out", card.id, episode_id=card.episode_id, version=version_no, zone=zone, source=source, flags=version.flags)
         return version.id

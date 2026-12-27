@@ -792,6 +792,103 @@ def test_each_copy_there_gets_a_card_of_its_own(owner, plex):
         assert tofa.episode(uid(101))["uploads"] == []
 
 
+def test_an_approved_card_and_its_copy_are_ready_to_send_after_it(owner, plex):
+    """Approved, and not sent yet. Both go to the new main server, and then with Send N cards to the old one."""
+    with FakeTofa(four_k=True) as tofa:
+        add_server(owner, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOFA_TOKEN})
+        owner.post("/api/sync")
+        card = _card(owner, 1)
+        owner.post(f"/api/cards/{card}/approve")
+        render = _render(owner, card)
+        assert _make_main(owner, "tofa").status_code == 200
+        assert owner.post("/api/ready/send").json()["queued"] == 2
+        _drain()
+        assert tofa.picture(uid(101)) == tofa.picture(uid(301)) == render
+
+        assert not plex.uploads, "its mapping isn't checked yet"
+        _looks_right(owner, "plex")
+        owner.post("/api/sync")
+        assert _other(owner, "plex")["counts"]["to_send"] == 1
+        assert owner.post(f"/api/servers/{_other(owner, 'plex')['id']}/send").json()["queued"] >= 1
+        _drain()
+        assert plex.uploads[plex.episode("101")["thumb"]] == render
+
+
+@pytest.mark.parametrize("before", ["kept there", "edited and back"])
+def test_a_card_that_was_sent_can_go_to_the_next_main_server(owner, plex, tofa, before):
+    """It went back to Review for a while, which took its approval back, and then it was the one that server shows."""
+    card = _card(owner, 1)
+    if before == "kept there":
+        _sent_there_and_changed(owner, tofa, 1)
+        assert _make_main(owner, "tofa").status_code == 200
+        _looks_right(owner, "plex")
+        assert _make_main(owner, "plex").status_code == 200
+    else:
+        _send(owner, card)
+        version = owner.get(f"/api/cards/{card}").json()["version"]
+        owner.post(f"/api/cards/{card}/versions", json={"doc": version["layers"]})
+        owner.post(f"/api/cards/{card}/current", json={"version_id": version["id"]})
+        assert _make_main(owner, "tofa").status_code == 200
+    assert _status(owner, card) == "applied"
+    with FakeJellyfin() as jellyfin:
+        add_server(owner, "/api/servers/jellyfin/api-key", {"base_url": jellyfin.url, "api_key": JELLYFIN_TOKEN})
+        owner.post("/api/sync")
+        assert _make_main(owner, "jellyfin").status_code == 200 and _status(owner, card) == "approved"
+        assert owner.post("/api/ready/send").json()["queued"] == 1
+        _drain()
+        assert jellyfin.pictures[gid(101)] == _render(owner, card)
+
+
+def test_restore_leaves_a_card_that_was_sent_ready_to_send(owner, plex, tofa):
+    card = _card(owner, 1)
+    _sent_there_and_changed(owner, tofa, 1)
+    assert _make_main(owner, "tofa").status_code == 200
+    _looks_right(owner, "plex")
+    assert _make_main(owner, "plex").status_code == 200
+    owner.post(f"/api/cards/{card}/restore")
+    _drain()
+    assert _status(owner, card) == "approved"
+
+
+@pytest.mark.parametrize("state", ["stale", "taken_over"])
+def test_a_newer_card_replaced_on_the_new_main_server_can_be_sent_after_the_update(owner, plex, tofa, monkeypatch, state):
+    """2.5.1 didn't keep which version was approved (migration 0030). This one went to the old main server only."""
+    import importlib
+
+    from sqlalchemy import text
+
+    from app.db import session_scope
+
+    card = _card(owner, 1)
+    _send(owner, card)
+    if state == "taken_over":
+        tofa.change_picture(uid(101), jpeg(71))
+        owner.post("/api/sync")
+        _send(owner, card)
+    tofa.change_picture(uid(101), jpeg(72))
+    owner.post("/api/sync")
+    owner.post(f"/api/cards/{card}/versions", json={"doc": owner.get(f"/api/cards/{card}").json()["version"]["layers"]})
+    owner.post(f"/api/cards/{card}/approve")
+    with monkeypatch.context() as down:
+        if state == "stale":
+            from app.servers.base import ServerError
+            from app.servers.tofa import TofaClient
+
+            def no(*_a, **_k):
+                raise ServerError("Can't reach Tofa", "unreachable")
+
+            down.setattr(TofaClient, "upload_thumb", no)
+        owner.post(f"/api/shows/{_show(owner)['id']}/apply", json={})
+        _drain()
+    assert _make_main(owner, "tofa").status_code == 200 and _status(owner, card) == state
+    with session_scope() as db:
+        db.execute(text("UPDATE card SET approved_version_id = NULL"))
+        db.execute(text(importlib.import_module("app.migrations.versions.0030_approved_version").FILL))
+    assert owner.post(f"/api/cards/{card}/apply").status_code == 200
+    _drain()
+    assert _status(owner, card) == "applied"
+
+
 def _without_ids(plex, tofa):
     """Harbor Lights as a server has it that never matched it: only its title."""
     plex.shows = [{k: v for k, v in s.items() if s["title"] != "Harbor Lights" or k not in ("Guid", "year")} for s in plex.shows]

@@ -182,7 +182,7 @@ def pick_card(card_id: int, body: PickBody, db: Session = Depends(get_db)) -> di
         if version is None:
             raise HTTPException(409, "FrameTxt has no card for this episode yet")
         aura.by_hand(db, card.episode)
-        card.status = "approved"
+        card.approve()
         events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, version=version.version_no)
         queued = worker.enqueue_apply(db, [card], taken_over=True)["queued"]
     db.commit()

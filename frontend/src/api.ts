@@ -418,6 +418,7 @@ export type ShowDetailResponse = {
   };
   seasons: { season: number; episodes: EpisodeRow[]; skipped: boolean }[];
   placement: ShowPlacement;
+  fresh_stills: FreshStills | null;
   aura: ShowAura | null;
   restorable: number; // cards Restore originals has something to put back for, on any server
   servers: ShowServer[]; // the other servers that get every card (empty with the main server alone)
@@ -450,6 +451,61 @@ export function byHandText(n: number): string | null {
   return n > 0 ? `${n.toLocaleString()} ${n === 1 ? "card" : "cards"} you changed by hand will be replaced.` : null;
 }
 
+/** The show's last Fresh TMDB stills: how its cards came out. `made`: a first card; `failed`: TMDB didn't answer, say (`why`). */
+export type FreshStills = {
+  id: number;
+  left: number;
+  changed: number;
+  made: number;
+  same: number;
+  failed: number;
+  cancelled: number;
+  skipped: Partial<Record<"by_hand" | "artist" | "artist_time" | "skipped" | "title" | "busy", number>>;
+  needs_still: number;
+  /** TMDB doesn't have the show, so nothing was looked at. */
+  unknown_show: boolean;
+  /** What failed can be retried on the Queue page. */
+  retry: boolean;
+  why: string | null;
+};
+
+const SKIPPED_WHY: [keyof FreshStills["skipped"], string][] = [
+  ["by_hand", "changed by hand"],
+  ["artist", "with an artist's card"],
+  ["artist_time", "waiting for an artist's card"],
+  ["skipped", "in a skipped show or season"],
+  ["title", "waiting for a real title"],
+  ["busy", "busy with something else"],
+];
+
+/** "5 cards changed, 3 stayed the same, 2 skipped (2 changed by hand). 1 needs a still picked." Only "no cards changed" is
+ *  said of what didn't happen, and not next to new cards. */
+export function freshStillsText(f: FreshStills): string {
+  const why = SKIPPED_WHY.filter(([k]) => f.skipped[k]).map(([k, text]) => `${f.skipped[k]} ${text}`);
+  const skipped = SKIPPED_WHY.reduce((n, [k]) => n + (f.skipped[k] ?? 0), 0);
+  const parts = [
+    f.changed || !f.made ? `${f.changed || "No"} ${f.changed === 1 ? "card" : "cards"} changed` : null,
+    f.made ? `${f.made} new ${f.made === 1 ? "card" : "cards"}` : null,
+    f.same ? `${f.same} stayed the same` : null,
+    skipped ? `${skipped} skipped (${why.join(", ")})` : null,
+    f.cancelled ? `${f.cancelled} cancelled` : null,
+  ].filter(Boolean);
+  return [
+    `${parts.join(", ")}.`,
+    f.unknown_show ? "TMDB doesn't know this show." : null,
+    f.needs_still ? `${f.needs_still} ${f.needs_still === 1 ? "needs" : "need"} a still picked.` : null,
+    f.failed ? `${f.failed} couldn't be done${f.why ? `: ${f.why.replace(/\.$/, "")}` : ""}. ${f.retry ? "You can retry from the Queue page." : "Press Fresh TMDB stills to try again."}` : null,
+  ].filter(Boolean).join(" ");
+}
+
+/** What happens next with the cards it made, or null when it made none. */
+export function freshStillsNext(f: FreshStills, server: string): string | null {
+  if (f.changed + f.made === 0) return null;
+  if (!f.changed) return f.made === 1 ? "The new card waits in Review." : "The new cards wait in Review.";
+  if (f.changed + f.made === 1) return `The changed card waits in Review. If the old one is on ${server}, it stays there until you send the new one.`;
+  return `${f.made ? "The changed and new cards" : "The changed cards"} wait in Review. Old ones on ${server} stay there until you send the new ones.`;
+}
+
 /** Why the AI model can't be used for placement, in plain words. */
 export function placementWhyNot(p: { model: string | null; why_not: string | null }): string | null {
   if (p.why_not === "cannot_read_images") return `${p.model ?? "The default AI model"} can't read images. Pick a model that can.`;
@@ -457,10 +513,10 @@ export function placementWhyNot(p: { model: string | null; why_not: string | nul
   return null;
 }
 
-/** The cost line for a button that lays out cards: null when no AI requests are sent. */
-export function aiCostText(n: number, model: string | null): string | null {
+/** The cost line for a button that lays out cards: null when no AI requests are sent. `upTo`: some may not need one. */
+export function aiCostText(n: number, model: string | null, upTo = false): string | null {
   if (n <= 0) return null;
-  return `With AI placement on, that's ${n.toLocaleString()} ${n === 1 ? "request" : "requests"} to your AI model${model ? ` (${model})` : ""}. Each one costs tokens.`;
+  return `With AI placement on, that's ${upTo ? "up to " : ""}${n.toLocaleString()} ${n === 1 ? "request" : "requests"} to your AI model${model ? ` (${model})` : ""}. Each one costs tokens.`;
 }
 
 export type EventRow = {
@@ -705,6 +761,7 @@ export const FLAG_TEXT: Record<string, string> = {
   position_moved: "A face was in the show's text spot, so the text moved",
   position_needs_still: "A face is in that spot: a new still will be pulled",
   position_other_still: "Another still of this episode has room there",
+  pick_a_still: "Pick a still",
 };
 
 /** Flags worth a look before approving, with what to look at. Every other flag is a note on how the card was
@@ -714,6 +771,7 @@ export const CHECK_HINT: Record<string, string> = {
   covers_face: "The text may touch a face. Drag it clear, or pick another spot or still.",
   faces_everywhere: "Every spot had a face, so the text is close to one. Another still may work better.",
   position_moved: "A face was in the show's text position on every still, so the text went somewhere else.",
+  pick_a_still: "No TMDB still has room for the text where this show puts it, without covering a face. Pick another still, grab a frame from the video, upload your own, or move the text.",
   title_shrunk: "The title is smaller here than on the other episodes, to fit.",
   title_three_lines: "The title needed three lines. Check it still reads well.",
   title_too_long: "The title is very long. Check it all fits.",

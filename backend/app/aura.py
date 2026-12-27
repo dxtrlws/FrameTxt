@@ -510,6 +510,17 @@ def _on_its_way(db: Session, card: Card) -> bool:
     ).first() is not None
 
 
+def _shows_a_version(server, thumb: str, card_id: int) -> bool:
+    """Whether that picture on the server is FrameTxt's own, under a new path."""
+    from .servers import links
+
+    try:
+        return links.is_a_version(card_id, server.image(thumb).content, closely=True)
+    except ServerError as exc:
+        log.info("Card %s: couldn't download the server's picture %s (%s)", card_id, thumb, exc)
+        return False
+
+
 def is_artists(row: ArtistCard, ep: Episode, card: Card | None, source: str) -> bool:
     """Whether the picture the server shows, which isn't FrameTxt's, is the artist's card. `source` is where
     the server says it came from (plex_apply.what_replaced). AURA uploads a card, or saves it in the media folder;
@@ -530,6 +541,7 @@ def _judge(server, live: bool, say: Callable[[str], None], show_id: int | None =
     """Work out which artists' cards the server really shows. Only asks the server about an episode whose
     picture or artist's card changed since the last time. `live`: read the current picture first (the last
     sync's may be hours old)."""
+    from . import fresh_stills
     from .plex_apply import what_replaced
 
     todo: list[tuple[int, int, str]] = []
@@ -566,6 +578,9 @@ def _judge(server, live: bool, say: Callable[[str], None], show_id: int | None =
             if row.on_server is not None and row.judged_thumb == ep.server_thumb and row.judged_image == row.image_key:
                 continue
             seen = ep.server_thumb
+            waits = card.id if card is not None and card.status != "applied" and fresh_stills.status(db, card) == "applied" else None
+        if waits is not None and _shows_a_version(server, seen, waits):
+            continue  # sent, and it only waits for Fresh TMDB stills: the change check looks at it once it's back
         source = what_replaced(server, remote_id)["source"]
         with session_scope() as db:
             row, ep = db.get(ArtistCard, row_id), db.get(Episode, ep_id)
@@ -727,7 +742,7 @@ def back_to_review(cover: Cover, card: Card) -> bool:
     server doesn't show an artist's card."""
     if card.current_version_id is None or not cover.showing(card.episode, card):
         return False
-    card.status = "stale" if card.applied_version_id is not None else "needs_review"
+    card.status = "stale" if card.applied_version_id == card.current_version_id else "needs_review"
     return True
 
 

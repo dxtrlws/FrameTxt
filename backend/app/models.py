@@ -26,9 +26,16 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     false,
+    or_,
     true,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+    validates,
+)
 from sqlalchemy.sql.elements import ColumnElement
 
 
@@ -186,6 +193,10 @@ class Episode(Base):
     # When a sync first found it (None: from the library's first sync, or from before 1.14): New this week.
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
+    # What TMDB listed so far (file paths), so one it adds later is noticed however low it ranks. Not the ones that couldn't
+    # be downloaded: they're tried again.
+    tmdb_listed: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+
     # AURA: someone picked or worked on FrameTxt's card (the artist's doesn't cover this episode then), and since when a new
     # episode is held back to give the artist time (None: not held).
     own_card: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
@@ -309,7 +320,15 @@ class Still(Base):
     bars_checked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
     # A trimmed copy took its place in the still choices. Kept for the cards made from it (stills.trim_saved).
     replaced: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
+    # TMDB has this picture too, though it came from elsewhere first (the server's picture often is TMDB's).
+    on_tmdb: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
+    # Fresh TMDB stills found it, and the card hasn't had its turn with it: still new when that failed or was cancelled.
+    tmdb_new: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    @classmethod
+    def from_tmdb(cls) -> ColumnElement[bool]:
+        return or_(cls.source == "tmdb", cls.on_tmdb.is_(True))
 
     @classmethod
     def offered(cls) -> ColumnElement[bool]:
@@ -346,6 +365,9 @@ class Card(Base):
     # artist (FrameTxt's card is kept while an artist's card from AURA is on the server)
     status: Mapped[str] = mapped_column(String(20), default="none", nullable=False, index=True)
     current_version_id: Mapped[int | None] = mapped_column(Integer)
+    # The version someone approved, or an automatic send did. Nothing else is sent, whatever the status says: that one also
+    # changes for other reasons (a restart, a Restore, an artist's card, two things at once).
+    approved_version_id: Mapped[int | None] = mapped_column(Integer)
     # 0 (`ANOTHER_CARD`): the server shows another of FrameTxt's cards for this episode, so it needs sending.
     applied_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -363,6 +385,35 @@ class Card(Base):
     redo_after: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     episode: Mapped[Episode] = relationship(back_populates="card")
+
+    @validates("status")
+    def _status(self, _key: str, value: str) -> str:
+        if value == "needs_review":
+            self.approved_version_id = None  # going back to Review takes the approval back
+        elif value == "applied" and self.current_version_id is not None and self.current_version_id == self.applied_version_id:
+            self.approved_version_id = self.current_version_id  # out of Review again, as it was sent
+        return value
+
+    @property
+    def reviewed(self) -> bool:
+        """It may be sent as it is now: this version was approved, or sent before."""
+        return self.current_version_id is not None and self.current_version_id in (self.approved_version_id, self.applied_version_id)
+
+    def approve(self) -> None:
+        self.status, self.approved_version_id = "approved", self.current_version_id
+
+    def check_approval(self) -> bool:
+        """Back to Review when its status says it can be sent, but nobody approved it as it is now. True when it went."""
+        if self.status not in ("approved", "stale", "taken_over") or self.current_version_id is None or self.reviewed:
+            return False
+        self.status = "needs_review"
+        return True
+
+    def off_server(self) -> str:
+        """Its status when it isn't on the server and nothing is going on with it."""
+        if self.current_version_id is None:
+            return "none"
+        return "approved" if self.current_version_id == self.approved_version_id else "needs_review"
 
 
 class CardVersion(Base):
@@ -411,6 +462,13 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Only for Fresh TMDB stills on a whole show (fresh_stills.py): the run it's part of (an event), the status its card goes
+    # back to when nothing changes, and how it went.
+    run_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    was: Mapped[str | None] = mapped_column(String(20))
+    # Someone asked for an ordinary layout meanwhile (a new Title style, say): the card gets that after this.
+    then_lay_out: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Event(Base):

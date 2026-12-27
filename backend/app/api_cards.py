@@ -32,7 +32,7 @@ from . import (
 from . import style as style_mod
 from .api_layout import card_detail
 from .body import whole_body
-from .db import get_db, session_scope
+from .db import get_db, session_scope, write_alone_afresh
 from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
@@ -53,7 +53,7 @@ router = APIRouter(prefix="/api")
 
 BUSY = ("queued", "generating", "applying", "restoring")
 # Flags that describe where the text sits; they're worked out again for an edited card.
-PLACEMENT_FLAGS = {"low_contrast", "covers_face", "moved_for_readability", "ai_choice_overridden", "faces_everywhere"}
+PLACEMENT_FLAGS = {"low_contrast", "covers_face", "moved_for_readability", "ai_choice_overridden", "faces_everywhere", "pick_a_still"}
 
 
 # -- files for the browser preview -------------------------------------------------
@@ -355,6 +355,16 @@ def check_doc(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> dic
 # -- versions ----------------------------------------------------------------------
 
 
+def _still_free(db: Session, card_id: int) -> Card:
+    """The card, right before a version is saved on it. Drawing takes a while, and something may have been started meanwhile
+    that would go over the edit, or miss it. Nobody else writes until this is committed."""
+    write_alone_afresh(db)
+    card = _card(db, card_id)
+    if card.status in BUSY:
+        raise HTTPException(409, "This card became busy, so nothing was saved. Wait for it to finish and try again")
+    return card
+
+
 @router.post("/cards/{card_id}/versions")
 def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Save an edited layer document as a new version and render its JPG (nothing goes to Plex)."""
@@ -369,14 +379,15 @@ def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_
     doc["zone"] = result["zone"]
     doc["layout_source"] = "user"
     fonts = get_registry()
+    jpeg = render.to_jpeg(render.render(doc, assets.open_image(asset), fonts, load_art=_art_loader(db)))
+
+    card = _still_free(db, card_id)
     if body.style_overrides is not None:
         show_style = effective_style(ensure_theme(db, card.episode.show, None), fonts)
         new = clean_overrides(body.style_overrides, show_style, fonts)
         if new != (card.style_overrides or {}):
             card.style_overrides = new
             events.log(db, "card", "card_style_changed", card.id, episode_id=card.episode_id, overrides=new)
-    jpeg = render.to_jpeg(render.render(doc, assets.open_image(asset), fonts, load_art=_art_loader(db)))
-
     base = _current(db, card)
     flags = [f for f in (base.flags if base else []) if f not in PLACEMENT_FLAGS]
     if not result["readable"]:
@@ -428,6 +439,8 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
     if version is None or version.card_id != card.id:
         raise HTTPException(404, "Version not found")
     storage.render_path(db, version)  # drawn again if it was freed, so it can be sent to Plex
+    db.commit()
+    card = _still_free(db, card_id)
     card.current_version_id = version.id
     aura.by_hand(db, card.episode, picked=False)
     card.status = "needs_review"
@@ -451,7 +464,7 @@ def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         raise HTTPException(409, "The media server shows an artist's card for this episode. Pick which one to use")
     aura.by_hand(db, card.episode)
     if card.status != "applied":
-        card.status = "approved"
+        card.approve()
     events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, version=version.version_no)
     db.commit()
     return {"card": {"id": card.id, "status": card.status, "current_version_id": card.current_version_id}}
@@ -835,7 +848,7 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
     for card, ep in db.execute(stmt).all():
         if cover.hands_off(ep, card, show):
             continue  # an artist's card is there: picked one by one
-        card.status = "approved"
+        card.approve()
         approved += 1
         events.log(db, "card", "card_approved", card.id, episode_id=ep.id, bulk=True)
     events.log(db, "show", "show_approved", show.id, season=body.season, cards=approved, ticked=body.card_ids is not None)

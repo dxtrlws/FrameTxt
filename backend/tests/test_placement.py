@@ -64,7 +64,7 @@ def _many_options(monkeypatch):
     from app import pipeline
     from app.imaging import layout
 
-    real = pipeline._ai_options
+    real = pipeline.ai_options
 
     def opts(analysed, build_at):
         out = real(analysed, build_at)
@@ -72,7 +72,7 @@ def _many_options(monkeypatch):
             out = [(a, z, build_at(a, z)) for a in analysed for z in ("bottom_left", "bottom_right")][:4]
         return out
 
-    monkeypatch.setattr(pipeline, "_ai_options", opts)
+    monkeypatch.setattr(pipeline, "ai_options", opts)
     monkeypatch.setattr(layout, "TARGET_CONTRAST", 0.0)
 
 

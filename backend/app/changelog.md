@@ -18,7 +18,17 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
   bars. Your cards don't change until you pick one or lay them out again.
 - **Sharper frames from 4K videos** that are wider or narrower than the card.
 
+### Changed
+- **Fresh TMDB stills switches the cards.** On a show's page, a new still on TMDB now goes on the card, even if another one
+  scores higher. With nothing new, a card on another picture gets the best TMDB still, and one already on a TMDB still stays as
+  it is. Cards you changed by hand and artists' cards are always left alone. Changed cards wait in Review. FrameTxt says how
+  many changed, and marks the ones where no TMDB still has room for the text with Pick a still.
+
 ### Fixed
+- **Only the card you approved is sent.** After a Restore, a Retry on the Queue page or a restart, a newer version waiting in
+  Review could count as approved and go out with the next send.
+- **Retry keeps your edits.** A layout that failed isn't tried again over a card you've changed since.
+- **An edit isn't lost when the card gets busy as you save it.** FrameTxt now says so, and your changes stay in the editor.
 - **Text keeps clear of faces on wide and 4:3 stills.** FrameTxt looked for faces on the whole picture, not on the part the card
   shows.
 - **Freeing space keeps the stills your cards use.** A still you deleted, freed and then uploaded again could lose its file.

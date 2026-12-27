@@ -16,9 +16,11 @@ from . import (
     aura,
     events,
     follow_style,
+    fresh_stills,
     new_episodes,
     placement,
     plex_apply,
+    settings_store,
     stills,
     storage,
     worker,
@@ -36,7 +38,7 @@ router = APIRouter(prefix="/api")
 class LayoutBody(BaseModel):
     force: bool = False  # lay out again even if a layout exists
     refresh_stills: bool = False  # fetch stills again from every source
-    refresh_tmdb: bool = False  # fetch fresh stills from TMDB only
+    refresh_tmdb: bool = False  # fetch fresh stills from TMDB only (a whole show: fresh_stills.py)
     still_id: int | None = None  # use this still (episode layout only)
     season: int | None = None
     ai: bool = False  # "Ask AI" in the editor: the AI model picks whatever the show's setting (episode layout only)
@@ -47,9 +49,15 @@ class LayoutBody(BaseModel):
 
 @router.post("/shows/{show_id}/layout")
 def layout_show(show_id: int, body: LayoutBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    if body.refresh_tmdb:
+        write_alone(db)
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
+    if body.refresh_tmdb:
+        if not settings_store.get(db, settings_store.TMDB_KEY):
+            raise HTTPException(409, "Add a TMDB key in Settings first")
+        return fresh_stills.start(db, show, body.season)
     eps = [e for e in show.episodes if body.season is None or e.season == body.season]
     return worker.enqueue_layout(db, eps, force=body.force or bool(body.refresh()), refresh_stills=body.refresh())
 
@@ -73,14 +81,20 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
 
 @router.get("/shows/{show_id}/layout/count")
 def layout_show_count(
-    show_id: int, force: bool = False, season: int | None = None, db: Session = Depends(get_db),
+    show_id: int, force: bool = False, fresh: bool = False, season: int | None = None, db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """How many episodes a layout would queue, how many of their cards were changed by hand, and whether each would
-    send an AI placement request, so the buttons can say so first."""
+    send an AI placement request, so the buttons can say so first. `fresh`: for Fresh TMDB stills, which leaves the ones
+    changed by hand alone and sends at most that many requests."""
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
     eps = [e for e in show.episodes if season is None or e.season == season]
+    if fresh:
+        n, by_hand = fresh_stills.count(db, show, season)
+        info = placement.show_info(db, show)
+        return {"episodes": n, "ai_requests": n if info["ai"] and info["usable"] else 0, "model": info["model"],
+                "skipped": worker.skipped_count(eps), "by_hand": by_hand}
     queued = worker.would_lay_out(db, eps, force=force)
     n = len(queued)
     by_hand = follow_style.changed_by_hand(db, [show.id])

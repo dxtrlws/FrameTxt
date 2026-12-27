@@ -47,7 +47,7 @@ from .imaging import bars
 from .imaging.quality import StillQuality, assess
 from .models import ArtistCard, Card, Episode, Event, Show, Still
 from .servers.base import ServerClient, ServerError
-from .tmdb import TMDB, TMDBError
+from .tmdb import TMDB, TMDBError, TMDBStill
 
 log = logging.getLogger("frametxt.stills")
 
@@ -97,6 +97,7 @@ class Gathered:
     stills: list[Still]
     notes: list[str] = field(default_factory=list)  # why a source gave nothing
     fallback: set[str] = field(default_factory=set)  # sources used only because nothing else gave a still
+    silent: list[ServerError] = field(default_factory=list)  # the media server didn't answer, so it may have more
 
 
 class StillRejected(ValueError):
@@ -246,10 +247,10 @@ def _without_cards(db: Session, episode: Episode, have: list[Still], plex: Serve
     return out
 
 
-def fetch_plex_choices(db: Session, episode: Episode, plex: ServerClient, prefer: str = "tmdb", limit: int = 8) -> tuple[list[Still], int]:
+def fetch_plex_choices(db: Session, episode: Episode, plex: ServerClient, prefer: str = "tmdb", limit: int = 8, silent: list[ServerError] | None = None) -> tuple[list[Still], int]:
     """Download every thumbnail Plex offers for the episode that an app didn't upload (those carry
     text: FrameTxt's own cards, Kometa, other card makers). Returns (stills, how many were skipped
-    as uploads). Commits after each download."""
+    as uploads). `silent` collects the errors of ones the server didn't answer about. Commits after each download."""
     choices = plex.thumb_choices(episode.remote_id)
     shows_card = _shows_card(db, episode)  # the one shown is a card, also when the server can't say who put it there
     # A file next to the video can be a card too, also when it isn't the one shown: the artist's (AURA can save it there)
@@ -265,7 +266,9 @@ def fetch_plex_choices(db: Session, episode: Episode, plex: ServerClient, prefer
     for c in theirs[:limit]:
         try:
             s = _store(db, episode, "plex", plex.choice_image(c["url"]).content, prefer)
-        except ServerError:
+        except ServerError as exc:
+            if silent is not None and exc.kind != "not_found":
+                silent.append(exc)
             continue
         if s is not None and s not in out:
             out.append(s)
@@ -382,6 +385,7 @@ def trim_saved(db: Session, episode_id: int) -> int:
         db.add(Still(
             episode_id=episode_id, source=s.source, asset_id=asset.id, width=q.width, height=q.height,
             quality_score=None if s.quality_score is None else round(min(1.0, s.quality_score + better), 3), original_sha256=s.original_sha256, original_sha1=sha1, bars_checked=True,
+            on_tmdb=s.on_tmdb, tmdb_new=s.tmdb_new,
         ))
         trimmed += 1
     db.commit()
@@ -486,6 +490,104 @@ def grab_frames(db: Session, episode: Episode, src: StillSources) -> FrameGrab:
     return FrameGrab(frames(), added)
 
 
+# -- TMDB ------------------------------------------------------------------------------
+
+
+TMDB_AT_ONCE = 4  # its best ones: a popular episode has dozens
+TMDB_MOST = 20  # looked at when no other has room for the text
+
+
+def _listed(db: Session, episode: Episode, show: Show, tmdb: TMDB) -> list[TMDBStill] | None:
+    """What TMDB has for the episode, its best first. None when it doesn't know the show."""
+    if show.tmdb_id is None:
+        show.tmdb_id = tmdb.find_show(tvdb_id=show.tvdb_id, imdb_id=show.imdb_id)
+        db.commit()
+    return None if show.tmdb_id is None else tmdb.episode_stills(show.tmdb_id, episode.season, episode.number)
+
+
+def _keep_tmdb(db: Session, episode: Episode, data: bytes, prefer: str) -> Still | None:
+    """`_store`, remembering that TMDB has the picture when it was there from another source."""
+    s = _store(db, episode, "tmdb", data, prefer)
+    if s is not None and s.source != "tmdb" and not s.on_tmdb:
+        s.on_tmdb = True
+        db.commit()
+    return s
+
+
+def has_file(asset: assets.Asset | None) -> bool:
+    return asset is not None and assets.abs_path(asset).exists()
+
+
+@dataclass
+class TmdbLook:
+    have: list[Still]  # every TMDB still there is to choose from
+    new: list[Still]  # the ones TMDB added, that no card had its turn with
+    rest: list[TMDBStill]  # listed, but not downloaded
+    known_show: bool = True
+
+
+def _seen_paths(known: list[str] | None, listed: list[TMDBStill], tried: list[TMDBStill], got: set[str]) -> list[str]:
+    """What to remember: all TMDB ever listed, as it can leave one out for a while, but not one that couldn't be downloaded
+    or opened now. At the first look nobody can tell which of the ones below the best are new, so they aren't."""
+    asked = {st.file_path for st in tried}
+    now = [st.file_path for st in listed if st.file_path in got or st.file_path not in asked]
+    return list(dict.fromkeys([*(known or []), *now]))
+
+
+def look_on_tmdb(db: Session, episode: Episode, show: Show, src: StillSources) -> TmdbLook:
+    """Download TMDB's stills for the episode again: its best ones, and any it added since the last look. New are the pictures
+    FrameTxt didn't have as a TMDB still, unless TMDB listed them before (votes only moved them up). Raises TMDBError when
+    TMDB can't say, with nothing saved."""
+    trim_saved(db, episode.id)
+    db.commit()
+    listed = _listed(db, episode, show, src.tmdb) if episode.number is not None else []
+    known_show = listed is not None
+    listed = listed or []
+    known = episode.tmdb_listed
+    best, others = listed[:TMDB_AT_ONCE], listed[TMDB_AT_ONCE:]
+    added = [st for st in others if known is not None and st.file_path not in known][:TMDB_MOST]
+    pictures = [(st.file_path, data) for st in (*best, *added) if (data := _download(src.tmdb, st)) is not None and _opens(data)]
+    had = set(db.scalars(select(Still.original_sha256).where(Still.episode_id == episode.id, Still.from_tmdb())))
+    for path, data in pictures:
+        s = _keep_tmdb(db, episode, data, src.prefer)
+        if s is not None and s.original_sha256 not in had and (known is None or path not in known):
+            s.tmdb_new = True
+    if known_show:
+        episode.tmdb_listed = _seen_paths(known, listed, [*best, *added], {path for path, _ in pictures})
+    db.commit()
+    stmt = select(Still, assets.Asset).join(assets.Asset, assets.Asset.id == Still.asset_id).where(
+        Still.episode_id == episode.id, Still.from_tmdb(), Still.offered()
+    )
+    have = [s for s, asset in db.execute(stmt) if has_file(asset)]
+    return TmdbLook(have, [s for s in have if s.tmdb_new], [st for st in others if st not in added][:TMDB_MOST - TMDB_AT_ONCE], known_show)
+
+
+def _opens(data: bytes) -> bool:
+    """It's a whole picture, not one cut off on the way."""
+    try:
+        Image.open(io.BytesIO(data)).load()
+    except (OSError, Image.DecompressionBombError):
+        return False
+    return True
+
+
+def fetch_listed(db: Session, episode: Episode, src: StillSources, listed: TMDBStill) -> Still | None:
+    """One more of the stills TMDB lists. None when it can't be used."""
+    data = _download(src.tmdb, listed)
+    return _keep_tmdb(db, episode, data, src.prefer) if data is not None else None
+
+
+def _download(tmdb: TMDB, listed: TMDBStill) -> bytes | None:
+    """The picture, or None when it's listed but gone."""
+    try:
+        return tmdb.download(listed.file_path)
+    except TMDBError as exc:
+        if exc.kind != "not_found":
+            raise
+        log.info("TMDB lists %s but doesn't have it", listed.file_path)
+        return None
+
+
 def _best(stills: list[Still]) -> float:
     return max((s.quality_score or 0.0 for s in stills), default=0.0)
 
@@ -508,6 +610,7 @@ def gather(
     out: list[Still] = [s for s in have if s.source not in refresh_set]
     notes: list[str] = []
     fallback: set[str] = set()
+    silent: list[ServerError] = []
     uploads_only: list[bool] = []  # the server's picture is an app's upload, not known to be a card
 
     def fetch_tmdb() -> None:
@@ -517,18 +620,22 @@ def gather(
         if episode.number is None:
             return
         try:
-            if show.tmdb_id is None:
-                show.tmdb_id = src.tmdb.find_show(tvdb_id=show.tvdb_id, imdb_id=show.imdb_id)
-                db.commit()
-            if show.tmdb_id is None:
+            listed = _listed(db, episode, show, src.tmdb)
+            if listed is None:
                 notes.append("tmdb_show_not_found")
                 return
             found = 0
-            for st in src.tmdb.episode_stills(show.tmdb_id, episode.season, episode.number)[:4]:
-                s = _store(db, episode, "tmdb", src.tmdb.download(st.file_path), src.prefer)
+            got = set()
+            for st in listed[:TMDB_AT_ONCE]:
+                data = src.tmdb.download(st.file_path)
+                got |= {st.file_path} if _opens(data) else set()
+                s = _keep_tmdb(db, episode, data, src.prefer)
                 if s and s not in out:
                     out.append(s)
                     found += 1
+            if episode.tmdb_listed is None:
+                episode.tmdb_listed = _seen_paths(None, listed, listed[:TMDB_AT_ONCE], got)
+                db.commit()
             if not found:
                 notes.append("tmdb_no_stills")
         except TMDBError as exc:
@@ -579,6 +686,8 @@ def gather(
                 notes.append("plex_thumb_unusable")
         except ServerError as exc:
             notes.append(f"plex: {exc}")
+            if exc.kind != "not_found":
+                silent.append(exc)
 
     def fetch_frames(last_resort: bool = False) -> None:
         if not src.frames_on and not last_resort:
@@ -631,4 +740,4 @@ def gather(
     if not out and uploads_only:
         fetch_plex(last_resort=True, cards_too=True)
 
-    return Gathered(out, notes, fallback)
+    return Gathered(out, notes, fallback, silent)

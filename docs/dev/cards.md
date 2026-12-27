@@ -13,6 +13,11 @@ The rules for laying out and drawing a card. `pipeline.py` lays one out; the mod
   picture is new, was deleted by the user, or is a card.
 - A still from before trimming is `replaced` by a trimmed copy (`stills.trim_saved`) but stays, unchanged, for the cards made
   from it. Query the choices with `Still.offered()`.
+- Fresh TMDB stills on a whole show is a layout of its own (`fresh_stills.py`): it puts TMDB's stills on the cards, keeps
+  text off faces more strictly than Lay out, and leaves a card completely alone when nothing changes. A TMDB still is "new"
+  by `original_sha256` among `Still.from_tmdb()`, unless TMDB listed it before (`Episode.tmdb_listed`). Its jobs have
+  `Job.details`: whatever ends a layout early (cancel, retry, a failure, a restart) has to put those cards back as they
+  were.
 - Look for faces and calm areas on the part of a still the card shows (`render.framed`), or they're somewhere else on the card.
 - Layer docs use fractions of a 1920×1080 canvas; layers are `bg` / `scrim` / `label` / `title`.
 - Read a card's picture through `storage.render_path`: an older one may have been freed, and is drawn again there.
