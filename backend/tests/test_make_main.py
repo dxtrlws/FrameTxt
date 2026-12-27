@@ -583,6 +583,60 @@ def test_each_copy_there_gets_a_card_of_its_own(owner, plex):
         assert tofa.episode(uid(101))["uploads"] == []
 
 
+def _without_ids(plex, tofa):
+    """Harbor Lights as a server has it that never matched it: only its title."""
+    plex.shows = [{k: v for k, v in s.items() if s["title"] != "Harbor Lights" or k not in ("Guid", "year")} for s in plex.shows]
+    for s in tofa.shows:
+        if s["title"] == "Harbor Lights":
+            s.update(tmdb_id=None, imdb_id=None, tvdb_id=None, release_date=None)
+
+
+def _there(owner, plex, tofa):
+    """A card sent from Plex, which has the show in TV and in 4K, and then Tofa made the main server. Returns the card."""
+    owner.post("/api/plex/manual", json={"base_url": plex.url, "token": PLEX_TOKEN})
+    libs = owner.get("/api/libraries").json()["libraries"]
+    owner.put("/api/libraries", json={"libraries": [{"id": x["id"], "enabled": True} for x in libs]})
+    owner.post("/api/sync")
+    add_server(owner, "/api/servers/tofa/api-key", {"base_url": tofa.url, "api_key": TOFA_TOKEN})
+    owner.post("/api/sync")
+    tv = next(s for s in owner.get("/api/shows").json()["shows"] if (s["title"], s["library_title"]) == ("Harbor Lights", "TV Shows"))
+    ep = owner.get(f"/api/shows/{tv['id']}").json()["seasons"][0]["episodes"][0]
+    owner.post(f"/api/episodes/{ep['id']}/layout", json={})
+    _drain()
+    card = owner.get(f"/api/shows/{tv['id']}").json()["seasons"][0]["episodes"][0]["card_id"]
+    _send(owner, card)
+    assert _make_main(owner, "tofa").status_code == 200
+    return card
+
+
+def test_back_to_a_server_with_two_copies_known_only_by_title(owner):
+    """Both of Plex's libraries were mapped to Tofa's one, so two shows there had the title, and the sent card was deleted."""
+    with FakePlex(four_k=True) as plex, FakeTofa() as tofa:
+        _without_ids(plex, tofa)
+        plex.library_names["3"] = "The good ones"
+        card = _there(owner, plex, tofa)
+        main, back = _servers(owner)[0], _other(owner, "plex")
+        libs = [{"id": x["id"], "source_id": main["libraries"][0]["id"]} for x in back["libraries"]]
+        assert owner.put(f"/api/servers/{back['id']}", json={"libraries": libs, "checked": True}).status_code == 200
+        assert _numbers(_preview(owner, "plex")) == {"kept": 1, "there": 0, "to_send": 1, "deleted": 0}
+        assert _make_main(owner, "plex").status_code == 200
+        assert _status(owner, card) == "applied" and _render(owner, card) == plex.uploads[plex.episode("101")["thumb"]]
+        assert sum(s["title"] == "Harbor Lights" for s in owner.get("/api/shows").json()["shows"]) == 2
+
+
+def test_back_to_a_server_where_the_show_has_another_name_now(owner):
+    """Its card is there, so that's the episode, whatever the show is called."""
+    with FakePlex() as plex, FakeTofa() as tofa:
+        _without_ids(plex, tofa)
+        card = _there(owner, plex, tofa)
+        _looks_right(owner, "plex")
+        for i, s in enumerate(plex.shows):
+            if s["title"] == "Harbor Lights":
+                plex.shows[i] = {**s, "title": "Havenlichten"}
+        assert _numbers(_preview(owner, "plex")) == {"kept": 1, "there": 1, "to_send": 0, "deleted": 0}
+        assert _make_main(owner, "plex").status_code == 200 and _status(owner, card) == "applied"
+
+
 def test_a_copy_of_a_card_thats_queued_waits_for_nothing(owner, plex):
     from app.db import session_scope
     from app.models import Card, Job

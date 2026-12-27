@@ -289,3 +289,26 @@ def test_a_kept_picture_stays_when_the_mapping_opens_up(client, plex, tofa):  # 
         client.post("/api/sync")
         _drain()
     assert _shows(tofa, FOUR_K) == theirs
+
+
+@pytest.mark.parametrize("libraries, ids, mapped, found", [
+    (("1", "2"), {}, {"1", "2"}, True),
+    (("1", "2"), {}, {"1"}, False),  # nobody said the second goes with it
+    (("1", "2"), {"tmdb_id": 9}, {"1", "2"}, False),
+    (("1", "1"), {}, {"1"}, False),
+])
+def test_copies_known_only_by_title(libraries, ids, mapped, found):
+    """One in each library that's mapped to the show's is the same show. Whatever the libraries are called."""
+    from collections import defaultdict
+
+    from app.models import Show
+    from app.servers import contents
+    from app.servers.base import LibraryInfo, ShowInfo
+    from app.servers.links import _Catalog
+
+    shows = defaultdict(list)
+    for key, show_id, more in zip(libraries, "ab", ({"tmdb_id": 5} if ids else {}, ids), strict=True):
+        shows[key].append(ShowInfo(remote_id=show_id, title="Copper Canyon", sort_title=None, year=None, **more))
+    there = _Catalog(contents.Catalog([LibraryInfo("1", "Series"), LibraryInfo("2", "The good ones")], shows, {}))
+    copies, why = there.find(Show(title="Copper Canyon"), None, lambda _key: True, mapped)
+    assert ({c[1].remote_id for c in copies}, why) == (({"a", "b"}, "") if found else (set(), "title_shared"))

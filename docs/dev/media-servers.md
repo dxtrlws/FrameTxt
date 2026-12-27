@@ -21,6 +21,8 @@ A library on another server has `enabled` and `source_id`: the main library it g
 (then a show that's in a TV and a 4K library gets the TV one's card). `links.find_items` is the one place that decides which
 card an item gets. `servers/pairs.py` suggests the pairs by the shows they share.
 
+- Several shows there with the same title and no ids are one show when each is in another library and all of those are mapped to
+  the show's (`links._one_show`). FrameTxt doesn't guess about any others, and never by what a library is called.
 - Turned off, or mapped to another library: cards already there stay, and Restore still works. A card is only replaced once
   another one is sent in its place, and Save asks how many that is (`links.replace_changed`).
 - A mapped main library that goes away sets `source_lost`. That never turns into "any library" by itself.
@@ -40,6 +42,7 @@ needs its counterpart there.
 - A library there is included when it's like one that was. One that was off stays off, and its shows and cards are kept.
 - "Keep theirs" goes along: the card waits in Review, and `episode.keeps_theirs` makes it kept again if its server goes back to
   being another one before anything is sent.
+- An item there with a card FrameTxt sent is that card's episode, also when the show can't be matched any more.
 - Each item on the new main server becomes an episode of its own. A TV and a 4K copy with the same card each get a copy of
   it (`_copy`), so both stay sent and can be restored.
 - The first sync afterwards finds nothing new, so it lays out nothing. Every other server is held.

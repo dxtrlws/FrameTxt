@@ -134,6 +134,18 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
         for _r, option, _k, _i in choices:
             out.options.setdefault(option, []).append(remote_id)
 
+    # An item FrameTxt sent a card to is that card's episode, also when its show can't be told by id or title any more.
+    there = {info.remote_id: (key, info) for key, infos in catalog.episodes.items() for info in infos}
+    gets, reached = links._gets(db, new.id), set(out.options)
+    for remote_id, link in linked.items():
+        ep_id = link.episode_id
+        if ep_id not in cards or ep_id in reached or remote_id in out.items or remote_id not in there or link.state not in (*links.SENT, links.KEPT):
+            continue
+        key, info = there[remote_id]
+        if gets(key, found.library_of[ep_id]):
+            out.items[remote_id] = Item(key, info, ep_id, link)
+            out.options.setdefault(ep_id, []).append(remote_id)
+
     # A card whose episode only has items that get another copy's card takes one of those that has several, so it's kept.
     uses = Counter(item.episode_id for item in out.items.values())
     for ep_id in sorted(cards.keys() - uses.keys()):

@@ -18,7 +18,7 @@ import logging
 import re
 import threading
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import dataclass
 
 from PIL import Image
@@ -117,6 +117,17 @@ def missing_list(db: Session, server_id: int) -> list[dict]:
         return []
 
 
+def _one_show(hits: list[tuple[str, ShowInfo]], mapped: Set[str]) -> bool:
+    """Whether shows there with the same title are one show: a single one, or one in each of several libraries the owner
+    `mapped` to this show's, when no id or year says otherwise. What the libraries are called says nothing."""
+    if len(hits) == 1:
+        return True
+    keys = {key for key, _info in hits}
+    if len(keys) < len(hits) or not keys <= mapped:
+        return False
+    return all(len({v for _key, info in hits if (v := getattr(info, name))}) <= 1 for name in ("tmdb_id", "tvdb_id", "imdb_id", "year"))
+
+
 class _Catalog:
     """Another server's catalog, looked up by id: every copy of a show there (its TV and 4K libraries) counts."""
 
@@ -141,9 +152,12 @@ class _Catalog:
                 out.setdefault(hit[1].remote_id, hit)
         return list(out.values())
 
-    def find(self, show: Show, by_hand: str | None, gets: Callable[[str], bool]) -> tuple[list[tuple[str, ShowInfo]], str]:
+    def find(
+        self, show: Show, by_hand: str | None, gets: Callable[[str], bool], mapped: Set[str] = frozenset(),
+    ) -> tuple[list[tuple[str, ShowInfo]], str]:
         """(every copy of the show there, "") or ([], why not): "hand_gone", "title_shared", "no_match", or "elsewhere"
-        when it's only in libraries that don't get this show's cards. `gets`: whether a library there does."""
+        when it's only in libraries that don't get this show's cards. `gets`: whether a library there does.
+        `mapped`: the ones that were chosen to."""
         def usable(hits: list[tuple[str, ShowInfo]]) -> list[tuple[str, ShowInfo]]:
             return [hit for hit in hits if gets(hit[0])]
 
@@ -156,14 +170,12 @@ class _Catalog:
         shared = elsewhere = False
         for k in contents.show_keys(show.tmdb_id, show.tvdb_id, show.imdb_id, show.title, show.year):
             hits = usable(self.by_key.get(k, []))
-            if k[0] != "title" and hits:
+            if hits and (k[0] != "title" or _one_show(hits, mapped)):
                 found = {}
                 for hit in hits:
                     for c in usable(self._copies(*hit)):
                         found.setdefault(c[1].remote_id, c)
                 return list(found.values()), ""
-            if k[0] == "title" and len(hits) == 1:
-                return usable(self._copies(*hits[0])), ""
             shared = shared or len(hits) > 1
             elsewhere = elsewhere or (not hits and k in self.by_key)
         return [], "title_shared" if shared else "elsewhere" if elsewhere else "no_match"
@@ -300,6 +312,9 @@ def find_items(db: Session, server: MediaServer, catalog: contents.Catalog) -> F
     main = current_server(db)
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))}
     order, gets = _library_order(db), _gets(db, server.id)
+    mapped: dict[int, set[str]] = defaultdict(set)  # main library -> the libraries there mapped to it
+    for lib in db.scalars(select(Library).where(Library.server_id == server.id, Library.source_id.is_not(None))):
+        mapped[lib.source_id].add(lib.remote_key)
     carded = set(db.scalars(select(Episode.id).join(Card, Card.episode_id == Episode.id)))
     shows = list(db.scalars(select(Show).order_by(Show.title)))
 
@@ -312,7 +327,7 @@ def find_items(db: Session, server: MediaServer, catalog: contents.Catalog) -> F
         episodes = list(show.episodes)
         with_card = [ep for ep in episodes if ep.id in carded]
         library_of.update({ep.id: show.library_id for ep in episodes})
-        copies, why = there.find(show, by_hand.get(show.id), lambda key, lib_id=show.library_id: gets(key, lib_id))
+        copies, why = there.find(show, by_hand.get(show.id), lambda key, lib_id=show.library_id: gets(key, lib_id), mapped[show.library_id])
         lib = libs.get(show.library_id)
         if not copies and (why == "elsewhere" or not any(gets(info.key, show.library_id) for info in catalog.libraries)):
             continue  # its cards aren't meant to go there, so it isn't missing

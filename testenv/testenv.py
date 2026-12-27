@@ -608,6 +608,8 @@ def check_one(kind: str, port: int, step) -> None:
     server = client(kind)
     remote = find(server, "Harbor Lights", 1, 2)
     before = shown(server, remote)
+    # On Tofa, Restore brings an upload back, such as a card sent by hand, and otherwise only takes FrameTxt's card away
+    upload = before if server.capabilities.removes_upload and any(c["uploaded"] and c["selected"] for c in server.thumb_choices(remote)) else None
     out = io.BytesIO()
     scene(random.Random("someone else's picture")).save(out, "JPEG", quality=92)
     other = out.getvalue()
@@ -639,18 +641,21 @@ def check_one(kind: str, port: int, step) -> None:
                 step("notice a replaced picture")
                 server.upload_thumb(remote, other)
                 until("the server to show the other picture", lambda: looks_like(shown(server, remote), other), 20)
+                others = server.episode_thumb(remote)
                 app.sync()
                 app.wait_card(card, "stale")
             except Exception:
                 restore_after_failure(app, card)
-                remove_other(kind, server, remote, other)
+                remove_other(kind, server, remote, other, upload)
                 raise
             step("restore")
             app.restore(card)
-            if server.capabilities.removes_upload or (kind == "plex" and before is None):
+            if upload is not None:
+                server.remove_upload(remote, others)
+            elif server.capabilities.removes_upload or (kind == "plex" and before is None):
                 # Tofa, and Plex with no original: Restore only takes FrameTxt's own card away, the other app's stays
                 expect_shows(server, remote, other, "after restoring")
-                remove_other(kind, server, remote, other)
+                remove_other(kind, server, remote, other, upload)
             expect_shows(server, remote, before, "after restoring")
         except Exception:
             keep_log(app, kind)
@@ -659,12 +664,14 @@ def check_one(kind: str, port: int, step) -> None:
             app.close()
 
 
-def remove_other(kind: str, server, remote: str, other: bytes) -> None:
-    """Take the check's own "other app" picture off the server again, if that's what it shows."""
+def remove_other(kind: str, server, remote: str, other: bytes, upload: bytes | None) -> None:
+    """Take the check's own "other app" picture off the server again, if that's what it shows. `upload`: what was uploaded there before."""
     if not looks_like(shown(server, remote), other):
         return
     if server.capabilities.removes_upload:
         server.remove_upload(remote, server.episode_thumb(remote))
+        if upload is not None and not looks_like(shown(server, remote), upload):
+            server.upload_thumb(remote, upload)
     elif kind == "plex":
         server.plex.session.delete(f"{URLS['plex']}/library/metadata/{remote}/thumb", timeout=15)
 
@@ -672,8 +679,7 @@ def remove_other(kind: str, server, remote: str, other: bytes) -> None:
 def check_together(kinds: list[str], port: int, step) -> None:
     """One main server and the rest as other servers: one send reaches them all, one restore puts them all back.
 
-    With a show that's only in TV: these shows have no TMDB id to match by, and FrameTxt doesn't guess between two shows
-    with the same title on another server."""
+    With a show that's only in TV, so each server has one picture to put back."""
     clients = {k: client(k) for k in kinds}
     remotes = {k: find(c, "Harbor Lights", 1, 1) for k, c in clients.items()}
     before = {k: shown(c, remotes[k]) for k, c in clients.items()}
