@@ -122,7 +122,7 @@ def test_skipped_shows_and_seasons_get_no_new_cards(client, fake_plex):
     assert _episodes(client, harbor)[(1, 4)]["card_id"] is None
     # Not skipped any more: one that arrived meanwhile isn't new to the next sync, so Lay out picks it up.
     client.put(f"/api/shows/{harbor}/skip", json={"skipped": False})
-    assert client.get(f"/api/shows/{harbor}/layout/count").json() == {"episodes": 1, "ai_requests": 0, "model": None, "skipped": 0}
+    assert client.get(f"/api/shows/{harbor}/layout/count").json() == {"episodes": 1, "ai_requests": 0, "model": None, "skipped": 0, "by_hand": 0}
     _add_episode(fake_plex, "105", "100", 1, 5, "Rip Current")
     assert "1 new episodes queued" in client.post("/api/sync").json()["job"]["message"]
 

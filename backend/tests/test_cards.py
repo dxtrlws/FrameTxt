@@ -237,7 +237,7 @@ def test_skipping_a_season_leaves_it_out_of_layouts(client, fake_plex):
     listed = next(s for s in client.get("/api/shows").json()["shows"] if s["id"] == sid)
     assert listed["skipped_seasons"] == [1] and listed["skipped"] is False
     count = client.get(f"/api/shows/{sid}/layout/count?force=true").json()
-    assert count["episodes"] == 0 and count["skipped"] == 3  # Redo all says nothing would be laid out
+    assert count["episodes"] == 0 and count["skipped"] == 3  # Lay out all again says nothing would be laid out
     redo = client.post(f"/api/shows/{sid}/layout", json={"force": True}).json()
     assert redo["queued"] == 0 and redo["skipped_show"] == 3
     # Cards already made stay; one episode laid out by hand still works.

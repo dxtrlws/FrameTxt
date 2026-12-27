@@ -54,7 +54,7 @@ Not obvious from the code:
   asking another server something, read what was saved again before writing (`db.write_alone_afresh`).
 - A saved address can have a login in it (`http://me:password@nas`): pages, messages and logs get `addresses.shown`, and a
   form's address goes through `addresses.kept` before it's used.
-- Any button that sends AI requests says how many first (e.g. Redo all with AI placement on).
+- Any button that sends AI requests says how many first (e.g. Lay out all again with AI placement on).
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
 - Migrations run with foreign keys off (`migrations/env.py`): a batch table rebuild with them on deletes every row
   pointing at that table. A new migration needs `test_upgrading_keeps_cards` to cover its revision.

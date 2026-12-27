@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from . import aura, new_episodes, placement, worker
@@ -25,11 +25,32 @@ from .theme import user_defaults
 AT_ONCE = 100  # cards queued per write, so nothing else waits long for the database
 
 
-def _following(db: Session, card_ids: list[int] | None = None) -> list[Card]:
-    """The cards that follow the defaults, whatever they're doing now. Asking the AI or picking a still for one card is a
-    choice made by hand (`by_hand`, pipeline.py), and so is going back to an older version."""
+def _version_by_hand():
+    """The card's version is someone's own: an edit, Ask AI or a still picked for this one card (`by_hand`, pipeline.py),
+    or an older version put back. Laying the card out again replaces it."""
     every = aliased(CardVersion)
     newest = select(func.max(every.version_no)).where(every.card_id == Card.id).correlate(Card).scalar_subquery()
+    return or_(
+        CardVersion.layout_source == "user",
+        CardVersion.version_no != newest,
+        func.coalesce(CardVersion.safe_zones["by_hand"].as_boolean(), False).is_(True),
+    )
+
+
+def changed_by_hand(db: Session, show_ids: list[int]) -> set[int]:
+    """The episodes of these shows whose card laying them all out again would take someone's own work from. One with only
+    a style of its own (`style_overrides`) isn't here: a new layout keeps that."""
+    stmt = (
+        select(Card.episode_id)
+        .join(CardVersion, CardVersion.id == Card.current_version_id)
+        .join(Episode, Episode.id == Card.episode_id)
+        .where(Episode.show_id.in_(show_ids), _version_by_hand())
+    )
+    return set(db.scalars(stmt))
+
+
+def _following(db: Session, card_ids: list[int] | None = None) -> list[Card]:
+    """The cards that follow the defaults, whatever they're doing now. One with a style of its own doesn't."""
     stmt = (
         select(Card, Theme.label_style)
         .join(CardVersion, CardVersion.id == Card.current_version_id)
@@ -37,8 +58,7 @@ def _following(db: Session, card_ids: list[int] | None = None) -> list[Card]:
         .join(Show, Show.id == Episode.show_id)
         .outerjoin(Theme, Theme.show_id == Show.id)
         .where(Show.library_id.in_(new_episodes.turned_on(db)))
-        .where(CardVersion.layout_source != "user", CardVersion.version_no == newest)
-        .where(func.coalesce(CardVersion.safe_zones["by_hand"].as_boolean(), False).is_(False))
+        .where(~_version_by_hand())
         .order_by(Show.id, Episode.season, Episode.number)
     )
     if card_ids is not None:

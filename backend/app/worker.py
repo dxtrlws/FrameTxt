@@ -90,10 +90,10 @@ def _layout_skip(ep: Episode, force: bool, waiting: set[int], cover: aura.Cover,
     return None
 
 
-def layout_count(db: Session, episodes: list[Episode], *, force: bool = False) -> int:
-    """How many of these episodes enqueue_layout would queue (for "this will send N AI requests")."""
+def would_lay_out(db: Session, episodes: list[Episode], *, force: bool = False) -> list[Episode]:
+    """The ones of these episodes enqueue_layout would queue (for "this will send N AI requests")."""
     waiting, cover = waiting_ids(db, episodes), aura.Cover.of(db, episodes)
-    return sum(1 for ep in episodes if _layout_skip(ep, force, waiting, cover) is None)
+    return [ep for ep in episodes if _layout_skip(ep, force, waiting, cover) is None]
 
 
 def skipped_count(episodes: list[Episode]) -> int:
