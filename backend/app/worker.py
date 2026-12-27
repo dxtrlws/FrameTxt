@@ -296,7 +296,8 @@ def set_paused(db: Session, paused: bool) -> None:
 
 def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
     """Re-queue failed jobs, except ones that need a setting fixed first. A failed send isn't tried again over an
-    artist's card that's there now: it's cleared, and the card waits for a pick (or stepped aside)."""
+    artist's card that's there now: it's cleared, and the card waits for a pick (or stepped aside). Nor over a picture
+    that's kept on what became the main server after it failed, unless the card was approved again."""
     stmt = select(Job).where(Job.type.in_(CARD_JOBS), Job.status == "failed")
     if job_ids:
         stmt = stmt.where(Job.id.in_(job_ids))
@@ -307,6 +308,9 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
         if job.type == "apply" and card is not None and cover.hands_off(card.episode, card):
             job.status = "cleared"
             skipped_artist += 1
+            continue
+        if job.type == "apply" and card is not None and card.episode.keeps_theirs and card.status != "approved":
+            job.status = "cleared"
             continue
         if job.type == "apply" and card is not None and card.send_again and card.status in ("queued", "generating"):
             job.status = "cleared"  # it's being laid out again, and goes out after that
@@ -539,7 +543,7 @@ def _auto_card(db: Session, card_id: int, new: bool) -> tuple[Card, Library] | N
     from . import follow_style
 
     card = db.get(Card, card_id)
-    if card is None or card.status != "needs_review":
+    if card is None or card.status != "needs_review" or card.episode.keeps_theirs:
         return None
     if card.send_again and not follow_style.follows(db, card):
         card.send_again = False  # say the show got a style of its own meanwhile: that's reviewed

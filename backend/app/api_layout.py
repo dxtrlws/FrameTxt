@@ -23,7 +23,7 @@ from . import (
     worker,
 )
 from .api import iso
-from .db import get_db
+from .db import get_db, write_alone
 from .fonts import get_registry
 from .models import Asset, Card, CardVersion, Episode, Job, Show, Still
 from .servers import links
@@ -320,14 +320,23 @@ def resume(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 @router.post("/queue/retry")
 def retry(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return worker.retry_failed(db, body.job_ids)
+    write_alone(db)  # Make main can be changing which server the cards are on
+    done = worker.retry_failed(db, body.job_ids)
+    db.commit()
+    return done
 
 
 @router.post("/queue/clear")
 def clear(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return {"cleared": worker.clear_failed(db, body.job_ids)}
+    write_alone(db)
+    n = worker.clear_failed(db, body.job_ids)
+    db.commit()
+    return {"cleared": n}
 
 
 @router.post("/queue/cancel")
 def cancel(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return {"cancelled": worker.cancel_queued(db, body.job_ids)}
+    write_alone(db)
+    n = worker.cancel_queued(db, body.job_ids)
+    db.commit()
+    return {"cancelled": n}

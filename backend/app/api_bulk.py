@@ -9,8 +9,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import aura, events, follow_style, placement, worker
-from .db import get_db
+from . import aura, events, follow_style, placement, servers, worker
+from .db import get_db, write_alone
 from .models import Card, Episode, Job, Show
 
 router = APIRouter(prefix="/api")
@@ -91,6 +91,10 @@ def bulk_action(body: BulkBody, db: Session = Depends(get_db)) -> dict[str, Any]
     """Run one action on every ticked show, as each show's own button would: lay out (episodes with no card),
     lay out again (every episode), approve, send to the media server, put the originals back, skip or stop
     skipping. Skipped shows and seasons are left out of layouts, as everywhere."""
+    if body.action == "approve":
+        servers.hold_main(db, servers.main_id(db))
+    else:
+        write_alone(db)  # Make main can be changing which server the cards are on
     shows = _shows(db, body.show_ids)
     action = body.action
     out: dict[str, Any] = {"action": action, "shows": len(shows)}

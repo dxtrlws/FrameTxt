@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import addresses, crypto, events, settings_store
 from ..config import get_settings
+from ..db import write_alone_afresh
 from ..models import Library, MediaServer, Show
 from .base import KINDS, Capabilities, LibraryInfo, ServerClient, ServerError, label
 
@@ -29,9 +30,11 @@ __all__ = [
     "current_server",
     "extra_servers",
     "find_extra",
+    "hold_main",
     "hold_sending",
     "keep_libraries",
     "label",
+    "main_id",
     "main_library",
     "mapping_checked",
     "media_path",
@@ -45,6 +48,18 @@ __all__ = [
 def current_server(db: Session) -> MediaServer | None:
     """The main server: its libraries make up the Library, and cards go to it first."""
     return db.scalars(select(MediaServer).where(MediaServer.role == "main").order_by(MediaServer.id)).first()
+
+
+def main_id(db: Session) -> int | None:
+    return db.scalar(select(MediaServer.id).where(MediaServer.role == "main").order_by(MediaServer.id).limit(1))
+
+
+def hold_main(db: Session, before: int | None) -> None:
+    """`write_alone_afresh`, refused when the main server isn't `before` (`main_id`) any more: what someone chose was about
+    the card as it was on that one."""
+    write_alone_afresh(db)
+    if main_id(db) != before:
+        raise ServerError("Your main media server just changed. Look again before you choose.", kind="conflict")
 
 
 def media_path(db: Session) -> str | None:
@@ -213,9 +228,17 @@ def save_server(db: Session, *, kind: str, name: str, base_url: str, token: str,
     return existing
 
 
-def refresh_libraries(db: Session, server: MediaServer, client: ServerClient) -> list[Library]:
-    """Match FrameTxt's library list to the server's TV libraries. New ones start switched off."""
-    return keep_libraries(db, server, client.tv_libraries())
+def refresh_libraries(db: Session, server: MediaServer, client: ServerClient) -> None:
+    """Match FrameTxt's library list to the main server's TV libraries. New ones start switched off. Commits first, and
+    returns with the database locked for writing. Another server can be the main one by the time this one answers: then nothing
+    is saved."""
+    server_id = server.id
+    db.commit()
+    there = client.tv_libraries()
+    write_alone_afresh(db)
+    main = current_server(db)
+    if main is not None and main.id == server_id:
+        keep_libraries(db, main, there)
 
 
 def keep_libraries(db: Session, server: MediaServer, there: list[LibraryInfo], shows: dict[str, int] | None = None) -> list[Library]:

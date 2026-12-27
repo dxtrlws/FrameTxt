@@ -3,6 +3,7 @@ sent are kept for each."""
 
 import shutil
 import threading
+from dataclasses import replace
 
 import pytest
 from adding import add_server
@@ -502,6 +503,192 @@ def test_a_kept_picture_isnt_sent_over_by_an_approved_card(owner, plex, tofa):
     assert [tofa.picture(uid(101))] == theirs
 
 
+def _during_the_swap(monkeypatch, call):
+    """Runs `call` in another thread once Make main has begun to write, so it can only write after it. Returns what it returned."""
+    from app.servers import swap
+
+    got, make = [], swap.make
+    late = threading.Thread(target=lambda: got.append(call()))
+
+    def slowly(*args):
+        late.start()
+        late.join(0.7)
+        assert late.is_alive(), "it has to wait"
+        make(*args)
+
+    monkeypatch.setattr(swap, "make", slowly)
+
+    def result():
+        late.join(30)
+        return got[0]
+
+    return result
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/cards/{card}/apply", None), ("/api/cards/{card}/pick", {"use": "frametxt"}), ("/api/shows/{show}/apply", {}), ("/api/ready/send", None),
+    ("/api/shows/bulk", {"action": "send"}), ("/api/queue/retry", {}),
+])
+def test_a_kept_picture_isnt_sent_over_by_a_send_just_then(owner, plex, tofa, monkeypatch, path, body):
+    """The send was asked for while the old server was the main one, where the card was ready to go."""
+    theirs = _sent_there_and_changed(owner, tofa, 1)
+    card, show = _card(owner, 1), _show(owner)["id"]
+    owner.post(f"/api/episodes/{_episodes(owner)[1]['id']}/layout", json={"force": True})
+    _drain()
+    owner.post(f"/api/cards/{card}/approve")
+    if "retry" in path:
+        _failed_send(card)
+    if "bulk" in path:
+        body = {**body, "show_ids": [show]}
+    result = _during_the_swap(monkeypatch, lambda: owner.post(path.format(card=card, show=show), json=body).status_code)
+    assert _make_main(owner, "tofa").status_code == 200
+    assert result() in (200, 409)
+    _drain()
+    assert [tofa.picture(uid(101))] == theirs
+    assert _status(owner, card) == "needs_review"
+
+
+@pytest.mark.parametrize("path, body", [("/api/cards/{card}/approve", None), ("/api/shows/{show}/approve", {}), ("/api/shows/bulk", {"action": "approve"})])
+def test_approving_just_then_isnt_choosing_it_over_a_kept_picture(owner, plex, tofa, monkeypatch, path, body):
+    theirs = _sent_there_and_changed(owner, tofa, 1)
+    card, show = _card(owner, 1), _show(owner)["id"]
+    owner.post(f"/api/episodes/{_episodes(owner)[1]['id']}/layout", json={"force": True})
+    _drain()
+    if "bulk" in path:
+        body = {**body, "show_ids": [show]}
+    result = _during_the_swap(monkeypatch, lambda: owner.post(path.format(card=card, show=show), json=body))
+    assert _make_main(owner, "tofa").status_code == 200
+    assert result().status_code == 409 and "main media server just changed" in result().json()["detail"]
+    assert _status(owner, card) == "needs_review"
+    owner.post("/api/ready/send")
+    _drain()
+    assert [tofa.picture(uid(101))] == theirs
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/cards/1/restore", None), ("/api/shows/1/restore", {}), ("/api/data/restore-all", None), ("/api/shows/bulk", {"action": "restore", "show_ids": [1]}),
+    ("/api/queue/clear", {}), ("/api/queue/cancel", {}),
+])
+def test_what_changes_cards_has_the_database_to_itself_first(owner, plex, tofa, path, body):
+    """So a Make main can't come between looking at the cards and changing them."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    _send(owner, _card(owner, 1))
+    _failed_send(_card(owner, 1))
+    said = []
+
+    def note(_conn, _cursor, statement, *_):
+        said.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", note)
+    try:
+        assert owner.post(path, json=body).status_code == 200
+    finally:
+        event.remove(Engine, "before_cursor_execute", note)
+    looks = next(i for i, s in enumerate(said) if "FROM card" in s or "FROM job" in s)
+    assert any(s.startswith("BEGIN IMMEDIATE") for s in said[:looks])
+
+
+def test_a_failed_send_isnt_for_the_new_main_server(owner, plex, tofa):
+    card = _card(owner, 1)
+    owner.post(f"/api/cards/{card}/approve")
+    _failed_send(card)
+    assert _make_main(owner, "tofa").status_code == 200
+    assert owner.get("/api/queue").json()["summary"]["failed"] == 0
+    assert _status(owner, card) == "approved" and owner.get("/api/ready").json()["count"] == 1
+
+
+@pytest.mark.parametrize("status", ["queued", "failed"])
+def test_trying_again_while_a_layout_waits(owner, plex, tofa, status):
+    from app.db import session_scope
+    from app.models import Card
+
+    theirs = _sent_there_and_changed(owner, tofa, 1)
+    card = _card(owner, 1)
+    assert _make_main(owner, "tofa").status_code == 200
+    _failed_send(card)
+    with session_scope() as db:
+        db.get(Card, card).status = status
+    owner.post("/api/queue/retry", json={})
+    _drain()
+    assert [tofa.picture(uid(101))] == theirs
+
+
+def test_a_kept_picture_isnt_sent_over_without_review(owner, plex, tofa):
+    from app import worker
+    from app.db import session_scope
+    from app.models import Card, Library
+
+    theirs = _sent_there_and_changed(owner, tofa, 1)
+    card = _card(owner, 1)
+    assert _make_main(owner, "tofa").status_code == 200
+    with session_scope() as db:
+        db.query(Library).update({"auto_apply": True})
+        worker.enqueue_layout(db, [db.get(Card, card).episode], force=True, auto=True)
+    _drain()
+    assert [tofa.picture(uid(101))] == theirs and _status(owner, card) == "needs_review"
+
+
+def _failed_send(card):
+    from app.db import session_scope
+    from app.models import Job
+
+    with session_scope() as db:
+        db.add(Job(type="apply", card_id=card, status="failed", message="plex_unreachable", error="It didn't answer"))
+
+
+def test_a_kept_picture_isnt_sent_over_by_trying_again(owner, plex, tofa):
+    """A send that failed on the old main server, tried again after the swap."""
+    theirs = _sent_there_and_changed(owner, tofa, 1, 2)
+    one, two = _card(owner, 1), _card(owner, 2)
+    assert _make_main(owner, "tofa").status_code == 200
+    _failed_send(one), _failed_send(two)
+    owner.post(f"/api/cards/{two}/approve")  # chosen after all
+    assert owner.post("/api/queue/retry", json={}).json()["retried"] == 1
+    _drain()
+    assert tofa.picture(uid(101)) == theirs[0] and tofa.picture(uid(102)) == _render(owner, two)
+    assert (_status(owner, one), _status(owner, two)) == ("needs_review", "applied")
+    assert owner.get("/api/queue").json()["summary"]["failed"] == 0
+
+
+def test_a_kept_picture_isnt_sent_over_by_a_new_style(owner, plex, tofa):
+    """A sent card waiting to be laid out again for a new default title style, and to go out again after that."""
+    from app import worker
+    from app.db import session_scope
+    from app.models import Card
+
+    theirs = _sent_there_and_changed(owner, tofa, 1)
+    card = _card(owner, 1)
+    with session_scope() as db:
+        worker.enqueue_layout(db, [db.get(Card, card).episode], force=True, send_again=True)
+    assert _make_main(owner, "tofa").status_code == 200
+    _drain()
+    assert [tofa.picture(uid(101))] == theirs and _status(owner, card) == "needs_review"
+
+
+def test_looking_for_libraries_just_then(owner, plex, tofa, monkeypatch):
+    """The old main server answers after the swap: that's not the main server's list any more."""
+    from app.servers.plex import PlexServerClient
+
+    look, swapped = PlexServerClient.tv_libraries, []
+
+    def slowly(self):
+        there = look(self)
+        if not swapped:
+            swapped.append(True)
+            assert _make_main(owner, "tofa").status_code == 200
+        return [*there, replace(there[0], key="99", title="Just added")]
+
+    before = {x["id"] for x in owner.get("/api/libraries").json()["libraries"]}
+    tofas = [x["title"] for x in _other(owner, "tofa")["libraries"]]
+    monkeypatch.setattr(PlexServerClient, "tv_libraries", slowly)
+    after = owner.get("/api/libraries?refresh=true").json()["libraries"]
+    assert swapped and after and not before & {x["id"] for x in after}
+    assert [x["title"] for x in after] == tofas
+    assert "Just added" not in [x["title"] for x in _other(owner, "plex")["libraries"]], "the next sync finds it"
+
+
 def test_a_kept_picture_is_still_kept_after_there_and_back(owner, plex, tofa):
     _sent_there_and_changed(owner, tofa, 1, 2)
     one, two = _card(owner, 1), _card(owner, 2)
@@ -809,6 +996,15 @@ def test_webhook_is_left_until_the_new_main_server_calls(owner, plex, tofa):
     assert _finish(owner) == {"webhook": True, "mappings": False}
     _looks_right(owner, "plex")
     assert _finish(owner) is None
+
+
+def test_a_call_from_the_old_main_server_just_then_isnt_the_new_ones(owner, plex, tofa, monkeypatch):
+    state = owner.put("/api/settings/plex-webhook", json={"on": True}).json()
+    old = {"event": "library.new", "Metadata": {"type": "episode", "title": "Riptide"}}
+    result = _during_the_swap(monkeypatch, lambda: owner.post(f"/api/plex/webhook?code={state['code']}", json=old).json()["action"])
+    assert _make_main(owner, "tofa").status_code == 200
+    assert result() == "other_server"
+    assert _finish(owner)["webhook"] is False
 
 
 def test_webhook_can_be_dismissed(owner, plex, tofa):

@@ -436,6 +436,7 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
 @router.post("/cards/{card_id}/approve")
 def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Mark the current version approved. Uploading to Plex is a separate step."""
+    servers.hold_main(db, servers.main_id(db))
     card = _card(db, card_id)
     if card.status in BUSY:
         raise HTTPException(409, "This card is being laid out again; wait for it to finish")
@@ -806,6 +807,7 @@ class ApproveShowBody(BaseModel):
 def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Approve every card of the show (or one season, or the cards ticked) that's waiting for review.
     Nothing goes to Plex."""
+    servers.hold_main(db, servers.main_id(db))
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")

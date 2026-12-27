@@ -1,4 +1,6 @@
-"""Sending cards to Plex and putting the originals back (Phase 4)."""
+"""Sending cards to Plex and putting the originals back (Phase 4).
+
+What sends or restores starts with `write_alone`: Make main can be changing which server the cards are on."""
 
 from __future__ import annotations
 
@@ -11,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import assets, aura, kometa, worker
-from .db import get_db
+from .db import get_db, write_alone
 from .models import Asset, Card, Episode, Show
 
 router = APIRouter(prefix="/api")
@@ -27,6 +29,7 @@ def _card(db: Session, card_id: int) -> Card:
 @router.post("/cards/{card_id}/apply")
 def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Send one approved card to Plex (backs up the original first, then locks the thumbnail)."""
+    write_alone(db)
     card = _card(db, card_id)
     if card.status != "artist":
         aura.by_hand(db, card.episode)
@@ -40,6 +43,7 @@ def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 @router.post("/cards/{card_id}/restore")
 def restore_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Put the original Plex thumbnail back and unlock it."""
+    write_alone(db)
     card = _card(db, card_id)
     res = worker.enqueue_apply(db, [card], restore=True)
     if not res["queued"]:
@@ -64,6 +68,7 @@ def _show_cards(db: Session, show_id: int, season: int | None) -> list[Card]:
 @router.post("/shows/{show_id}/apply")
 def apply_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Send every approved card of the show (or one season) to Plex."""
+    write_alone(db)
     res = worker.enqueue_apply(db, _show_cards(db, show_id, body.season))
     db.commit()
     return res
@@ -72,6 +77,7 @@ def apply_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> 
 @router.post("/shows/{show_id}/restore")
 def restore_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Put the original Plex thumbnails back for every card of the show (or season) on Plex."""
+    write_alone(db)
     res = worker.enqueue_apply(db, _show_cards(db, show_id, body.season), restore=True)
     db.commit()
     return res
@@ -166,6 +172,7 @@ def ready_to_send(db: Session = Depends(get_db)) -> dict[str, Any]:
 @router.post("/ready/send")
 def send_all_ready(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Send every approved card, in every show, to Plex."""
+    write_alone(db)
     res = worker.enqueue_apply(db, [card for card, _, _ in _approved(db)])
     db.commit()
     return res

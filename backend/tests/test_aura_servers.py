@@ -1084,3 +1084,23 @@ def test_an_approved_card_only_goes_where_no_artists_card_was_seen(s, looked):
     _drain()
     assert s.status() == ("applied" if looked else "needs_review")
     assert looked or len(s.tofa.files) == before
+
+
+def test_sending_when_the_artists_card_couldnt_be_checked(s):
+    """After Make main it can be unknown whether the new main server shows the artist's card."""
+    from app.db import session_scope
+    from app.models import ArtistCard, Card
+
+    s.aura_has(mode="ask")
+    s.sync()
+    _make_main(s)
+    with session_scope() as db:
+        db.query(ArtistCard).filter_by(episode_id=s.ep).one().on_server = None
+        card = db.get(Card, s.card)  # never sent there, so there's a picture to back up first
+        card.applied_version_id = card.episode.original_thumb_asset_id = None
+    s.client.post(f"/api/episodes/{s.ep}/layout", json={"force": True})
+    _drain()
+    s.client.post(f"/api/cards/{s.card}/approve")
+    s.client.post(f"/api/cards/{s.card}/apply")
+    _drain()
+    assert s.status() == "applied" and s.client.get("/api/queue").json()["summary"]["failed"] == 0
