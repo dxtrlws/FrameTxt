@@ -185,7 +185,12 @@ def test_a_save_that_overlaps_something_else_never_goes_out(show, fake_plex, mon
         return out
 
     monkeypatch.setattr(api_cards, "_check", during)
-    assert show.client.post(f"/api/cards/{show.cards[0]}/versions", json={"doc": show.card()["version"]["layers"]}).status_code == 200
+    before = show.all()[0][1]
+    saved = show.client.post(f"/api/cards/{show.cards[0]}/versions", json={"doc": show.card()["version"]["layers"]})
+    if meanwhile != "approve":  # it's in the queue now, so the save is refused and the editor keeps the changes
+        assert saved.status_code == 409 and show.all()[0][1] == before
+        return
+    assert saved.status_code == 200
     latest = show.all()[0][1]
     drain()
     show.client.post(f"/api/shows/{show.id}/apply", json={})
@@ -272,6 +277,27 @@ def test_restore_after_going_to_another_version_and_back_leaves_it_ready_to_send
     show.client.post(f"/api/cards/{show.cards[0]}/restore")
     drain()
     assert show.all()[0][:3] == ("approved", first, None)
+
+
+def test_going_back_to_a_version_as_the_card_gets_busy_changes_nothing(show, monkeypatch):
+    from app import storage
+
+    first = show.all()[0][1]
+    edit(show)
+    show.client.post(f"/api/cards/{show.cards[0]}/approve")
+    latest, real = show.all()[0][1], storage.render_path
+
+    def drawn(db, version):
+        monkeypatch.setattr(storage, "render_path", real)
+        out = real(db, version)
+        db.commit()
+        assert show.client.post(f"/api/cards/{show.cards[0]}/apply").status_code == 200
+        return out
+
+    monkeypatch.setattr(storage, "render_path", drawn)
+    assert show.client.post(f"/api/cards/{show.cards[0]}/current", json={"version_id": first}).status_code == 409
+    drain()
+    assert show.all()[0][:3] == ("applied", latest, latest)
 
 
 def test_send_puts_a_card_nobody_approved_back_in_review(show):

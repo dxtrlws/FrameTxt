@@ -32,7 +32,7 @@ from . import (
 from . import style as style_mod
 from .api_layout import card_detail
 from .body import whole_body
-from .db import get_db, session_scope
+from .db import get_db, session_scope, write_alone_afresh
 from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
@@ -355,6 +355,16 @@ def check_doc(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> dic
 # -- versions ----------------------------------------------------------------------
 
 
+def _still_free(db: Session, card_id: int) -> Card:
+    """The card, right before a version is saved on it. Drawing takes a while, and something may have been started meanwhile
+    that would go over the edit, or miss it. Nobody else writes until this is committed."""
+    write_alone_afresh(db)
+    card = _card(db, card_id)
+    if card.status in BUSY:
+        raise HTTPException(409, "This card became busy, so nothing was saved. Wait for it to finish and try again")
+    return card
+
+
 @router.post("/cards/{card_id}/versions")
 def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Save an edited layer document as a new version and render its JPG (nothing goes to Plex)."""
@@ -369,14 +379,15 @@ def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_
     doc["zone"] = result["zone"]
     doc["layout_source"] = "user"
     fonts = get_registry()
+    jpeg = render.to_jpeg(render.render(doc, assets.open_image(asset), fonts, load_art=_art_loader(db)))
+
+    card = _still_free(db, card_id)
     if body.style_overrides is not None:
         show_style = effective_style(ensure_theme(db, card.episode.show, None), fonts)
         new = clean_overrides(body.style_overrides, show_style, fonts)
         if new != (card.style_overrides or {}):
             card.style_overrides = new
             events.log(db, "card", "card_style_changed", card.id, episode_id=card.episode_id, overrides=new)
-    jpeg = render.to_jpeg(render.render(doc, assets.open_image(asset), fonts, load_art=_art_loader(db)))
-
     base = _current(db, card)
     flags = [f for f in (base.flags if base else []) if f not in PLACEMENT_FLAGS]
     if not result["readable"]:
@@ -428,6 +439,8 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
     if version is None or version.card_id != card.id:
         raise HTTPException(404, "Version not found")
     storage.render_path(db, version)  # drawn again if it was freed, so it can be sent to Plex
+    db.commit()
+    card = _still_free(db, card_id)
     card.current_version_id = version.id
     aura.by_hand(db, card.episode, picked=False)
     card.status = "needs_review"

@@ -22,6 +22,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 - **Only the card you approved is sent.** After a Restore, a Retry on the Queue page or a restart, a newer version waiting in
   Review could count as approved and go out with the next send.
 - **Retry keeps your edits.** A layout that failed isn't tried again over a card you've changed since.
+- **An edit isn't lost when the card gets busy as you save it.** FrameTxt now says so, and your changes stay in the editor.
 - **Text keeps clear of faces on wide and 4:3 stills.** FrameTxt looked for faces on the whole picture, not on the part the card
   shows.
 - **Freeing space keeps the stills your cards use.** A still you deleted, freed and then uploaded again could lose its file.
