@@ -8,6 +8,17 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.5.1 · Dec 27, 2026
+
+### Fixed
+- **Pictures you keep stay kept after Make main.** Pressing Retry on the Queue page, or sending or approving a card just as
+  another server became the main one, could replace a picture you had chosen to keep there. Those cards now wait in Review.
+- **Failed sends don't follow you to another main server.** Make main takes them off the Queue page. Cards you approved are
+  still in Ready to send.
+- **Sending works when AURA can't be reached.** After Make main, sending a card for an episode with an artist's card could fail.
+- **Finish switching waits for the right server.** A call from the old main server could tick off the webhook step.
+- **Library lists don't get mixed up.** Looking for new libraries just as the main server changed could show the old one's.
+
 ## 2.5.0 · Dec 26, 2026
 
 ### New

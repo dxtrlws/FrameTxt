@@ -311,8 +311,11 @@ def list_libraries(refresh: bool = False, db: Session = Depends(get_db)) -> dict
             servers.refresh_libraries(db, server, servers.client_for(db, server))
         except ServerError as exc:
             plex_error = {"kind": exc.kind, "message": str(exc)}
+        server = _require_server(db)
     libs = db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))
-    return {"libraries": [_lib_out(db, lib) for lib in libs], "plex_error": plex_error}
+    out = {"libraries": [_lib_out(db, lib) for lib in libs], "plex_error": plex_error}
+    db.commit()
+    return out
 
 
 class LibraryUpdate(BaseModel):

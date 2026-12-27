@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from . import backups, data_io, events, worker
 from .api_auth import WithPassword, confirm_password
 from .body import whole_body
-from .db import get_db
+from .db import get_db, write_alone
 from .models import Card
 
 router = APIRouter(prefix="/api")
@@ -117,9 +117,11 @@ def import_settings(data: dict = Depends(_sent_file), db: Session = Depends(get_
 @router.post("/data/restore-all")
 def restore_all(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Put the original picture back for every card FrameTxt sent."""
+    write_alone(db)  # Make main can be changing which server the cards are on
     cards = list(db.scalars(select(Card).where(Card.applied_version_id.is_not(None) | (Card.status == "artist"))))
     res = worker.enqueue_apply(db, cards, restore=True)
     events.log(db, "settings", "restore_all", None, queued=res["queued"])
+    db.commit()
     return res
 
 

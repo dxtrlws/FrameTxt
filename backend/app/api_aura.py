@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import addresses, aura, events, settings_store, storage, worker
-from .db import get_db, write_alone_afresh
+from . import addresses, aura, events, servers, settings_store, storage, worker
+from .db import get_db, write_alone, write_alone_afresh
 from .models import Card, CardVersion, Show
 
 router = APIRouter(prefix="/api")
@@ -141,6 +141,7 @@ class ShowBody(BaseModel):
 @router.put("/shows/{show_id}/aura")
 def show_aura(show_id: int, body: ShowBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Ignore AURA for one show (its episodes are numbered differently there), or stop ignoring it."""
+    write_alone(db)  # Make main can be changing which server the cards are on
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
@@ -162,6 +163,11 @@ class PickBody(BaseModel):
 @router.post("/cards/{card_id}/pick")
 def pick_card(card_id: int, body: PickBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """The artist's card or FrameTxt's, for an episode that has both. FrameTxt's is sent right away."""
+    main_before, card = servers.main_id(db), db.get(Card, card_id)
+    version = db.get(CardVersion, card.current_version_id) if card is not None and card.current_version_id else None
+    if body.use == "frametxt" and version is not None:
+        storage.render_path(db, version)  # drawn again if it was freed
+    servers.hold_main(db, main_before)
     card = db.get(Card, card_id)
     if card is None:
         raise HTTPException(404, "Card not found")
@@ -175,7 +181,6 @@ def pick_card(card_id: int, body: PickBody, db: Session = Depends(get_db)) -> di
         version = db.get(CardVersion, card.current_version_id) if card.current_version_id else None
         if version is None:
             raise HTTPException(409, "FrameTxt has no card for this episode yet")
-        storage.render_path(db, version)  # drawn again if it was freed
         aura.by_hand(db, card.episode)
         card.status = "approved"
         events.log(db, "card", "card_approved", card.id, episode_id=card.episode_id, version=version.version_no)

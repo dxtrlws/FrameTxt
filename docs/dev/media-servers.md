@@ -16,6 +16,8 @@ but only the main one's have shows: a query for "the libraries" has to ask for t
 - A route that looks at a server's role before it writes starts with `write_alone`: Make main can be changing the roles. The tests
   catch the usual way to get this wrong (`tests/roles.py`), if one of them gets as far as the write. Its docstring says what they
   can't see, such as writes to cards and jobs: check those by reading.
+- So does a route that decides which cards to send, restore or try again: a card's status is about the main server. Where
+  someone chose a card (Approve, a pick), use `servers.hold_main`, which refuses when another server became the main one.
 
 ## Which library gets whose cards
 

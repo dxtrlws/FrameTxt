@@ -387,6 +387,8 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
         db, "plex_server", "main_server_changed", new.id, old=old.name, new=new.name, kept_cards=p.kept, there=p.there, to_send=p.to_send,
         lost_cards=p.deleted, lost_shows=[*p.missing, *p.fewer][:20],
     )
+    # Sends that failed there: what's still to send waits in Ready to send, and the rest isn't for this server
+    db.execute(update(Job).where(Job.type == "apply", Job.status == "failed").values(status="cleared").execution_options(synchronize_session=False))
     finish.start(db, old)
     db.flush()
     log.info("%s is the main server now, and %s one of the others: %s (%d shows)", new.name, old.name, p.out(), len(shows))

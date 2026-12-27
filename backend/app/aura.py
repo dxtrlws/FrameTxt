@@ -838,7 +838,7 @@ def over_artists(db: Session, ep: Episode) -> bool:
     """FrameTxt's card is about to go over the artist's, by hand. Restore should bring the artist's back, not
     the picture from before both, so it's backed up now, in place of an older original."""
     row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
-    return row is not None and row.on_server and row.judged_thumb == ep.server_thumb
+    return row is not None and bool(row.on_server) and row.judged_thumb == ep.server_thumb
 
 
 def after_backup(db: Session, ep: Episode, artists: bool) -> None:
