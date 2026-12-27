@@ -104,15 +104,19 @@ def test_the_names_dont_matter(client, plex, tofa):  # noqa: F811
     assert _shows(tofa, TV) == _render(client, four_k) and _own(tofa, FOUR_K)
 
 
-def test_any_library_works_as_before(client, plex, tofa):  # noqa: F811
-    """Both copies there get the card of the library that isn't 4K."""
+@pytest.mark.parametrize("names", [("TV Shows", "TV Shows 4K"), ("Shows in 4K", "Everything else")])
+def test_any_library_goes_by_the_shows(client, plex, tofa, names):  # noqa: F811
+    """Both copies there get the card of the library with the most of the same shows, or the first one. Names say nothing."""
+    TV, FOUR_K = names
+    plex.library_names = {"1": TV, "3": FOUR_K}
+    client.get("/api/libraries?refresh=true")
     assert [(x["enabled"], x["source_id"]) for x in _extra(client)["libraries"]] == [(True, None)] * 2
     tv, four_k = _card(client, TV), _card(client, FOUR_K)
     client.post("/api/sync")
     _send(client, four_k)
-    assert _own(tofa, TV) and _own(tofa, FOUR_K)
+    assert tofa.episode(uid(101))["uploads"] == tofa.episode(uid(301))["uploads"] == []
     _send(client, tv)
-    assert _shows(tofa, TV) == _shows(tofa, FOUR_K) == _render(client, tv)
+    assert tofa.picture(uid(101)) == tofa.picture(uid(301)) == _render(client, tv)
 
 
 def test_two_libraries_can_use_the_same_one(client, plex, tofa):  # noqa: F811

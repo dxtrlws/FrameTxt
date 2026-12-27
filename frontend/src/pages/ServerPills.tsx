@@ -56,7 +56,7 @@ function otherState(o: CardOnServer, ep: EpisodeRow): "covered" | "missing" | "u
 
 function otherPill(o: CardOnServer, ep: EpisodeRow): Pill {
   const ready = onMain(ep); // otherwise it goes there when it's sent to the main server
-  const tag = o.copies === 2 ? "TV · 4K" : o.copies > 2 ? `${o.copies} copies` : undefined;
+  const tag = o.copies > 1 ? `${o.copies} copies` : undefined;
   const base = { key: String(o.server_id), name: o.name, tag };
   const state = otherState(o, ep);
   // Nothing goes there until its library mapping is checked, so there's nothing to fix from here

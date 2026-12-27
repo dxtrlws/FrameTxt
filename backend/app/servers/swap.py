@@ -105,6 +105,7 @@ class Plan:
     items: dict[str, Item] = field(default_factory=dict)  # by its id there
     options: dict[int, list[str]] = field(default_factory=dict)  # FrameTxt episode -> every item there that could be it
     settings_from: dict[str, int] = field(default_factory=dict)  # library there that's included -> the main library it's like
+    alike: dict[str, dict] = field(default_factory=dict)  # library there -> what it shares with the main ones (`pairs.kept`)
     kept: int = 0
     there: int = 0
     to_send: int = 0
@@ -112,6 +113,11 @@ class Plan:
     missing: list[str] = field(default_factory=list)  # shows with cards that aren't there, or not in a library that gets cards
     fewer: list[str] = field(default_factory=list)  # shows it has fewer copies of than there are cards for
     left: int = 0  # cards in its libraries that are off: they stay there, and FrameTxt can't restore them any more
+
+    def fit(self, key: str, main_library: int) -> tuple[bool, int]:
+        """How well a library there goes with one of the main server's, by their shows. The lowest is best."""
+        pair = self.alike.get(key, {"shares": {}, "suggested": None})
+        return pair["suggested"] != main_library, -pair["shares"].get(main_library, 0)
 
     def out(self) -> dict[str, Any]:
         return {
@@ -126,8 +132,8 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
     found = links.find_items(db, new, catalog)
     linked = {link.remote_id: link for link in db.scalars(select(EpisodeLink).where(EpisodeLink.server_id == new.id))}
     cards = {c.episode_id: c for c in db.scalars(select(Card).where(Card.current_version_id.is_not(None)))}
-    titles = {lib.remote_key: lib.title for lib in db.scalars(select(Library).where(Library.server_id == new.id))}
-    main_titles = {lib.id: lib.title for lib in db.scalars(select(Library).where(Library.server_id != new.id))}
+    added = {lib.remote_key: lib.id for lib in db.scalars(select(Library).where(Library.server_id == new.id))}
+    out.alike = pairs.kept(db, new.id)
     for remote_id, choices in found.wants.items():
         _rank, ep_id, key, info = choices[0]
         out.items[remote_id] = Item(key, info, ep_id, linked.get(remote_id))
@@ -146,12 +152,13 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
             out.items[remote_id] = Item(key, info, ep_id, link)
             out.options.setdefault(ep_id, []).append(remote_id)
 
-    # A card whose episode only has items that get another copy's card takes one of those that has several, so it's kept.
+    # A card whose episode only has items that get another copy's card takes one of those that has several, so it's kept:
+    # in the library that goes with its own, or else shares the most shows with it.
     uses = Counter(item.episode_id for item in out.items.values())
     for ep_id in sorted(cards.keys() - uses.keys()):
-        is_4k = _is_4k(main_titles.get(found.library_of.get(ep_id, 0), ""))
+        mine = found.library_of.get(ep_id, 0)
         spare = [r for r in out.options.get(ep_id, []) if uses[out.items[r].episode_id] > 1]
-        spare.sort(key=lambda r: (_is_4k(titles.get(out.items[r].library, "")) != is_4k, titles.get(out.items[r].library, ""), r))
+        spare.sort(key=lambda r: (*out.fit(out.items[r].library, mine), added[out.items[r].library], r))
         if spare:
             uses[out.items[spare[0]].episode_id] -= 1
             out.items[spare[0]].episode_id = ep_id
@@ -186,10 +193,6 @@ def plan(db: Session, new: MediaServer, catalog: contents.Catalog) -> Plan:
     out.fewer = sorted({show_of[i] for i in gone if i in out.options}, key=str.casefold)
     out.left = sum(1 for remote_id, link in linked.items() if remote_id not in out.items and links._has_ours(link))
     return out
-
-
-def _is_4k(title: str) -> bool:
-    return bool(links.LIB_4K.search(title))
 
 
 def _on_new_main(card: Card, item: Item, known: Set[int]) -> dict[str, Any]:
@@ -312,7 +315,7 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
     db.flush()
     db.expire_all()
 
-    shows, episodes, versions = _build(db, new_libraries, catalog, p, show_of, links_there, states)
+    shows, episodes, versions = _build(db, new_libraries, catalog, p, show_of, library_of, links_there, states)
 
     order = {remote_id: n for n, remote_id in enumerate(episodes)}
     placed: dict[int, list[str]] = defaultdict(list)
@@ -380,11 +383,11 @@ def make(db: Session, new: MediaServer, catalog: contents.Catalog, p: Plan) -> N
 
 
 def _build(
-    db: Session, libraries: dict[str, Library], catalog: contents.Catalog, p: Plan, show_of: dict[int, int],
+    db: Session, libraries: dict[str, Library], catalog: contents.Catalog, p: Plan, show_of: dict[int, int], library_of: dict[int, int],
     links_there: dict[str, dict], states: dict[str, dict | None],
 ) -> tuple[dict[str, int], dict[str, int], dict[tuple[int, int], int]]:
     """FrameTxt's shows and episodes, as the new main server has them. Returns its show ids and episode ids with
-    FrameTxt's for each (the libraries that aren't 4K first), and for a copied card (episode id, version id it's a copy of) -> its own."""
+    FrameTxt's for each (first the copies in the library that goes with the card's own, which keep its id), and for a copied card (episode id, version id it's a copy of) -> its own."""
     infos = {info.remote_id: (key, info) for key, there in catalog.shows.items() for info in there}
     by_show: dict[str, list[str]] = defaultdict(list)
     for remote_id, item in p.items.items():
@@ -392,7 +395,8 @@ def _build(
 
     def first(show_there: str) -> tuple:
         key, info = infos[show_there]
-        return _is_4k(libraries[key].title), libraries[key].title, info.title, show_there
+        mine = Counter(library_of[p.items[r].episode_id] for r in by_show[show_there]).most_common(1)[0][0]
+        return *p.fit(key, mine), libraries[key].id, info.title, show_there
 
     shows: dict[str, int] = {}
     episodes: dict[str, int] = {}
@@ -516,9 +520,9 @@ def _turned_round(
         mapped = [x for x in new.values() if x.enabled and x.source_id == lib.id]
         if mapped:
             both = {x.id: both.get(x.id, set()) for x in mapped}
-        sizes = {i: (by_id[i].title, len(catalog.shows.get(by_id[i].remote_key, []))) for i in both}
-        best = pairs._best(lib.title, len(shares["shows"].get(lib.id, ())), both, sizes) if both else None
+        sizes = {i: len(catalog.shows.get(by_id[i].remote_key, [])) for i in both}
+        best = pairs._best(len(shares["shows"].get(lib.id, ())), both, sizes) if both else None
         if best is None and mapped:
-            best = min(mapped, key=lambda x: (-len(both[x.id]), _is_4k(x.title) != _is_4k(lib.title), x.title)).id
+            best = min(mapped, key=lambda x: (-len(both[x.id]), x.id)).id
         out[lib.id] = best if lib.enabled else None
     return out

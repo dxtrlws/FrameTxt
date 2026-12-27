@@ -18,8 +18,8 @@ but only the main one's have shows: a query for "the libraries" has to ask for t
 ## Which library gets whose cards
 
 A library on another server has `enabled` and `source_id`: the main library it gets cards from, or None for any of them
-(then a show that's in a TV and a 4K library gets the TV one's card). `links.find_items` is the one place that decides which
-card an item gets. `servers/pairs.py` suggests the pairs by the shows they share.
+(then a show that's in two main libraries gets the card of the one that shares more shows with it, or else was added first). `links.find_items` is the one place that decides which
+card an item gets. `servers/pairs.py` suggests the pairs by the shows they share. Nothing goes by what a library is called.
 
 - Several shows there with the same title and no ids are one show when each is in another library and all of those are mapped to
   the show's (`links._one_show`). FrameTxt doesn't guess about any others, and never by what a library is called.

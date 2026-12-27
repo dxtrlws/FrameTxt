@@ -1,4 +1,5 @@
-"""Which of the main server's libraries goes best with each library on another server, by the shows they share.
+"""Which of the main server's libraries goes best with each library on another server, by the shows they share. What a library is
+called says nothing: people name them all kinds of things.
 
 Shows are matched as a sync matches them (`links._Catalog`). It's only a suggestion: it's filled in while a server is being
 added, and shown next to what's chosen for one that's connected. Nothing here changes a mapping.
@@ -7,7 +8,6 @@ added, and shown next to what's chosen for one that's connected. Nothing here ch
 from __future__ import annotations
 
 import json
-import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,10 +16,10 @@ from .. import settings_store
 from ..models import Library, Show
 from . import contents, current_server
 from .base import LibraryInfo, ShowInfo
-from .links import LIB_4K, _Catalog, hand_matches
+from .links import _Catalog, hand_matches
 
 COVERS = 0.9  # of the shows there that the main server has too: less, and mapping it to one library leaves shows out
-CLOSE = 0.1  # libraries whose scores are this close are a tie, for their names to break
+CLOSE = 0.1  # libraries whose scores are this close are a tie, and neither is suggested
 
 
 def pairs_key(server_id: int) -> str:
@@ -47,33 +47,24 @@ def find(db: Session, libraries: list[LibraryInfo], shows: dict[str, list[ShowIn
                 both.update(info.remote_id for _key, info in hits)
             if both:
                 shared[lib.id] = both
-        best = _best(there.title, len(shows.get(there.key, [])), shared, {lib.id: (lib.title, len(by_library[lib.id])) for lib in mains})
+        best = _best(len(shows.get(there.key, [])), shared, {lib.id: len(by_library[lib.id]) for lib in mains})
         out[there.key] = {"shares": {lib_id: len(both) for lib_id, both in shared.items()}, "suggested": best}
     return out
 
 
-def _best(title: str, size: int, shared: dict[int, set[str]], mains: dict[int, tuple[str, int]]) -> int | None:
-    """The main library that clearly goes with this one, or None."""
+def _best(size: int, shared: dict[int, set[str]], mains: dict[int, int]) -> int | None:
+    """The main library that clearly goes with this one, or None. `size`, `mains`: how many shows this one and those have."""
     anywhere = len(set().union(*shared.values()))
     scores = {}
     for lib_id, both in shared.items():
-        n, other = len(both), mains[lib_id][1]
+        n, other = len(both), mains[lib_id]
         if n >= COVERS * anywhere and 2 * n >= min(size, other):
             scores[lib_id] = n / max(size + other - n, 1)  # of all shows in either, how many are in both
     if not scores:
         return None
     top = max(scores.values())
     tied = [lib_id for lib_id, score in scores.items() if top - score < CLOSE]
-    for alike in (_words, lambda name: bool(LIB_4K.search(name))):
-        if len(tied) < 2:
-            break
-        named = [lib_id for lib_id in tied if alike(mains[lib_id][0]) == alike(title)]
-        tied = named if len(named) == 1 else tied
     return tied[0] if len(tied) == 1 else None
-
-
-def _words(name: str) -> frozenset[str]:
-    return frozenset(re.findall(r"\w+", name.casefold()))
 
 
 def keep(db: Session, server_id: int, found: dict[str, dict]) -> None:

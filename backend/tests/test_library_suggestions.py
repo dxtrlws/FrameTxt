@@ -50,19 +50,14 @@ def test_the_shows_decide_not_the_names(client, plex, there):  # noqa: F811
     assert (tv["show_count"], tv["matches"][str(libs[TV])], tv["matches"][str(libs[FOUR_K])]) == (2, 2, 1)
 
 
-@pytest.mark.parametrize(("names", "clear"), [(("Shows", "Shows UHD"), True), (("TV shows 4k", "4K, TV shows"), True), (("Series", "More series"), False)])
-def test_names_only_break_ties(client, plex, there, names, clear):  # noqa: F811
-    """Both libraries on both servers have only Harbor Lights."""
-    libs = _main_libs(client)
-    if not clear:
-        plex.library_names = {"1": "Drama", "3": "Comedy"}
+@pytest.mark.parametrize("names", [("TV Shows", "TV Shows 4K"), ("Shows", "Shows UHD"), ("Series", "More series")])
+def test_names_never_break_a_tie(client, plex, there, names):  # noqa: F811
+    """Both libraries on both servers have only Harbor Lights, so nothing says which goes with which."""
     for fake in (plex, there):
         _keep_shows(fake, lambda s: s["title"] == "Harbor Lights")
     there.library_names = dict(zip((LIBRARY_ID, LIBRARY_4K), names, strict=True))
     client.post("/api/sync")
-    want = {name: libs[FOUR_K if "4K" in name.upper() or "UHD" in name else TV] if clear else None for name in names}
-    got = _suggested(_look(client, there)["libraries"])
-    assert got == want
+    assert _suggested(_look(client, there)["libraries"]) == dict.fromkeys(names)
 
 
 def test_no_clear_match(client, plex, there):  # noqa: F811

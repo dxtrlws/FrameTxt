@@ -223,7 +223,7 @@ export type CardOnServer = {
   name: string;
   kind: string;
   found: boolean;
-  copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
+  copies: number; // items there with this episode (a show in two libraries has two)
   covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
   /** A card stayed there, but its library there doesn't get this one's cards any more. */
   off: boolean;

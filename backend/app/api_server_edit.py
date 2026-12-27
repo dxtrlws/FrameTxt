@@ -31,7 +31,7 @@ from .db import get_db, write_alone, write_alone_afresh
 from .models import Card, Library, MediaServer
 from .plex.account import PlexAccount
 from .plex.client import PlexClient
-from .servers import contents, emby, finish, jellyfin, links, swap, tofa
+from .servers import contents, emby, finish, jellyfin, links, pairs, swap, tofa
 from .servers.plex import PlexServerClient
 
 router = APIRouter(prefix="/api/servers")
@@ -339,7 +339,8 @@ def _same(server: MediaServer) -> tuple:
 
 def _plan(db: Session, server_id: int) -> tuple[MediaServer, contents.Catalog, swap.Plan]:
     """Reads everything on the server that's to be the main one, with nothing held open meanwhile, and works out what would
-    happen. Leaves the database to this session alone, with only the server's list of libraries brought up to date."""
+    happen. Leaves the database to this session alone, with only the server's libraries, and what they
+    share with the main one's, brought up to date."""
     server = _new_main(db, server_id)
     asked, client = _same(server), servers.client_for(db, server)
     with swap.quiet(db):
@@ -350,6 +351,7 @@ def _plan(db: Session, server_id: int) -> tuple[MediaServer, contents.Catalog, s
     if _same(server) != asked:
         raise HTTPException(409, f"{server.name} was changed meanwhile. Look at it again first.")
     servers.keep_libraries(db, server, catalog.libraries, {key: len(shows) for key, shows in catalog.shows.items()})
+    pairs.keep(db, server.id, pairs.find(db, catalog.libraries, catalog.shows, server.id))
     return server, catalog, swap.plan(db, server, catalog)
 
 

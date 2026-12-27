@@ -15,7 +15,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-import re
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Set
@@ -76,7 +75,6 @@ _looking = threading.Lock()  # a sync and "Check AURA now" look at the other ser
 # -- matching ---------------------------------------------------------------------------
 
 
-LIB_4K = re.compile(r"4\s*k|uhd|2160", re.IGNORECASE)
 MISSING_LIMIT = 500  # shows kept in a server's missing list
 # A few new episodes a sync are sent by themselves; more than this (a library added there, a big rematch) wait
 # for "Send N cards" in Settings, so thousands of uploads never start unasked.
@@ -257,7 +255,7 @@ def replace_changed(db: Session, server: MediaServer, changed: set[str]) -> list
     db.flush()
     gets, sent = _gets(db, server.id), _sent_episodes(db)
     carded = set(db.scalars(select(Card.episode_id)))
-    titles = _library_order(db)
+    shares = _shares(db, server.id)
     shows = {show.id: show for show in db.scalars(select(Show))}
     by_key: dict[tuple, set[int]] = defaultdict(set)
     for show in shows.values():
@@ -272,7 +270,7 @@ def replace_changed(db: Session, server: MediaServer, changed: set[str]) -> list
         mine = shows[now.show_id]
         copies = set().union(*(by_key[k] for k in contents.show_keys(mine.tmdb_id, mine.tvdb_id, mine.imdb_id, mine.title, mine.year)))
         options = [
-            (_rank(e.id, s, carded, titles), e.id) for sid in copies
+            (_rank(e.id, s, carded, shares(link.library_key)), e.id) for sid in copies
             if gets(link.library_key, (s := shows[sid]).library_id) and (e := by_number.get((sid, now.season, now.number)))
         ]
         best = min(options)[1] if options else now.id
@@ -282,16 +280,18 @@ def replace_changed(db: Session, server: MediaServer, changed: set[str]) -> list
     return out
 
 
-def _library_order(db: Session) -> dict[int, tuple[bool, int]]:
-    """The main server's libraries: (whether it's 4K, its place by name), by id."""
-    main = current_server(db)
-    libs = db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))
-    return {lib.id: (bool(LIB_4K.search(lib.title or "")), i) for i, lib in enumerate(libs)}
+def _shares(db: Session, server_id: int) -> Callable[[str | None], dict[int, int]]:
+    """For a library on this server (by its id there): how many shows each of the main server's libraries shares with it."""
+    from . import pairs
+
+    found = pairs.kept(db, server_id)
+    return lambda key: found[key]["shares"] if key in found else {}
 
 
-def _rank(episode_id: int, show: Show, carded: set[int], order: dict[int, tuple[bool, int]]) -> tuple:
-    """When several of FrameTxt's episodes could have the same item there, the lowest gets it."""
-    return (episode_id not in carded, *order.get(show.library_id, (False, len(order))), show.id)
+def _rank(episode_id: int, show: Show, carded: set[int], shares: dict[int, int]) -> tuple:
+    """When several of FrameTxt's episodes could have the same item there, the lowest gets it: one with a card, then the one
+    whose library has the most shows in common with the item's (`shares`), then the library that was added first."""
+    return (episode_id not in carded, -shares.get(show.library_id, 0), show.library_id, show.id)
 
 
 @dataclass
@@ -311,7 +311,7 @@ def find_items(db: Session, server: MediaServer, catalog: contents.Catalog) -> F
     by_hand = hand_matches(db, server.id)
     main = current_server(db)
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.server_id == (main.id if main else None)).order_by(Library.title))}
-    order, gets = _library_order(db), _gets(db, server.id)
+    shares, gets = _shares(db, server.id), _gets(db, server.id)
     mapped: dict[int, set[str]] = defaultdict(set)  # main library -> the libraries there mapped to it
     for lib in db.scalars(select(Library).where(Library.server_id == server.id, Library.source_id.is_not(None))):
         mapped[lib.source_id].add(lib.remote_key)
@@ -342,7 +342,7 @@ def find_items(db: Session, server: MediaServer, catalog: contents.Catalog) -> F
         reached: set[int] = set()
         for key, info in copies:
             for ep_id, other in _episodes_in(episodes, there.eps.get(info.remote_id, [])).items():
-                wants[other.remote_id].append((_rank(ep_id, show, carded, order), ep_id, key, other))
+                wants[other.remote_id].append((_rank(ep_id, show, carded, shares(key)), ep_id, key, other))
                 reached.add(ep_id)
         not_there = [ep for ep in with_card if ep.id not in reached]
         if not_there:
@@ -359,8 +359,8 @@ def update_links(db: Session, server: MediaServer, catalog: contents.Catalog) ->
 
     Every copy of a show there gets the card (Tofa's TV and 4K libraries are two shows). When FrameTxt has the
     same series twice (Plex's TV and TV 4K libraries), an episode there gets the card of one of them: one that has
-    a card, then the library that isn't 4K (Dexter, Dec 4, 2026), then the first library by name. A library there that's
-    mapped to one of the main server's only gets that one's cards (`_gets`). A link whose
+    a card, then the library that shares the most shows with the item's, then the one added first (`_rank`; never by what
+    they're called: Dexter, Dec 27, 2026). A library there that's mapped to one of the main server's only gets that one's cards (`_gets`). A link whose
     item now belongs to another of FrameTxt's episodes moves to it, keeping its backup of the original. A card there
     that the mapping rules out stays until the right one has been sent to the main server.
     Links that weren't found again go, unless something was sent there through them.
@@ -1473,7 +1473,6 @@ def has_unsent(db: Session, episode_id: int, by_hand: bool) -> bool:
 
 
 __all__ = [
-    "LIB_4K",
     "card_states",
     "cards_to_send",
     "check_artists",

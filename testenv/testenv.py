@@ -753,6 +753,8 @@ def check_swap(kinds: list[str], port: int, step) -> str:
             until("the other servers to be read", lambda: all(s["last_sync_at"] for s in app.others()), 60, 0.5)
             app.post("/settings/media/detect")
 
+            # Each copy's video has its own scenes. What the servers show can be one card on both, sent by hand.
+            app.call("PUT", "/settings/stills", {"prefer": "frame", "use_plex": False})
             step("lay out both cards")
             card_of = {}
             for ep in app.episodes():

@@ -23,6 +23,9 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 
 ### Changed
 - **Change server is gone.** Add the new server next to the old one, then choose Make main.
+- **Library names don't decide anything.** When a show is in two of your main server's libraries, another server gets the card
+  from the one that shares the most shows with its library. Before, it was the one without "4K" in its name. Choose it
+  yourself with Edit.
 
 ## 2.4.2 · Dec 26, 2026
 
