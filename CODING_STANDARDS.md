@@ -17,8 +17,12 @@ FrameTxt has one owner and holds keys to their media servers. The attacker to ha
 A fix for a hole is where the next bug is. Ask:
 
 - What worked before that this now refuses? Try the same value written another way: a trailing slash, capitals, a default port, `Name <address>`.
-- Does it hold for every way in: the form, the import, the test button, the background task?
+- Does it hold for every way to reach the bug, not only the one reported: the form, the import, the test button, the background task?
 - Would its test fail without the fix?
+
+## Ask what happens when it can't tell
+
+When something can't be read or reached, does the code keep that apart from "looked, and found nothing", and does it look again later? Follow the answer to where it's saved, cached or marked as checked.
 
 ## Ask each criterion for its proof
 
