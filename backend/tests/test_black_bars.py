@@ -253,7 +253,7 @@ def before_the_update(ep_id, pic, source="tmdb", hidden=False) -> int:
         return s.id
 
 
-def get(still_id, what="canvas") -> Image.Image:
+def get(still_id) -> Image.Image:
     from app.api_cards import still_canvas
     from app.db import session_scope
 
@@ -332,6 +332,54 @@ def test_uploading_a_picture_you_deleted_makes_it_your_upload(client, card):  # 
     old = before_the_update(card[1], whole, hidden=True)
     client.post(f"/api/episodes/{card[1]}/stills/upload", content=whole, headers={"content-type": "image/jpeg"})
     assert choices(client, card[0])[old]["source"] == "upload" and file_of(old) == whole
+
+
+def test_an_upload_thats_the_same_as_an_unchecked_still_stays_whole(client, card):  # noqa: F811
+    """Between the update and the look through the library."""
+    whole = data(barred(scene(9), WIDE))
+    old = before_the_update(card[1], whole)
+    client.post(f"/api/episodes/{card[1]}/stills/upload", content=whole, headers={"content-type": "image/jpeg"})
+    tmdb = store(card[1], "tmdb", whole)
+    trim(card[1])
+    have = choices(client, card[0])
+    assert have[old]["source"] == "upload" and file_of(old) == whole
+    assert tmdb != old and not has_bars(get(tmdb))
+
+
+def test_nothing_replaces_a_still_while_its_being_uploaded(client, card, monkeypatch):  # noqa: F811
+    """From finding the same picture until it's saved, or the upload would be out of the choices again."""
+    import sqlite3
+
+    from app.config import get_settings
+
+    whole = data(barred(scene(9), WIDE))
+    old = before_the_update(card[1], whole)
+    real, tried = stills.source_bonus, []
+
+    def meanwhile(*a):  # called after the look-up, before anything is written
+        con = sqlite3.connect(get_settings().db_path, timeout=0)
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            con.execute("begin immediate")
+        con.close()
+        tried.append(True)
+        return real(*a)
+
+    monkeypatch.setattr(stills, "source_bonus", meanwhile)
+    client.post(f"/api/episodes/{card[1]}/stills/upload", content=whole, headers={"content-type": "image/jpeg"})
+    assert tried and old in choices(client, card[0])
+
+
+def test_an_old_page_gets_the_trimmed_copy_not_your_upload(client, card):  # noqa: F811
+    from app.db import session_scope
+    from app.models import Still
+
+    whole = data(barred(scene(9), WIDE))
+    old = before_the_update(card[1], whole)
+    trim(card[1])
+    client.post("/api/storage/free", json={"what": "stills"})  # so the upload gets a row of its own
+    client.post(f"/api/episodes/{card[1]}/stills/upload", content=whole, headers={"content-type": "image/jpeg"})
+    with session_scope() as db:
+        assert stills.in_choices(db, db.get(Still, old)).source == "tmdb"
 
 
 def test_uploading_a_still_that_was_replaced_brings_it_back_whole(client, card):  # noqa: F811
@@ -497,6 +545,61 @@ def test_a_frame_whose_bars_werent_seen_is_trimmed_when_its_grabbed_again(client
     assert store(card[1], "frame", data(img), cut=cut) == new
 
 
+def test_a_frame_picked_again_after_deleting_it_stays(client, card):  # noqa: F811
+    """Picked whole, while the video couldn't be looked at. Grabbing it again later cuts it, and doesn't lose it."""
+    from app.db import session_scope
+    from app.models import Episode
+
+    img = barred(scene(7), WIDE)
+    cut = bars.to_jpeg(bars.trim(img, bars.of_picture(img)))
+    client.delete(f"/api/stills/{store(card[1], 'frame', data(img), cut=cut)}")
+    with session_scope() as db:
+        picked = stills.store_upload(db, db.get(Episode, card[1]), data(img), source="frame", checked=False).id
+    assert picked in choices(client, card[0])
+    again = store(card[1], "frame", data(img), cut=cut)
+    assert again in choices(client, card[0]) and not has_bars(get(again))
+
+
+def test_a_still_saved_meanwhile_isnt_called_checked(card, monkeypatch):
+    from app.db import session_scope
+    from app.models import Still
+
+    before_the_update(card[1], data(barred(scene(9), WIDE)))
+    real, new = stills._cut_saved, []
+
+    def meanwhile(rows, wanted):
+        new.append(before_the_update(card[1], data(barred(scene(10), WIDE))))
+        return real(rows, wanted)
+
+    monkeypatch.setattr(stills, "_cut_saved", meanwhile)
+    assert trim(card[1]) == 1
+    with session_scope() as db:
+        assert not db.get(Still, new[0]).bars_checked
+
+
+def test_a_preview_that_may_have_bars_isnt_kept_by_the_browser(client, card, tmp_path, monkeypatch):  # noqa: F811
+    from app import api_cards
+
+    monkeypatch.setattr(api_cards, "_video", lambda _id: (tmp_path / "a.mkv", 100.0, False))
+    monkeypatch.setattr(media, "grab_frame", lambda *_a, **_k: data(scene()))
+    for shape, kept in ((None, False), (media.VideoShape(), True)):
+        monkeypatch.setattr(media, "video_shape", lambda *_a, shape=shape: shape)
+        got = client.get(f"/api/episodes/{card[1]}/video/frame", params={"t": 5}).headers["cache-control"]
+        assert ("max-age" in got) == kept and ("no-store" in got) != kept
+
+
+def test_the_sample_card_shows_the_copy_without_bars(client, card):  # noqa: F811
+    from app.api_style_defaults import _recent_stills
+    from app.db import session_scope
+
+    old = before_the_update(card[1], data(barred(scene(9), WIDE)))
+    use(client, card[0], old)
+    trim(card[1])
+    with session_scope() as db:
+        got = _recent_stills(db)
+    assert old not in got and max(choices(client, card[0])) in got
+
+
 def test_picking_a_frame_thats_there_already_makes_no_second_one(card):
     """Also when it was cut from a smaller frame then."""
     from app.db import session_scope
@@ -505,8 +608,12 @@ def test_picking_a_frame_thats_there_already_makes_no_second_one(card):
     img = barred(scene(7), WIDE)
     small, big = (bars.to_jpeg(bars.trim(i, bars.of_picture(i))) for i in (img, img.resize((1920, 1080))))
     there = store(card[1], "frame", data(img), cut=small)
+    from app import assets
+
+    files = set(assets.root().glob("still/**/*.jpg"))
     with session_scope() as db:
         assert stills.store_upload(db, db.get(Episode, card[1]), data(img), source="frame", cut=big).id == there
+    assert set(assets.root().glob("still/**/*.jpg")) == files, "no file left that nothing points at"
 
 
 def test_a_trimmed_still_scores_like_the_same_picture_downloaded_now(client, card):  # noqa: F811
@@ -523,6 +630,23 @@ def test_a_trimmed_still_scores_like_the_same_picture_downloaded_now(client, car
     cut = bars.trim(img, bars.of_picture(img))
     assert abs(trimmed - assess(cut, img.size).score) < 0.01
     assert assess(cut, img.size).score > assess(cut).score, "being narrower now isn't held against it"
+
+
+def test_faces_are_looked_for_on_what_the_card_shows():
+    from app.imaging.faces import FaceDetector
+
+    class Net:
+        def setInputSize(self, size):
+            self.size = size
+
+        def detect(self, bgr):
+            assert bgr.shape[1::-1] == self.size == (960, 540)
+            return 1, np.array([[96, 54, 96, 54, 0.9]])
+
+    detector = FaceDetector.__new__(FaceDetector)
+    detector._net, detector._lock = Net(), threading.Lock()
+    (face,) = detector.detect(Image.new("RGB", (1440, 1080)))
+    assert (face.x, face.y, face.w, face.h) == (0.1, 0.1, 0.1, 0.1)
 
 
 @pytest.mark.parametrize("size", [(1440, 1080), (1920, 804), (1920, 1080)])

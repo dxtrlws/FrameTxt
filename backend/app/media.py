@@ -146,7 +146,7 @@ class VideoShape:
 class Frame:
     whole: bytes  # as it is in the video
     cut: bytes | None = None  # what goes on the card instead: without black bars, or from a bigger frame
-    checked: bool = True  # False: it may have bars, but the rest of the video couldn't be read to tell
+    checked: bool = True  # False: it may have bars, but the rest of the video couldn't be read. Compared with other saved frames later
 
 
 _FileKey = tuple[str, int, int]  # path, size, time changed
@@ -155,6 +155,7 @@ _unreadable: dict[_FileKey, float] = {}  # when it was last tried
 _looking: dict[_FileKey, threading.Lock] = {}  # Pick a frame asks for a dozen previews at once: one looks, the rest wait
 MAX_SHAPES = 500
 TRY_AGAIN = 60  # seconds
+LOOK_WAIT = 20  # seconds a request waits for another one's look
 
 
 def video_shape(path: Path, duration: float) -> VideoShape | None:
@@ -167,7 +168,10 @@ def video_shape(path: Path, duration: float) -> VideoShape | None:
         return None
     key = (str(path), stat.st_size, stat.st_mtime_ns)
     if key not in _shapes:
-        with _looking.setdefault(key, threading.Lock()):
+        lock = _looking.setdefault(key, threading.Lock())
+        if not lock.acquire(timeout=LOOK_WAIT):
+            return None
+        try:
             if key not in _shapes and time.monotonic() - _unreadable.get(key, -TRY_AGAIN) >= TRY_AGAIN:
                 shape = _look(path, duration)
                 for known in (_shapes, _unreadable):
@@ -177,7 +181,9 @@ def video_shape(path: Path, duration: float) -> VideoShape | None:
                     _unreadable[key] = time.monotonic()
                 else:
                     _shapes[key] = shape
-        _looking.pop(key, None)
+        finally:
+            _looking.pop(key, None)
+            lock.release()
     return _shapes.get(key)
 
 

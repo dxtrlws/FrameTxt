@@ -1,5 +1,6 @@
 """Stills are kept without their black bars, and remember the picture they were cut from (stills.py). The ones there are
-now haven't been cut, so their own fingerprint is the original's, also for ones the user deleted.
+now haven't been cut, so their own fingerprint is the original's, also for ones the user deleted. A picture you uploaded that
+FrameTxt had already kept its old source; now that uploads are never cut, History says which those are.
 
 Revision ID: 0029
 Revises: 0028
@@ -20,6 +21,10 @@ def upgrade() -> None:
     op.add_column("still", sa.Column("bars_checked", sa.Boolean(), nullable=False, server_default=sa.false()))
     op.add_column("still", sa.Column("replaced", sa.Boolean(), nullable=False, server_default=sa.false()))
     op.execute("update still set original_sha256 = (select sha256 from asset where asset.id = still.asset_id)")
+    op.execute(
+        "update still set source = 'upload' where id in "
+        "(select json_extract(details, '$.still_id') from event where action = 'still_uploaded')"
+    )
 
 
 def downgrade() -> None:

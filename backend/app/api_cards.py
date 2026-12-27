@@ -725,10 +725,13 @@ def video_frame(
     """A preview of one moment of the episode (JPEG, `w` wide, black bars cut off) while picking a frame. Nothing is saved."""
     path, duration, _ = _video(episode_id)
     try:
-        data = media.grab_preview(path, min(t, max(0.0, duration - 0.5)), media.video_shape(path, duration), w)
+        shape = media.video_shape(path, duration)
+        data = media.grab_preview(path, min(t, max(0.0, duration - 0.5)), shape, w)
     except media.MediaError as exc:
         raise HTTPException(409, f"ffmpeg couldn't read the video file ({exc}).") from exc
-    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+    # Not kept when the video couldn't be looked at for black bars: this one may still have them.
+    cache = "private, max-age=86400" if shape else "no-store"
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": cache})
 
 
 class PickFrameBody(BaseModel):

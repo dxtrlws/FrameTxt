@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import assets, events, follow_style
+from . import assets, events, follow_style, stills
 from . import style as style_mod
 from .db import get_db
 from .fonts import get_registry
@@ -63,8 +63,9 @@ def _recent_stills(db: Session) -> list[int]:
     ).all()
     out: list[int] = []
     for (still_id,) in rows:
-        if still_id not in out:
-            out.append(still_id)
+        still = stills.in_choices(db, db.get(Still, still_id))  # one with black bars: the copy without, as on a new card
+        if still is not None and still.id not in out:
+            out.append(still.id)
     return out[:MAX_STILLS]
 
 

@@ -272,6 +272,30 @@ def test_upgrading_keeps_cards(tmp_path, start):
         assert [r[2] for r in con.execute(f"pragma foreign_key_list({table})")] == ["app_user"]
 
 
+def test_upgrading_knows_which_stills_were_uploaded(tmp_path):
+    """An upload FrameTxt had already from TMDB kept "tmdb" as its source. Uploads are never cut, so 0029 has to know."""
+    import sqlite3
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    path = tmp_path / "old.db"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(dbmod.__file__).parent / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.upgrade(cfg, "0028")
+    con = sqlite3.connect(path)
+    for still in (1, 2):
+        con.execute("insert into still (id, episode_id, source, chosen, created_at) values (?, 1, 'tmdb', 0, '2026-12-01')", (still,))
+    con.execute("insert into event (ts, entity_type, entity_id, action, details) values "
+                "('2026-12-01', 'episode', 1, 'still_uploaded', '{\"still_id\": 2, \"width\": 1920}')")
+    con.commit()
+    con.close()
+    dbmod.run_migrations(f"sqlite:///{path}")
+    assert sqlite3.connect(path).execute("select id, source from still order by id").fetchall() == [(1, "tmdb"), (2, "upload")]
+
+
 def test_the_first_sync_after_an_upgrade_sends_nothing(tmp_path):
     """See test_library_mapping.py's test_a_sync_that_only_reads for what "done" does."""
     import sqlite3

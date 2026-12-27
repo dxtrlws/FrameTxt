@@ -35,6 +35,7 @@ import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from PIL import Image
 from sqlalchemy import ColumnElement, and_, select
@@ -132,9 +133,10 @@ def store_upload(db: Session, episode: Episode, data: bytes, source: str = "uplo
     if q.reject:
         raise StillRejected(q.reject)
     sha = hashlib.sha256(data).hexdigest()
-    asset = _save(db, data, cut, q)
+    write_alone_afresh(db)  # the look through the library may be replacing this very picture
     still = next(iter(_offered_as(db, episode.id, sha, cut)), None) if source == "frame" else None
     if still is None:
+        asset = _save(db, data, cut, q)
         still = db.scalars(select(Still).where(Still.episode_id == episode.id, Still.asset_id == asset.id)).first()
     if still is None:
         still = Still(
@@ -142,11 +144,17 @@ def store_upload(db: Session, episode: Episode, data: bytes, source: str = "uplo
             original_sha256=sha, original_sha1=_sha1(data),
         )
         db.add(still)
-    if still.hidden or still.replaced:  # brought back, as what you chose it as now
+    if source == "upload" or still.hidden or still.replaced:  # it's what you chose it as now, and an upload is never cut
         still.source = source
     still.hidden, still.replaced, still.bars_checked = False, False, checked
     still.quality_score = round(min(1.0, q.score + source_bonus("upload", "")), 3)  # picked by hand, like an upload
     db.flush()
+    if source == "frame":  # another copy of it that was deleted doesn't count any more, now you picked it again
+        deleted = select(Still).where(
+            Still.episode_id == episode.id, Still.original_sha256 == sha, Still.source == "frame", Still.hidden.is_(True)
+        )
+        for s in db.scalars(deleted):
+            s.hidden, s.replaced = False, True
     return still
 
 
@@ -310,10 +318,16 @@ def _store(
 MAX_COMPARED = 10  # frames held in memory at once
 
 
-def _cut_saved(rows: list[tuple[Still, assets.Asset]], wanted: set[int]) -> dict[int, tuple[bytes, StillQuality, float, str]]:
-    """What the `wanted` stills look like without their bars, by still id, for the ones that have any: the picture, how
-    good it is, how much better than with them, and the SHA-1 of the file it was cut from. `rows` are all the episode's
-    stills. Reads files only."""
+class _Cut(NamedTuple):
+    picture: bytes
+    quality: StillQuality
+    better: float  # how much higher it scores than with its bars
+    sha1: str  # of the file it was cut from
+
+
+def _cut_saved(rows: list[tuple[Still, assets.Asset]], wanted: set[int]) -> dict[int, _Cut]:
+    """What the `wanted` stills look like without their bars, by still id, for the ones that have any. `rows` are all the
+    episode's stills. Reads files only."""
     whole = {s.id: a for s, a in rows if a.sha256 == s.original_sha256 and assets.abs_path(a).exists()}  # not trimmed yet
 
     def picture(still_id: int) -> Image.Image | None:
@@ -334,7 +348,7 @@ def _cut_saved(rows: list[tuple[Still, assets.Asset]], wanted: set[int]) -> dict
         if found:
             cut = bars.to_jpeg(bars.trim(img, found))
             q = _judge(img, cut)
-            out[s.id] = cut, q, q.score - assess(img).score, _sha1(_bytes(whole[s.id]) or b"")
+            out[s.id] = _Cut(cut, q, q.score - assess(img).score, _sha1(_bytes(whole[s.id]) or b""))
     return out
 
 
@@ -357,6 +371,8 @@ def trim_saved(db: Session, episode_id: int) -> int:
     write_alone_afresh(db)  # a layout and the look through the library can both be here
     trimmed = 0
     for s in list(db.scalars(unchecked)):
+        if s.id not in wanted:
+            continue  # saved meanwhile, so nobody looked at it
         s.bars_checked = True
         if s.id not in cuts:
             continue
@@ -382,7 +398,7 @@ def in_choices(db: Session, still: Still) -> Still | None:
     stmt = select(Still).where(
         Still.episode_id == still.episode_id, Still.original_sha256 == still.original_sha256, Still.offered()
     )
-    return db.scalars(stmt.order_by(Still.id.desc())).first()
+    return db.scalars(stmt.order_by((Still.source == still.source).desc(), Still.id.desc())).first()
 
 
 class BarTrimmer:
