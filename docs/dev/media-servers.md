@@ -13,7 +13,8 @@ but only the main one's have shows: a query for "the libraries" has to ask for t
   adds it with what was chosen for its libraries.
 - `api_server_edit.py` changes a connected one. It has to stay the same server (`server_uid`), and a new address or sign-in
   asks for the FrameTxt password. A new sign-in ends the one in use, so everything that can refuse the save runs before it.
-- A route that looks at a server's role before it writes starts with `write_alone`: Make main can be changing the roles.
+- A route that looks at a server's role before it writes starts with `write_alone`: Make main can be changing the roles. The tests fail
+  on one that doesn't (`tests/roles.py`), if they reach it: a new route needs a test that gets as far as the write.
 
 ## Which library gets whose cards
 
