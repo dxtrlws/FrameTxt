@@ -18,6 +18,13 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 - **Sending works when AURA can't be reached.** After Make main, sending a card for an episode with an artist's card could fail.
 - **Finish switching waits for the right server.** A call from the old main server could tick off the webhook step.
 - **Library lists don't get mixed up.** Looking for new libraries just as the main server changed could show the old one's.
+- **Artists' cards count as laid out.** The Library listed shows with only artists' cards as not laid out. There's a
+  new filter there, With artist's cards, when some of your shows have them.
+- **No stray scroll bar beside the season tabs** on a show's page.
+
+### Changed
+- **Redo all is now Lay out all again.** It says first how many cards you changed by hand it will replace. So do Fresh TMDB
+  stills, and Lay out again for several shows.
 
 ## 2.5.0 · Dec 26, 2026
 
