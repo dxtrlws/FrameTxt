@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import aura, events, placement, servers, worker
+from . import aura, events, follow_style, placement, servers, worker
 from .db import get_db, write_alone
 from .models import Card, Episode, Job, Show
 
@@ -54,20 +54,23 @@ def _to_send(card: Card, cover: aura.Cover) -> bool:
 @router.post("/shows/bulk/count")
 def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
     """What each action would do to the ticked shows, so the bar and the confirm window can say so first
-    (AI placement requests included)."""
+    (AI placement requests and the cards changed by hand that laying out again replaces included)."""
     shows = _shows(db, body.show_ids)
     cards = _cards(db, shows)
     cover = aura.Cover(db, [s.id for s in shows])
     restorable = worker.restorable(db, cards)
     per_show = []
-    totals = {"layout": 0, "redo": 0, "ai_layout": 0, "ai_redo": 0, "episodes": 0, "skipped": 0}
+    totals = {"layout": 0, "redo": 0, "ai_layout": 0, "ai_redo": 0, "by_hand": 0, "episodes": 0, "skipped": 0}
+    changed = follow_style.changed_by_hand(db, [s.id for s in shows])
     for show in shows:
         eps = list(show.episodes)
-        n, redo = worker.layout_count(db, eps), worker.layout_count(db, eps, force=True)
+        again = worker.would_lay_out(db, eps, force=True)
+        n, redo = len(worker.would_lay_out(db, eps)), len(again)
         ai = placement.show_info(db, show)["ai"]
         per_show.append({"id": show.id, "title": show.title, "episodes": len(eps), "layout": n, "redo": redo, "ai": ai, "skipped": show.skipped})
         totals["layout"] += n
         totals["redo"] += redo
+        totals["by_hand"] += sum(e.id in changed for e in again)
         totals["ai_layout"] += n if ai else 0
         totals["ai_redo"] += redo if ai else 0
         totals["episodes"] += len(eps)

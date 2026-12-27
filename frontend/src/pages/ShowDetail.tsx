@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { aiCostText, api, ApiError, cardImage, epLabel, plexImage, type EpisodeRow, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
+import { aiCostText, api, ApiError, byHandText, cardImage, epLabel, plexImage, type EpisodeRow, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
 import { artistName, showsArtist, waitingText } from "../artist";
 import { Link, navigate } from "../router";
 import { Banner, Button, cx, Spinner, useMedia } from "../ui";
@@ -194,7 +194,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const current = seasons.find((s) => s.season === season) ?? seasons[0];
   const seasonName = (n: number) => (n === 0 ? "Specials" : `Season ${n}`);
   const skippedSeasons = seasons.filter((s) => s.skipped);
-  // Skipped: left out of Lay out all, Redo all and new episodes (laying out one by hand still works).
+  // Skipped: left out of laying out the show and of new episodes (laying out one by hand still works).
   const skips = (n: number) => show.skipped || seasons.some((s) => s.season === n && s.skipped);
   const waiting = all.filter((e) => e.waiting_title).length;
   const done = all.filter((e) => ["needs_review", "approved", "applied"].includes(e.status)).length;
@@ -287,12 +287,13 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
   const layout = async (force: boolean, refreshTmdb = false) => {
     setBusy(true);
     try {
-      if (placement.ai) {
-        // Say what it costs before sending AI requests (one per card).
+      if (placement.ai || force) {
+        // Say first what it costs (one AI request per card) and which work of yours it replaces.
         const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?force=${force || refreshTmdb}`);
         const cost = aiCostText(n.ai_requests, n.model);
-        const what = refreshTmdb ? "Laying out with fresh TMDB stills" : force ? "Redo all" : "Laying out";
-        if (cost && !window.confirm(`${what} lays out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${show.title}. ${cost} Continue?`)) {
+        const warnings = [byHandText(n.by_hand), cost].filter(Boolean).join(" ");
+        const what = refreshTmdb ? "Lay out with fresh TMDB stills" : force ? "Lay out all again" : "Lay out";
+        if (warnings && !window.confirm(`${what}: ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${show.title}. ${warnings} Continue?`)) {
           setBusy(false);
           return;
         }
@@ -484,7 +485,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                 : "the built-in rules place it"}
             {placement.mode === "default" && !placement.fixed && ", using the default from Settings"}.
             {!show.skipped && skippedSeasons.length > 0 && <> Lay out all and new episodes leave out {skippedSeasons.map((s) => seasonName(s.season)).join(", ")} (skipped).</>}
-            {!placement.ai && byAi > 0 && <> {byAi} cards were placed by AI (Redo to use the rules).</>}
+            {!placement.ai && byAi > 0 && <> {byAi} cards were placed by AI (Lay out all again to use the rules).</>}
           </p>
           <div className="flex flex-wrap items-center self-start pt-1 [&>*+*]:border-l [&>*+*]:border-line">
             {ready > 0 ? (
@@ -531,7 +532,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
             </button>
             {done > 0 && (
               <button className={tool} onClick={() => layout(true)} disabled={busy || !!working}>
-                {ToolIcon.redo} Redo all
+                {ToolIcon.redo} Lay out all again
               </button>
             )}
             {!show.skipped && (
@@ -539,7 +540,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
                 className={tool}
                 onClick={() => setSkip(true)}
                 disabled={skipping}
-                title="Leave this show out of layouts: no new cards, and Lay out all and Redo all do nothing. Cards already made stay."
+                title="Leave this show out of layouts: no new cards, and nothing is laid out again. Cards already made stay."
               >
                 {ToolIcon.skip} Skip show
               </button>
@@ -568,7 +569,8 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       {notice && <Banner tone="info" title={notice} />}
 
       {/* Seasons: plain tabs on a thin line; the open one is underlined in the poster's colour, with its episode count */}
-      <div className="-mb-3 flex gap-x-7 overflow-x-auto border-b border-line md:flex-wrap">
+      {/* On a phone they scroll sideways. Nothing may hang below the row there: it would scroll up and down too. */}
+      <div className="-mb-3 flex gap-x-7 overflow-x-auto overflow-y-hidden border-b border-line md:flex-wrap md:overflow-visible">
         {seasons.map((s) => {
           const on = current?.season === s.season;
           return (
@@ -577,7 +579,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
               onClick={() => setSeason(s.season)}
               title={`${s.episodes.length} ${s.episodes.length === 1 ? "episode" : "episodes"}`}
               className={cx(
-                "relative -mb-px flex shrink-0 items-baseline gap-2 border-b-2 pt-1 pb-3 text-[18px] font-semibold tracking-[-0.01em]",
+                "relative flex shrink-0 items-baseline md:-mb-px gap-2 border-b-2 pt-1 pb-3 text-[18px] font-semibold tracking-[-0.01em]",
                 on ? "border-poster text-text" : "border-transparent text-subtle hover:text-text",
               )}
             >
@@ -591,7 +593,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
           <button
             onClick={() => setSkip(true, current.season)}
             disabled={skipping}
-            title={`Leave ${seasonName(current.season)} out of Lay out all, Redo all and new episodes`}
+            title={`Leave ${seasonName(current.season)} out when the show is laid out, and when new episodes arrive`}
             className="ml-auto flex shrink-0 items-center gap-1.5 self-center rounded-full px-2.5 py-1 text-[13px] font-semibold text-muted hover:text-text disabled:opacity-50 [&_svg]:h-3.5 [&_svg]:w-3.5"
           >
             {ToolIcon.skip} Skip {seasonName(current.season)}
@@ -602,7 +604,7 @@ export function ShowDetail({ id, status }: { id: number; status: Status | null }
       {current && current.skipped && !show.skipped && (
         <SkippedBar
           title={`${seasonName(current.season)} is skipped`}
-          text="New episodes aren't laid out, and Lay out all and Redo all leave it alone. You can still lay out one episode by hand."
+          text="New episodes aren't laid out, and laying out the show leaves it alone. You can still lay out one episode by hand."
           onUndo={() => setSkip(false, current.season)}
           busy={skipping}
         />

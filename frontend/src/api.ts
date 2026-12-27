@@ -442,7 +442,13 @@ export type PlacementSettings = {
   shows: { default: number; rules: number; ai: number };
   shows_using_ai: number;
 };
-export type LayoutCount = { episodes: number; ai_requests: number; model: string | null; skipped: number };
+/** by_hand: cards someone changed by hand, which this layout would replace. */
+export type LayoutCount = { episodes: number; ai_requests: number; model: string | null; skipped: number; by_hand: number };
+
+/** "2 cards you changed by hand will be replaced.", or null when there are none. */
+export function byHandText(n: number): string | null {
+  return n > 0 ? `${n.toLocaleString()} ${n === 1 ? "card" : "cards"} you changed by hand will be replaced.` : null;
+}
 
 /** Why the AI model can't be used for placement, in plain words. */
 export function placementWhyNot(p: { model: string | null; why_not: string | null }): string | null {

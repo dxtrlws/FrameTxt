@@ -7,7 +7,7 @@ import { SendAllButton } from "./ReadyToSend";
 import { ShowPickBar, usePicks } from "./ShowPicker";
 import { server } from "../server";
 
-type Filter = "all" | "laid_out" | "not_laid_out" | "new" | "to_review" | "ready" | "failed" | "missing" | "skipped";
+type Filter = "all" | "laid_out" | "not_laid_out" | "new" | "to_review" | "ready" | "failed" | "missing" | "artist" | "skipped";
 
 type Sort = "az" | "review" | "newest" | "least" | "missing";
 const SORTS: { id: Sort; label: string }[] = [
@@ -24,7 +24,7 @@ const NEW_HIDDEN_KEY = "frametxt.newHidden";
 function sorted(shows: ShowRow[], sort: Sort): ShowRow[] {
   const done = (s: ShowRow) => {
     const total = Math.max(1, s.episode_count - s.waiting_titles);
-    return Math.min(1, tally(s).laidOut / total);
+    return Math.min(1, withCard(s) / total);
   };
   const key: Record<Sort, ((s: ShowRow) => number) | null> = {
     az: null,
@@ -48,29 +48,36 @@ function tally(s: ShowRow) {
   };
 }
 
+/** Episodes with a card, FrameTxt's or an artist's: one is enough for a show to be laid out. */
+function withCard(s: ShowRow) {
+  return s.coverage?.artist ? s.coverage.artist + s.coverage.frametxt : tally(s).laidOut;
+}
+
 const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = [
   { id: "all", label: "All shows", test: () => true },
-  { id: "laid_out", label: "Laid out", test: (s) => tally(s).laidOut > 0 },
-  { id: "not_laid_out", label: "Not laid out", test: (s) => tally(s).laidOut === 0 && !s.skipped },
+  { id: "laid_out", label: "Laid out", test: (s) => withCard(s) > 0 },
+  { id: "not_laid_out", label: "Not laid out", test: (s) => withCard(s) === 0 && !s.skipped },
   { id: "new", label: "With new episodes", test: (s) => s.to_lay_out > 0 },
   { id: "to_review", label: "To review", test: (s) => tally(s).toReview > 0 },
   { id: "ready", label: "Ready to send", test: (s) => tally(s).ready > 0 },
   { id: "failed", label: "Failed", test: (s) => tally(s).failed > 0 },
   { id: "missing", label: "With missing cards", test: (s) => (s.coverage?.missing ?? 0) > 0 },
+  { id: "artist", label: "With artist's cards", test: (s) => (s.coverage?.artist ?? 0) > 0 },
   { id: "skipped", label: "Skipped", test: (s) => s.skipped },
 ];
 /** Shown only when something matches (or the filter is on). */
-const OPTIONAL: Filter[] = ["new", "ready", "failed", "missing", "skipped"];
+const OPTIONAL: Filter[] = ["new", "ready", "failed", "missing", "artist", "skipped"];
 
 const NONE: Record<Filter, string> = {
   all: "",
   laid_out: "None of these shows has cards yet.",
-  not_laid_out: "Every one of these shows has cards.",
+  not_laid_out: "Every one of these shows has cards or is skipped.",
   new: "No new episodes are waiting to be laid out.",
   to_review: "Nothing in these shows is waiting for review.",
   ready: "Nothing in these shows is approved and waiting to be sent.",
   failed: "Nothing in these shows failed.",
   missing: "Every episode in these shows has a card.",
+  artist: "None of these shows has an artist's card.",
   skipped: "No show is skipped.",
 };
 

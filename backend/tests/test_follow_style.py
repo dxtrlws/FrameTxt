@@ -400,3 +400,53 @@ def test_two_workers_and_a_change_halfway(client, fake_plex):  # noqa: F811
     while worker.process_one():
         pass
     assert all(_card(client, i)[::2] == ("applied", 400) and _same_version_sent(client, i) for i in ids)
+
+
+def _by_hand(client, show_id):  # noqa: F811
+    one = client.get(f"/api/shows/{show_id}/layout/count?force=true").json()["by_hand"]
+    ticked = client.post("/api/shows/bulk/count", json={"show_ids": [show_id]}).json()
+    assert ticked["by_hand"] == one  # Pick shows says the same
+    return one
+
+
+def test_laying_out_again_says_how_many_changed_by_hand(client, fake_plex):  # noqa: F811
+    """An edit, a picked still (or Ask AI) and an older version put back are replaced. A style of its own is kept."""
+    from app.db import session_scope
+    from app.models import Card
+
+    show, eps = _laid_out(client, fake_plex)
+    ids = [e["card_id"] for e in eps]
+    count = lambda: _by_hand(client, show["id"])  # noqa: E731
+    follow = lambda: client.post(f"{URL}/cards", json=BOLD).json()["cards"]  # noqa: E731
+    assert (count(), follow()) == (0, len(ids))
+
+    first = client.get(f"/api/cards/{ids[0]}").json()["version"]
+    client.post(f"/api/cards/{ids[0]}/versions", json={"doc": first["layers"]})
+    assert (count(), follow()) == (1, len(ids) - 1)
+    client.post(f"/api/episodes/{eps[0]['id']}/layout", json={})
+    _drain()
+    assert count() == 0  # laid out by the rules again
+    client.post(f"/api/cards/{ids[0]}/current", json={"version_id": first["id"]})
+    assert count() == 1
+
+    still = client.get(f"/api/cards/{ids[1]}").json()["version"]["still_id"]
+    client.post(f"/api/episodes/{eps[1]['id']}/layout", json={"still_id": still})
+    _drain()
+    assert count() == 2
+    client.post(f"/api/episodes/{eps[1]['id']}/layout", json={})
+    _drain()
+    assert count() == 1
+    with session_scope() as db:
+        db.get(Card, ids[1]).style_overrides = {"label_scale": 0.06}
+    assert (count(), follow()) == (1, len(ids) - 2)
+    client.post(f"/api/episodes/{eps[0]['id']}/layout", json={})
+    _drain()
+    assert count() == 0
+    client.post(f"/api/episodes/{eps[0]['id']}/layout", json={"ai": True})
+    _drain()
+    assert count() == 1
+
+    # Only what would be laid out counts: these have a card already, and a skipped show is left alone.
+    assert client.get(f"/api/shows/{show['id']}/layout/count").json()["by_hand"] == 0
+    client.put(f"/api/shows/{show['id']}/skip", json={"skipped": True})
+    assert count() == 0

@@ -15,6 +15,7 @@ from . import (
     assets,
     aura,
     events,
+    follow_style,
     new_episodes,
     placement,
     plex_apply,
@@ -73,15 +74,18 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
 def layout_show_count(
     show_id: int, force: bool = False, season: int | None = None, db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """How many episodes a layout would queue, and whether each would send an AI placement request,
-    so the buttons can say so first."""
+    """How many episodes a layout would queue, how many of their cards were changed by hand, and whether each would
+    send an AI placement request, so the buttons can say so first."""
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
     eps = [e for e in show.episodes if season is None or e.season == season]
-    n = worker.layout_count(db, eps, force=force)
+    queued = worker.would_lay_out(db, eps, force=force)
+    n = len(queued)
+    by_hand = follow_style.changed_by_hand(db, [show.id])
     info = placement.show_info(db, show)
-    return {"episodes": n, "ai_requests": n if info["ai"] else 0, "model": info["model"], "skipped": worker.skipped_count(eps)}
+    return {"episodes": n, "ai_requests": n if info["ai"] else 0, "model": info["model"], "skipped": worker.skipped_count(eps),
+            "by_hand": sum(e.id in by_hand for e in queued)}
 
 
 @router.get("/new-episodes")
@@ -108,7 +112,7 @@ class SkipBody(BaseModel):
 @router.put("/shows/{show_id}/skip")
 def skip_show(show_id: int, body: SkipBody, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Skip (or stop skipping) a show or one season: its episodes are left out of new-episode layouts,
-    Lay out all, Redo all and style re-layouts. Cards already made, in Plex too, are left as they are."""
+    Lay out all, Lay out all again and style re-layouts. Cards already made, in Plex too, are left as they are."""
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")

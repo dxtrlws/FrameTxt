@@ -36,6 +36,10 @@ _Avoid_: AURA card, MediUX card, custom card
 What one server really displays for an episode now. It is a fact about each server on its own, so two servers can be showing different cards.
 _Avoid_: Synced, applied
 
+**Laid out**:
+A show where at least one episode has a card: **FrameTxt's card**, or the **artist's card** where the **main server** is **showing** it. It can still have episodes with no card.
+_Avoid_: Done, complete
+
 **Covered**:
 An episode whose **main server** is **showing** the **artist's card**, where nobody **picked** or worked on **FrameTxt's card**. What an **other server** is showing doesn't change it.
 _Avoid_: Artist episode, taken over
