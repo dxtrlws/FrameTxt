@@ -1,5 +1,8 @@
 """The check that a route which looks at the servers and then writes about them starts with `db.write_alone` (conftest runs
-it in every test). Without it, Make main can change which server is the main one in between. Only what some test reaches."""
+it in every test). Without it, Make main can change which server is the main one in between.
+
+It sees changing routes (not GETs) that some test takes as far as the write, in one transaction, on the tables in `_writes`.
+It doesn't see a server read in one transaction and used in the next, or a write to another table, such as a card or a job."""
 
 import re
 from contextlib import contextmanager
@@ -10,7 +13,7 @@ MAY = {
     "app.api_kometa.put_kometa": "only asks whether any server is a Plex, the main one or not",
 }
 
-_reads = re.compile(r"\b(?:FROM|JOIN) media_server\b")
+_reads = re.compile(r"\b(?:FROM|JOIN) (?:\w+, )*media_server\b")
 _writes = re.compile(r"\s*(?:INSERT INTO|UPDATE|DELETE FROM) (?:media_server|library|episode_link|setting)\b")
 _request: ContextVar[dict | None] = ContextVar("request", default=None)  # the changing request under way, in its thread too
 
@@ -48,15 +51,18 @@ def watch():
         request, seen = _request.get(), conn.info
         if request is None:
             return
-        if statement.startswith("BEGIN IMMEDIATE"):
-            seen["alone"] = True
-        elif seen.get("alone"):
+        if seen.get("alone"):
             return
-        elif _writes.match(statement):
-            route = request.get("endpoint")
-            name = f"{route.__module__}.{route.__name__}" if route else request["path"]
-            if seen.get("looked") and name not in MAY:
-                caught.add(name)
+        begins = statement.startswith("BEGIN IMMEDIATE")
+        if seen.get("looked"):
+            # Beginning now is too late: what was read may not be true any more (`write_alone_afresh` lets go of it first)
+            if begins or _writes.match(statement):
+                route = request.get("endpoint")
+                name = f"{route.__module__}.{route.__name__}" if route else request["path"]
+                if name not in MAY:
+                    caught.add(name)
+        elif begins:
+            seen["alone"] = True
         elif _reads.search(statement):
             seen["looked"] = True
 

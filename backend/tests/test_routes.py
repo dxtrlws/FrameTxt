@@ -174,6 +174,12 @@ def test_a_route_that_looks_at_the_servers_first_is_caught(roles_stay_put):
         servers.current_server(db)
         settings_store.put(db, "x", "1")
 
+    @app.post("/api/late")
+    def alone_too_late(db=Depends(get_db)):
+        server = servers.current_server(db)
+        write_alone(db)
+        settings_store.put(db, "x", str(server))
+
     @app.post("/api/alone")
     def alone(db=Depends(get_db)):
         write_alone(db)
@@ -190,8 +196,9 @@ def test_a_route_that_looks_at_the_servers_first_is_caught(roles_stay_put):
     for path in ("/api/alone", "/api/afresh"):
         assert client.post(path).status_code == 200
     assert roles_stay_put == set()
-    assert client.post("/api/first").status_code == 200
-    assert roles_stay_put == {f"{__name__}.looks_first"}
+    for path in ("/api/first", "/api/late"):
+        assert client.post(path).status_code == 200
+    assert roles_stay_put == {f"{__name__}.looks_first", f"{__name__}.alone_too_late"}
     roles_stay_put.clear()
 
 
