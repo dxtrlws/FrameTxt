@@ -16,6 +16,7 @@ from .base import (
     Picture,
     ShowInfo,
     WebhookEvent,
+    webhook_server,
 )
 
 log = logging.getLogger("frametxt.servers.plex")
@@ -42,7 +43,8 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
     """A Plex webhook's JSON payload (Plex Pass): `event` and `Metadata`."""
     event = str(data.get("event") or "")
     meta = data.get("Metadata") or {}
-    return WebhookEvent("plex", event, _webhook_about(meta), event in WEBHOOK_ADDED and meta.get("type") in WEBHOOK_TYPES)
+    added = event in WEBHOOK_ADDED and meta.get("type") in WEBHOOK_TYPES
+    return WebhookEvent("plex", event, _webhook_about(meta), added, webhook_server(data.get("Server"), "uuid"))
 
 
 class PlexServerClient:

@@ -59,7 +59,7 @@ export function Logo({ size = 22 }: { size?: number }) {
 }
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost";
+  variant?: "primary" | "secondary" | "ghost" | "danger";
   busy?: boolean;
 };
 
@@ -72,6 +72,7 @@ export function Button({ variant = "secondary", busy, className, children, disab
         "inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         variant === "primary" && "bg-accent font-bold text-on-accent hover:brightness-90",
         variant === "secondary" && "bg-raised text-text hover:bg-hover",
+        variant === "danger" && "bg-failed/15 text-failed hover:bg-failed/25",
         variant === "ghost" && "text-muted hover:text-text",
         className,
       )}
@@ -83,7 +84,7 @@ export function Button({ variant = "secondary", busy, className, children, disab
 }
 
 /** A centred window. Escape and a click outside close it unless `busy`. */
-export function Dialog({ title, onClose, busy, children, buttons }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode; buttons: ReactNode }) {
+export function Dialog({ title, icon, onClose, busy, children, buttons }: { title: string; icon?: ReactNode; onClose: () => void; busy?: boolean; children: ReactNode; buttons: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
     window.addEventListener("keydown", onKey);
@@ -98,7 +99,10 @@ export function Dialog({ title, onClose, busy, children, buttons }: { title: str
         className="flex max-h-full w-[560px] max-w-full flex-col gap-4 overflow-y-auto rounded-2xl border border-line bg-surface p-7 shadow-[0_24px_64px_rgba(0,0,0,0.5)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className="font-display text-[26px] leading-8 font-extrabold tracking-[-0.02em]">{title}</h2>
+        <div className="flex items-center gap-3.5">
+          {icon}
+          <h2 className="min-w-0 font-display text-[26px] leading-8 font-extrabold tracking-[-0.02em]">{title}</h2>
+        </div>
         {children}
         <div className="flex flex-wrap items-center justify-end gap-3 pt-2">{buttons}</div>
       </div>

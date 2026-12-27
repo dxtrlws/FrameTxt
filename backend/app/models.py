@@ -56,29 +56,42 @@ class MediaServer(Base):
     """A connected media server. Was `plex_server` until migration 0008.
 
     One is the `main` server: its libraries make up the Library, its posters and stills are used, and its sent
-    state is on `episode` / `card`. Others (`extra`, migration 0009) get every card too; they have no libraries
-    here, and their episodes are matched to the main server's in `episode_link`."""
+    state is on `episode` / `card`. Others (`extra`, migration 0009) get every card too; their libraries are listed
+    without shows, and their episodes are matched to the main server's in `episode_link`."""
 
     __tablename__ = "media_server"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(20), default="plex", server_default="plex", nullable=False)  # servers.KINDS
     role: Mapped[str] = mapped_column(String(10), default="main", server_default="main", nullable=False)  # main / extra
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)  # what it's called here
+    own_name: Mapped[str | None] = mapped_column(String(200))  # what it calls itself, when the owner gave it another name
     base_url: Mapped[str] = mapped_column(String(500), nullable=False)
     token: Mapped[str] = mapped_column(Text, nullable=False)  # encrypted
     server_uid: Mapped[str | None] = mapped_column(String(100))  # the server's own id (Plex: machine identifier)
     version: Mapped[str | None] = mapped_column(String(50))
+    media_path: Mapped[str | None] = mapped_column(String(500))  # where it has the folder that's mounted at /media here
+    # Another server's: "needed" while its library mapping waits for the owner to look at it (nothing is sent there until
+    # then), "done" once they have, until the next sync has read it (that one sends nothing there by itself), else "".
+    mapping_check: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     libraries: Mapped[list[Library]] = relationship(back_populates="server", cascade="all, delete-orphan", passive_deletes=True)
 
-    # Not stored: what connecting this server kept from the one it replaced (servers.save_server).
-    switched = None
+    @property
+    def held(self) -> bool:
+        """Nothing is sent there until its library mapping is checked."""
+        return self.role != "main" and self.mapping_check == "needed"
 
 
 class Library(Base):
+    """A TV library on a media server. Only the main server's have shows here (`shows`); of another server's, the last
+    sync's count is kept (`shows_there`). Anything that means "the libraries" has to ask for the main server's.
+
+    Another server's library gets the cards of one of the main server's (`source_id`), or of any of them (None). When
+    that one is gone it gets nothing until the owner chooses again (`source_lost`). `enabled` is off: nothing is sent there."""
+
     __tablename__ = "library"
     __table_args__ = (UniqueConstraint("server_id", "remote_key", name="uq_library_server_key"),)
 
@@ -89,6 +102,9 @@ class Library(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     auto_apply: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     spoiler_safe: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    shows_there: Mapped[int | None] = mapped_column(Integer)  # another server's: None until a sync has read it
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("library.id", ondelete="SET NULL"))
+    source_lost: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     server: Mapped[MediaServer] = relationship(back_populates="libraries")
     shows: Mapped[list[Show]] = relationship(back_populates="library", cascade="all, delete-orphan", passive_deletes=True)
@@ -154,6 +170,9 @@ class Episode(Base):
     # That original was an app's upload, so it likely has a title on it (None: not known). Asked when it's backed up:
     # after Restore the server says "upload" for any original.
     original_uploaded: Mapped[bool | None] = mapped_column(Boolean)
+    # "Keep theirs" was chosen here while this was another server (`episode_link.state` "kept"), and nothing was sent since:
+    # so it's still kept when it's another server again.
+    keeps_theirs: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     # The card saved next to the video for other media servers ("<video>-thumb.jpg", local_thumbs.py):
     # the file FrameTxt wrote (container path and its SHA-256), a byte-for-byte copy of a file that
     # was there before (put back on Restore), and the last problem saving or removing it.
@@ -246,6 +265,9 @@ class EpisodeLink(Base):
     judged_image: Mapped[str | None] = mapped_column(String(250))
     # The original kept is the artist's card (FrameTxt's was sent over it by hand). None: AURA couldn't be asked then.
     in_original: Mapped[bool | None] = mapped_column(Boolean, default=False, server_default=false())
+    # Its library there is turned off, or gets another library's cards now (`links.settle_off`): nothing is sent or
+    # checked, but a card that's there can still be restored.
+    off: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     server: Mapped[MediaServer] = relationship()
 
@@ -281,6 +303,9 @@ class Still(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
+ANOTHER_CARD = 0  # in `Card.applied_version_id`
+
+
 class Theme(Base):
     __tablename__ = "theme"
 
@@ -307,6 +332,7 @@ class Card(Base):
     # artist (FrameTxt's card is kept while an artist's card from AURA is on the server)
     status: Mapped[str] = mapped_column(String(20), default="none", nullable=False, index=True)
     current_version_id: Mapped[int | None] = mapped_column(Integer)
+    # 0 (`ANOTHER_CARD`): the server shows another of FrameTxt's cards for this episode, so it needs sending.
     applied_version_id: Mapped[int | None] = mapped_column(Integer)
     applied_at: Mapped[datetime | None] = mapped_column(DateTime)
     # The thumbnail path Plex gave the upload; if Plex later shows another one, something changed it.

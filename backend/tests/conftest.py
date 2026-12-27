@@ -87,7 +87,7 @@ def no_docker_desktop_lookup(monkeypatch):
 def signed_in_everywhere(monkeypatch, request):
     """Most tests are about cards, not signing in: the sign-in guard is off for them.
     The ones that are about it, or ask for the password, leave it on."""
-    if request.module.__name__.endswith(("test_auth", "test_backups_data", "test_oidc", "test_password_asked")):
+    if request.module.__name__.endswith(("test_auth", "test_backups_data", "test_oidc", "test_password_asked", "test_server_edit", "test_make_main")):
         yield
         return
     try:

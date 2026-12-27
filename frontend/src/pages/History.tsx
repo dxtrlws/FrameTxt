@@ -35,7 +35,7 @@ const KINDS = [
   { value: "sync", label: "Syncs" },
 ];
 
-/** "Overlay off, FrameTxt on": the labels a send or restore changed (Settings → Media server → Kometa and labels). */
+/** "Overlay off, FrameTxt on": the labels a send or restore changed (Settings → Media servers → Kometa and labels). */
 function labelsNote(d: Record<string, any>): string | null {
   const off = (d.labels_removed as string[] | undefined) ?? [];
   const on = (d.labels_added as string[] | undefined) ?? [];
@@ -68,6 +68,13 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: `Updated connection to ${d.name}`, note: d.url };
     case "server_replaced":
       return { title: `Switched server from ${d.old} to ${d.new}` };
+    case "main_server_changed":
+      return {
+        title: `Made ${d.new} the main server instead of ${d.old}`,
+        note: [`${fmt(d.kept_cards)} ${d.kept_cards === 1 ? "card" : "cards"} kept`, d.to_send ? `${d.to_send} to send` : null, d.lost_cards ? `${d.lost_cards} deleted${d.lost_shows?.length ? ` (${d.lost_shows.join(", ")})` : ""}` : null]
+          .filter(Boolean)
+          .join(" · "),
+      };
     case "signed_in":
       if (e.entity_type === "plex_account") return { title: "Signed in with Plex" };
       return { title: d.new ? "Signed in from a new browser" : "Signed in", note: [d.browser, d.ip].filter(Boolean).join(" · ") || undefined };
@@ -99,6 +106,15 @@ function describe(e: EventRow): { title: string; note?: string } {
         title: `Changed ${d.title}`,
         note: d.enabled === true ? "Switched on" : d.enabled === false ? "Switched off" : undefined,
       };
+    case "library_mapping_changed":
+      return {
+        title: `Changed ${d.title} on ${d.server}`,
+        note: d.enabled === false ? "Gets no cards" : `Gets cards from ${d.source ?? "any library"}`,
+      };
+    case "server_mapping_needs_check":
+      return { title: `Check ${d.name}'s library mapping`, note: "Nothing is sent there until you do." };
+    case "server_mapping_checked":
+      return { title: `Checked ${d.name}'s library mapping` };
     case "library_removed_in_plex":
       return { title: `${d.title} no longer exists in ${server().label}` };
     case "card_laid_out":

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, type Connected, type JellyfinCheck, type LibraryInfo } from "../api";
+import { api, ApiError, type AddingServer, type Connected, type JellyfinCheck, type LibraryInfo } from "../api";
 import { Button, cx } from "../ui";
-import { StepHead, type AskReplace, type ConnectWith } from "./Setup";
+import { StepHead } from "./Setup";
 import { inputClass, PasswordInput } from "./SignIn";
+
+/** The main server is connected; another one isn't saved yet (`onHeld`). */
+type SignedIn = (result: Connected | AddingServer) => Promise<void>;
 
 type Method = "quick" | "password" | "key";
 
@@ -32,23 +35,21 @@ function problem(e: unknown, method: Method, fallback: string, label: string): s
 /** Setup step 2 for Jellyfin or Emby: check the address, then sign in as an admin. FrameTxt keeps only the token. */
 export function JellyfinConnect({
   kind = "jellyfin",
-  extra = false,
-  connectWith,
-  askReplace,
-  onConnected,
+  onHeld,
+  onConnected = async () => undefined,
   onBack,
   setError,
 }: {
   kind?: ServerKind;
-  /** Add it as another server that gets every card (Settings → Media server), not the main one. */
-  extra?: boolean;
-  connectWith: ConnectWith;
-  askReplace: AskReplace;
-  onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
-  onBack: () => void;
+  /** Settings → Media servers → Add a server: it isn't the main one, and isn't saved yet once it's signed in to. */
+  onHeld?: (server: AddingServer) => Promise<void>;
+  onConnected?: (libs: LibraryInfo[]) => Promise<void>;
+  onBack?: () => void;
   setError: (e: string | null) => void;
 }) {
+  const extra = !!onHeld;
   const label = LABEL[kind];
+  const signedIn: SignedIn = async (r) => (onHeld ? onHeld(r as AddingServer) : onConnected((r as Connected).libraries));
   const methods = METHODS.filter((m) => ALLOWED[kind].includes(m.id));
   const [url, setUrl] = useState("http://");
   const [server, setServer] = useState<JellyfinCheck | null>(null);
@@ -87,7 +88,7 @@ export function JellyfinConnect({
         </StepHead>
       )}
 
-      <form onSubmit={check} className="flex flex-col gap-2.5 rounded-xl bg-raised/40 p-4">
+      <form onSubmit={check} className={cx("flex flex-col gap-2.5", !extra && "rounded-xl bg-raised/40 p-4")}>
         <label htmlFor="jf-url" className="text-xs text-muted">
           {label} address
         </label>
@@ -129,7 +130,7 @@ export function JellyfinConnect({
       </form>
 
       {server && (
-        <div className="flex flex-col gap-[18px] rounded-xl bg-raised/40 p-4">
+        <div className={cx("flex flex-col gap-[18px]", !extra && "rounded-xl bg-raised/40 p-4")}>
           <div
             role="tablist"
             aria-label="How to sign in"
@@ -158,20 +159,21 @@ export function JellyfinConnect({
               key={server.base_url}
               server={server}
               extra={extra}
-              askReplace={askReplace}
-              onConnected={onConnected}
+              onSignedIn={signedIn}
               usePassword={() => setMethod("password")}
               setError={setError}
             />
           )}
-          {method === "password" && <PasswordSignIn kind={kind} extra={extra} server={server} connectWith={connectWith} setError={setError} />}
-          {method === "key" && <ApiKeySignIn kind={kind} extra={extra} server={server} connectWith={connectWith} setError={setError} />}
+          {method === "password" && <PasswordSignIn kind={kind} extra={extra} server={server} onSignedIn={signedIn} setError={setError} />}
+          {method === "key" && <ApiKeySignIn kind={kind} extra={extra} server={server} onSignedIn={signedIn} setError={setError} />}
         </div>
       )}
 
-      <button className="self-start text-sm text-muted hover:text-text" onClick={onBack}>
-        {extra ? "← Back" : "← Choose another server"}
-      </button>
+      {onBack && (
+        <button className="self-start text-sm text-muted hover:text-text" onClick={onBack}>
+          ← Choose another server
+        </button>
+      )}
     </>
   );
 }
@@ -179,21 +181,18 @@ export function JellyfinConnect({
 function QuickConnect({
   server,
   extra,
-  askReplace,
-  onConnected,
+  onSignedIn,
   usePassword,
   setError,
 }: {
   server: JellyfinCheck;
   extra: boolean;
-  askReplace: AskReplace;
-  onConnected: (libs: LibraryInfo[], switched?: Connected["switched"]) => Promise<void>;
+  onSignedIn: SignedIn;
   usePassword: () => void;
   setError: (e: string | null) => void;
 }) {
   const [code, setCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const replace = useRef(false);
   // Each code gets its own number; a newer code (or leaving the page) stops the older one's waiting.
   const round = useRef(0);
 
@@ -220,11 +219,6 @@ function QuickConnect({
 
   const start = async () => {
     setError(null);
-    // Ask before the code: once Jellyfin approves it, the sign-in can't wait for an answer.
-    if (server.replacing && !replace.current && !extra) {
-      if (!(await askReplace(server.replacing, "Jellyfin"))) return;
-      replace.current = true;
-    }
     const mine = ++round.current;
     setBusy(true);
     setCode(null);
@@ -237,16 +231,15 @@ function QuickConnect({
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 2000));
         if (round.current !== mine) return;
-        const res = await api.post<{ authorized: boolean } & Partial<Connected>>("/api/servers/jellyfin/quick-connect/finish", {
+        const res = await api.post<{ authorized: boolean } & Partial<Connected | AddingServer>>("/api/servers/jellyfin/quick-connect/finish", {
           base_url: server.base_url,
           secret: started.secret,
-          replace: replace.current,
           extra,
         });
-        if (round.current !== mine) return;
-        if (res.authorized && (res.libraries || extra)) {
+        if (round.current !== mine && !(extra && res.authorized)) return;
+        if (res.authorized) {
           round.current++;
-          await onConnected(res.libraries ?? [], res.switched);
+          await onSignedIn(res as Connected | AddingServer); // another server also after leaving: it's dropped there
           return;
         }
       }
@@ -320,13 +313,13 @@ function PasswordSignIn({
   kind,
   extra,
   server,
-  connectWith,
+  onSignedIn,
   setError,
 }: {
   kind: ServerKind;
   extra: boolean;
   server: JellyfinCheck;
-  connectWith: ConnectWith;
+  onSignedIn: SignedIn;
   setError: (e: string | null) => void;
 }) {
   const [username, setUsername] = useState("");
@@ -338,9 +331,7 @@ function PasswordSignIn({
     setBusy(true);
     setError(null);
     try {
-      await connectWith(LABEL[kind], (replace) =>
-        api.post<Connected>(`/api/servers/${kind}/password`, { base_url: server.base_url, username: username.trim(), password, replace, extra }),
-      );
+      await onSignedIn(await api.post<Connected | AddingServer>(`/api/servers/${kind}/password`, { base_url: server.base_url, username: username.trim(), password, extra }));
     } catch (err) {
       setError(problem(err, "password", "Couldn't sign in.", LABEL[kind]));
     }
@@ -380,13 +371,13 @@ function ApiKeySignIn({
   kind,
   extra,
   server,
-  connectWith,
+  onSignedIn,
   setError,
 }: {
   kind: ServerKind;
   extra: boolean;
   server: JellyfinCheck;
-  connectWith: ConnectWith;
+  onSignedIn: SignedIn;
   setError: (e: string | null) => void;
 }) {
   const [key, setKey] = useState("");
@@ -397,9 +388,7 @@ function ApiKeySignIn({
     setBusy(true);
     setError(null);
     try {
-      await connectWith(LABEL[kind], (replace) =>
-        api.post<Connected>(`/api/servers/${kind}/api-key`, { base_url: server.base_url, api_key: key.trim(), replace, extra }),
-      );
+      await onSignedIn(await api.post<Connected | AddingServer>(`/api/servers/${kind}/api-key`, { base_url: server.base_url, api_key: key.trim(), extra }));
     } catch (err) {
       setError(problem(err, "key", "Couldn't connect.", LABEL[kind]));
     }

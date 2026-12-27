@@ -30,10 +30,11 @@ from .ai.providers import (
     same_address,
 )
 from .config import get_settings
-from .db import get_db, write_alone_afresh
+from .db import get_db, write_alone, write_alone_afresh
 from .fonts import get_registry
 from .imaging.faces import get_detector
 from .models import AIModel, Episode, Job, Library, Show
+from .servers import finish
 from .tmdb import TMDB, TMDBError
 
 router = APIRouter(prefix="/api")
@@ -60,7 +61,7 @@ def capabilities(db: Session) -> dict[str, Any]:
         ),
         "face_detection": get_detector() is not None,
         "media_folder": settings.media_dir.is_dir() and any(settings.media_dir.iterdir()),
-        "media_prefix": settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
+        "media_prefix": servers.media_path(db),
         "ffmpeg": media.tools_available(),
         "fonts": len(get_registry().names()),
         "placement": placement.global_mode(db),  # the default for every show: "rules" or "ai"
@@ -298,7 +299,7 @@ class MediaBody(BaseModel):
 
 def _media_out(db: Session) -> dict[str, Any]:
     settings = get_settings()
-    prefix = settings_store.get(db, settings_store.MEDIA_PREFIX_KEY)
+    prefix = servers.media_path(db)
     sample = db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(1)).first()
     mapped = (media.locate(sample, prefix, settings.media_dir) or media.map_path(sample, prefix, settings.media_dir)) if sample else None
     return {
@@ -343,18 +344,21 @@ def get_media(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 @router.put("/settings/media")
 def put_media(body: MediaBody, db: Session = Depends(get_db)) -> dict[str, Any]:
-    settings_store.put(db, settings_store.MEDIA_PREFIX_KEY, (body.plex_prefix or "").strip() or None)
+    write_alone(db)
+    servers.set_media_path(db, body.plex_prefix)
     settings_store.put(db, settings_store.FRAMES_KEY, "1" if body.frames else "0")
     if not body.frames and settings_store.get(db, settings_store.STILLS_PREFER_KEY) == "frame":
         # Frame grabs off: video frames can't be what's tried first any more.
         settings_store.put(db, settings_store.STILLS_PREFER_KEY, "tmdb")
     events.log(db, "settings", "media_settings_saved", prefix=body.plex_prefix, frames=body.frames)
+    finish.look_for_videos(db)
     return _media_out(db)
 
 
 @router.post("/settings/media/detect")
 def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
-    settings = get_settings()
+    settings, main = get_settings(), servers.current_server(db)
+    asked = main.id if main is not None else None
     paths = list(db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(25)))
     if not paths:
         raise HTTPException(409, "Sync first so FrameTxt knows where your episodes are")
@@ -364,8 +368,13 @@ def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
             404,
             f"None of your episode files were found under {settings.media_dir}. Check the /media volume in docker-compose.yml.",
         )
-    settings_store.put(db, settings_store.MEDIA_PREFIX_KEY, prefix)
+    write_alone_afresh(db)
+    main = servers.current_server(db)
+    if (main.id if main is not None else None) != asked:
+        raise HTTPException(409, "Your main media server just changed. Try again.")
+    servers.set_media_path(db, prefix)
     events.log(db, "settings", "media_prefix_detected", prefix=prefix)
+    finish.look_for_videos(db)
     return _media_out(db)
 
 
@@ -419,7 +428,7 @@ class LocalThumbsBody(BaseModel):
 def _local_out(db: Session) -> dict[str, Any]:
     settings = get_settings()
     root = settings.media_dir
-    prefix = settings_store.get(db, settings_store.MEDIA_PREFIX_KEY)
+    prefix = servers.media_path(db)
     sample = db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(1)).first()
     video = media.locate(sample, prefix, root) if sample else None
     job = local_thumbs.running_job(db)

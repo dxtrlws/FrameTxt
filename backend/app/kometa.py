@@ -1,4 +1,4 @@
-"""Settings → Media server → Kometa and labels: change Plex labels when a card is sent (docs/Kometa-Plan.md).
+"""Settings → Media servers → Kometa and labels: change Plex labels when a card is sent (docs/Kometa-Plan.md).
 
 Kometa decides whether it has already drawn on an item by its `Overlay` label. When a card is sent with
 that label still on, Kometa can put its own picture back over the card. So, when this is on, each send

@@ -55,6 +55,12 @@ class WebhookEvent:
     event: str  # the server's own name for it, shown in Settings ("library.new", "ItemAdded")
     about: str  # e.g. "Harbor Lights S01 · E04 Riptide"
     added: bool
+    server_uid: str | None = None  # which server it was, when the call says
+
+
+def webhook_server(said: Any, key: str) -> str | None:
+    """The id in the part of a webhook call that says which server it's from."""
+    return str(said[key]) if isinstance(said, dict) and said.get(key) else None
 
 
 @dataclass(frozen=True)

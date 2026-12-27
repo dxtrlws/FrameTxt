@@ -31,16 +31,29 @@ What they share is in `~/.config/frametxt-testenv/`, outside the repo (`TESTENV_
 |---|---|
 | `.env` | Settings, keys, and your own servers' addresses. `.env.example` says what can be in it |
 | `data/` | The test Tofa's API key, and an original picture while a check on your own servers runs |
-| `media/` | The sample videos (about 90 MB) |
+| `media/` | The sample videos (about 125 MB) |
 
 The first run makes it, and takes over the `.env`, Tofa key and videos from the main checkout's `testenv/` if they're there.
+
+## The libraries
+
+Every server has the same two, to try mapping libraries between servers with:
+
+| Library | Folder | Shows |
+|---|---|---|
+| TV | `/media/TV` | Harbor Lights (3 episodes), Copper Canyon (2) |
+| TV 4K | `/media/TV 4K` | Copper Canyon (2), as separate items. Only 4K by name: the videos are as small as the others |
+
+`up` adds the ones a server hasn't got, also to servers set up before there was a TV 4K. Every check but `swap` only uses TV.
 
 ## What a check does
 
 For each server it connects, syncs, lays out a card, approves and sends it, and compares the picture the server
 shows with the card. Then it syncs again (the card must still count as sent), replaces the picture as another app would
 (the card must go back to Review), and restores (the first picture must be back). Last, `together` connects one main
-server with the rest as other servers, sends one card to all of them and restores it.
+server with the rest as other servers, sends one card to all of them and restores it. And `swap` maps TV and TV 4K on every
+server, sends a different card to each, makes every server with a TV 4K the main one in turn (no picture may change by that),
+and restores them all.
 
 It uses its own empty FrameTxt, so the one in your browser stays as it is. If a check fails, FrameTxt's log is in
 `testenv/data/logs/`. A server that isn't running or ready says `SKIPPED`, which is not a pass. One you ask for by name has to
@@ -144,9 +157,12 @@ Tofa has to be claimed with a tofa.tv account, once for all worktrees:
 testenv/servers.sh claim-tofa    # prints a link: open it, sign in and approve
 ```
 
-It then adds the TV library and makes an API key ("Metadata and artwork edits" access), saved in the shared folder as
+It then adds both libraries and makes an API key ("Metadata and artwork edits" access), saved in the shared folder as
 `data/tofa.key`. That's also the key to give FrameTxt when you connect Tofa by hand. To use a key you made yourself (Tofa:
 Settings → API → API keys), put it in the shared `.env` as `TOFA_API_KEY`.
+
+That key can't add libraries. If your Tofa was claimed before there was a TV 4K, `up` says what to add by hand in Tofa. Until
+then everything else works, and `swap` uses Tofa only as another server.
 
 Each claim adds a server to your Tofa account, so nothing else claims it or deletes the claim: `reset` keeps it. To claim it
 again, run `testenv/servers.sh forget-tofa` and remove the old server from your account.

@@ -56,9 +56,12 @@ function otherState(o: CardOnServer, ep: EpisodeRow): "covered" | "missing" | "u
 
 function otherPill(o: CardOnServer, ep: EpisodeRow): Pill {
   const ready = onMain(ep); // otherwise it goes there when it's sent to the main server
-  const tag = o.copies === 2 ? "TV · 4K" : o.copies > 2 ? `${o.copies} copies` : undefined;
+  const tag = o.copies > 1 ? `${o.copies} copies` : undefined;
   const base = { key: String(o.server_id), name: o.name, tag };
   const state = otherState(o, ep);
+  // Nothing goes there until its library mapping is checked, so there's nothing to fix from here
+  if (o.held && (state === "unsent" || state === "old" || state === "failed")) return { ...base, tone: "unsent", words: "waits for its mapping", fix: false };
+  if (o.off) return { ...base, tone: "kept", words: "not updated there", fix: false };
   // The main server shows the artist's card and this one still has FrameTxt's: say whose it is
   if (ep.main?.state === "artist" && (state === "sent" || state === "old")) return { ...base, tone: "sent", words: "FrameTxt's card", fix: false };
   // Only an artist's card: there's nothing of FrameTxt's to send, so say what the server shows
@@ -353,7 +356,7 @@ function OtherPanel({ ep, o, showFound, onDone }: { ep: EpisodeRow; o: CardOnSer
             : `Something on ${name} replaced the card, probably a metadata refresh.`}
         </Words>
         <Buttons error={error}>
-          <button type="button" className={MAIN_BTN} disabled={!!busy || !onMain(ep)} onClick={sendHere("send", `Sending it to ${name} again.`)}>
+          <button type="button" className={MAIN_BTN} disabled={!!busy || o.held || !onMain(ep)} onClick={sendHere("send", `Sending it to ${name} again.`)}>
             {busy === "send" && <Spinner />} Send ours again
           </button>
           <button
@@ -370,6 +373,7 @@ function OtherPanel({ ep, o, showFound, onDone }: { ep: EpisodeRow; o: CardOnSer
             Keep theirs
           </button>
         </Buttons>
+        {o.held && <Note>To send ours again, check {name}'s library mapping in Settings first.</Note>}
         <Note>
           Keep theirs: FrameTxt stops checking and sending this episode to {name}, and the pill turns grey. Send ours again undoes it.
         </Note>
@@ -380,11 +384,12 @@ function OtherPanel({ ep, o, showFound, onDone }: { ep: EpisodeRow; o: CardOnSer
       <Panel title={`Keeping ${name}'s picture`}>
         <Words>FrameTxt doesn't check or send this episode to {name}.</Words>
         <Buttons error={error}>
-          <button type="button" className={MAIN_BTN} disabled={!!busy || !onMain(ep)} onClick={sendHere("send", `Sending it to ${name} again.`, true)}>
+          <button type="button" className={MAIN_BTN} disabled={!!busy || o.held || !onMain(ep)} onClick={sendHere("send", `Sending it to ${name} again.`, true)}>
             {busy === "send" && <Spinner />} Send ours again
           </button>
         </Buttons>
         {!onMain(ep) && <Note>Send it to {label} first.</Note>}
+        {o.held && <Note>Check {name}'s library mapping in Settings first.</Note>}
       </Panel>
     );
   if (state === "failed")
@@ -438,7 +443,7 @@ export function ServerBoxes({ episodes, servers, showId, showTitle, onDone }: { 
       let why: string | null = null;
       for (const ep of carded) {
         const o = ep.others?.find((x) => x.server_id === s.server_id);
-        if (!o) continue;
+        if (!o || o.off || o.held) continue;
         const st = otherState(o, ep);
         if (st === "missing") missing += 1;
         if (!onMain(ep)) continue;

@@ -6,20 +6,33 @@ import type { CardDoc } from "./card/doc";
 export class ApiError extends Error {
   status: number;
   kind?: string;
-  /** Set on a 409 from a connect route: the connected server that connecting would replace. */
-  replacing?: Replacing;
-  constructor(status: number, message: string, kind?: string, replacing?: Replacing) {
+  /** Set on a 409 from saving a server's libraries: how many cards there it replaces, to agree to. */
+  replaces?: number;
+  /** Set on a 409 from making a server the main one: what would happen now, to agree to again. */
+  plan?: MainPlan;
+  constructor(status: number, message: string, kind?: string) {
     super(message);
     this.status = status;
     this.kind = kind;
-    this.replacing = replacing;
   }
 }
 
-/** What connecting another server would replace. `keep` (once the new server has been read): cards of shows
- * found on it are kept and need sending again; the rest are deleted. */
-export type Replacing = { name: string; kind: string; label: string; cards: number; sent: number; keep?: SwitchKeep };
-export type SwitchKeep = { cards: number; shows: number; lost_cards: number; lost_shows: string[]; lost_show_count: number };
+/** What making another server the main one would do with FrameTxt's cards: how many are kept (`there`: on it already and
+ * stay sent) and deleted. `missing`: shows it doesn't have. `fewer`: shows it has fewer copies of than there are cards for.
+ * `left`: cards in its libraries that are off, which FrameTxt forgets. */
+export type MainPlan = {
+  kept: number;
+  there: number;
+  to_send: number;
+  deleted: number;
+  left: number;
+  missing: string[];
+  fewer: string[];
+  /** Which cards the numbers are about. */
+  digest: string;
+  /** Which server it's about: an id can be another one's once it's removed. */
+  added_at: string;
+};
 
 /** Every request carries this header; FrameTxt refuses changes without it (another site can't add it). */
 export const FRAMETXT_HEADER = { "X-FrameTxt": "1" };
@@ -48,7 +61,10 @@ async function send(method: string, url: string, body?: unknown): Promise<{ resp
     checkSignedIn(resp, data);
     const d = data.detail;
     const detail = typeof d === "string" ? d : typeof d?.message === "string" ? d.message : `Request failed (${resp.status})`;
-    throw new ApiError(resp.status, detail, data.kind, d && typeof d === "object" && d.replacing ? (d.replacing as Replacing) : undefined);
+    const error = new ApiError(resp.status, detail, data.kind);
+    if (typeof d?.replaces === "number") error.replaces = d.replaces;
+    if (d?.plan) error.plan = d.plan as MainPlan;
+    throw error;
   }
   return { resp, text };
 }
@@ -129,7 +145,10 @@ export type Status = {
   version: string;
   server: { kind: string; label: string; can_lock: boolean; name: string; base_url: string; version: string | null; last_sync_at: string | null } | null;
   /** The other servers that get every card too. */
-  extras: { id: number; kind: string; label: string; name: string }[];
+  /** Something is left to do after another server was made the main one. */
+  finish_switching: boolean;
+  /** `held`: nothing is sent there until its library mapping is checked. */
+  extras: { id: number; kind: string; label: string; name: string; held: boolean }[];
   libraries_total: number;
   libraries_enabled: number;
   setup_complete: boolean;
@@ -159,6 +178,29 @@ export type LibraryInfo = {
   show_count: number;
 };
 
+/** A library in a server's list. How many shows another server's has is known after its first sync. */
+export type ServerLibrary = {
+  id: number;
+  title: string;
+  enabled: boolean;
+  show_count: number | null;
+  /** Another server's: the main server's library it gets cards from (null: any of them). */
+  source_id?: number | null;
+  /** The library it got cards from is gone: it gets nothing until another is chosen. */
+  source_lost?: boolean;
+  /** The main library that clearly goes with it, by the shows they share. */
+  suggested_id?: number | null;
+  /** How many of its shows each main library has too, by that library's id. */
+  matches?: Record<string, number>;
+};
+
+/** A server that was signed in to and isn't added yet. */
+export type AddingServer = {
+  adding: string;
+  server: { kind: string; label: string; name: string; base_url: string; version: string | null };
+  libraries: ServerLibrary[];
+};
+
 export type PlexServerResource = {
   name: string;
   machine_id: string;
@@ -173,7 +215,6 @@ export type JellyfinCheck = {
   name: string;
   version: string | null;
   quick_connect: boolean;
-  replacing: Replacing | null;
 };
 
 /** What a connect route gives back. */
@@ -184,8 +225,12 @@ export type CardOnServer = {
   name: string;
   kind: string;
   found: boolean;
-  copies: number; // items there with this episode (Tofa's TV and 4K copies are two)
+  copies: number; // items there with this episode (a show in two libraries has two)
   covered_by: string | null; // not found itself, but another copy's card goes there (that library's)
+  /** A card stayed there, but its library there doesn't get this one's cards any more. */
+  off: boolean;
+  /** Nothing is sent there until its library mapping is checked. */
+  held: boolean;
   state: "" | "sent" | "stale" | "taken_over" | "kept" | "artist" | "failed"; // artist: the artist's card shows there
   artist_there: boolean | null; // whether it shows the artist's card (null: not looked at yet, or it couldn't be told)
   artist_copies: number; // how many of `copies` show the artist's card
@@ -200,12 +245,29 @@ export type MediaServerRow = {
   kind: string;
   label: string;
   name: string;
+  /** What the server calls itself; `name` can be the owner's. */
+  own_name: string;
   base_url: string;
   version: string | null;
   can_lock: boolean;
   last_sync_at: string | null;
+  libraries: ServerLibrary[];
+  /** The main server's: where it has the folder that's mounted at /media here. */
+  media_path?: string | null;
+  /** Another server's: nothing is sent there until its library mapping is checked. */
+  held?: boolean;
   counts?: { episodes: number; sent: number; stale: number; taken_over: number; kept: number; artist: number; failed: number; failed_why: string | null; to_send: number };
   sync?: { at?: string; linked?: number; shows?: number; of_shows?: number; missing?: number; covered?: number; late?: number; error?: string };
+};
+
+/** What's left to do after another server was made the main one. `old`: the main server before. */
+export type FinishSwitching = {
+  old: string;
+  items: { id: "media" | "webhook" | "mappings"; done: boolean }[];
+  media_path: string | null;
+  /** Servers whose library mapping has to be checked, of all the others. */
+  to_check: string[];
+  others: number;
 };
 
 /** A show with cards that wasn't found on another server (or only some of its episodes), and why. */
@@ -222,7 +284,7 @@ export type MissingShow = {
 
 export type ShowThere = { id: string; title: string; year: number | null; library: string; tmdb_id: number | null };
 
-export type Connected = { libraries: LibraryInfo[]; switched?: (SwitchKeep & { to_send: number }) | null };
+export type Connected = { libraries: LibraryInfo[] };
 
 export type EpisodeRow = {
   id: number;
@@ -261,7 +323,7 @@ export type OnMainServer = {
 };
 
 /** Another server, on the show page: `show_found` is false when none of the show's episodes was found there. */
-export type ShowServer = { server_id: number; name: string; kind: string; show_found: boolean };
+export type ShowServer = { server_id: number; name: string; kind: string; held: boolean; show_found: boolean };
 
 /** A show's episodes by whose card they have (only with Settings → AURA on). */
 export type Coverage = { artist: number; frametxt: number; missing: number };
@@ -835,7 +897,7 @@ export type ChangelogEntry = { version: string; date: string | null; sections: C
 
 export type WhatsNew = { version: string; since: string | null; show: boolean; entries: ChangelogEntry[] };
 
-/** Settings → Media server → Kometa and labels (GET/PUT /api/kometa). */
+/** Settings → Media servers → Kometa and labels (GET/PUT /api/kometa). */
 export type KometaSettings = {
   on: boolean;
   mode: "on_top" | "skip";

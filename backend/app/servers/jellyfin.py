@@ -36,6 +36,7 @@ from .base import (
     ServerError,
     ShowInfo,
     WebhookEvent,
+    webhook_server,
 )
 
 PAGE_SIZE = 500
@@ -142,7 +143,7 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
         about = f"{series} {name}".strip()
     else:
         about = name or item_type
-    return WebhookEvent("jellyfin", event, about, event == WEBHOOK_ADDED and item_type in WEBHOOK_TYPES)
+    return WebhookEvent("jellyfin", event, about, event == WEBHOOK_ADDED and item_type in WEBHOOK_TYPES, webhook_server(data, "ServerId"))
 
 
 def _request(
@@ -228,6 +229,37 @@ def sign_in_with_password(
         json={"Username": username, "Pw": password}, product=product,
     )
     return _sign_in_result(resp, product)
+
+
+def try_password(base_url: str, client_id: str, username: str, password: str, timeout: float = 15.0, product: str = "Jellyfin") -> None:
+    """Whether this user can sign in and list libraries, without keeping the sign-in. As another device: Jellyfin signs
+    out the last sign-in from the same one, which is the one FrameTxt is using."""
+    session = _session(f"{client_id}-check")
+    resp = _request(
+        session, "POST", f"{base_url.rstrip('/')}/Users/AuthenticateByName", timeout=timeout,
+        json={"Username": username, "Pw": password}, product=product,
+    )
+    token = resp.json().get("AccessToken")
+    try:
+        _sign_in_result(resp, product)
+        JellyfinClient(base_url, token, f"{client_id}-check", timeout=timeout).tv_libraries()
+    finally:
+        if token:
+            sign_out(base_url, f"{client_id}-check", token, timeout, product)
+
+
+def sign_out(base_url: str, client_id: str, token: str, timeout: float = 15.0, product: str = "Jellyfin") -> None:
+    """End a sign-in that isn't kept."""
+    try:
+        _request(_session(client_id, token), "POST", f"{base_url.rstrip('/')}/Sessions/Logout", timeout=timeout, product=product)
+    except JellyfinError:
+        pass  # it stays on the server's list of devices, and the next sign-in replaces it
+
+
+def quick_connect_approved(base_url: str, client_id: str, secret: str, timeout: float = 15.0) -> bool:
+    """Whether the code was approved in Jellyfin, without using it up."""
+    url = f"{base_url.rstrip('/')}/QuickConnect/Connect"
+    return bool(_request(_session(client_id), "GET", url, timeout=timeout, params={"secret": secret}).json().get("Authenticated"))
 
 
 def quick_connect_enabled(base_url: str, client_id: str, timeout: float = 15.0) -> bool:

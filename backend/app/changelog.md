@@ -8,6 +8,25 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.5.0 · Dec 27, 2026
+
+### New
+- **Change a server without setting it up again.** Press **Edit** next to a server in Settings → Media servers to change
+  its name, address, sign-in and libraries. A new address or sign-in needs your FrameTxt password.
+- **Choose where each library gets its cards from.** Each library on your other servers can get cards from one of your
+  main server's libraries, also when their names differ. FrameTxt suggests which go together by the shows they share.
+  A library can also get no cards.
+- **Make another server the main one.** Open it and choose **Make main**. FrameTxt first says how many cards are kept,
+  need sending or are deleted. Both servers stay connected and keep their cards and originals. Afterwards, check each
+  other server's libraries and press **Looks right**: it gets no cards until you do.
+- **Server logos and libraries.** Settings → Media servers shows each server's logo and its own libraries.
+
+### Changed
+- **Change server is gone.** Add the new server next to the old one, then choose Make main.
+- **Library names don't decide anything.** When a show is in two of your main server's libraries, another server keeps the
+  card it has, or gets the one from the library that shares the most shows with its own. Before, it was the one without "4K"
+  in its name. Choose it yourself with Edit.
+
 ## 2.4.2 · Dec 26, 2026
 
 ### Fixed

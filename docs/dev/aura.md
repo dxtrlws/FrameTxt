@@ -42,6 +42,13 @@ as it was.
 - Episodes AURA has a card for are looked at where nothing was sent too, for the show page's badges (`artist_there`,
   `main_artist_state`). A long look says how far it is (`aura.show_progress`).
 
+## Libraries and making another server the main one
+
+AURA's sets name a library by its title on the server. A main library is found by its own name, or by one of a library mapped to
+it (`_library_names`), so they're still found after Make main when the names differ. A card for an
+episode AURA has one for only stays ready to send when the new main server shows one of FrameTxt's, or its picture was looked at
+and isn't the artist's (`swap._on_new_main`). The rest go to Review.
+
 ## Frontend
 
 - `artist.tsx`: shared bits. `SettingsAura.tsx`: the settings page.

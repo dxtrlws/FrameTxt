@@ -187,7 +187,7 @@ def still_sources(db, show, plex, tmdb_key: str | None) -> stills.StillSources:
     return stills.StillSources(
         plex=plex,
         tmdb=TMDB(tmdb_key) if tmdb_key else None,
-        plex_prefix=settings_store.get(db, settings_store.MEDIA_PREFIX_KEY),
+        plex_prefix=servers.media_path(db),
         media_root=get_settings().media_dir,
         spoiler_safe=bool(spoiler),
         frames_enabled=settings_store.get(db, settings_store.FRAMES_KEY, "1") == "1",

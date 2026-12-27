@@ -41,6 +41,7 @@ from .api_notify import router as notify_router
 from .api_oidc import router as oidc_router
 from .api_plex import router as plex_router
 from .api_schedules import router as schedules_router
+from .api_server_edit import router as server_edit_router
 from .api_servers import router as servers_router
 from .api_settings import router as settings_router
 from .api_storage import router as storage_router
@@ -114,6 +115,7 @@ app.include_router(plex_router)
 app.include_router(kometa_router)
 app.include_router(aura_router)
 app.include_router(servers_router)
+app.include_router(server_edit_router)
 app.include_router(webhook_router)
 app.include_router(storage_router)
 app.include_router(data_router)

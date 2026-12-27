@@ -60,7 +60,8 @@ def _arrived(info: EpisodeInfo, stamp: datetime) -> datetime | None:
 
 
 def upsert_library(
-    db: Session, library_id: int, shows: list[ShowInfo], episodes: list[EpisodeInfo], stamp: datetime, counts: SyncCounts
+    db: Session, library_id: int, shows: list[ShowInfo], episodes: list[EpisodeInfo], stamp: datetime, counts: SyncCounts, *,
+    first: bool = False,
 ) -> None:
     """Write one library's shows and episodes. Pure DB work, so it can be tested without Plex."""
     show_keys = [s.remote_id for s in shows]
@@ -91,7 +92,7 @@ def upsert_library(
     # When each episode arrived (Library: New this week): the server's own "added" date when it gives one,
     # filled in for episodes from before 2.0.1 too. Without one, a later sync's find time; a library's
     # first sync finds every episode, so none of those count as new.
-    known = db.scalar(select(Episode.id).join(Show, Show.id == Episode.show_id).where(Show.library_id == library_id).limit(1))
+    known = None if first else db.scalar(select(Episode.id).join(Show, Show.id == Episode.show_id).where(Show.library_id == library_id).limit(1))
     ep_keys = [e.remote_id for e in episodes]
     eps: dict[str, Episode] = {}
     for chunk in _chunks(ep_keys):
@@ -133,7 +134,8 @@ def upsert_library(
     db.flush()
     waiting = waiting_ids(db, seen)
     counts.waiting_titles += sum(1 for row in seen if row.id in waiting)
-    counts.fresh.extend(row.id for row in fresh)
+    if not first:
+        counts.fresh.extend(row.id for row in fresh)
 
 
 def auto_layout_on(db: Session) -> bool:
@@ -242,7 +244,22 @@ def _update_job(job_id: int, **fields) -> None:
                 setattr(job, k, v)
 
 
+_running: set[int] = set()  # syncs that are still at work, also on what comes after their job is done (the change checks)
+
+
+def busy(db: Session) -> bool:
+    return bool(_running) or running_job(db) is not None
+
+
 def run_sync(job_id: int) -> None:
+    _running.add(job_id)
+    try:
+        _run_sync(job_id)
+    finally:
+        _running.discard(job_id)
+
+
+def _run_sync(job_id: int) -> None:
     started = time.monotonic()
     counts = SyncCounts()
     _update_job(job_id, status="running", started_at=utcnow(), progress=0.0, message="Connecting to the media server", attempts=1)
@@ -253,6 +270,7 @@ def run_sync(job_id: int) -> None:
                 raise ServerError("No media server is connected yet", kind="not_configured")
             client = servers.client_for(db, server)
             servers.refresh_libraries(db, server, client)
+            first = server.last_sync_at is None  # nothing it finds is new, also after this became the main server
             libs = [
                 (lib.id, lib.remote_key, lib.title)
                 for lib in db.scalars(
@@ -272,7 +290,7 @@ def run_sync(job_id: int) -> None:
             _update_job(job_id, progress=(i + 0.8) / total, message=f"Saving {title}")
             before = counts.new_episodes
             with session_scope() as db:
-                upsert_library(db, lib_id, shows, episodes, stamp, counts)
+                upsert_library(db, lib_id, shows, episodes, stamp, counts, first=first)
             counts.libraries.append(title)
             log.info("Sync %s: %s has %d shows and %d episodes (%d new)", job_id, title, len(shows), len(episodes), counts.new_episodes - before)
 
@@ -331,9 +349,11 @@ def run_sync(job_id: int) -> None:
             log.exception("Checking the cards on Plex failed")
 
         # The other servers that get every card: match their episodes, check what was sent there.
-        from .servers import links
+        from .servers import finish, links
 
         links.sync_extras(job_id)
+        with session_scope() as db:
+            finish.look_for_videos(db)
     except ServerError as exc:
         log.warning("Sync %s failed: %s", job_id, exc)
         _fail(job_id, str(exc), exc.kind)

@@ -1,22 +1,18 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, type Connected, type LibraryInfo, type PlexServerResource, type Replacing, type Status } from "../api";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { api, ApiError, type Connected, type LibraryInfo, type PlexServerResource, type Status } from "../api";
 import { navigate } from "../router";
 import { inputClass, PasswordInput, RESET_COMMAND } from "./SignIn";
 import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
-import { lostList, ReplaceServerDialog } from "../ReplaceServerDialog";
 import { JellyfinConnect } from "./SetupJellyfin";
-import { Banner, Button, cx, Logo, Spinner, Toggle } from "../ui";
+import { ServerLogo } from "../ServerLogo";
+import { usePlexSignIn } from "../plexSignIn";
+import { Button, cx, Logo, Spinner, Toggle } from "../ui";
 
 type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "emby" | "tofa" | "libraries" | "tmdb" | "ai" | "media";
 
 const ORDER = ["account", "server", "libraries", "tmdb", "ai", "media"];
 const CONNECTING: Step[] = ["server", "plex", "servers", "manual", "jellyfin", "emby", "tofa"];
 const railIndex = (s: Step) => (CONNECTING.includes(s) ? 1 : ORDER.indexOf(s));
-
-/** Connect to a server, asking first when that replaces the connected one (the route says so with a 409). */
-export type ConnectWith = (label: string, call: (replace: boolean) => Promise<Connected>) => Promise<void>;
-/** Ask whether to replace the connected server; true when the user says yes. */
-export type AskReplace = (replacing: Replacing, newLabel: string) => Promise<boolean>;
 
 const RAIL: { id: string; label: string; optional?: boolean }[] = [
   { id: "account", label: "Your account" },
@@ -49,40 +45,8 @@ export function Setup({
   });
   const [error, setError] = useState<string | null>(null);
   const [libraries, setLibraries] = useState<LibraryInfo[] | null>(null);
-  const [switched, setSwitched] = useState<Connected["switched"]>(null);
   const [servers, setServers] = useState<PlexServerResource[]>([]);
-  const [ask, setAsk] = useState<{ replacing: Replacing; label: string; answer: (yes: boolean) => void } | null>(null);
   const label = status?.server?.label ?? "your server";
-
-  // A "yes" holds for that server while this page is open, so a mistyped password doesn't ask again.
-  const replaceOk = useRef<string | null>(null);
-  const askReplace: AskReplace = (replacing, newLabel) => {
-    const key = `${replacing.kind}:${replacing.name}:${newLabel}`;
-    if (replaceOk.current === key) return Promise.resolve(true);
-    return new Promise((resolve) =>
-      setAsk({
-        replacing,
-        label: newLabel,
-        answer: (yes) => {
-          setAsk(null);
-          if (yes) replaceOk.current = key;
-          resolve(yes);
-        },
-      }),
-    );
-  };
-
-  const connectWith: ConnectWith = async (newLabel, call) => {
-    let res: Connected;
-    try {
-      res = await call(false);
-    } catch (e) {
-      if (!(e instanceof ApiError && e.status === 409 && e.replacing)) throw e;
-      if (!(await askReplace(e.replacing, newLabel))) return;
-      res = await call(true);
-    }
-    await connected(res.libraries, res.switched);
-  };
 
   const railState = (id: string) => {
     const i = ORDER.indexOf(id);
@@ -95,9 +59,8 @@ export function Setup({
     navigate("/", true);
   };
 
-  const connected = async (libs: LibraryInfo[], switched?: Connected["switched"]) => {
+  const connected = async (libs: LibraryInfo[]) => {
     setLibraries(libs);
-    setSwitched(switched ?? null);
     setError(null);
     setStep("libraries");
     await onChanged();
@@ -184,15 +147,13 @@ export function Setup({
           />
         )}
         {step === "servers" && (
-          <ServerPick servers={servers} connectWith={connectWith} onManual={() => setStep("manual")} setError={setError} />
+          <ServerPick servers={servers} onConnected={connected} onManual={() => setStep("manual")} setError={setError} />
         )}
-        {step === "manual" && <ManualConnect connectWith={connectWith} onBack={() => setStep("plex")} setError={setError} />}
+        {step === "manual" && <ManualConnect onConnected={connected} onBack={() => setStep("plex")} setError={setError} />}
         {(step === "jellyfin" || step === "emby" || step === "tofa") && (
           <JellyfinConnect
             key={step}
             kind={step}
-            connectWith={connectWith}
-            askReplace={askReplace}
             onConnected={connected}
             onBack={() => {
               setError(null);
@@ -204,7 +165,6 @@ export function Setup({
         {step === "libraries" && (
           <LibraryPick
             initial={libraries}
-            switched={switched}
             serverLabel={label}
             onChangeServer={() => setStep("server")}
             onDone={async () => {
@@ -249,9 +209,6 @@ export function Setup({
           </p>
         )}
       </div>
-      {ask && (
-        <ReplaceServerDialog replacing={ask.replacing} newLabel={ask.label} onKeep={() => ask.answer(false)} onReplace={() => ask.answer(true)} />
-      )}
     </div>
   );
 }
@@ -284,6 +241,7 @@ function ChooseServer({ onPick }: { onPick: (kind: ServerChoice) => void }) {
             onClick={() => onPick(s.kind)}
             className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5 text-left transition-colors hover:border-accent/60 hover:bg-raised/50"
           >
+            <ServerLogo kind={s.kind} />
             <span className="flex flex-1 flex-col gap-1">
               <span className="text-sm font-semibold">{s.name}</span>
               <span className="text-xs text-muted">{s.hint}</span>
@@ -353,43 +311,22 @@ function PlexSignIn({
   onBack: () => void;
   setError: (e: string | null) => void;
 }) {
-  const [waiting, setWaiting] = useState(false);
-  const [authUrl, setAuthUrl] = useState<string | null>(null);
-  const cancelled = useRef(false);
-
-  useEffect(() => () => void (cancelled.current = true), []);
+  const plex = usePlexSignIn(setError);
+  const [reading, setReading] = useState(false);
+  const waiting = plex.waiting || reading;
+  const authUrl = plex.authUrl;
 
   const signIn = async () => {
-    setError(null);
-    // Open the window straight away so pop-up blockers allow it, then point it at Plex.
-    const popup = window.open("", "frametxt-plex", "width=620,height=760");
-    setWaiting(true);
+    if (!(await plex.signIn())) return;
+    setReading(true);
     try {
-      const pin = await api.post<{ id: number; auth_url: string }>("/api/plex/pin");
-      setAuthUrl(pin.auth_url);
-      if (popup) popup.location.href = pin.auth_url;
-      const deadline = Date.now() + 5 * 60_000;
-      while (!cancelled.current && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const res = await api.get<{ authorized: boolean }>(`/api/plex/pin/${pin.id}`);
-        if (res.authorized) {
-          popup?.close();
-          const { servers } = await api.get<{ servers: PlexServerResource[] }>("/api/plex/servers");
-          if (!servers.length) {
-            setError("Your Plex account doesn't have any servers FrameTxt can see. You can enter the address by hand instead.");
-            setWaiting(false);
-            return;
-          }
-          onServers(servers);
-          return;
-        }
-      }
-      if (!cancelled.current) setError("The Plex sign-in timed out. Try again.");
+      const { servers } = await api.get<{ servers: PlexServerResource[] }>("/api/plex/servers");
+      if (servers.length) return onServers(servers);
+      setError("Your Plex account doesn't have any servers FrameTxt can see. You can enter the address by hand instead.");
     } catch (e) {
-      popup?.close();
       setError(e instanceof ApiError ? e.message : "Sign-in failed.");
     }
-    setWaiting(false);
+    setReading(false);
   };
 
   return (
@@ -426,12 +363,12 @@ function PlexSignIn({
 
 function ServerPick({
   servers,
-  connectWith,
+  onConnected,
   onManual,
   setError,
 }: {
   servers: PlexServerResource[];
-  connectWith: ConnectWith;
+  onConnected: (libs: LibraryInfo[]) => Promise<void>;
   onManual: () => void;
   setError: (e: string | null) => void;
 }) {
@@ -441,9 +378,8 @@ function ServerPick({
     setBusy(s.machine_id);
     setError(null);
     try {
-      await connectWith("Plex", (replace) =>
-        api.post<Connected>(`/api/plex/servers/${encodeURIComponent(s.machine_id)}/connect${replace ? "?replace=true" : ""}`),
-      );
+      const r = await api.post<Connected>(`/api/plex/servers/${encodeURIComponent(s.machine_id)}/connect`);
+      await onConnected(r.libraries);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't connect to that server.");
     }
@@ -479,11 +415,11 @@ function ServerPick({
 }
 
 function ManualConnect({
-  connectWith,
+  onConnected,
   onBack,
   setError,
 }: {
-  connectWith: ConnectWith;
+  onConnected: (libs: LibraryInfo[]) => Promise<void>;
   onBack: () => void;
   setError: (e: string | null) => void;
 }) {
@@ -496,7 +432,8 @@ function ManualConnect({
     setBusy(true);
     setError(null);
     try {
-      await connectWith("Plex", (replace) => api.post<Connected>("/api/plex/manual", { base_url: url, token, replace }));
+      const r = await api.post<Connected>("/api/plex/manual", { base_url: url, token });
+      await onConnected(r.libraries);
     } catch (err) {
       setError(
         err instanceof ApiError && err.kind === "unauthorized"
@@ -538,14 +475,12 @@ function ManualConnect({
 
 function LibraryPick({
   initial,
-  switched,
   serverLabel,
   onChangeServer,
   onDone,
   setError,
 }: {
   initial: LibraryInfo[] | null;
-  switched?: Connected["switched"];
   serverLabel: string;
   onChangeServer: () => void;
   onDone: () => Promise<void>;
@@ -587,16 +522,6 @@ function LibraryPick({
         FrameTxt only reads the libraries you switch on. Movie libraries aren't listed: FrameTxt works on episode
         thumbnails.
       </StepHead>
-      {switched && (switched.cards > 0 || switched.lost_cards > 0) && (
-        <Banner tone="info" title={`Kept ${switched.cards} ${switched.cards === 1 ? "card" : "cards"} from your old server`}>
-          {switched.cards > 0 && `Libraries with those shows are switched on. `}
-          {switched.to_send > 0 && `${switched.to_send} ${switched.to_send === 1 ? "card was" : "cards were"} sent before: send ${switched.to_send === 1 ? "it" : "them"} again from Ready to send. `}
-          {switched.lost_cards > 0 &&
-            `${switched.lost_cards} ${switched.lost_cards === 1 ? "card" : "cards"} went: ${serverLabel} doesn't have ${
-              switched.lost_show_count > 0 ? lostList(switched) : "those episodes"
-            }.`}
-        </Banner>
-      )}
       {!libs ? (
         <div className="flex items-center gap-3 text-sm text-muted">
           <Spinner /> Reading libraries from {serverLabel}…

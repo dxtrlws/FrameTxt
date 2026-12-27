@@ -13,10 +13,11 @@ and can always be put back.
   your shows and episodes (synced on demand and every 6 hours, or within a minute with the optional webhook: Plex
   Pass, or Jellyfin's Webhook plugin).
 - **Several servers:** run Plex and Jellyfin (or any mix) on the same files? Add the others under **Settings → Media
-  server → Also send to**. Your main server is where shows and stills come from; every card you send goes to all of
+  servers**. Your main server is where shows and stills come from; every card you send goes to all of
   them. Their episodes are matched on each sync, and each server keeps its own backup and change check. Every copy of a
   show there gets the card (a TV and a 4K library, say), and **See what's missing** lists any show that wasn't found, with
-  why and a way to match it by hand.
+  why and a way to match it by hand. Or choose which of the main server's libraries each of their libraries gets cards
+  from; the names may differ, and FrameTxt suggests a match by the shows they share.
 - **New episodes:** **Settings → New episodes** picks what happens when your server adds an episode to a show you've
   already laid out: nothing, lay it out in that show's style and wait in Review, or lay it out and send it straight to
   your server (for the libraries you tick). Anything you lay out yourself always waits in Review. Episodes still without
@@ -49,8 +50,9 @@ and can always be put back.
 - **Artists' cards first:** use [AURA](https://github.com/mediux-team/aura) for MediUX title cards? Connect it under
   **Settings → AURA**: FrameTxt leaves episodes with an artist's card alone, fills in the ones they haven't made (after a
   wait you pick), and steps aside when their card arrives. It only reads from AURA.
-- **Switch servers without losing work:** connect a different server and FrameTxt finds your shows there and keeps
-  their cards, versions and title styles.
+- **Switch servers without losing work:** add the new one, open it and choose **Make main**. FrameTxt says first which
+  cards are kept and which go. Cards, versions and title styles stay, the old server stays connected, and **Restore**
+  works on both. The other servers get no cards until you've checked their libraries.
 - **History** of everything FrameTxt did (CSV export), and **export** of any card as a layered PSD
   or a ZIP of layers.
 - **Keeping it running:** **Settings → Health** checks everything FrameTxt needs every half hour (media server, TMDB,
@@ -102,9 +104,10 @@ too small to read.
 
 ![Settings page for the default title style with a sample card](docs/screenshots/settings-title-style.png)
 
-**Settings → Media server:** your main server, the others cards also go to, and the TV libraries FrameTxt looks at.
+**Settings → Media servers:** your main server, the others cards also go to, and which library each of theirs gets cards
+from.
 
-![Media server settings with the Plex server, a second server under Also send to, and three TV libraries](docs/screenshots/settings-media-server.png)
+![Media server settings with Plex as the main server, and Tofa open with a main library chosen for each of its libraries](docs/screenshots/settings-media-server.png)
 
 **Settings → Health:** everything FrameTxt needs, checked every half hour.
 
@@ -197,7 +200,7 @@ encrypted with `secret.key`.
 - **Settings → New episodes → Lay out and send to the server** (off by default) sends new episodes' cards to your server without
   review, for the libraries you tick.
 - Kometa makes show and season posters; FrameTxt only changes episode thumbnails. If you use Kometa overlays,
-  turn on **Settings → Media server → Kometa and labels** (Plex only): sending a card then changes the episode's
+  turn on **Settings → Media servers → Kometa and labels** (Plex only): sending a card then changes the episode's
   labels so Kometa draws on top of the card, or skips it. With it off, episodes with Kometa's "Overlay" label get a
   warning before sending.
 
@@ -352,7 +355,7 @@ API docs: <http://localhost:8789/api/docs>. Releases: [docs/RELEASE.md](docs/REL
 
 ```
 backend/app/          FastAPI app, models, sync, layout pipeline, worker, sending cards
-backend/app/servers/  Plex, Jellyfin, Emby and Tofa clients; switching servers; several servers
+backend/app/servers/  Plex, Jellyfin, Emby and Tofa clients; several servers; making another one the main one
 backend/app/imaging/  stills quality, faces, spots, layout rules, renderer, rule checks, export
 backend/app/ai/       bring-your-own model adapters (title style, AI placement)
 backend/fonts/        bundled title fonts (SIL OFL) + fonts fetched at build time

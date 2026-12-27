@@ -140,7 +140,7 @@ def test_refused_keys_and_unclaimed_servers(client, fake_tofa):
         _client(fake_tofa, READ_KEY).upload_thumb(f"{SHOW_A}/{uid(101)}", jpeg(9))
 
     check = client.post("/api/servers/tofa/check", json={"base_url": fake_tofa.url}).json()
-    assert (check["name"], check["quick_connect"], check["replacing"]) == ("Tofa", False, None)
+    assert (check["name"], check["quick_connect"]) == ("Tofa", False)
     fake_tofa.claimed = False
     unclaimed = client.post("/api/servers/tofa/check", json={"base_url": fake_tofa.url})
     assert unclaimed.status_code != 200 and "claim it" in unclaimed.json()["detail"]
@@ -176,21 +176,6 @@ def test_send_check_and_restore(client, fake_tofa):
     _drain()
     assert _status(client, kept["card_id"]) == "approved"
     assert tofa_ep["uploads"] == [] and tofa_ep["selected"] == tofa_ep["provider"]
-
-
-def test_switching_from_plex_keeps_cards(client, fake_tofa, fake_plex):
-    """Plex → Tofa: Harbor Lights is found on Tofa by its TMDB id, so its cards stay and need sending again."""
-    from test_jellyfin import _plex_with_cards
-
-    show, eps = _plex_with_cards(client, fake_plex)
-    body = {"base_url": fake_tofa.url, "api_key": TOKEN}
-    asked = client.post("/api/servers/tofa/api-key", json=body)
-    assert asked.status_code == 409 and asked.json()["detail"]["replacing"]["keep"]["cards"] == len(eps)
-    done = client.post("/api/servers/tofa/api-key", json={**body, "replace": True})
-    assert done.status_code == 200 and done.json()["switched"]["to_send"] == 1
-    assert _status(client, eps[0]["card_id"]) == "approved"
-    _send(client, eps[0]["card_id"])
-    assert fake_tofa.picture(uid(100 + eps[0]["number"])) == client.get(f"/api/cards/{eps[0]['card_id']}/render").content
 
 
 def test_webhook(client, fake_tofa):

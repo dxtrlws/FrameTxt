@@ -28,11 +28,11 @@ from . import (
 )
 from . import health as health_checks  # `health` is also the /api/health route below
 from .config import get_settings
-from .db import get_db
+from .db import get_db, write_alone, write_alone_afresh
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show, utcnow
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
-from .servers import links
+from .servers import finish, links
 from .servers.base import ServerError
 from .servers.plex import PlexServerClient
 from .titles import waiting_among
@@ -128,8 +128,9 @@ def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
             "last_sync_at": iso(server.last_sync_at),
         },
         "extras": [
-            {"id": s.id, "kind": s.kind, "label": servers.label(s.kind), "name": s.name} for s in servers.extra_servers(db)
+            {"id": s.id, "kind": s.kind, "label": servers.label(s.kind), "name": s.name, "held": s.held} for s in servers.extra_servers(db)
         ],
+        "finish_switching": finish.left(db),
         "libraries_total": len(libs),
         "libraries_enabled": len(enabled),
         "setup_complete": server is not None and bool(enabled),
@@ -213,31 +214,26 @@ def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 def _finish_connect(
     db: Session, client: PlexClient, *, name: str, base_url: str, token: str, machine_id: str, version: str | None,
-    replace: bool = False, extra: bool = False,
+    extra: bool = False,
 ):
     adapter = PlexServerClient(client)
-    if extra:  # another server that gets every card (step 4): nothing is replaced
-        adapter.tv_libraries()
-        from .api_servers import add_extra
+    if extra:  # another server that gets every card (step 4)
+        from .api_servers import keep_sign_in
 
-        return add_extra(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
-    catalog = servers.catalog_for_switch(db, "plex", machine_id, adapter)
-    gone = servers.replacing(db, "plex", machine_id, catalog)
-    if gone is not None and gone["kind"] != "plex" and not replace:  # another Plex server replaces without asking, as before
-        raise HTTPException(409, {"message": servers.replace_message(gone, "Plex"), "replacing": gone})
-    server = servers.save_server(
-        db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version, catalog=catalog
-    )
-    libs = servers.refresh_libraries(db, server, adapter)
+        return keep_sign_in(db, adapter, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
+    there = adapter.tv_libraries()
+    db.commit()
+    write_alone_afresh(db)
+    server = servers.save_server(db, kind="plex", name=name, base_url=base_url, token=token, server_uid=machine_id, version=version)
+    libs = servers.keep_libraries(db, server, there)
     return {
         "server": {"name": server.name, "base_url": addresses.shown(server.base_url), "version": server.version},
         "libraries": [_lib_out(db, lib) for lib in libs],
-        "switched": server.switched,
     }
 
 
 @router.post("/plex/servers/{machine_id}/connect")
-def connect_server(machine_id: str, replace: bool = False, extra: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+def connect_server(machine_id: str, extra: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
     account_token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
     if not account_token:
         raise HTTPException(409, "Sign in with Plex first")
@@ -257,14 +253,13 @@ def connect_server(machine_id: str, replace: bool = False, extra: bool = False, 
     uri, version = found
     client = PlexClient(uri, token, client_id, timeout=get_settings().plex_timeout)
     return _finish_connect(
-        db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, replace=replace, extra=extra
+        db, client, name=match.name, base_url=uri, token=token, machine_id=machine_id, version=version, extra=extra
     )
 
 
 class ManualServer(BaseModel):
     base_url: str = Field(min_length=4, max_length=500)
     token: str = Field(min_length=4, max_length=200)
-    replace: bool = False
     extra: bool = False
 
 
@@ -288,7 +283,6 @@ def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[st
         token=body.token.strip(),
         machine_id=ident.machine_id,
         version=ident.version,
-        replace=body.replace,
         extra=body.extra,
     )
 
@@ -334,20 +328,12 @@ class LibraryUpdates(BaseModel):
 
 @router.put("/libraries")
 def update_libraries(body: LibraryUpdates, db: Session = Depends(get_db)) -> dict[str, Any]:
+    write_alone(db)
     server = _require_server(db)
-    for upd in body.libraries:
-        lib = db.get(Library, upd.id)
-        if lib is None or lib.server_id != server.id:
-            raise HTTPException(404, f"Library {upd.id} not found")
-        changes = {}
-        for field in ("enabled", "auto_apply", "spoiler_safe"):
-            value = getattr(upd, field)
-            if value is not None and value != getattr(lib, field):
-                setattr(lib, field, value)
-                changes[field] = value
-        if changes:
-            events.log(db, "library", "library_settings_changed", lib.id, title=lib.title, **changes)
-    db.flush()
+    try:
+        servers.choose_libraries(db, server, {upd.id: upd.model_dump(exclude={"id"}, exclude_none=True) for upd in body.libraries})
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
     libs = db.scalars(select(Library).where(Library.server_id == server.id).order_by(Library.title))
     return {"libraries": [_lib_out(db, lib) for lib in libs]}
 
