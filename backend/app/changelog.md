@@ -8,6 +8,21 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 2.6.0
+
+### New
+- **No more black bars on cards.** FrameTxt cuts them off video frames, TMDB stills and your media server's pictures, on all
+  four sides, so the picture fills the card. Pick a frame shows the frame that way too. The picture is zoomed in around
+  the middle: a 4:3 one loses about a quarter of its height. Stills you upload stay exactly as they are.
+- **Stills you already have are trimmed too.** After the update, a trimmed copy takes the place of each still with black
+  bars. Your cards don't change until you pick one or lay them out again.
+- **Sharper frames from 4K videos** that are wider or narrower than the card.
+
+### Fixed
+- **Text keeps clear of faces on wide and 4:3 stills.** FrameTxt looked for faces on the whole picture, not on the part the card
+  shows.
+- **Freeing space keeps the stills your cards use.** A still you deleted, freed and then uploaded again could lose its file.
+
 ## 2.5.1 · Dec 27, 2026
 
 ### Fixed

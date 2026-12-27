@@ -77,7 +77,7 @@ def _samples(db: Session, show: Show, count: int = 3) -> list[Episode]:
 def _other_stills(db: Session, ep: Episode, limit: int = 8) -> list[Image.Image]:
     """The episode's stills FrameTxt already has, best first (no downloads), for a preview whose
     text position has a face on the card's still."""
-    have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False))), key=lambda s: -(s.quality_score or 0))
+    have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.offered())), key=lambda s: -(s.quality_score or 0))
     return [assets.open_image(db.get(Asset, st.asset_id)) for st in have[:limit] if st.asset_id]
 
 
@@ -89,7 +89,7 @@ def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None
             st = db.get(Still, v.still_id)
             if st and st.asset_id:
                 return assets.open_image(db.get(Asset, st.asset_id)), (v.layers or {}).get("zone")
-    have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.hidden.is_(False))), key=lambda s: -(s.quality_score or 0))
+    have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.offered())), key=lambda s: -(s.quality_score or 0))
     if not have:
         # The same sources a layout uses (Settings → Stills, spoiler-safe shows), so the stills
         # fetched here are the ones the show's cards get later.

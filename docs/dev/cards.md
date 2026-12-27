@@ -6,6 +6,14 @@ The rules for laying out and drawing a card. `pipeline.py` lays one out; the mod
 
 - Nothing on a card is AI-generated: the still is real and the title is typed in a font. The AI model only looks at images (the poster or an artist's cards for the lettering, stills for AI placement).
 - A server picture that's already a card (an artist's, FrameTxt's own, another app's upload) is never the still, nor is one saved earlier (`stills._without_cards`; `episode.original_uploaded` says whether the original was one). An unknown upload is used only when nothing else exists, flagged `plex_still_fallback`.
+- Black bars are cut off every still but an upload, when it's saved (`imaging/bars.py`): a video's by comparing frames from
+  all over it (`media.video_shape`), a single picture's only when both edges are clear. In doubt nothing is cut. The cutoffs
+  come from trying them on real frames: try them there again before changing one.
+- A still's `original_sha256` and `original_sha1` are the picture's before that. Use those, never the asset's, to tell whether a
+  picture is new, was deleted by the user, or is a card.
+- A still from before trimming is `replaced` by a trimmed copy (`stills.trim_saved`) but stays, unchanged, for the cards made
+  from it. Query the choices with `Still.offered()`.
+- Look for faces and calm areas on the part of a still the card shows (`render.framed`), or they're somewhere else on the card.
 - Layer docs use fractions of a 1920×1080 canvas; layers are `bg` / `scrim` / `label` / `title`.
 - Read a card's picture through `storage.render_path`: an older one may have been freed, and is drawn again there.
 - Title art (an image model drawing the title) was taken out. Both renderers still draw an `art` layer saved on an older card; new layouts and editor drafts use the typed title. Old `image.*` settings and `label_style["art"]` stay in the database unused.

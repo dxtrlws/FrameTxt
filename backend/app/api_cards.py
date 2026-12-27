@@ -299,6 +299,10 @@ def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[
     still = db.get(Still, still_id)
     if still is None or still.episode_id != ep.id or (still.hidden and still_id == body.still_id):
         raise HTTPException(404, "That still doesn't belong to this episode")
+    if current is None or still.id != current.still_id:  # the card's own stays as it is until another is picked
+        still = stills.in_choices(db, still)
+        if still is None:
+            raise HTTPException(404, "That still isn't available any more")
     asset = _still_asset(db, still.id)
 
     fonts = get_registry()
@@ -556,7 +560,7 @@ def export_layer(card_id: int, index: int, db: Session = Depends(get_db)):
 
 
 def _stills_out(db: Session, episode_id: int) -> list[dict[str, Any]]:
-    rows = db.scalars(select(Still).where(Still.episode_id == episode_id, Still.hidden.is_(False)).order_by(Still.quality_score.desc()))
+    rows = db.scalars(select(Still).where(Still.episode_id == episode_id, Still.offered()).order_by(Still.quality_score.desc()))
     return [
         {"id": s.id, "source": s.source, "width": s.width, "height": s.height, "quality": s.quality_score, "chosen": s.chosen}
         for s in rows
@@ -594,6 +598,7 @@ def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[st
     key = settings_store.get(db, settings_store.TMDB_KEY)
     if not key:
         raise HTTPException(409, "Add a TMDB key in Settings first")
+    stills.trim_saved(db, ep.id)  # first, so a trimmed copy of an old still doesn't count as new
     before = {s["id"] for s in _stills_out(db, ep.id)}
     src = dataclasses.replace(pipeline.still_sources(db, ep.show, None, key), frames_enabled=False)
     db.commit()  # short write transactions: downloads follow
@@ -625,6 +630,7 @@ def plex_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     if src.spoiler_safe:
         raise HTTPException(409, f"This show is spoiler-safe, so {who}'s thumbnails aren't used (they can show any moment).")
     client = servers.client_for(db, server)
+    stills.trim_saved(db, ep.id)  # first, so a trimmed copy of an old still doesn't count as new
     before = {s["id"] for s in _stills_out(db, ep.id)}
     try:
         got, uploaded = stills.fetch_plex_choices(db, ep, client, src.prefer)
@@ -654,6 +660,7 @@ def frame_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, An
         raise HTTPException(404, "Episode not found")
     src = pipeline.still_sources(db, ep.show, None, None)
     db.commit()  # short write transactions: ffmpeg can take a while
+    stills.trim_saved(db, ep.id)  # first, so a trimmed copy of an old still doesn't count as new
     before = {s["id"] for s in _stills_out(db, ep.id)}
     got = stills.grab_frames(db, ep, src)
     reason = _frame_reason(db, ep, src, got.problem, got.detail)
@@ -715,10 +722,10 @@ def video_frame(
     t: float = Query(ge=0),
     w: int = Query(default=960, ge=120, le=1280),
 ) -> Response:
-    """A preview of one moment of the episode (JPEG, `w` wide) while picking a frame. Nothing is saved."""
+    """A preview of one moment of the episode (JPEG, `w` wide, black bars cut off) while picking a frame. Nothing is saved."""
     path, duration, _ = _video(episode_id)
     try:
-        data = media.grab_frame(path, min(t, max(0.0, duration - 0.5)), timeout=30, width=w, quality=5)
+        data = media.grab_preview(path, min(t, max(0.0, duration - 0.5)), media.video_shape(path, duration), w)
     except media.MediaError as exc:
         raise HTTPException(409, f"ffmpeg couldn't read the video file ({exc}).") from exc
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
@@ -734,7 +741,7 @@ def pick_frame(episode_id: int, body: PickFrameBody) -> dict[str, Any]:
     so it's kept even when it was deleted before. Nothing on the card changes until it's picked there."""
     path, duration, _ = _video(episode_id)
     try:
-        data = media.grab_frame(path, min(body.t, max(0.0, duration - 0.5)))
+        frame = media.grab_still(path, min(body.t, max(0.0, duration - 0.5)), media.video_shape(path, duration))
     except media.MediaError as exc:
         raise HTTPException(409, f"ffmpeg couldn't read the video file ({exc}).") from exc
     with session_scope() as db:
@@ -742,7 +749,7 @@ def pick_frame(episode_id: int, body: PickFrameBody) -> dict[str, Any]:
         if ep is None:
             raise HTTPException(404, "Episode not found")
         try:
-            still = stills.store_upload(db, ep, data, source="frame")
+            still = stills.store_upload(db, ep, frame.whole, source="frame", cut=frame.cut, checked=frame.checked)
         except stills.StillRejected as exc:
             raise HTTPException(422, _REJECTED.get(exc.reason, f"That frame can't be used ({exc.reason}).").replace("image", "frame")) from exc
         events.log(db, "episode", "frame_picked", ep.id, still_id=still.id, seconds=round(body.t, 1))
@@ -782,7 +789,7 @@ def upload_still(episode_id: int, data: bytes = Depends(whole_body)) -> dict[str
 def delete_still(still_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Hide a still from this episode for good (it isn't downloaded or offered again)."""
     still = db.get(Still, still_id)
-    if still is None or still.hidden:
+    if still is None or still.hidden or still.replaced:
         raise HTTPException(404, "Still not found")
     card = db.scalars(select(Card).where(Card.episode_id == still.episode_id)).first()
     current = _current(db, card) if card else None

@@ -24,10 +24,12 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
     false,
     true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 
 
 def utcnow() -> datetime:
@@ -300,7 +302,19 @@ class Still(Base):
     chosen: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Deleted by the user: never offered or downloaded again (kept so TMDB doesn't bring it back).
     hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
+    # The picture as it was downloaded or grabbed, before its black bars were cut off: what says whether it's one the
+    # user deleted, one the episode has already, or a card. The asset's own fingerprint is the trimmed picture's.
+    original_sha256: Mapped[str | None] = mapped_column(String(64))
+    original_sha1: Mapped[str | None] = mapped_column(String(40))  # None: saved before 2.6, so it's the file's own
+    bars_checked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
+    # A trimmed copy took its place in the still choices. Kept for the cards made from it (stills.trim_saved).
+    replaced: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    @classmethod
+    def offered(cls) -> ColumnElement[bool]:
+        """The stills to choose from: not deleted, and not replaced by a trimmed copy."""
+        return and_(cls.hidden.is_(False), cls.replaced.is_(False))
 
 
 ANOTHER_CARD = 0  # in `Card.applied_version_id`

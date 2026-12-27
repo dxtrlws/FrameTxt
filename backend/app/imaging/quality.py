@@ -28,19 +28,22 @@ def to_gray_small(img: Image.Image, width: int = 640) -> np.ndarray:
     return cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2GRAY)
 
 
-def assess(img: Image.Image) -> StillQuality:
+def assess(img: Image.Image, whole: tuple[int, int] | None = None) -> StillQuality:
+    """`whole` is the picture's size before its black bars were cut off: cutting them off costs no detail, so it's what
+    counts for how big the picture is."""
     gray = to_gray_small(img)
     lap = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     sharp = min(1.0, math.log10(lap + 1.0) / 3.0)
     g = gray.astype(np.float32) / 255.0
     bright = float(g.mean())
     spread = float(g.std())
-    res = min(1.0, img.width / 1920)
+    width, height = whole or img.size
+    res = min(1.0, width / 1920)
     exposure = max(0.0, 1.0 - abs(bright - 0.42) * 1.8)
     score = 0.30 * res + 0.35 * sharp + 0.20 * exposure + 0.15 * min(1.0, spread / 0.25)
 
     reject = None
-    if img.width < 640 or img.height < 300:
+    if width < 640 or height < 300:
         reject = "too_small"
     elif spread < 0.035:
         reject = "flat"  # blank, title card or fade

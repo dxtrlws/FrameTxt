@@ -156,7 +156,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -195,7 +195,8 @@ def test_upgrading_keeps_cards(tmp_path, start):
     ep = insert("episode", show_id=show, **({"remote_id": "101"} if since_0008 else {"rating_key": "101"}))
     insert("theme", show_id=show)
     if "still" in tables:
-        insert("still", episode_id=ep, source="tmdb")
+        picture = insert("asset", kind="still", path="still/aa/a.jpg", sha256="a" * 64)
+        insert("still", episode_id=ep, source="tmdb", asset_id=picture)
     card = insert("card", episode_id=ep, status="applied")
     if "card_version" in tables:
         insert("card_version", card_id=card, version_no=1)
@@ -256,6 +257,9 @@ def test_upgrading_keeps_cards(tmp_path, start):
     assert con.execute("select distinct in_original from episode_link").fetchall() == [(0,)]
     # 0019: not known whether an original from before was an app's upload
     assert con.execute("select original_uploaded from episode where id = ?", (ep,)).fetchone() == (None,)
+    # 0029: a still from before hasn't been cut, so its own fingerprint is the original's, and it's still to be looked at
+    if "still" in tables and start < "0029":
+        assert con.execute("select original_sha256, original_sha1, bars_checked, replaced from still").fetchall() == [("a" * 64, None, 0, 0)]
     # 0020: the owner and the signed-in browsers are as they were, and nobody is linked at a sign-in provider yet
     if "auth_session" in tables:
         assert con.execute("select username, password_hash from app_user").fetchall() == [("owner", "x")]

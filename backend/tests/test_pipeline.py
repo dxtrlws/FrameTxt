@@ -301,6 +301,7 @@ def _fake_frames(monkeypatch, calls=None):
     monkeypatch.setattr(media, "tools_available", lambda: True)
     monkeypatch.setattr(media, "probe_duration", lambda path, timeout=30: 1800.0)
     monkeypatch.setattr(media, "grab_frame", frame)
+    monkeypatch.setattr(media, "video_shape", lambda path, duration: media.VideoShape())  # looking for bars grabs frames too
 
 
 def _mount(monkeypatch, root, file_path=None):

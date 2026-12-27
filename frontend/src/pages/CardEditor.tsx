@@ -591,8 +591,9 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   };
 
   const nextStill = () => {
-    if (!detail || !doc || detail.stills.length < 2) return;
-    const i = detail.stills.findIndex((s) => s.id === stillOf(doc));
+    if (!detail || !doc) return;
+    const i = detail.stills.findIndex((s) => s.id === stillOf(doc)); // -1: the card's own was replaced by a copy without black bars
+    if (detail.stills.length < (i < 0 ? 1 : 2)) return;
     draft({ still_id: detail.stills[(i + 1) % detail.stills.length].id, zone: "auto" });
   };
 
@@ -1514,14 +1515,15 @@ function MoreSettings({
       let name = l.id;
       let note = "";
       if (l.type === "image") {
-        const st = detail.stills.find((s) => s.id === stillId);
+        // The card's own still can have left the choices, for a copy without black bars.
+        const from = detail.stills.find((s) => s.id === stillId)?.source ?? (stillId === v?.still_id ? v?.analysis?.still_source : undefined);
         name = "Still";
-        note = st
-          ? st.source === "frame"
+        note = from
+          ? from === "frame"
             ? "from the video file"
-            : st.source === "upload"
+            : from === "upload"
               ? "uploaded by you"
-              : `from ${st.source === "tmdb" ? "TMDB" : server().label}`
+              : `from ${from === "tmdb" ? "TMDB" : server().label}`
           : "";
       } else if (l.type === "scrim") {
         name = "Shadow behind the text";
@@ -1538,7 +1540,7 @@ function MoreSettings({
       }
       return { id: l.id, name, note, hidden: !!l.hidden };
     });
-  }, [doc, detail.stills, stillId]);
+  }, [doc, detail.stills, stillId, v]);
 
   return (
     <div className="grid grid-cols-1 gap-6 rounded-2xl bg-surface p-5 lg:grid-cols-3">

@@ -66,7 +66,7 @@ function describe(row: Row): string {
   switch (row.key) {
     case "stills": {
       const parts = Object.entries(d.by_source as Record<string, number>).map(([k, n]) => `${num(n)} ${SOURCES[k] ?? k}`);
-      if (row.free?.files) parts.push(`${plural(row.free.files, "deleted one")} still on disk`);
+      if (row.free?.files) parts.push(`${plural(row.free.files, "deleted or replaced one")} still on disk`);
       return parts.join(" · ") || "None yet";
     }
     case "renders":

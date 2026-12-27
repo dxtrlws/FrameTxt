@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from .faces import Box
+from .render import framed
 
 ZONES = ("bottom_left", "bottom_right", "middle_left", "middle_right")  # the automatic layout picks from these
 ALL_ZONES = (*ZONES, "bottom_center")  # bottom_center only when the show's style, the editor or AI placement asks for it
@@ -74,7 +75,7 @@ def analyse(
     block: tuple[float, float] = (BLOCK_W, BLOCK_H),
 ) -> dict[str, ZoneScore]:
     """Score each allowed spot for a text block of `block` = (width, height) fractions."""
-    rgb = img.convert("RGB").resize((480, 270), Image.Resampling.BILINEAR)
+    rgb = framed(img).convert("RGB").resize((480, 270), Image.Resampling.BILINEAR)
     arr = np.asarray(rgb)
     gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
     lum = gray.astype(np.float32) / 255.0
