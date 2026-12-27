@@ -38,7 +38,6 @@ SHOWS = {
 # Each library's shows, in the folder with its name. TV 4K has a show that's in TV too, to try mapping libraries between
 # servers with. Every check but `swap` only uses TV.
 LIBRARIES = {TV: SHOWS, TV_4K: {"Copper Canyon (2019)": SHOWS["Copper Canyon (2019)"]}}
-EPISODES = {library: sum(len(v) for v in shows.values()) for library, shows in LIBRARIES.items()}
 URLS = {
     "jellyfin": "http://jellyfin:8096",
     "emby": "http://emby:8096",
@@ -108,8 +107,12 @@ def scene(rng: random.Random) -> Image.Image:
     return Image.blend(img, noise, 0.08).filter(ImageFilter.SHARPEN)
 
 
+def show_name(folder: str) -> str:
+    return folder.split(" (")[0]
+
+
 def video_path(library: str, folder: str, season: int, number: int, title: str) -> Path:
-    show, version = folder.split(" (")[0], " [2160p]" if library == TV_4K else ""  # only in the name: they're as small as the others
+    show, version = show_name(folder), " [2160p]" if library == TV_4K else ""  # only in the name: they're as small as the others
     return MEDIA / library / folder / f"Season {season:02d}" / f"{show} - S{season:02d}E{number:02d} - {title}{version}.mkv"
 
 
@@ -306,15 +309,98 @@ def by_hand(names: list[str]) -> str:
         f'name "{name}", type "TV Shows", folder "{MEDIA / name}"' for name in names)
 
 
+def retryable(resp: requests.Response) -> requests.Response:
+    """Like `ok`, for what `until` may try again: an error here is a RequestException, not Failed."""
+    resp.raise_for_status()
+    return resp
+
+
 def scanning(kind: str, server) -> bool:
-    """Whether Jellyfin or Emby is reading its libraries now."""
-    tasks = server.session.get(f"{URLS[kind]}/ScheduledTasks", timeout=15).json()
+    """Whether the server is reading its libraries now."""
+    url = URLS[kind]
+    if kind == "plex":
+        sections = retryable(server.plex.session.get(f"{url}/library/sections", timeout=15)).json()["MediaContainer"].get("Directory") or []
+        return any(section.get("refreshing") for section in sections)
+    if kind == "tofa":
+        states = [retryable(server.session.get(f"{url}/api/v1/libraries/{lib.key}/scan/status", timeout=15)).json() for lib in server.tv_libraries()]
+        return any(state.get("queued") or state["phase"] not in ("idle", "completed", "failed", "cancelled") for state in states)
+    tasks = retryable(server.session.get(f"{url}/ScheduledTasks", timeout=15)).json()
     return any(task.get("Key") == "RefreshLibrary" and task.get("State") != "Idle" for task in tasks)
 
 
-def in_tv(server) -> list:
-    """The server's libraries without TV 4K, whose copy of a show the checks must not use."""
-    return [lib for lib in server.tv_libraries() if lib.title != TV_4K]
+def start_scan(kind: str, server) -> bool:
+    """False if it has to be done by hand: the key `finish_tofa` makes may only change artwork."""
+    url = URLS[kind]
+    if kind == "plex":
+        for lib in server.tv_libraries():
+            retryable(server.plex.session.get(f"{url}/library/sections/{lib.key}/refresh", timeout=30))
+    elif kind == "tofa":
+        for lib in server.tv_libraries():
+            resp = server.session.post(f"{url}/api/v1/libraries/{lib.key}/scan", timeout=30)
+            if resp.status_code == 403:
+                return False
+            retryable(resp)
+    else:
+        retryable(server.session.post(f"{url}/Library/Refresh", timeout=30))
+    return True
+
+
+def in_library(title: str, library: str) -> bool:
+    """Whether a library with this title is TV or TV 4K. TV is every one but TV 4K, as in `missing`."""
+    return (title == TV_4K) == (library == TV_4K)
+
+
+def samples(listed) -> dict:
+    """The made-up episodes among `listed` (show title, season, episode, anything), by show, season and episode. The media folder
+    has other shows too, so only these count."""
+    names = {title: show_name(folder) for folder in SHOWS for title in (folder, show_name(folder))}  # with the year or without
+    out: dict = {}
+    for title, season, number, item in listed:
+        if title in names:
+            out.setdefault((names[title], season, number), item)
+    return out
+
+
+def on_server(server, library: str) -> dict:
+    """The made-up episodes the server lists in TV or TV 4K, and its ids for them."""
+    listed = []
+    for lib in server.tv_libraries():
+        if in_library(lib.title, library):
+            titles = {show.remote_id: show.title for show in server.shows(lib.key)}
+            listed += [(titles.get(ep.show_remote_id), ep.season, ep.number, ep.remote_id) for ep in server.episodes(lib.key)]
+    return samples(listed)
+
+
+def missing_samples(library: str, found: dict) -> list[str]:
+    """The library's made-up episodes that aren't among `found`, to name in a message."""
+    wanted = [(show_name(folder), season, number) for folder, eps in LIBRARIES[library].items() for season, number, _title in eps]
+    return [f"{show} S{season:02d}E{number:02d} in {library}" for show, season, number in wanted if (show, season, number) not in found]
+
+
+def wait_for_samples(kind: str, server, libraries: list[str]) -> None:
+    """Until the server lists every made-up episode of these libraries and isn't scanning. It's told to scan while one is
+    missing: it doesn't always notice by itself that a file was added."""
+    absent: list[str] | None = None  # None: not read yet, so nothing is known to be missing
+    may_scan = True
+
+    def all_there() -> bool:
+        nonlocal absent, may_scan
+        busy = scanning(kind, server)  # before reading: a scan from before the files were made can still take episodes out of the list
+        absent = [name for library in libraries for name in missing_samples(library, on_server(server, library))]
+        if absent and may_scan and not busy:
+            # Again after each scan: one that was running already may have passed the folder before the file was there, and
+            # a library added during the scan a new server starts with is left out of it
+            may_scan = start_scan(kind, server)
+        return not absent and not busy
+
+    try:
+        until("the scan", all_there, 120)
+    except Failed as exc:
+        if not absent:  # never read, or all there but still scanning
+            raise
+        advice = "" if may_scan else (". This API key can't start a scan. In Tofa, go to Settings → Libraries and choose Scan now, "
+                                      "then run `testenv/servers.sh up tofa` again")
+        raise Failed(f"missing {', '.join(absent)}: {exc}{advice}") from exc
 
 
 def scanned(server) -> dict[str, int]:
@@ -338,25 +424,11 @@ def setup_one(kind: str) -> str:
     not_added = [name for name in missing([lib.title for lib in server.tv_libraries()]) if not add_library(kind, server, name)]
     if TV in not_added:
         raise Skip(f"{by_hand(not_added)}. Then run `testenv/servers.sh up tofa` again")
-    seen: dict[str, int] = {}
-
-    def all_there() -> bool:
-        nonlocal seen
-        seen = scanned(server)
-        in_4k = seen.get(TV_4K, 0)
-        there = sum(seen.values()) - in_4k >= EPISODES[TV] and (TV_4K in not_added or in_4k >= EPISODES[TV_4K])
-        if not there and kind in ("jellyfin", "emby") and not scanning(kind, server):
-            # A library added during the scan a new server starts with is left out of it, and its own scan is dropped
-            ok(server.session.post(f"{url}/Library/Refresh", timeout=30))
-        return there
-
-    try:
-        until("the scan", all_there, 120)
-    except Failed as exc:
-        raise Failed(f"found {counted(seen)}, not {counted(EPISODES)}: {exc}") from exc
+    waited_for = [name for name in LIBRARIES if name not in not_added]
+    wait_for_samples(kind, server, waited_for)
     settle(kind, server)
     made = plex_pictures(server) if kind == "plex" else 0
-    return (f"{server.identity().version}, {counted(seen)}" + (f" ({made} without a picture from Plex got a sample one)" if made else "")
+    return (f"{server.identity().version}, every sample episode in {' and '.join(waited_for)} is there, {counted(scanned(server))}" + (f" ({made} without a picture from Plex got a sample one)" if made else "")
             + (f"\n         {by_hand(not_added)}. The checks work without it." if not_added else ""))
 
 
@@ -367,7 +439,7 @@ def settle(kind: str, server) -> None:
 
     def quiet() -> bool:
         nonlocal last, since
-        if kind in ("jellyfin", "emby") and scanning(kind, server):
+        if scanning(kind, server):
             since = time.monotonic()
         now = [(ep.remote_id, ep.thumb_ref) for lib in server.tv_libraries() for ep in server.episodes(lib.key)]
         if now != last:
@@ -568,12 +640,10 @@ def shown(server, remote_id: str) -> bytes | None:
 
 
 def find(server, show: str, season: int, number: int, library: str = TV) -> str:
-    for lib in in_tv(server) if library == TV else [lib for lib in server.tv_libraries() if lib.title == library]:
-        titles = {s.remote_id: s.title for s in server.shows(lib.key)}
-        for ep in server.episodes(lib.key):
-            if titles.get(ep.show_remote_id, "").startswith(show) and (ep.season, ep.number) == (season, number):
-                return ep.remote_id
-    raise Failed(f"{show} S{season:02d}E{number:02d} isn't in {library} on {server.label}")
+    remote_id = on_server(server, library).get((show, season, number))
+    if remote_id is None:
+        raise Failed(f"{show} S{season:02d}E{number:02d} isn't in {library} on {server.label}")
+    return remote_id
 
 
 def expect_shows(server, remote_id: str, want: bytes | None, what: str) -> None:
@@ -596,11 +666,16 @@ def expect_shows(server, remote_id: str, want: bytes | None, what: str) -> None:
     raise Failed(f"{what}: {server.label} shows a different picture (difference {difference(now, want):.1f})")
 
 
+def in_frametxt(app: FrameTxt, library: str) -> dict:
+    """The made-up episodes FrameTxt has from TV or TV 4K."""
+    return samples((ep["show"], ep["season"], ep["number"], ep) for ep in app.episodes() if in_library(ep["library"], library))
+
+
 def pick(app: FrameTxt, show: str, season: int, number: int) -> dict:
-    eps = app.episodes()
-    if len(eps) < EPISODES[TV]:
-        raise Failed(f"FrameTxt synced {len(eps)} of {EPISODES[TV]} episodes")
-    return next(e for e in eps if e["show"].startswith(show) and (e["season"], e["number"]) == (season, number))
+    found = in_frametxt(app, TV)
+    if absent := missing_samples(TV, found):
+        raise Failed(f"FrameTxt didn't sync {', '.join(absent)}")
+    return found[show, season, number]
 
 
 def check_one(kind: str, port: int, step) -> None:
@@ -757,11 +832,10 @@ def check_swap(kinds: list[str], port: int, step) -> str:
             app.call("PUT", "/settings/stills", {"prefer": "frame", "use_plex": False})
             step("lay out both cards")
             card_of = {}
-            for ep in app.episodes():
-                if ep["show"].startswith("Copper Canyon") and (ep["season"], ep["number"]) == (1, 1):
-                    card = app.lay_out(ep["id"])
-                    cards.append(card)
-                    card_of[TV_4K if ep["library"] == TV_4K else TV] = card
+            for library in LIBRARIES:
+                if ep := in_frametxt(app, library).get(("Copper Canyon", 1, 1)):
+                    card_of[library] = app.lay_out(ep["id"])
+                    cards.append(card_of[library])
             if len(card_of) != 2:
                 raise Failed(f"expected a card in each library, got {sorted(card_of)}")
             renders = {lib: app.render(card) for lib, card in card_of.items()}

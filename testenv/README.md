@@ -46,6 +46,9 @@ Every server has the same two, to try mapping libraries between servers with:
 
 `up` adds the ones a server hasn't got, also to servers set up before there was a TV 4K. Every check but `swap` only uses TV.
 
+`up` says OK only when the server lists every episode above, in each library it has. While one is missing it tells the server to
+scan (the test Tofa has to notice by itself), and after two minutes it fails and names what's missing. Other shows in these folders don't count.
+
 ## What a check does
 
 For each server it connects, syncs, lays out a card, approves and sends it, and compares the picture the server
@@ -161,7 +164,8 @@ It then adds both libraries and makes an API key ("Metadata and artwork edits" a
 `data/tofa.key`. That's also the key to give FrameTxt when you connect Tofa by hand. To use a key you made yourself (Tofa:
 Settings → API → API keys), put it in the shared `.env` as `TOFA_API_KEY`.
 
-That key can't add libraries. If your Tofa was claimed before there was a TV 4K, `up` says what to add by hand in Tofa. Until
+That key can't add libraries or start a scan. Tofa notices new files by itself; when it doesn't, `up` says where to press Scan
+now. If your Tofa was claimed before there was a TV 4K, `up` says what to add by hand in Tofa. Until
 then everything else works, and `swap` uses Tofa only as another server.
 
 Each claim adds a server to your Tofa account, so nothing else claims it or deletes the claim: `reset` keeps it. To claim it
