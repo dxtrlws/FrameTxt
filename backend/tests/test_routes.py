@@ -14,6 +14,7 @@ pytest.importorskip("argon2")
 
 from fastapi.routing import iter_route_contexts  # noqa: E402
 from reading import SAVES  # noqa: E402
+from roles import MAY  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -155,6 +156,54 @@ def test_a_get_that_saves_something_is_caught(reading_saves_nothing):
     TestClient(app).get("/api/looks-harmless")
     assert reading_saves_nothing == {"/api/looks-harmless"}
     reading_saves_nothing.clear()
+
+
+def test_a_route_that_looks_at_the_servers_first_is_caught(roles_stay_put):
+    """The check in conftest, on a route like the ones Make main could cross."""
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import servers, settings_store
+    from app.db import get_db, run_migrations, write_alone, write_alone_afresh
+
+    run_migrations()
+    app = FastAPI()
+
+    @app.post("/api/first")
+    def looks_first(db=Depends(get_db)):
+        servers.current_server(db)
+        settings_store.put(db, "x", "1")
+
+    @app.post("/api/late")
+    def alone_too_late(db=Depends(get_db)):
+        server = servers.current_server(db)
+        write_alone(db)
+        settings_store.put(db, "x", str(server))
+
+    @app.post("/api/alone")
+    def alone(db=Depends(get_db)):
+        write_alone(db)
+        servers.current_server(db)
+        settings_store.put(db, "x", "2")
+
+    @app.post("/api/afresh")
+    def alone_afresh(db=Depends(get_db)):
+        servers.current_server(db)
+        write_alone_afresh(db)
+        settings_store.put(db, "x", "3")
+
+    client = TestClient(app)
+    for path in ("/api/alone", "/api/afresh"):
+        assert client.post(path).status_code == 200
+    assert roles_stay_put == set()
+    for path in ("/api/first", "/api/late"):
+        assert client.post(path).status_code == 200
+    assert roles_stay_put == {f"{__name__}.looks_first", f"{__name__}.alone_too_late"}
+    roles_stay_put.clear()
+
+
+def test_routes_that_may_look_first_are_still_there():
+    assert MAY.keys() <= {f"{r.endpoint.__module__}.{r.endpoint.__name__}" for r in routes()}
 
 
 def _at_once(call, times=12):

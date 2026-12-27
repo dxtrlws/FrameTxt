@@ -20,6 +20,10 @@ A fix for a hole is where the next bug is. Ask:
 - Does it hold for every way in: the form, the import, the test button, the background task?
 - Would its test fail without the fix?
 
+## Ask each criterion for its proof
+
+Go through the acceptance criteria of the issue and its parent, and the tests the spec asks for. For each, name the test that would fail without it, or the check someone did by hand and what they saw. One without either is a finding, however right the code looks. So is one you couldn't verify: list it, and it's settled before the change is called ready.
+
 ## Text people read
 
 Short, plain English. It says what happened and what to do, in the words of `GLOSSARY.md`.

@@ -68,6 +68,21 @@ def reading_saves_nothing():
 
 
 @pytest.fixture(autouse=True)
+def roles_stay_put():
+    """Fails any test in which a route looks at the servers and then writes without `write_alone`, unless it's in `roles.MAY`."""
+    try:
+        import fastapi  # noqa: F401
+    except ImportError:
+        yield set()
+        return
+    from roles import watch
+
+    with watch() as caught:
+        yield caught
+    assert not caught, "Make main can change the roles in between: start these routes with db.write_alone, or see roles.MAY"
+
+
+@pytest.fixture(autouse=True)
 def no_docker_desktop_lookup(monkeypatch):
     """`auth.docker_desktop_networks` asks DNS and the kernel; tests never do. A test that needs Docker Desktop
     sets `_resolve` / `_kernel_release` itself and clears the cache."""
