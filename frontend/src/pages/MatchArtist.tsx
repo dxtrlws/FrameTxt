@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { aiCostText, api, ApiError, plexImage, type LayoutCount, type PlacementSettings, type StyleMatch } from "../api";
+import { confirm } from "../confirm";
 import { artistName } from "../artist";
 import { Link, navigate } from "../router";
 import { Banner, Button, Spinner } from "../ui";
@@ -42,7 +43,7 @@ export function MatchArtist({ id }: { id: number }) {
       if ((style.text_position ?? "auto") === "auto" && (who === "default" ? placement.mode : who) === "ai") {
         const n = await api.get<LayoutCount>(`/api/shows/${id}/layout/count?force=true`);
         const cost = aiCostText(n.episodes, n.model ?? placement.model);
-        if (cost && !window.confirm(`Use this style lays out FrameTxt's cards for this show again. ${cost} Continue?`)) {
+        if (cost && !(await confirm({ title: "Use this style?", text: "FrameTxt's cards for this show are laid out again.", cost, action: "Use this style" }))) {
           setBusy("");
           return;
         }

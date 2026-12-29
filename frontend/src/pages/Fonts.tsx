@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
+import { confirm } from "../confirm";
 import { fontBook } from "../card/sources";
 import type { ResolvedFont } from "../card/fonts";
 import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
@@ -100,9 +101,9 @@ export function Fonts({ embedded = false }: { embedded?: boolean }) {
   const remove = async (f: Family) => {
     const shows = f.used_by ?? [];
     const uses = shows.length
-      ? `\n\n${shows.length === 1 ? "1 show uses it" : `${shows.length} shows use it`} (${shows.slice(0, 5).join(", ")}${shows.length > 5 ? "…" : ""}). They'll go back to their automatic font next time their cards are laid out.`
-      : "";
-    if (!window.confirm(`Delete ${f.name}? Its files are removed from /config/fonts and can't be brought back.${uses}`)) return;
+      ? `${shows.length === 1 ? "1 show uses it" : `${shows.length} shows use it`} (${shows.slice(0, 5).join(", ")}${shows.length > 5 ? "…" : ""}). They'll go back to their automatic font next time their cards are laid out.`
+      : null;
+    if (!(await confirm({ title: `Delete ${f.name}?`, text: "Its files are removed from /config/fonts and can't be brought back.", warning: uses, action: `Delete ${f.name}`, danger: true }))) return;
     setDeleting(f.name);
     setNotice(null);
     try {

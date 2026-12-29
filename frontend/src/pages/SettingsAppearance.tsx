@@ -47,7 +47,7 @@ function ThemePicker() {
           >
             <span
               className={cx(
-                "block aspect-[16/10] overflow-hidden rounded-xl border-2 transition-colors",
+                "block aspect-[16/10] w-full overflow-hidden rounded-xl border-2 transition-colors",
                 on ? "border-accent" : "border-line group-hover:border-edge-strong",
               )}
             >
@@ -246,7 +246,7 @@ function ZonePicker({ display, onPick, disabled }: { display: Display; onPick: (
       value={display.timezone}
       disabled={disabled}
       onChange={(e) => onPick(e.target.value)}
-      className="w-full shrink-0 rounded-full border border-line bg-raised px-3.5 py-2 text-sm text-text outline-none focus:border-edge-strong sm:w-72"
+      className="w-full shrink-0 rounded-lg border border-line bg-raised px-3.5 py-2 text-sm text-text outline-none focus:border-edge-strong sm:w-72"
     >
       <option value="">{server ? `${zoneName(server)} (from the server)` : "From the server"}</option>
       {zones.map((z) => (

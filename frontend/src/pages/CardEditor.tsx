@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motionOk } from "../a11y";
 import {
+  aiCostText,
   api,
   REPLACED_BY,
   ApiError,
@@ -21,10 +22,12 @@ import {
   type CardOnServer,
   type CardDraft,
   type CardStyle,
+  type LayoutCount,
   type PlacementSettings,
   type ShowDetailResponse,
   type StyleOverrides,
 } from "../api";
+import { confirm } from "../confirm";
 import { CardStage, type StageSources } from "../card/CardStage";
 import { CompareVersions } from "../card/CompareVersions";
 import { FramePicker } from "../card/FramePicker";
@@ -33,8 +36,8 @@ import type { CardDoc, ScrimLayer, TextLayer } from "../card/doc";
 import { clone, sameDoc, scrimOf, textLayer, ZONE_NAMES, ZONES } from "../card/edit";
 import { loadDocFonts } from "../card/render";
 import { fontBook, loadArt, loadIcon, loadImage, stillCanvasUrl, stillOf } from "../card/sources";
-import { Link, navigate } from "../router";
-import { Banner, Button, cx, Key, Spinner } from "../ui";
+import { Link, navigate, useAskBeforeLeaving } from "../router";
+import { asking, Banner, Button, cx, Key, Spinner } from "../ui";
 import { server, sendNote } from "../server";
 import { formatDateTime } from "../time";
 import { showsArtist } from "../artist";
@@ -356,17 +359,31 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     styleTimer.current = window.setTimeout(() => draft({ style: next }), 350);
   };
 
+  const shownCard = useRef<number | null>(null); // null once the editor is closed
+  useEffect(() => {
+    shownCard.current = cardId;
+    return () => {
+      shownCard.current = null;
+    };
+  }, [cardId]);
+  const saveLatest = useRef<() => Promise<boolean>>(async () => false);
   /** "Use for whole show": save this card, then make its change the show's style (every episode is laid out again). */
   const promote = async (key: keyof StyleOverrides) => {
     if (!detail) return;
+    const n = await run("promote", () => api.get<LayoutCount>(`/api/shows/${detail.episode.show_id}/layout/count?force=true`));
+    if (!n || shownCard.current !== cardId) return; // left, or on another card, meanwhile
     if (
-      !window.confirm(
-        "Use this for every episode of the show? It becomes the show's title style and every episode is laid out again " +
-          "(new spots are picked, so hand-moved text on other episodes is redone). Episodes with their own change to it keep theirs.",
-      )
+      !(await confirm({
+        title: "Use this for the whole show?",
+        text: "It becomes the show's title style and every episode is laid out again. Episodes with their own change to it keep theirs.",
+        warning: "New spots are picked, so text you moved by hand on other episodes is redone.",
+        cost: aiCostText(n.ai_requests, n.model),
+        action: "Use for whole show",
+        loses: true,
+      }))
     )
       return;
-    if (!(await save())) return;
+    if (!(await saveLatest.current())) return; // with what was changed while the count loaded
     const r = await run("promote", () => api.post<{ queued: { queued: number } | null }>(`/api/cards/${cardId}/style/promote`, { keys: [key] }));
     if (r) {
       await load();
@@ -410,6 +427,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     return true;
   };
 
+  saveLatest.current = save;
+
   const approve = async () => {
     if (!detail?.version || working || choice || aside) return;
     if (!(await save())) return;
@@ -422,7 +441,11 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   /** The artist's card or FrameTxt's, when the server shows the artist's. */
   const pick = async (use: "artist" | "frametxt") => {
-    if (use === "frametxt" && !window.confirm(`Send FrameTxt's card to ${server().label} in place of the artist's?${sendNote(false)}`)) return;
+    if (use === "frametxt" && !(await confirm({
+      title: `Use FrameTxt's card on ${server().label}?`,
+      text: `It's sent in place of the artist's.${sendNote(false)}`,
+      action: "Send FrameTxt's card",
+    }))) return;
     if (!(await run(`pick-${use}`, () => api.post(`/api/cards/${cardId}/pick`, { use })))) return;
     onChanged?.();
     onApproved(cardId, use);
@@ -431,9 +454,9 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   const send = async () => {
     if (!detail) return;
     const kometa = detail.episode.kometa_overlay
-      ? `\n\nThis episode carries Kometa's "Overlay" label; Kometa may replace the thumbnail on its next run.`
-      : "";
-    if (!window.confirm(`Send this card to ${server().label}?${sendNote(false)}${kometa}`)) return;
+      ? `This episode carries Kometa's "Overlay" label. Kometa may replace the thumbnail on its next run.`
+      : null;
+    if (!(await confirm({ title: `Send this card to ${server().label}?`, text: sendNote(false).trim(), warning: kometa, action: "Send card" }))) return;
     const ok = await run("send", sendIt);
     if (ok) {
       await load();
@@ -445,7 +468,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   // checking and sending it there. "Send ours again" undoes that and sends the card there.
   const keepTheirs = async (o: CardOnServer) => {
     if (!detail) return;
-    if (!window.confirm(`Keep the picture ${o.name} shows now? FrameTxt stops checking and sending this episode's card there until you send ours again.`)) return;
+    if (!(await confirm({ title: `Keep the picture on ${o.name}?`, text: "FrameTxt stops checking and sending this episode's card there until you send ours again.", action: "Keep theirs" }))) return;
     const ok = await run("keep", () => api.post(`/api/servers/${o.server_id}/keep`, { episode_id: detail.episode.id, keep: true }));
     if (ok) {
       await load();
@@ -455,7 +478,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   const sendOursAgain = async (o: CardOnServer) => {
     if (!detail) return;
-    if (!window.confirm(`Send this card to ${o.name} again? It replaces the picture there now.`)) return;
+    if (!(await confirm({ title: `Send this card to ${o.name} again?`, text: "It replaces the picture there now.", action: "Send ours again" }))) return;
     const ok = await run("keep", async () => {
       await api.post(`/api/servers/${o.server_id}/keep`, { episode_id: detail.episode.id, keep: false });
       return sendIt();
@@ -469,7 +492,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   /** FrameTxt's card in place of the artist's, on one other server. */
   const useOursThere = async (o: CardOnServer) => {
     if (!detail) return;
-    if (!window.confirm(`Send FrameTxt's card to ${o.name} in place of the artist's?`)) return;
+    if (!(await confirm({ title: `Use FrameTxt's card on ${o.name}?`, text: "It's sent in place of the artist's.", action: "Send FrameTxt's card" }))) return;
     const ok = await run("keep", () => api.post(`/api/servers/${o.server_id}/send`, { episode_id: detail.episode.id }));
     if (ok) {
       await load();
@@ -479,7 +502,11 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   const restore = async () => {
     const again = detail?.card.applied_version_id == null; // the main server has its original back, another one doesn't
-    if (!window.confirm(again ? "Try again to put the picture from before back on the other servers? FrameTxt keeps this card." : `Put the original thumbnail back in ${server().label}?${server().canLock ? " The thumbnail is unlocked again;" : ""} FrameTxt keeps this card.`)) return;
+    if (!(await confirm(
+      again
+        ? { title: "Try again to put the original back?", text: "The other servers get their originals back. FrameTxt keeps this card.", action: "Put originals back", danger: true }
+        : { title: `Put the original back in ${server().label}?`, text: `${server().canLock ? "The thumbnail is unlocked again. " : ""}FrameTxt keeps this card.`, action: "Put original back", danger: true },
+    ))) return;
     const ok = await run("restore", () => api.post(`/api/cards/${cardId}/restore`));
     if (ok) {
       await load();
@@ -487,15 +514,24 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     }
   };
 
-  const confirmLeave = () => !dirty || window.confirm("You have changes that aren't saved. Leave without saving?");
+  const confirmLeave = async () =>
+    !dirty || (await confirm({ title: "Leave without saving?", text: "You have changes that aren't saved.", action: "Leave without saving", danger: true }));
 
-  const go = (id: number | undefined) => {
-    if (id == null || id === cardId || !confirmLeave()) return;
+  /** The whole-season view, from the G key or the switch at the top. */
+  const toSeason = async () => {
+    if (onSeason && (await confirmLeave())) onSeason();
+  };
+
+  // Links and quick search ask too. In a new tab nothing here is lost, so that asks nothing.
+  useAskBeforeLeaving(dirty ? confirmLeave : null);
+
+  const go = async (id: number | undefined) => {
+    if (id == null || id === cardId || !(await confirmLeave())) return;
     onGo(id);
   };
 
   const relayout = async (opts: { refresh_tmdb?: boolean; ai?: boolean } = {}) => {
-    if (!detail || !confirmLeave()) return;
+    if (!detail || !(await confirmLeave())) return;
     const ok = await run(opts.ai ? "ai" : "relayout", () => api.post(`/api/episodes/${detail.episode.id}/layout`, opts));
     if (ok !== undefined) {
       setEditing(false);
@@ -519,8 +555,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       setError(`${whyNot} (Settings → AI models)`);
       return;
     }
-    const msg = `Ask ${info.model ?? "your AI model"} to pick this card's still and where the text goes? That's 1 request, which costs tokens.`;
-    if (!window.confirm(msg)) return;
+    const cost = `That's 1 request to ${info.model ?? "your AI model"}, which costs tokens.`;
+    if (!(await confirm({ title: "Ask AI to place this card?", text: "It picks this card's still and where the text goes.", cost, action: "Ask AI" }))) return;
     await relayout({ ai: true });
   };
 
@@ -595,7 +631,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   };
 
   const deleteStill = async (id: number) => {
-    if (!window.confirm("Delete this still? FrameTxt won't offer or download it again for this episode.")) return;
+    if (!(await confirm({ title: "Delete this still?", text: "FrameTxt won't offer or download it again for this episode.", action: "Delete still", danger: true }))) return;
     const r = await run("delete", () => api.del<{ stills: CardDetail["stills"] }>(`/api/stills/${id}`));
     if (r) setDetail((d) => (d ? { ...d, stills: r.stills } : d));
   };
@@ -608,7 +644,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   };
 
   const useVersion = async (versionId: number) => {
-    if (!confirmLeave()) return;
+    if (!(await confirmLeave())) return;
     const d = await run("version", () => api.post<CardDetail>(`/api/cards/${cardId}/current`, { version_id: versionId }));
     if (d) {
       setComparing(null);
@@ -627,7 +663,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
   // Keyboard shortcuts; the list people see is SHORTCUTS in Shortcuts.tsx, so change both.
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e: KeyboardEvent) => {
-    if (isTyping(e) || e.altKey) return;
+    if (isTyping(e) || e.altKey || asking()) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if ((choice && !editing) || aside) {
@@ -663,7 +699,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
     else if (k === "r") setRealSize((r) => !r);
     else if (k === "c" && (detail?.versions.length ?? 0) > 1) setComparing({});
     else if (k === "g" && onSeason) {
-      if (confirmLeave()) onSeason();
+      void toSeason();
     }
     else if (e.key === "ArrowRight") go(nextId);
     else if (e.key === "ArrowLeft") go(prevId);
@@ -738,7 +774,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
         onNext={nextId != null ? () => go(nextId) : undefined}
         backHref={backHref}
         backLabel={backLabel}
-        view={onSeason && <ViewSwitch season={false} onPick={onSeason} />}
+        view={onSeason && <ViewSwitch onSeason={onSeason} />}
         others={others.map((o) => ({ id: o.server_id, name: o.name, text: stateText(o, detail.card.current_version_id) }))}
         strip={
           <>
@@ -753,7 +789,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
 
   /** Back to the choice without saving. */
   const stopEditing = async () => {
-    if (!confirmLeave()) return;
+    if (!(await confirmLeave())) return;
     if (dirty) await load();
     setEditing(false);
   };
@@ -796,7 +832,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1.5">
-          <Link href={backHref} onClick={(e) => !confirmLeave() && e.preventDefault()} className="text-xs text-muted hover:text-text">
+          <Link href={backHref} className="text-xs text-muted hover:text-text">
             ← {backLabel}
           </Link>
           <span className="font-mono text-xs text-muted">
@@ -805,7 +841,7 @@ export function CardWorkspace({ cardId, strip, stripTitle, review = false, onGo,
           <h1 className="font-display truncate text-[32px] leading-9 font-extrabold tracking-[-0.03em]">{ep?.title}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onSeason && <ViewSwitch season={false} onPick={() => confirmLeave() && onSeason()} />}
+          {onSeason && <ViewSwitch onSeason={toSeason} />}
           {v && (
             <span
               title={v.layout_source === "vision_model" ? `Placed by ${v.model_used ?? "your AI model"}` : v.layout_source === "user" ? "Edited by hand" : "Placed by built-in rules"}

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo, type MainPlan, type MediaServerRow, type MissingShow, type ServerLibrary, type ShowThere } from "../api";
+import { confirm } from "../confirm";
 import { Link } from "../router";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Spinner } from "../ui";
@@ -70,7 +71,7 @@ export function OtherServers({ mainLabel, onChanged, onMadeMain }: { mainLabel: 
   };
 
   const remove = async (s: MediaServerRow) => {
-    if (!window.confirm(`Stop sending cards to ${s.name}? Cards already there stay there.`)) return;
+    if (!(await confirm({ title: `Remove ${s.name}?`, text: "FrameTxt stops sending cards to it. Cards already there stay there.", action: `Remove ${s.name}`, danger: true }))) return;
     setBusy(s.id);
     try {
       await api.del(`/api/servers/${s.id}`);

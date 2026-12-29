@@ -196,7 +196,7 @@ function TimePicker({ label, value, onPick, disabled }: { label: string; value: 
       value={value}
       disabled={disabled}
       onChange={(e) => onPick(e.target.value)}
-      className="w-36 shrink-0 rounded-full border border-line bg-raised px-3.5 py-2 text-sm text-text outline-none focus:border-edge-strong"
+      className="w-36 shrink-0 rounded-lg border border-line bg-raised px-3.5 py-2 text-sm text-text outline-none focus:border-edge-strong"
     >
       {times.map((t) => (
         <option key={t} value={t}>

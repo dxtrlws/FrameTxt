@@ -28,11 +28,37 @@
   --color-edge-strong: #4a4a50;
   --color-failed-soft: #ffb3b5;
   --color-stale-soft: #f2d2ae;
+  /* Labels on a picture: the same in both themes, like the cards. */
+  --color-label: #121214;
+  --color-on-label: #f2f2f3;
   /* The picked button in a row of choices. */
   --color-picked: #2a2a2e;
   /* Overridden on a show's page with the colour read off its poster. */
   --color-poster: #f2f2f3;
   --color-on-poster: #121214;
+
+  /* The names shadcn/ui's components use. Two of its names already mean something else here, so in a component copied
+     from shadcn write bg-raised for its bg-muted, and bg-hover for its bg-accent. */
+  --color-background: var(--color-ground);
+  --color-foreground: var(--color-text);
+  --color-popover: #232327;
+  --color-popover-foreground: var(--color-text);
+  --color-primary: var(--color-accent);
+  --color-primary-foreground: var(--color-on-accent);
+  --color-muted-foreground: var(--color-muted);
+  --color-destructive: var(--color-failed);
+  --color-border: var(--color-line);
+  --color-input: var(--color-edge);
+  --color-ring: var(--color-accent);
+
+  --animate-blur-fade: blur-fade 0.4s ease-out both;
+  @keyframes blur-fade {
+    from {
+      opacity: 0;
+      filter: blur(6px);
+      translate: 0 -6px;
+    }
+  }
 
   --font-display: "Inter Tight", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
@@ -72,6 +98,7 @@
   --color-failed-soft: #b42318;
   --color-stale-soft: #8a4f0f;
   --color-picked: #ffffff;
+  --color-popover: #ffffff;
 }
 
 /* Settings → Appearance → Accessibility → Stronger contrast: brighter secondary text, firmer edges. */
@@ -182,6 +209,14 @@
   :root[data-contrast="more"] :focus-visible {
     outline-width: 3px;
     outline-offset: 3px;
+  }
+}
+
+/* A row that scrolls sideways without a scroll bar under it. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 

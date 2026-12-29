@@ -6,16 +6,16 @@ import { MatchArtist } from "./pages/MatchArtist";
 import { Library } from "./pages/Library";
 import { Queue } from "./pages/Queue";
 import { ReviewPage } from "./pages/Review";
-import { SeriesReview } from "./pages/SeriesReview";
-import { Settings } from "./pages/Settings";
+import { Settings, SettingsNav } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
 import { SignIn } from "./pages/SignIn";
 import { ShowDetail } from "./pages/ShowDetail";
 import { navigate, usePath, useSearch } from "./router";
-import { Banner, Button, Spinner } from "./ui";
+import { QuickSearch } from "./QuickSearch";
+import { Banner, Button, Spinner, useMedia } from "./ui";
 import { setServer } from "./server";
 import { setDisplay } from "./time";
-import { Rail, Sidebar, TabBar } from "./Sidebar";
+import { Sidebar, TabBar } from "./Sidebar";
 import { WhatsNewPopup } from "./WhatsNew";
 
 export function App() {
@@ -25,6 +25,7 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const signedIn = !!authState?.signed_in;
+  const roomForList = useMedia("(min-width: 1024px)");
 
   const checkAuth = useCallback(async () => {
     try {
@@ -80,8 +81,10 @@ export function App() {
     if (signedIn && search.has("sign-in")) navigate(path, true);
   }, [signedIn, search, path]);
 
-  // Fonts, About and Logs moved into Settings; old links still work.
+  // Fonts, About and Logs moved into Settings, and Series review into the show's page; old links still work.
   useEffect(() => {
+    const series = path.match(/^\/shows\/\d+(?=\/series)/);
+    if (series) navigate(series[0] + window.location.search, true);
     if (path.startsWith("/fonts")) navigate("/settings/fonts", true);
     else if (path.startsWith("/about")) navigate("/settings/about", true);
     else if (path.startsWith("/logs")) navigate("/settings/logs" + window.location.search, true);
@@ -120,11 +123,9 @@ export function App() {
   const showMatch = path.match(/^\/shows\/(\d+)/);
   const cardMatch = path.match(/^\/cards\/(\d+)/);
   let page;
-  const seriesMatch = path.match(/^\/shows\/(\d+)\/series/);
   const matchMatch = path.match(/^\/shows\/(\d+)\/match/);
   if (matchMatch) page = <MatchArtist id={Number(matchMatch[1])} />;
-  else if (seriesMatch) page = <SeriesReview id={Number(seriesMatch[1])} />;
-  else if (showMatch) page = <ShowDetail id={Number(showMatch[1])} status={status} />;
+  else if (showMatch) page = <ShowDetail key={showMatch[1]} id={Number(showMatch[1])} status={status} onChanged={refresh} />;
   else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
   else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;
   else if (path.startsWith("/history")) page = <History />;
@@ -132,13 +133,14 @@ export function App() {
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;
   else page = <Library status={status} onSync={refresh} />;
 
-  // Desktop: the sidebar. Tablet: a rail of icons. Phone: tabs along the bottom (the page leaves room for them).
+  // Desktop: the sidebar, or in Settings its list of pages. Tablet: a rail of icons. Phone: tabs along the bottom
+  // (the page leaves room for them).
   return (
     <div className="flex min-h-full">
-      <Sidebar path={path} status={status} />
-      <Rail path={path} status={status} />
+      {path.startsWith("/settings") && roomForList ? <SettingsNav status={status} /> : <Sidebar path={path} status={status} />}
       <main className="min-w-0 flex-1 pb-[calc(var(--tabbar,61px)+24px+env(safe-area-inset-bottom))] md:pb-0">{page}</main>
       <TabBar path={path} status={status} />
+      <QuickSearch status={status} onChanged={refresh} />
       <WhatsNewPopup />
     </div>
   );

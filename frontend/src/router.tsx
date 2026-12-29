@@ -1,14 +1,32 @@
 // A very small client-side router (enough for five screens, no dependency).
 import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
-const EVENT = "frametxt:navigate";
+/** Sent on every move to another page inside FrameTxt. */
+export const NAVIGATE_EVENT = "frametxt:navigate";
 
 export function navigate(to: string, replace = false, keepScroll = false) {
   if (to === window.location.pathname + window.location.search) return;
   if (replace) window.history.replaceState(null, "", to);
   else window.history.pushState(null, "", to);
-  window.dispatchEvent(new Event(EVENT));
+  window.dispatchEvent(new Event(NAVIGATE_EVENT));
   if (!keepScroll) window.scrollTo(0, 0);
+}
+
+let leaving: (() => Promise<boolean>) | null = null;
+
+/** Asks before links and quick search leave this page: `ask` answers whether to go (null: nothing to lose). */
+export function useAskBeforeLeaving(ask: (() => Promise<boolean>) | null) {
+  useEffect(() => {
+    leaving = ask;
+    return () => {
+      leaving = null;
+    };
+  });
+}
+
+/** Goes to another page, unless this one has something to lose and you'd rather stay. */
+export async function leaveTo(to: string, replace = false) {
+  if (!leaving || (await leaving())) navigate(to, replace);
 }
 
 export function usePath(): string {
@@ -16,10 +34,10 @@ export function usePath(): string {
   useEffect(() => {
     const update = () => setPath(window.location.pathname);
     window.addEventListener("popstate", update);
-    window.addEventListener(EVENT, update);
+    window.addEventListener(NAVIGATE_EVENT, update);
     return () => {
       window.removeEventListener("popstate", update);
-      window.removeEventListener(EVENT, update);
+      window.removeEventListener(NAVIGATE_EVENT, update);
     };
   }, []);
   return path;
@@ -31,10 +49,10 @@ export function useSearch(): URLSearchParams {
   useEffect(() => {
     const update = () => setSearch(window.location.search);
     window.addEventListener("popstate", update);
-    window.addEventListener(EVENT, update);
+    window.addEventListener(NAVIGATE_EVENT, update);
     return () => {
       window.removeEventListener("popstate", update);
-      window.removeEventListener(EVENT, update);
+      window.removeEventListener(NAVIGATE_EVENT, update);
     };
   }, []);
   return new URLSearchParams(search);
@@ -64,7 +82,7 @@ export function Link({ href, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchor
     onClick?.(e);
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    navigate(href);
+    void leaveTo(href);
   };
   return <a href={href} onClick={handle} {...rest} />;
 }

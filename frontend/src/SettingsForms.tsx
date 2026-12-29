@@ -12,6 +12,7 @@ import {
   type PlacementSettings,
   type StillSettings,
 } from "./api";
+import { confirm } from "./confirm";
 import { Button, cx, Spinner, Toggle } from "./ui";
 import { server } from "./server";
 
@@ -756,9 +757,9 @@ function ArrivalChoice({
   onSave: (body: { mode?: WebhookSettings["mode"]; send_libraries?: number[] }) => void;
 }) {
   const sending = st.libraries.filter((l) => l.send).map((l) => l.id);
-  const pick = (mode: WebhookSettings["mode"]) => {
+  const pick = async (mode: WebhookSettings["mode"]) => {
     if (mode === st.mode) return;
-    if (mode === "send" && !window.confirm(`Send each new episode's card straight to ${label}, without review? Originals are still backed up.`)) return;
+    if (mode === "send" && !(await confirm({ title: "Send new cards without review?", text: `Each new episode's card goes straight to ${label}. Originals are still backed up.`, action: "Send without review" }))) return;
     onSave({ mode });
   };
   const tick = (id: number, on: boolean) => onSave({ send_libraries: on ? [...sending, id] : sending.filter((x) => x !== id) });

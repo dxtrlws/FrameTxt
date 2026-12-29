@@ -16,6 +16,7 @@ export const SHORTCUTS: { what: string; keys: string[] }[] = [
   { what: "Compare versions", keys: ["C"] },
   { what: "More options", keys: ["E"] },
   { what: "Whole season (Review)", keys: ["G"] },
+  { what: "Quick search, on any page", keys: [`${MOD} K`] },
   { what: "Save", keys: [`${MOD} S`] },
   { what: "Undo", keys: [`${MOD} Z`] },
   { what: "Redo", keys: [MAC ? "⇧⌘ Z" : "Ctrl Y"] },

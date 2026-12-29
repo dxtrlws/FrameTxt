@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, cardImage, epLabel, plexImage, timeAgo, type QueueJob, type QueueResponse } from "../api";
+import { confirm } from "../confirm";
 import { Link, navigate } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
+import { ActivitySwitch } from "./ActivitySwitch";
 
 const JOB_NAME: Record<string, string> = { layout: "Laying out", get apply() { return `Sending to ${server().label}`; }, restore: "Restoring the original" };
 
@@ -95,6 +97,7 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
 
   return (
     <div className="flex flex-col gap-7 px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9">
+      <ActivitySwitch at="/queue" />
       <PageHeader
         title="Queue"
         subtitle={
@@ -140,8 +143,9 @@ export function Queue({ onChanged }: { onChanged: () => void }) {
               className="flex items-center gap-2 text-xs text-muted hover:text-text disabled:opacity-50"
               disabled={!!busy}
               title="Take every failed job off this list. The cards stay as they are; lay them out again any time."
-              onClick={() => {
-                if (window.confirm(`Clear ${s.failed} failed ${s.failed === 1 ? "job" : "jobs"} from the queue? Nothing is laid out again.`))
+              onClick={async () => {
+                const jobs = `${s.failed} failed ${s.failed === 1 ? "job" : "jobs"}`;
+                if (await confirm({ title: `Clear ${jobs}?`, text: "They leave the queue, and nothing is laid out again.", action: `Clear ${jobs}`, loses: true }))
                   act("clear", "/api/queue/clear");
               }}
             >

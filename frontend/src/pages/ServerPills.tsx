@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, epLabel, type CardOnServer, type EpisodeRow, type ShowServer } from "../api";
+import { confirm } from "../confirm";
 import { Link, navigate } from "../router";
 import { cx, Spinner } from "../ui";
 import { server } from "../server";
@@ -134,6 +135,17 @@ function PillView({ pill, open, onClick }: { pill: Pill; open: boolean; onClick?
 
 type Done = (message: string) => void;
 
+/** Where a card is, in a few words, when the pills would only repeat themselves: every server has it ("Plex, Tofa"),
+ *  or it's still in Review and none does (""). Null when the pills have something to say. */
+export function everywhereText(ep: EpisodeRow): string | null {
+  const main = mainPill(ep);
+  if (!main) return "";
+  const others = (ep.others ?? []).map((o) => otherPill(o, ep));
+  if ([main, ...others].every((p) => p.tone === "sent" && !p.words)) return [main, ...others].map((p) => p.name).join(", ");
+  if (ep.status === "needs_review" && main.words === "not sent" && others.every((p) => p.words === "not sent")) return "";
+  return null;
+}
+
 /** The pills under one episode, and the panel of the one that's open. */
 export function ServerPills({ ep, servers, onDone }: { ep: EpisodeRow; servers: ShowServer[]; onDone: Done }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -141,7 +153,11 @@ export function ServerPills({ ep, servers, onDone }: { ep: EpisodeRow; servers: 
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(null);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation(); // the page's own Escape lets go of the ticked cards
+      setOpen(null);
+    };
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", esc);
     return () => {
@@ -159,7 +175,7 @@ export function ServerPills({ ep, servers, onDone }: { ep: EpisodeRow; servers: 
   };
 
   return (
-    <div ref={ref} className="relative flex flex-wrap gap-1.5 pt-2.5">
+    <div ref={ref} className="relative flex flex-wrap gap-1.5 pt-1.5">
       <PillView pill={main} open={open === "main"} onClick={main.fix ? () => setOpen(open === "main" ? null : "main") : undefined} />
       {others.map(({ pill }) => (
         <PillView key={pill.key} pill={pill} open={open === pill.key} onClick={pill.fix ? () => setOpen(open === pill.key ? null : pill.key) : undefined} />
@@ -204,8 +220,8 @@ function Note({ children }: { children: ReactNode }) {
   return <p className="text-xs leading-[17px] text-subtle">{children}</p>;
 }
 
-const MAIN_BTN = "flex items-center gap-2 rounded-full bg-text px-4 py-2 text-[13px] leading-4 font-semibold text-ground hover:brightness-90 disabled:opacity-50";
-const SECOND_BTN = "rounded-full border border-edge-strong px-3.5 py-[7px] text-[13px] leading-4 font-semibold text-text hover:bg-raised disabled:opacity-50";
+const MAIN_BTN = "flex items-center gap-2 rounded-lg bg-text px-4 py-2 text-[13px] leading-4 font-semibold text-ground hover:brightness-90 disabled:opacity-50";
+const SECOND_BTN = "rounded-lg border border-edge-strong px-3.5 py-[7px] text-[13px] leading-4 font-semibold text-text hover:bg-raised disabled:opacity-50";
 const LINK_BTN = "px-1.5 py-2 text-[13px] leading-4 font-semibold text-dim hover:text-text";
 
 /** Runs one action from a panel: a spinner while it runs, its error under the buttons if it fails. */
@@ -461,7 +477,7 @@ export function ServerBoxes({ episodes, servers, showId, showTitle, onDone }: { 
   if (!boxes.length) return null;
 
   const send = async (s: ShowServer, n: number) => {
-    if (n > 1 && !window.confirm(`Send ${n} cards of ${showTitle} to ${s.name}? Each picture there is backed up first.`)) return;
+    if (n > 1 && !(await confirm({ title: `Send ${n} cards to ${s.name}?`, text: `Cards of ${showTitle}. Each picture there is backed up first.`, action: `Send ${n} cards` }))) return;
     setBusy(s.server_id);
     setError(null);
     try {
@@ -494,7 +510,7 @@ export function ServerBoxes({ episodes, servers, showId, showTitle, onDone }: { 
               ) : behind + again > 0 ? (
                 <Box tone="behind" title={behind ? `${s.name} is ${behind} behind` : `${s.name}: ${again} replaced again`} sub={parts.join(" · ")}>
                   {behind > 0 && (
-                    <button type="button" className={MAIN_BTN} disabled={busy === s.server_id} onClick={() => send(s, behind)}>
+                    <button type="button" className={SECOND_BTN} disabled={busy === s.server_id} onClick={() => send(s, behind)}>
                       {busy === s.server_id && <Spinner />} Send {behind} to {s.name}
                     </button>
                   )}
@@ -523,14 +539,14 @@ function Box({ tone, title, sub, children }: { tone: "behind" | "failed" | "miss
   return (
     <div
       className={cx(
-        "flex items-center gap-4 rounded-xl border py-3.5 pr-3.5 pl-[18px]",
+        "flex items-center gap-4 rounded-lg border py-2.5 pr-3 pl-4",
         tone === "behind" && "border-raised bg-surface",
         tone === "failed" && "border-failed/25 bg-failed/[0.08]",
         tone === "missing" && "border-dashed border-edge",
       )}
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className={cx("text-[15px] leading-[18px] font-semibold", tone === "failed" ? "text-failed-soft" : tone === "missing" ? "text-dim" : "text-text")}>
+        <span className={cx("text-sm leading-[18px] font-semibold", tone === "failed" ? "text-failed-soft" : tone === "missing" ? "text-dim" : "text-text")}>
           {title}
         </span>
         {sub && <span className={cx("max-w-[320px] truncate text-[13px] leading-4", tone === "missing" ? "text-subtle" : "text-muted")}>{sub}</span>}

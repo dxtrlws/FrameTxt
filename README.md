@@ -40,7 +40,7 @@ and can always be put back.
   except the ones you changed by hand. You can still change one episode by hand in the
   editor, or use that change for the whole show. Your AI model can copy the lettering off the poster.
 - **Review:** an editor per episode (drag the text, change the still, wording, shadow; undo; versions),
-  a Review page with keyboard shortcuts, Series review for a whole show, and "Approve all". In the editor, **Pick a
+  a Review page with keyboard shortcuts, whole seasons at once on the show's page, and "Approve all". In the editor, **Pick a
   frame** scrubs through the video for the exact moment you want, **R** shows the card at real size (a phone list, a
   TV row), and **C** compares two versions side by side. In Review, **G** shows a whole season as tiles: tick the ones
   that look right and approve them together.
@@ -92,9 +92,9 @@ too small to read.
 
 ![The card editor's Real size view with the card at three sizes and a readability note under each](docs/screenshots/real-size.png)
 
-**Series review:** a whole show at once, season by season, then send it to your server.
+**A show's page:** a whole season at once: tick and approve cards, then send them to your server.
 
-![Series review with a season of cards in a grid](docs/screenshots/series-review.png)
+![A season of cards in a grid](docs/screenshots/series-review.png)
 
 **Settings → New episodes:** what happens when your server adds an episode, and the Plex webhook.
 

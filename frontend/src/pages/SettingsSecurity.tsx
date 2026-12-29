@@ -521,15 +521,9 @@ function HeadsUp({
         <Button onClick={() => void yes()} busy={busy === "yes"} disabled={!!busy}>
           Yes, it was me
         </Button>
-        <button
-          type="button"
-          onClick={() => void no()}
-          disabled={!!busy}
-          className="inline-flex items-center justify-center gap-2 rounded-full bg-failed/15 px-4 py-2.5 text-sm font-semibold text-failed transition-colors hover:bg-failed/25 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {busy === "no" && <Spinner />}
+        <Button type="button" variant="danger" onClick={() => void no()} busy={busy === "no"} disabled={!!busy}>
           No: sign it out{thenWhat}
-        </button>
+        </Button>
       </div>
     </section>
   );

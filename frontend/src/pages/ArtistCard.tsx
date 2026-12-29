@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, ApiError, cardImage, plexImage, type CardDetail } from "../api";
+import { confirm } from "../confirm";
 import { artistCard, artistName, daysText, whenText } from "../artist";
 import { Link } from "../router";
 import { server, sendNote } from "../server";
@@ -20,7 +21,11 @@ export function ArtistCardPage({ detail, onPicked }: { detail: CardDetail; onPic
   const theirs = plexImage(ep.thumb, 960, 540);
 
   const useOurs = async () => {
-    if (!window.confirm(`Send FrameTxt's card to ${label} in place of the artist's?${sendNote(false)}`)) return;
+    if (!(await confirm({
+      title: `Use FrameTxt's card on ${label}?`,
+      text: `It's sent in place of the artist's.${sendNote(false)}`,
+      action: "Send FrameTxt's card",
+    }))) return;
     setBusy(true);
     setError(null);
     try {

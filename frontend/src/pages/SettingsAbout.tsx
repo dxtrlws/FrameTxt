@@ -519,7 +519,7 @@ function HelpRow({ title, note, action, first }: { title: string; note: string; 
 
 function HelpPanel({ info }: { info: AboutInfo }) {
   const [keys, setKeys] = useState(false);
-  const pill = "inline-flex items-center rounded-full px-4 py-2 text-[13px] whitespace-nowrap transition-colors";
+  const pill = "inline-flex items-center rounded-lg px-4 py-2 text-[13px] whitespace-nowrap transition-colors";
   return (
     <Panel label="Help">
       <HelpRow

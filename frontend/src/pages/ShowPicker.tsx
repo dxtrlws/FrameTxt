@@ -1,6 +1,8 @@
+import { Ban, ChevronDown, RefreshCw, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, byHandText, fmt } from "../api";
-import { Button, cx, Dialog } from "../ui";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "../components/ui/menu";
+import { Button, Dialog } from "../ui";
 import { server } from "../server";
 
 /** What each action would do to the ticked shows (POST /api/shows/bulk/count). */
@@ -32,10 +34,11 @@ export function usePicks(order: number[]) {
   const last = useRef<number | null>(null);
   const pick = useCallback(
     (id: number, range: boolean) => {
+      const from = last.current; // read now: React may run the function below after it has changed
       setPicked((p) => {
         const next = new Set(p);
-        if (range && last.current != null && order.includes(last.current)) {
-          const a = order.indexOf(last.current);
+        if (range && from != null && order.includes(from)) {
+          const a = order.indexOf(from);
           const b = order.indexOf(id);
           for (const x of order.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(x);
         } else if (p.has(id)) next.delete(id);
@@ -58,7 +61,6 @@ export function usePicks(order: number[]) {
 export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; onClear: () => void; onDone: (message: string) => void }) {
   const [count, setCount] = useState<BulkCount | null>(null);
   const [ask, setAsk] = useState<Action | null>(null);
-  const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ids = [...picked];
@@ -81,13 +83,6 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
       clearTimeout(t);
     };
   }, [key]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(false);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, [menu]);
 
   if (!picked.size) return null;
 
@@ -120,7 +115,7 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
   return (
     <>
       <div className="sticky bottom-[calc(var(--tabbar,60px)+env(safe-area-inset-bottom)+16px)] z-30 flex justify-center md:bottom-6">
-        <div role="status" className="flex max-w-full flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-2xl bg-raised py-2 pr-2 pl-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
+        <div role="status" className="flex max-w-full flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-edge bg-popover py-2 pr-2 pl-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
           <span className="flex flex-col leading-tight">
             <span className="text-sm font-semibold whitespace-nowrap">{plural(picked.size, "show")}</span>
             {c && (
@@ -139,38 +134,25 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
             <Button className="px-4 py-2" disabled={!c || c.send === 0} onClick={() => setAsk("send")}>
               Send {c && c.send > 0 ? fmt(c.send) : ""} to {server().label}
             </Button>
-            <div className="relative">
-              <Button
-                className="px-4 py-2"
-                disabled={!c}
-                aria-expanded={menu}
-                aria-haspopup="menu"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMenu((m) => !m);
-                }}
-              >
-                More
-              </Button>
-              {menu && c && (
-                <div role="menu" className="absolute right-0 bottom-full mb-2 flex w-72 flex-col rounded-xl border border-line bg-raised p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
-                  <MenuItem title="Lay out again" note={c.redo ? `Every episode: ${plural(c.redo, "card")}` : "Nothing to lay out"} disabled={!c.redo} onClick={() => setAsk("redo")} />
-                  <MenuItem
-                    title={allSkipped ? "Stop skipping these shows" : "Skip these shows"}
-                    note={allSkipped ? "New episodes get cards again" : "Left out of layouts; cards already made stay"}
-                    onClick={() => (allSkipped ? run("unskip") : setAsk("skip"))}
-                  />
-                  <div className="my-1 h-px bg-line" />
-                  <MenuItem
-                    title={`Put ${server().label}'s pictures back`}
-                    note={c.restore ? `Restores ${plural(c.restore, "original")}` : "None of these cards were sent"}
-                    disabled={!c.restore}
-                    danger
-                    onClick={() => setAsk("restore")}
-                  />
-                </div>
+            <Menu>
+              <MenuTrigger render={<Button className="px-4 py-2" disabled={!c} />}>
+                More <ChevronDown className="size-4" aria-hidden />
+              </MenuTrigger>
+              {c && (
+                <MenuContent side="top" align="end">
+                  <MenuItem icon={<RefreshCw aria-hidden />} note={c.redo ? `Every episode: ${plural(c.redo, "card")}` : "Nothing to lay out"} disabled={!c.redo} onClick={() => setAsk("redo")}>
+                    Lay out again
+                  </MenuItem>
+                  <MenuItem icon={<Ban aria-hidden />} note={allSkipped ? "New episodes get cards again" : "Left out of layouts. Cards already made stay"} onClick={() => (allSkipped ? run("unskip") : setAsk("skip"))}>
+                    {allSkipped ? "Stop skipping these shows" : "Skip these shows"}
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem danger icon={<Undo2 aria-hidden />} note={c.restore ? `Restores ${plural(c.restore, "original")}` : "None of these cards were sent"} disabled={!c.restore} onClick={() => setAsk("restore")}>
+                    Put {server().label}'s pictures back
+                  </MenuItem>
+                </MenuContent>
               )}
-            </div>
+            </Menu>
             <Button variant="ghost" className="px-3.5 py-2" onClick={onClear} disabled={busy}>
               Clear
             </Button>
@@ -179,15 +161,6 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
       </div>
       {ask && c && <Confirm action={ask} count={c} busy={busy} error={error} onClose={() => !busy && (setAsk(null), setError(null))} onGo={() => run(ask)} />}
     </>
-  );
-}
-
-function MenuItem({ title, note, disabled, danger, onClick }: { title: string; note: string; disabled?: boolean; danger?: boolean; onClick: () => void }) {
-  return (
-    <button role="menuitem" disabled={disabled} onClick={onClick} className="flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-hover disabled:opacity-45 disabled:hover:bg-transparent">
-      <span className={cx("text-[13px] font-semibold", danger ? "text-failed" : "text-text")}>{title}</span>
-      <span className="text-xs text-muted">{note}</span>
-    </button>
   );
 }
 
@@ -229,10 +202,9 @@ function Confirm({ action, count: c, busy, error, onClose, onGo }: { action: Act
             Cancel
           </Button>
           <Button
-            variant={action === "restore" ? "secondary" : "primary"}
+            variant={action === "restore" ? "danger" : "primary"}
             onClick={onGo}
             busy={busy}
-            className={action === "restore" ? "bg-failed! font-bold text-ground! hover:brightness-110" : undefined}
           >
             {go}
           </Button>

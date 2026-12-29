@@ -125,7 +125,7 @@ function DisconnectDialog({ name, linked, onClose, onDone }: { name: string; lin
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" form="sso-disconnect" busy={busy} disabled={!password || !others} className="bg-failed! font-bold text-ground! hover:brightness-110">
+          <Button type="submit" form="sso-disconnect" variant="danger" busy={busy} disabled={!password || !others}>
             {action}
           </Button>
         </>

@@ -195,7 +195,7 @@ function LinkField({ value, suggested, onSave }: { value: string; suggested: str
         onChange={(e) => setText(e.target.value)}
         onBlur={save}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        className="w-full rounded-full border border-line bg-raised px-3 py-1.5 font-mono text-xs text-text outline-none focus:border-edge-strong sm:w-60"
+        className="w-full rounded-lg border border-line bg-raised px-3 py-1.5 font-mono text-xs text-text outline-none focus:border-edge-strong sm:w-60"
       />
     </label>
   );

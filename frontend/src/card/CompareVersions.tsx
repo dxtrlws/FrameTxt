@@ -2,7 +2,7 @@
 // of what's different between them, and "Use version N" to put one back on the card.
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, cardImage, flagText, type CardDetail } from "../api";
-import { Button, cx } from "../ui";
+import { asking, Button, cx } from "../ui";
 import { formatDateTime } from "../time";
 import { textPx, type CardDoc, type ImageLayer, type ScrimLayer, type TextLayer } from "./doc";
 import { ZONE_NAMES } from "./edit";
@@ -126,7 +126,7 @@ export function CompareVersions({
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || asking()) return;
     if ((e.target as HTMLElement | null)?.tagName === "SELECT") {
       if (e.key !== "Escape") return;
     }
@@ -211,7 +211,7 @@ export function CompareVersions({
                 </button>
               ))}
             </div>
-            <button onClick={onClose} className="flex items-center gap-2 rounded-full border border-line px-3.5 py-1.5 text-[13px] text-soft hover:text-text">
+            <button onClick={onClose} className="flex items-center gap-2 rounded-lg border border-line px-3.5 py-1.5 text-[13px] text-soft hover:text-text">
               Close <kbd className="font-mono text-[11px] text-subtle">Esc</kbd>
             </button>
           </div>

@@ -69,7 +69,7 @@ function Row({ title, note, action, first }: { title: string; note: ReactNode; a
   );
 }
 
-const smallButton = "rounded-full bg-raised px-3 py-1.5 text-[13px] font-semibold text-text hover:bg-hover disabled:opacity-50";
+const smallButton = "rounded-lg bg-raised px-3 py-1.5 text-[13px] font-semibold text-text hover:bg-hover disabled:opacity-50";
 
 function Box({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -585,22 +585,18 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
             : `No cards are on ${label} right now.`
         }
         action={
-          <button
-            onClick={() => setAsk("restore")}
-            disabled={n === 0}
-            className="rounded-full border border-failed/60 px-4 py-2 text-[13px] font-semibold text-failed hover:bg-failed/10 disabled:opacity-40"
-          >
+          <Button type="button" variant="danger" onClick={() => setAsk("restore")} disabled={n === 0}>
             Restore all
-          </button>
+          </Button>
         }
       />
       <Row
         title="Delete everything and start setup again"
         note={`Deletes your cards, shows and settings. Restore all first, or the cards stay in ${label}. A backup is made before anything is deleted.`}
         action={
-          <button onClick={() => setAsk("reset")} className="rounded-full bg-failed px-4 py-2 text-[13px] font-bold text-ground hover:brightness-110">
+          <Button type="button" variant="danger" onClick={() => setAsk("reset")}>
             Start over
-          </button>
+          </Button>
         }
       />
       {ask === "restore" && (
@@ -613,7 +609,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
               <Button variant="ghost" onClick={close} disabled={busy}>
                 Cancel
               </Button>
-              <Button onClick={restoreAll} busy={busy} className="bg-failed! font-bold text-ground! hover:brightness-110">
+              <Button variant="danger" onClick={restoreAll} busy={busy}>
                 Restore all {fmt(n)}
               </Button>
             </>
@@ -641,7 +637,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
                 form="start-over"
                 busy={busy}
                 disabled={typed.trim().toLowerCase() !== "start over" || !password}
-                className="bg-failed! font-bold text-ground! hover:brightness-110"
+                variant="danger"
               >
                 Delete and start over
               </Button>

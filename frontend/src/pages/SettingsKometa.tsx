@@ -324,7 +324,7 @@ function Snippet({ label }: { label: string }) {
     <div className="mx-3 mb-3 ml-[46px] flex flex-col gap-2 rounded-lg bg-ground p-3">
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-muted">Add under each overlay's filters in your Kometa overlay file</span>
-        <button type="button" onClick={copy} className="shrink-0 rounded-full bg-raised px-2.5 py-1 text-xs font-bold text-text hover:bg-hover">
+        <button type="button" onClick={copy} className="shrink-0 rounded-lg bg-raised px-2.5 py-1 text-xs font-bold text-text hover:bg-hover">
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -380,14 +380,14 @@ function LabelList({ names, onChange, max, warm }: { names: string[]; onChange: 
             }
           }}
           placeholder="Label"
-          className="w-36 rounded-full border border-line bg-ground px-3 py-1.5 font-mono text-sm text-text outline-none focus:border-edge-strong"
+          className="w-36 rounded-lg border border-line bg-ground px-3 py-1.5 font-mono text-sm text-text outline-none focus:border-edge-strong"
         />
       ) : (
         names.length < max && (
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="rounded-full border border-dashed border-edge-strong px-3 py-1.5 text-sm leading-[18px] font-semibold text-muted hover:text-text"
+            className="rounded-lg border border-dashed border-edge-strong px-3 py-1.5 text-sm leading-[18px] font-semibold text-muted hover:text-text"
           >
             + Add a label
           </button>
@@ -528,7 +528,7 @@ export function HowItWorks({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full bg-accent px-[22px] py-[11px] text-sm font-bold text-on-accent hover:brightness-90"
+            className="rounded-lg bg-accent px-[22px] py-[11px] text-sm font-bold text-on-accent hover:brightness-90"
           >
             Got it
           </button>

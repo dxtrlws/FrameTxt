@@ -4,6 +4,7 @@ import { artistCard, artistName } from "../artist";
 import { Link } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
+import { ActivitySwitch } from "./ActivitySwitch";
 import { formatDateTime } from "../time";
 
 const DOT: Record<string, string> = {
@@ -252,6 +253,7 @@ export function History() {
 
   return (
     <div className="flex flex-col gap-7 px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9">
+      <ActivitySwitch at="/history" />
       <PageHeader
         title="History"
         subtitle="Everything FrameTxt has done, newest first."

@@ -1,8 +1,10 @@
+import { ArrowLeft, Bell, Bot, Clock, Database, FileImage, HardDrive, HeartPulse, Image, Info, Palette, ScrollText, Server, Shield, Sun, Tv, Type, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { type Status } from "../api";
 import { Link, navigate, usePath } from "../router";
 import { AiModelList, MediaForm, NewEpisodesForm, PlacementForm, StillsForm, TmdbForm } from "../SettingsForms";
-import { signOut } from "../Sidebar";
+import { libraryAddress } from "../libraryPlace";
+import { LastSync, NowRunning, SearchButton, signOut } from "../Sidebar";
 import { cx, PageHeader, useMedia } from "../ui";
 import { Fonts } from "./Fonts";
 import { Logs } from "./Logs";
@@ -27,6 +29,9 @@ type Section = {
   label: string;
   title: string;
   subtitle: string;
+  icon: LucideIcon;
+  /** What's on the page, for quick search. */
+  find: string[];
   page: (p: Props) => ReactNode;
   /** Shown indented under another section (its slug), with a branch line. */
   parent?: string;
@@ -44,6 +49,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
     sections: [
       {
         slug: "server",
+        icon: Server,
+        find: ["Libraries", "Make another server the main one", "Kometa and labels", "Webhook", "Connect a server"],
         label: "Media servers",
         title: "Media servers",
         subtitle: "FrameTxt reads its library from your main server and sends cards to all of them.",
@@ -56,6 +63,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "media-servers",
+        icon: FileImage,
+        find: ["Kodi", "Save cards next to the video"],
         label: "Files next to the video",
         title: "Files next to the video",
         subtitle: "Save each card next to the video too, for Kodi, or a server FrameTxt isn't connected to.",
@@ -67,6 +76,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "tmdb",
+        icon: Image,
+        find: ["TMDB key"],
         label: "TMDB",
         title: "TMDB",
         subtitle: "Episode stills and show details from The Movie Database.",
@@ -78,6 +89,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "ai",
+        icon: Bot,
+        find: ["AI placement", "Where the text goes", "AI model"],
         label: "AI models",
         title: "AI models",
         subtitle: "Optional. Used for title styles and, if you turn it on, where the text goes.",
@@ -99,6 +112,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "aura",
+        icon: Palette,
+        find: ["Artists' cards"],
         label: "AURA",
         title: "AURA",
         subtitle: "",
@@ -117,6 +132,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
     sections: [
       {
         slug: "title-style",
+        icon: Type,
+        find: ["Title font and color", "Default style for new shows"],
         label: "Default title style",
         title: "Default title style",
         subtitle: "What a new show's title style starts with, so there's less to change per show.",
@@ -124,6 +141,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "new-episodes",
+        icon: Tv,
+        find: ["Send new episodes by themselves", "Lay out new episodes"],
         label: "New episodes",
         title: "New episodes",
         subtitle: "What happens when your media server adds an episode to a show that has cards.",
@@ -135,13 +154,17 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "stills",
+        icon: FileImage,
+        find: ["Media folder", "Frame grabs", "Still sources"],
         label: "Stills",
         title: "Stills",
         subtitle: "Where the pictures behind the text come from.",
-        page: ({ onChanged }) => <StillsPage onChanged={onChanged} />,
+        page: (p) => <StillsPage {...p} />,
       },
       {
         slug: "fonts",
+        icon: Type,
+        find: ["Face detection", "Upload a font"],
         label: "Fonts and placement",
         title: "Fonts and placement",
         subtitle: "The title fonts FrameTxt can use, and what the built-in layout rules can see.",
@@ -168,6 +191,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
     sections: [
       {
         slug: "health",
+        icon: HeartPulse,
+        find: ["What needs a look"],
         label: "Health",
         title: "Health",
         subtitle: "",
@@ -180,6 +205,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "notifications",
+        icon: Bell,
+        find: ["Messages to your phone"],
         label: "Notifications",
         title: "Notifications",
         subtitle: "Messages to your phone or chat when cards are ready or something stops working.",
@@ -187,6 +214,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "appearance",
+        icon: Sun,
+        find: ["Dark or light", "Text size", "Motion", "Stronger contrast", "Dates and times", "Accessibility"],
         label: "Appearance",
         title: "Appearance",
         subtitle: "Dark or light, and how dates and times are shown.",
@@ -194,6 +223,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "schedules",
+        icon: Clock,
+        find: ["When FrameTxt syncs", "Last sync", "Check for updates"],
         label: "Schedules",
         title: "Schedules",
         subtitle: "When FrameTxt syncs, backs up and checks for updates.",
@@ -201,6 +232,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "security",
+        icon: Shield,
+        find: ["Password", "Skip sign-in at home", "Sign in with your provider", "Signed-in browsers"],
         label: "Sign-in and security",
         title: "Sign-in and security",
         subtitle: "Who can open FrameTxt, and from where.",
@@ -212,6 +245,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "storage",
+        icon: HardDrive,
+        find: ["Disk space", "Stats"],
         label: "Storage and stats",
         title: "Storage and stats",
         subtitle: "",
@@ -219,6 +254,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "backups",
+        icon: Database,
+        find: ["Last backup", "Export settings", "Import settings", "Start over"],
         label: "Backups and data",
         title: "Backups and data",
         subtitle: "",
@@ -226,6 +263,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "logs",
+        icon: ScrollText,
+        find: ["App log"],
         label: "Logs",
         title: "Logs",
         subtitle: "",
@@ -233,6 +272,8 @@ const GROUPS: { name: string; sections: Section[] }[] = [
       },
       {
         slug: "about",
+        icon: Info,
+        find: ["Version", "What's new", "Keyboard shortcuts"],
         label: "About",
         title: "About",
         subtitle: "",
@@ -246,6 +287,9 @@ const GROUPS: { name: string; sections: Section[] }[] = [
 const OWN_HEADER = new Set(["aura", "health", "storage", "backups", "about", "logs"]);
 
 const ALL = GROUPS.flatMap((g) => g.sections);
+
+/** Every page, for quick search. */
+export const SETTINGS = GROUPS.flatMap((g) => g.sections.map(({ slug, label, icon, find }) => ({ slug, label, icon, find, group: g.name })));
 
 /** Listed only once the status says so (a section with `when` stays out of the list until then). */
 const listed = (s: Section, status: Status | null) => !s.when || (status !== null && s.when(status));
@@ -278,11 +322,12 @@ function Tag({ children }: { children: ReactNode }) {
 const MOVED: Record<string, string> = { placement: "fonts", plex: "server", kometa: "server" };
 
 /** Still sources and the media folder change each other ("Video frames" first turns frame grabs on, and back). */
-function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
+function StillsPage({ status, onChanged }: Props) {
   const [stillsRev, setStillsRev] = useState(0);
   const [mediaRev, setMediaRev] = useState(0);
   return (
     <>
+      {status && <UsedForCards status={status} />}
       <Card label="Still sources">
         <StillsForm rev={stillsRev} onSaved={() => setMediaRev((n) => n + 1)} />
       </Card>
@@ -299,6 +344,29 @@ function StillsPage({ onChanged }: { onChanged: () => Promise<void> }) {
   );
 }
 
+/** What FrameTxt uses for new cards, so it's clear whether the AI model is involved. */
+function UsedForCards({ status }: { status: Status }) {
+  const c = status.capabilities;
+  const items: [boolean, string, string][] = [
+    [true, c.placement === "ai" ? `Placement by AI model${c.ai_model ? ` (${c.ai_model})` : ""}` : "Placement by built-in rules", "ai"],
+    [c.face_detection, c.face_detection ? "Face detection on" : "Face detection off", "fonts"],
+    [c.tmdb, c.tmdb ? "TMDB stills" : "No TMDB key", "tmdb"],
+    [c.media_folder, c.media_folder ? "Frame grabs" : "No media folder", "stills"],
+  ];
+  return (
+    <Card label="Used for new cards">
+      <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        {items.map(([on, text, slug]) => (
+          <Link key={slug} href={`/settings/${slug}`} className={cx("flex items-center gap-2 hover:underline", on ? "text-text" : "text-muted")}>
+            <span className={cx("size-1.5 rounded-full", on ? "bg-approved" : "bg-queued")} />
+            {text}
+          </Link>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export function Card({ label, children }: { label?: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-4 rounded-2xl bg-surface p-4 md:p-6">
@@ -308,13 +376,62 @@ export function Card({ label, children }: { label?: string; children: ReactNode 
   );
 }
 
+/** The page an address means: `/settings` alone is the first one where the list is beside it (`split`), and the list otherwise. */
+function pageAt(path: string, split: boolean): { asked: string; section: Section | null } {
+  const asked = path.split("/")[2] || (split ? "server" : "");
+  return { asked, section: ALL.find((s) => s.slug === (MOVED[asked] ?? asked)) ?? (split ? ALL[0] : null) };
+}
+
+/** Wide screens: the list of settings, in the sidebar's place, with the way back to the Library. */
+export function SettingsNav({ status }: { status: Status | null }) {
+  const { section } = pageAt(usePath(), true);
+  return (
+    <aside className="sticky top-0 flex h-view w-[264px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line px-3 pt-5 pb-6">
+      <Link href={libraryAddress()} className="flex h-8 items-center gap-3 self-start px-2.5 text-sm font-medium text-soft hover:text-text">
+        <ArrowLeft className="size-4" aria-hidden /> Back to Library
+      </Link>
+      <span className="px-2.5 font-display text-[24px] leading-7 font-extrabold tracking-[-0.03em]">Settings</span>
+      <SearchButton label="Find a setting" />
+      <nav aria-label="Settings" className="flex flex-col gap-4">
+        {GROUPS.map((g) => (
+          <div key={g.name} className="flex flex-col gap-0.5">
+            <span className="px-2.5 pb-1.5 text-[13px] text-muted">{g.name}</span>
+            {g.sections
+              .filter((s) => listed(s, status))
+              .map((s) => (
+                <Link
+                  key={s.slug}
+                  href={`/settings/${s.slug}`}
+                  aria-current={s === section ? "page" : undefined}
+                  className={cx("flex h-9 items-center gap-3 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap", s === section ? "bg-raised text-text" : "text-soft hover:text-text")}
+                >
+                  <s.icon className={cx("size-4 shrink-0", s !== section && "text-muted")} aria-hidden />
+                  <span className="flex-1">{s.label}</span>
+                  {s.tag && <Tag>{s.tag}</Tag>}
+                  {navDot(s, status)}
+                </Link>
+              ))}
+          </div>
+        ))}
+      </nav>
+      <div className="mt-auto flex flex-col gap-4 pt-2">
+        <NowRunning status={status} />
+        <div className="flex flex-col items-start gap-2 px-2.5 text-[13px] text-muted">
+          <LastSync status={status} />
+          <button type="button" onClick={signOut} className="hover:text-text">
+            Sign out
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 export function Settings(props: Props) {
   const path = usePath();
-  // Wide screens show the list and a page side by side; narrower ones show the list first, then one page.
+  // Wide screens have the list beside the page (SettingsNav); narrower ones show the list first, then one page.
   const split = useMedia("(min-width: 1024px)");
-  const asked = path.split("/")[2] || (split ? "server" : "");
-  const slug = MOVED[asked] ?? asked;
-  const section = ALL.find((s) => s.slug === slug) ?? (split ? ALL[0] : null);
+  const { asked, section } = pageAt(path, split);
   useEffect(() => {
     if (MOVED[asked]) navigate(`/settings/${MOVED[asked]}`, true);
   }, [asked]);
@@ -324,56 +441,24 @@ export function Settings(props: Props) {
     if (away) navigate(`/settings/${away}`, true);
   }, [away]);
 
-  if (!split && !section) return <SettingsIndex status={props.status} />;
+  if (!section) return <SettingsIndex status={props.status} />;
 
   return (
-    <div className="flex min-h-view">
-      {split && (
-        <nav className="sticky top-0 flex h-view w-[248px] shrink-0 flex-col gap-7 overflow-y-auto border-x border-line px-4 pt-9 pb-6">
-          <h1 className="px-2.5 font-display text-[26px] leading-none font-extrabold tracking-[-0.03em]">Settings</h1>
-          {GROUPS.map((g) => (
-            <div key={g.name} className="flex flex-col gap-1">
-              <span className="label-caps px-2.5 pb-1.5">{g.name}</span>
-              {g.sections
-                .filter((s) => listed(s, props.status))
-                .map((s) => (
-                  <Link
-                    key={s.slug}
-                    href={`/settings/${s.slug}`}
-                    className={cx(
-                      "rounded-full py-2 text-sm",
-                      s.parent ? "relative flex items-center justify-between gap-2 pr-2.5 pl-[30px] whitespace-nowrap" : "flex items-center justify-between gap-2 px-3",
-                      s === section ? "bg-raised font-bold text-text" : "text-muted hover:text-text",
-                    )}
-                  >
-                    {s.parent && <Branch className="top-[-6px] left-[14px]" />}
-                    {s.label}
-                    {s.tag && <Tag>{s.tag}</Tag>}
-                    {navDot(s, props.status)}
-                  </Link>
-                ))}
-            </div>
-          ))}
-        </nav>
+    <div className="flex min-w-0 max-w-[920px] flex-col gap-6 px-4 py-5 md:gap-7 md:px-8 md:py-8 xl:px-12 xl:py-9">
+      {!split && path !== SETUP_PAGE && (
+        <Link href="/settings" className="-mb-2 self-start text-sm font-semibold text-muted hover:text-text">
+          ‹ Settings
+        </Link>
       )}
-      {section && (
-        <div className="flex min-w-0 max-w-[920px] flex-1 flex-col gap-6 px-4 py-5 md:gap-7 md:px-8 md:py-8 xl:px-10 xl:py-9">
-          {!split && path !== SETUP_PAGE && (
-            <Link href="/settings" className="-mb-2 self-start text-sm font-semibold text-muted hover:text-text">
-              ‹ Settings
-            </Link>
-          )}
-          {away ? null : path === SETUP_PAGE ? (
-            <SingleSignOnSetup />
-          ) : OWN_HEADER.has(section.slug) ? (
-            section.page(props)
-          ) : (
-            <>
-              <PageHeader title={section.title} subtitle={section.subtitle || undefined} />
-              {section.page(props)}
-            </>
-          )}
-        </div>
+      {away ? null : path === SETUP_PAGE ? (
+        <SingleSignOnSetup />
+      ) : OWN_HEADER.has(section.slug) ? (
+        section.page(props)
+      ) : (
+        <>
+          <PageHeader title={section.title} subtitle={section.subtitle || undefined} />
+          {section.page(props)}
+        </>
       )}
     </div>
   );
@@ -390,7 +475,7 @@ function SettingsIndex({ status }: { status: Status | null }) {
       {GROUPS.map((g) => (
         <div key={g.name} className="flex flex-col gap-2">
           <span className="label-caps px-1">{g.name}</span>
-          <div className="flex flex-col overflow-hidden rounded-2xl bg-surface">
+          <div className="flex flex-col overflow-hidden rounded-xl bg-surface">
             {g.sections
               .filter((s) => listed(s, status))
               .map((s) => (
@@ -404,6 +489,7 @@ function SettingsIndex({ status }: { status: Status | null }) {
                 )}
               >
                 {s.parent && <Branch className="top-[-4px] left-[18px]" />}
+                <s.icon className="size-[18px] shrink-0 text-muted" aria-hidden />
                 <span className="flex flex-1 flex-col">
                   <span className="text-[15px] font-semibold">{s.label}</span>
                   {note[s.slug] && <span className="text-xs text-muted">{note[s.slug]}</span>}

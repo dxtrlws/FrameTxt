@@ -451,6 +451,12 @@ export function byHandText(n: number): string | null {
   return n > 0 ? `${n.toLocaleString()} ${n === 1 ? "card" : "cards"} you changed by hand will be replaced.` : null;
 }
 
+/** Said before sending `n` cards that carry Kometa's label, or null when none do. */
+export function kometaText(n: number): string | null {
+  if (n <= 0) return null;
+  return `${n.toLocaleString()} of them ${n === 1 ? "carries" : "carry"} Kometa's "Overlay" label. Kometa may replace ${n === 1 ? "it" : "them"} on its next run.`;
+}
+
 /** The show's last Fresh TMDB stills: how its cards came out. `made`: a first card; `failed`: TMDB didn't answer, say (`why`). */
 export type FreshStills = {
   id: number;

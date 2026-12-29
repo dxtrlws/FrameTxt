@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
-import { Button, cx, Spinner } from "../ui";
+import { asking, Button, cx, Spinner } from "../ui";
 
 type Video = { duration: number; spoiler_safe: boolean };
 
@@ -91,7 +91,7 @@ export function FramePicker({
   // Keys go to this window only (the editor's own keys, such as ← → for episodes, wait until it closes).
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || asking()) return;
     if (e.key === "Escape") onClose();
     else if (e.key === "ArrowLeft") step(e.shiftKey ? -10 : -0.5);
     else if (e.key === "ArrowRight") step(e.shiftKey ? 10 : 0.5);

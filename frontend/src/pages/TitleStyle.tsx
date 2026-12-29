@@ -11,6 +11,7 @@ import {
   type TextPosition,
   type TitleStyle,
 } from "../api";
+import { confirm } from "../confirm";
 import { artistName } from "../artist";
 import { Link } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
@@ -397,7 +398,7 @@ export function TitleStyleDialog({ showId, showTitle, aiModel, artist, onClose, 
         // Say what it costs before sending AI requests (one per card).
         const n = await api.get<LayoutCount>(`/api/shows/${showId}/layout/count?force=true`);
         const cost = aiCostText(n.episodes, n.model ?? placementInfo?.model ?? null);
-        if (cost && !window.confirm(`Use for all episodes lays out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${showTitle} again. ${cost} Continue?`)) {
+        if (cost && !(await confirm({ title: "Use for all episodes?", text: `${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${showTitle} ${n.episodes === 1 ? "is" : "are"} laid out again.`, cost, action: `Lay out ${n.episodes} again` }))) {
           setBusy("");
           return;
         }
