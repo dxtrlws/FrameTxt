@@ -2,10 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, SIGNED_OUT_EVENT, type AuthStatus, type Status } from "./api";
 import { EditorPage } from "./pages/CardEditor";
 import { useWideEditor } from "./pages/CardShell";
-import { History } from "./pages/History";
+import { Activity } from "./pages/Activity";
 import { MatchArtist } from "./pages/MatchArtist";
 import { Library } from "./pages/Library";
-import { Queue } from "./pages/Queue";
 import { ReviewPage } from "./pages/Review";
 import { Settings, SettingsNav } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
@@ -130,8 +129,8 @@ export function App() {
   else if (showMatch) page = <ShowDetail key={showMatch[1]} id={Number(showMatch[1])} status={status} onChanged={refresh} />;
   else if (cardMatch) page = <EditorPage key="editor" cardId={Number(cardMatch[1])} />;
   else if (path.startsWith("/review")) page = <ReviewPage onChanged={refresh} />;
-  else if (path.startsWith("/history")) page = <History />;
-  else if (path.startsWith("/queue")) page = <Queue onChanged={refresh} />;
+  else if (path.startsWith("/history")) page = <Activity at="/history" onChanged={refresh} />;
+  else if (path.startsWith("/queue")) page = <Activity at="/queue" onChanged={refresh} />;
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;
   else page = <Library status={status} onSync={refresh} />;
 

@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, cardImage, epLabel, fmt, freshStillsText, REPLACED_BY, type EventRow, type FreshStills, type ShowRow } from "../api";
+// Activity → History: everything FrameTxt has done, newest first.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
+import { api, ApiError, epLabel, fmt, freshStillsText, REPLACED_BY, type EventRow, type FreshStills, type ShowRow } from "../api";
 import { artistCard, artistName } from "../artist";
+import { buttonVariants } from "../components/ui/button";
+import { Select } from "../components/ui/select";
 import { Link } from "../router";
-import { Banner, Button, PageHeader, Spinner } from "../ui";
 import { server } from "../server";
-import { ActivitySwitch } from "./ActivitySwitch";
-import { formatDateTime } from "../time";
+import { formatDateTime, formatDay, formatTime } from "../time";
+import { Banner, Button, Spinner } from "../ui";
+import { RowPicture } from "./RowPicture";
 
 const DOT: Record<string, string> = {
   sync_finished: "var(--color-approved)",
@@ -30,7 +35,7 @@ const DOT: Record<string, string> = {
 };
 
 const KINDS = [
-  { value: "", label: "Everything" },
+  { value: "all", label: "Everything" },
   { value: "plex", label: "Sent and restored" },
   { value: "review", label: "Layouts, edits and approvals" },
   { value: "sync", label: "Syncs" },
@@ -210,38 +215,106 @@ function describe(e: EventRow): { title: string; note?: string } {
       return { title: "Using AURA for this show again" };
     case "style_matched":
       return { title: `Matched the title style to ${artistName(d.creator)}'s cards`, note: d.font };
-    default:
-      return { title: e.action.replace(/_/g, " ") };
+    case "card_send_failed":
+      return { title: `Couldn't send to ${d.server}`, note: d.error };
+    case "server_sync_failed":
+      return { title: `Couldn't read ${d.name}`, note: d.error };
+    case "queue_paused":
+      return { title: "Paused", note: "nothing new starts until it's resumed" };
+    case "queue_resumed":
+      return { title: "Resumed" };
+    case "queue_cleared":
+      return { title: `Cleared ${fmt(d.cleared)} failed ${d.cleared === 1 ? "job" : "jobs"}` };
+    default: {
+      const words = e.action.replace(/_/g, " ");
+      return { title: words[0].toUpperCase() + words.slice(1), note: typeof d.error === "string" ? d.error : undefined };
+    }
   }
 }
 
-export function History() {
+/** Rows under the day they happened on, in the time zone picked in Settings. */
+function byDay(events: EventRow[]): { day: string; events: EventRow[] }[] {
+  const days: { day: string; events: EventRow[] }[] = [];
+  for (const e of events) {
+    const day = formatDay(e.ts);
+    if (days.at(-1)?.day === day) days.at(-1)!.events.push(e);
+    else days.push({ day, events: [e] });
+  }
+  return days;
+}
+
+function EventLine({ e }: { e: EventRow }) {
+  const { title, note } = describe(e);
+  const version = (e.details as Record<string, unknown>)?.version;
+  const time = formatTime(e.ts);
+  return (
+    <li className="flex gap-3 border-t border-line py-3 md:min-h-[70px] md:items-center md:gap-4">
+      <time dateTime={e.ts} title={formatDateTime(e.ts, { full: true })} className="w-16 shrink-0 font-mono text-xs text-muted max-md:hidden">
+        {time}
+      </time>
+      <span className="size-[7px] shrink-0 rounded-full max-md:mt-[7px]" style={{ background: DOT[e.action] ?? (e.action.endsWith("_failed") ? "var(--color-failed)" : "var(--color-queued)") }} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 [overflow-wrap:anywhere] md:gap-px">
+        <div className="flex flex-col gap-0.5 text-sm leading-5 md:block">
+          <span className="font-semibold">{title}</span>
+          {note && <span className="text-muted max-md:text-[13px] max-md:leading-[18px] md:ml-2">{note}</span>}
+        </div>
+        <span className="font-mono text-xs leading-[17px] text-muted empty:hidden">
+          <span className="md:hidden">
+            {time}
+            {e.show && " · "}
+          </span>
+          {e.show && (
+            <Link href={`/shows/${e.show.id}${e.episode ? `?season=${e.episode.season}` : ""}`} className="hover:text-text hover:underline">
+              {e.show.title}
+            </Link>
+          )}
+          {e.episode && ` · ${epLabel(e.episode.season, e.episode.number)} ${e.episode.title}`}
+          {typeof version === "number" && !title.includes("version") && ` · version ${version}`}
+        </span>
+      </div>
+      {e.card_id && <RowPicture card={e.card_id} name={e.show && e.episode ? `${e.show.title} ${epLabel(e.episode.season, e.episode.number)}` : "this"} />}
+    </li>
+  );
+}
+
+export function History({ corner }: { corner: HTMLElement | null }) {
   const [events, setEvents] = useState<EventRow[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [older, setOlder] = useState(false);
   const [shows, setShows] = useState<ShowRow[]>([]);
-  const [show, setShow] = useState("");
-  const [kind, setKind] = useState("");
+  const [show, setShow] = useState("all");
+  const [kind, setKind] = useState("all");
+  const newest = useRef(0);
 
-  const query = (extra: Record<string, string> = {}) =>
-    new URLSearchParams({ ...(show ? { show_id: show } : {}), ...(kind ? { kind } : {}), ...extra }).toString();
+  const filters = { ...(show !== "all" ? { show_id: show } : {}), ...(kind !== "all" ? { kind } : {}) };
+  const query = new URLSearchParams(filters).toString();
 
   const load = useCallback(
-    (before?: number) =>
-      api
-        .get<{ events: EventRow[]; next_before_id: number | null }>(`/api/events?${query({ limit: "100", ...(before ? { before_id: String(before) } : {}) })}`)
-        .then((r) => {
-          setEvents((prev) => (before && prev ? [...prev, ...r.events] : r.events));
-          setNext(r.next_before_id);
-        })
-        .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load history.")),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [show, kind],
+    async (before?: number) => {
+      const mine = ++newest.current; // a filter picked meanwhile asks again: this answer is for the old one
+      setOlder(!!before);
+      setError(null);
+      try {
+        const r = await api.get<{ events: EventRow[]; next_before_id: number | null }>(`/api/events?${[query, "limit=100", before ? `before_id=${before}` : ""].filter(Boolean).join("&")}`);
+        if (mine !== newest.current) return;
+        setEvents((prev) => (before && prev ? [...prev, ...r.events] : r.events));
+        setNext(r.next_before_id);
+      } catch (e) {
+        if (mine !== newest.current) return;
+        setError(e instanceof ApiError ? e.message : "Couldn't load history.");
+      }
+      setOlder(false);
+    },
+    [query],
   );
 
   useEffect(() => {
     setEvents(null);
-    load();
+    void load();
+    return () => {
+      newest.current++;
+    };
   }, [load]);
 
   useEffect(() => {
@@ -251,87 +324,48 @@ export function History() {
       .catch(() => undefined);
   }, []);
 
+  const filtered = !!query;
   return (
-    <div className="flex flex-col gap-7 px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9">
-      <ActivitySwitch at="/history" />
-      <PageHeader
-        title="History"
-        subtitle="Everything FrameTxt has done, newest first."
-        actions={
-          <a href={`/api/events.csv?${query()}`} className="rounded-lg border border-line px-4 py-2.5 text-sm hover:bg-raised">
+    <>
+      {corner &&
+        createPortal(
+          <a href={`/api/events.csv?${query}`} className={cn(buttonVariants(), "h-9")}>
             Export CSV
-          </a>
-        }
-      />
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <select value={show} onChange={(e) => setShow(e.target.value)} className="rounded-md border border-line bg-raised px-3 py-2 text-sm">
-          <option value="">All shows</option>
-          {shows.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.title}
-            </option>
-          ))}
-        </select>
-        <select value={kind} onChange={(e) => setKind(e.target.value)} className="rounded-md border border-line bg-raised px-3 py-2 text-sm">
-          {KINDS.map((k) => (
-            <option key={k.value} value={k.value}>
-              {k.label}
-            </option>
-          ))}
-        </select>
+          </a>,
+          corner,
+        )}
+      <div className="flex gap-2">
+        <Select label="Show" value={show} onChange={setShow} options={[{ value: "all", label: "All shows" }, ...shows.map((s) => ({ value: String(s.id), label: s.title }))]} className="min-w-0 max-md:flex-1 md:max-w-[320px]" />
+        <Select label="What happened" value={kind} onChange={setKind} options={KINDS} className="min-w-0 max-md:flex-1" />
       </div>
-      {error && <Banner tone="error" title={error} />}
-      {!events ? (
-        <div className="flex items-center gap-3 text-sm text-muted">
-          <Spinner /> Loading…
-        </div>
-      ) : events.length === 0 ? (
-        <p className="py-10 text-sm text-muted">Nothing here yet.</p>
-      ) : (
-        <div className="flex flex-col">
-          {events.map((e) => {
-            const { title, note } = describe(e);
-            const version = (e.details as Record<string, unknown>)?.version;
-            return (
-              <div key={e.id} className="flex items-center gap-5 border-t border-line py-3 last:border-b">
-                <span className="w-36 shrink-0 font-mono text-xs text-muted">
-                  {formatDateTime(e.ts)}
-                </span>
-                <span className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: DOT[e.action] ?? "var(--color-queued)" }} />
-                {e.card_id ? (
-                  <Link href={`/cards/${e.card_id}`} className="shrink-0">
-                    <img src={cardImage(e.card_id, null, 80)} alt="" loading="lazy" className="h-[45px] w-[80px] rounded bg-raised object-cover" />
-                  </Link>
-                ) : (
-                  <span className="w-[80px] shrink-0" />
-                )}
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-sm text-text">
-                    {title}
-                    {note && <span className="text-xs text-muted"> · {note}</span>}
-                  </span>
-                  {(e.show || e.episode) && (
-                    <span className="truncate font-mono text-[11px] text-muted">
-                      {e.show && (
-                        <Link href={`/shows/${e.show.id}`} className="hover:text-text">
-                          {e.show.title}
-                        </Link>
-                      )}
-                      {e.episode && ` · ${epLabel(e.episode.season, e.episode.number)} ${e.episode.title}`}
-                      {typeof version === "number" && ` · version ${version}`}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {next && (
-            <Button className="mt-5 self-start" onClick={() => load(next)}>
-              Show older
-            </Button>
-          )}
-        </div>
+      {error && (
+        <Banner tone="error" title={error} action={<Button type="button" onClick={() => load(events && next ? next : undefined)}>Try again</Button>} />
       )}
-    </div>
+      {!events ? (
+        !error && (
+          <div className="flex items-center gap-3 text-sm text-muted">
+            <Spinner /> Loading…
+          </div>
+        )
+      ) : events.length === 0 ? (
+        <p className="border-t border-line py-5 text-sm text-muted">{filtered ? "Nothing like that yet." : "Nothing here yet."}</p>
+      ) : (
+        byDay(events).map(({ day, events }) => (
+          <section key={day} aria-label={day} className="flex flex-col">
+            <h2 className="pb-3 text-base leading-[22px] font-semibold">{day}</h2>
+            <ul>
+              {events.map((e) => (
+                <EventLine key={e.id} e={e} />
+              ))}
+            </ul>
+          </section>
+        ))
+      )}
+      {events && next && (
+        <Button type="button" className="self-start" busy={older} onClick={() => load(next)}>
+          Show older
+        </Button>
+      )}
+    </>
   );
 }

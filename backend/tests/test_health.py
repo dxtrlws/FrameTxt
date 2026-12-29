@@ -157,7 +157,7 @@ def test_failed_jobs_and_tasks(client, tmdb):
     with session_scope() as db:
         db.add(Job(type="layout", status="failed"))
     tasks = _items(client.post("/api/health/check").json())["tasks"]
-    assert tasks["state"] == "warning" and tasks["text"] == "1 card job failed in the queue"
+    assert tasks["state"] == "warning" and tasks["text"] == "1 card job failed"
 
 
 def test_status_has_no_dot_before_the_first_check(client):

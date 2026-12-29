@@ -303,7 +303,7 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
     artist's card that's there now: it's cleared, and the card waits for a pick (or stepped aside). Nor over a picture
     that's kept on what became the main server after it failed, unless the card was approved again. Nor a card that was
     made anew since: nobody has reviewed that one. A layout isn't tried again over an edit made since. A busy card gets no
-    second job: what failed stays until the card is done, and Retry looks at it again then. Of several failed Fresh TMDB
+    second job: what failed stays until the card is done, and Try again looks at it again then. Of several failed Fresh TMDB
     stills only the last is tried again: its result is the one on the show's page."""
     from . import follow_style, fresh_stills
 
@@ -355,7 +355,7 @@ def retry_failed(db: Session, job_ids: list[int] | None = None) -> dict:
 
 
 def clear_failed(db: Session, job_ids: list[int] | None = None) -> int:
-    """Take failed jobs off the Queue page (kept as "cleared" until the database is compacted).
+    """Take failed jobs off Activity (kept as "cleared" until the database is compacted).
     A card left "failed" goes back to its last good state."""
     from . import fresh_stills
 

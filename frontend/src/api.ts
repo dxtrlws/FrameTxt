@@ -470,7 +470,7 @@ export type FreshStills = {
   needs_still: number;
   /** TMDB doesn't have the show, so nothing was looked at. */
   unknown_show: boolean;
-  /** What failed can be retried on the Queue page. */
+  /** What failed can be tried again in Activity. */
   retry: boolean;
   why: string | null;
 };
@@ -500,7 +500,7 @@ export function freshStillsText(f: FreshStills): string {
     `${parts.join(", ")}.`,
     f.unknown_show ? "TMDB doesn't know this show." : null,
     f.needs_still ? `${f.needs_still} ${f.needs_still === 1 ? "needs" : "need"} a still picked.` : null,
-    f.failed ? `${f.failed} couldn't be done${f.why ? `: ${f.why.replace(/\.$/, "")}` : ""}. ${f.retry ? "You can retry from the Queue page." : "Press Fresh TMDB stills to try again."}` : null,
+    f.failed ? `${f.failed} couldn't be done${f.why ? `: ${f.why.replace(/\.$/, "")}` : ""}. ${f.retry ? "You can try again in Activity." : "Press Fresh TMDB stills to try again."}` : null,
   ].filter(Boolean).join(" ");
 }
 
@@ -732,6 +732,8 @@ export type QueueJob = {
   episode: { id: number; title: string; season: number; number: number | null; thumb: string | null } | null;
   show: { id: number; title: string } | null;
   needs_fix: boolean;
+  /** It's part of Fresh TMDB stills: laying the card out again isn't the same. */
+  fresh: boolean;
 };
 
 export type QueueResponse = { summary: QueueSummary; running: QueueJob[]; failed: QueueJob[]; waiting: QueueJob[] };

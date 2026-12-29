@@ -20,7 +20,7 @@ export default async function gettingAround(t) {
   const grow = page.getByRole("button", { name: "Show the whole sidebar" });
   await expect(grow).toBeVisible();
   await main.getByRole("link", { name: "Activity" }).click();
-  await expect(page.getByRole("heading", { name: "Queue" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
   await page.getByRole("button", { name: "History" }).click();
   await expect(page).toHaveURL(`${base}/history`);
   await expect(main.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");

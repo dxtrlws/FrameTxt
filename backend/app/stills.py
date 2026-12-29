@@ -73,7 +73,7 @@ class StillSources:
     frames_enabled: bool = True
     use_plex: bool = True  # Settings: "Use Plex's current thumbnails"
     prefer: str = "tmdb"  # "tmdb", "plex" or "frame" (Settings: "Try first")
-    say: Callable[[str], None] | None = None  # progress for the Queue screen
+    say: Callable[[str], None] | None = None  # progress for Activity
 
     @property
     def frames_on(self) -> bool:

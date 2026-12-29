@@ -112,7 +112,7 @@ function running(status: Status | null): Running | null {
   if (job && (job.status === "running" || job.status === "queued"))
     return { text: `Syncing with ${server().label}`, detail: `${Math.round(job.progress * 100)}%`, dot: "bg-accent", href: "/", progress: job.progress };
   if (q && q.running + q.queued > 0)
-    return { text: q.paused ? "Queue paused" : "Working on cards", detail: `${fmt(q.running + q.queued)} left`, dot: q.paused ? "bg-stale" : "bg-accent", href: "/queue" };
+    return { text: q.paused ? "Paused" : "Working on cards", detail: `${fmt(q.running + q.queued)} left`, dot: q.paused ? "bg-stale" : "bg-accent", href: "/queue" };
   return null;
 }
 

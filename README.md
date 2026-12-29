@@ -295,7 +295,7 @@ Database changes apply themselves when the container starts.
 | `FRAMETXT_UPDATE_CHECK` | `1` | `0` stops the daily check for a new version (it can also be turned off in Settings → About) |
 | `REQUESTS_CA_BUNDLE` | | A file with the certificate authorities to trust, for a private one of your own (see Single sign-on) |
 | `PUID` / `PGID` | | The user and group FrameTxt runs as (1000 / 1000 in `docker-compose.yml`, 99 / 100 on Unraid); unset runs as root |
-| `TZ` | | Your time zone, for the times in `docker logs frametxt` (the History page uses your browser's own time zone) |
+| `TZ` | | Your time zone, for the times in `docker logs frametxt` (Activity → History uses your browser's own time zone) |
 
 Most of these are already in `docker-compose.yml` (the ones at their default are commented out: remove the `#`
 to change one) and in the Unraid template under **Show more settings**. Add `FRAMETXT_UPDATE_CHECK` or `REQUESTS_CA_BUNDLE`

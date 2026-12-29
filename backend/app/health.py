@@ -272,7 +272,7 @@ def _tasks_item(db: Session) -> dict:
                      title=f"{t['name']} failed", body=f"{t['detail'] or 'See Settings → Logs.'}", fix=("Open About", "about"))
     stuck = worker.summary(db)["failed"]
     if stuck:
-        return _item("tasks", "server", "Background tasks", "warning", f"{stuck} card job{'s' if stuck != 1 else ''} failed in the queue",
+        return _item("tasks", "server", "Background tasks", "warning", f"{stuck} card job{'s' if stuck != 1 else ''} failed",
                      title=f"{stuck} card job{'s' if stuck != 1 else ''} failed", body="Try them again, or clear them, in Activity.")
     return _item("tasks", "server", "Background tasks", "ok", "Sync, backups and the change check all ran on time")
 

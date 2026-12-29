@@ -81,11 +81,11 @@ def quiet(db: Session) -> Iterator[None]:
                 raise Busy("FrameTxt is checking AURA. Try again when it's done.")
             sending = select(Job.id).where(Job.type.in_(("apply", "restore")), Job.status.in_(("queued", "running")))
             if db.scalar(sending.limit(1)) is not None:
-                raise Busy("Cards are being sent or restored, or wait for it. Try again when that's done, or cancel it on the Queue page.")
+                raise Busy("Cards are being sent or restored, or wait for it. Try again when that's done, or cancel it in Activity.")
             if db.scalar(select(Job.id).where(Job.type == "layout", Job.status == "running").limit(1)) is not None:
                 raise Busy("A card is being laid out. Try again when it's done.")
             if db.scalar(select(Job.id).where(Job.run_id.is_not(None), Job.status == "queued").limit(1)) is not None:
-                raise Busy("Fresh TMDB stills are on their way. Try again when that's done, or cancel it on the Queue page.")
+                raise Busy("Fresh TMDB stills are on their way. Try again when that's done, or cancel it in Activity.")
             yield
         finally:
             links._looking.release()

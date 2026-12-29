@@ -22,7 +22,7 @@ type Group = { value: string; items: Found[] };
 const PAGES: { label: string; href: string; icon: LucideIcon; also?: string }[] = [
   { label: "Library", href: "/", icon: LayoutGrid, also: "shows home" },
   { label: "Review", href: "/review", icon: SquareCheck, also: "approve waiting" },
-  { label: "Queue", href: "/queue", icon: Activity, also: "activity failed running" },
+  { label: "Activity", href: "/queue", icon: Activity, also: "queue now failed running waiting" },
   { label: "History", href: "/history", icon: History, also: "activity log" },
   { label: "Settings", href: "/settings", icon: Settings2 },
 ];

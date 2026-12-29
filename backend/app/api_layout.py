@@ -301,6 +301,7 @@ def _job_row(db: Session, job: Job) -> dict[str, Any]:
         "episode": {"id": ep.id, "title": ep.title, "season": ep.season, "number": ep.number, "thumb": ep.server_thumb} if ep else None,
         "show": {"id": ep.show.id, "title": ep.show.title} if ep else None,
         "needs_fix": (job.message or "") in worker.NO_RETRY_KINDS,
+        "fresh": job.run_id is not None,
     }
 
 

@@ -545,7 +545,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
       setMessage({
         tone: "info",
         text: r.queued
-          ? `Putting back ${plural(r.queued, "original picture")}. Follow it in the queue.${r.skipped ? ` ${fmt(r.skipped)} busy right now, try those again later.` : ""}`
+          ? `Putting back ${plural(r.queued, "original picture")}. Follow it in Activity.${r.skipped ? ` ${fmt(r.skipped)} busy right now, try those again later.` : ""}`
           : "Nothing to put back right now.",
       });
       load();
@@ -616,7 +616,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
           }
         >
           <p className="text-[15px] leading-[22px] text-muted">
-            Each episode on {label} gets back the picture it had before FrameTxt, one at a time in the queue. Your cards stay here as they are, so
+            Each episode on {label} gets back the picture it had before FrameTxt, one at a time. You can follow it in Activity. Your cards stay here as they are, so
             you can send them again.
           </p>
           {error && <Banner tone="error" title={error.text} />}

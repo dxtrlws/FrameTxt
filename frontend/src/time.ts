@@ -93,18 +93,27 @@ export function formatDateTime(
   return `${day(p, d.date, withYear)}${d.date === "iso" ? " " : ", "}${clock(p, d.clock, full || seconds)}`;
 }
 
+/** "Today", "Yesterday" or "Tomorrow", else null. */
+function nearDay(p: Parts, now: Date, tz: string | undefined): string | null {
+  const key = (q: Parts) => Date.UTC(q.y, q.m - 1, q.d);
+  const diff = Math.round((key(parts(now, tz)) - key(p)) / 86_400_000);
+  return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : diff === -1 ? "Tomorrow" : null;
+}
+
 /** "Today, 4:00 PM", "Yesterday, 9:14 PM", "Tomorrow, 3:00 AM", else as formatDateTime. */
 export function formatWhen(value: string | Date | null | undefined, { d = current, now = new Date() }: Opts = {}): string {
   const date = toDate(value);
   if (!date) return "";
-  const tz = zone(d);
-  const p = parts(date, tz);
-  const key = (q: Parts) => Date.UTC(q.y, q.m - 1, q.d);
-  const diff = Math.round((key(parts(now, tz)) - key(p)) / 86_400_000);
-  if (diff === 0) return `Today, ${clock(p, d.clock)}`;
-  if (diff === 1) return `Yesterday, ${clock(p, d.clock)}`;
-  if (diff === -1) return `Tomorrow, ${clock(p, d.clock)}`;
-  return formatDateTime(date, { d, now });
+  const p = parts(date, zone(d));
+  const near = nearDay(p, now, zone(d));
+  return near ? `${near}, ${clock(p, d.clock)}` : formatDateTime(date, { d, now });
+}
+
+/** "Today", "Yesterday", else as formatDate without this year's year. */
+export function formatDay(value: string | Date | null | undefined, { d = current, now = new Date() }: Opts = {}): string {
+  const date = toDate(value);
+  if (!date) return "";
+  return nearDay(parts(date, zone(d)), now, zone(d)) ?? formatDate(date, true, { d, now });
 }
 
 /** A time of day kept as "HH:MM" ("16:00"), shown as "4:00 PM" or "16:00". */

@@ -49,7 +49,7 @@ export default async function freshStills(t) {
   expect(asked).toEqual([{ refresh_tmdb: true }]);
   run = { ...none, changed: 1, same: 3, skipped: { by_hand: 2, artist: 1 }, needs_still: 1, failed: 1, retry: true, why: "Can't reach TMDB" };
   await expect(
-    page.getByText("Fresh TMDB stills: 1 card changed, 3 stayed the same, 3 skipped (2 changed by hand, 1 with an artist's card). 1 needs a still picked. 1 couldn't be done: Can't reach TMDB. You can retry from the Queue page."),
+    page.getByText("Fresh TMDB stills: 1 card changed, 3 stayed the same, 3 skipped (2 changed by hand, 1 with an artist's card). 1 needs a still picked. 1 couldn't be done: Can't reach TMDB. You can try again in Activity."),
   ).toBeVisible();
   await expect(page.getByText(/^The changed card waits in Review. If the old one is on .+, it stays there until you send the new one.$/)).toBeVisible();
   await isOn(true);
