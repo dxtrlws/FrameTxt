@@ -1,4 +1,4 @@
-"""Settings → Storage and stats: sizes on disk, freeing space safely, and the counts."""
+"""Settings → Storage and backups: sizes on disk, freeing space safely, and the counts."""
 
 import io
 

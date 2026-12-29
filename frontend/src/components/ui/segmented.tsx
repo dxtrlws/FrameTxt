@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 export function Segmented<T extends string>({ value, options, onChange, label, className }: { value: T; options: { value: T; label: string; dot?: string }[]; onChange: (v: T) => void; label: string; className?: string }) {
   return (
-    <ToggleGroup value={[value]} onValueChange={(v) => v.length && onChange(v[0] as T)} aria-label={label} className={cn("flex rounded-lg bg-raised p-[3px]", className)}>
+    <ToggleGroup value={[value]} onValueChange={(v) => v.length && onChange(v[0] as T)} aria-label={label} className={cn("flex max-w-full flex-wrap rounded-lg bg-raised p-[3px]", className)}>
       {options.map((o) => (
         <Toggle key={o.value} value={o.value} className="flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] leading-[18px] font-semibold whitespace-nowrap text-muted hover:text-text data-pressed:bg-ground data-pressed:text-text">
           {o.label}

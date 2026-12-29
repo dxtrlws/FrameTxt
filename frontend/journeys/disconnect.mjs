@@ -11,7 +11,7 @@ export default async function disconnectProvider({ page, base, provider, expect 
 
   // Both lists say how each browser got in.
   await page.reload();
-  const listed = page.getByText("Safari on iPhone", { exact: true }).locator("../..");
+  const listed = page.getByText("Safari on iPhone", { exact: true }).locator("../../..");
   await expect(listed).toContainText(/Signed in today, .* with Pocket ID · /);
   await expect(page.getByText(/^Signed in today, .* with your password · /)).toBeVisible();
   await expect(page.getByText("Signed in with Pocket ID · Safari on iPhone")).toBeVisible();

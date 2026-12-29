@@ -11,9 +11,12 @@ import {
   type UpdateState,
 } from "../api";
 import { Link } from "../router";
-import { Banner, Button, copyText, cx, Spinner, Toggle } from "../ui";
+import { buttonVariants } from "../components/ui/button";
+import { Segmented } from "../components/ui/segmented";
+import { Banner, Button, copyText, cx, PageHeader, Spinner, Toggle } from "../ui";
 import { ChangelogDialog, headline, Inline, sectionColor, YouHaveThis } from "../WhatsNew";
 import { ShortcutsDialog } from "../Shortcuts";
+import { Block, Dot, Problem, Row as SettingRow, Section, textButton } from "./SettingsParts";
 import { formatBytes } from "./SettingsStorage";
 import { server } from "../server";
 import { formatClock, formatDate, formatWhen } from "../time";
@@ -122,7 +125,7 @@ function rows(c: AboutConfig): Row[] {
     {
       label: `${server().label} sync`,
       value: c.sync.mode === "off" ? "off" : c.sync.mode === "daily" ? `daily at ${formatClock(c.sync.at)}` : `every ${c.sync.hours} h`,
-      detail: c.sync.from_env ? "FRAMETXT_SYNC_HOURS" : "Settings → Schedules",
+      detail: c.sync.from_env ? "FRAMETXT_SYNC_HOURS" : "Settings → New episodes and schedules",
     },
     { label: "Time zone", value: c.timezone.name || "not set", detail: c.timezone.offset },
     {
@@ -147,18 +150,6 @@ function reportText(info: AboutInfo): string {
 }
 
 // -- the page ------------------------------------------------------------------------------
-
-function Panel({ label, action, children, className }: { label: string; action?: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <section className={cx("flex flex-col rounded-2xl bg-surface p-5", className)}>
-      <div className="flex min-h-9 items-center justify-between gap-4 pb-3">
-        <span className="label-caps">{label}</span>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function VersionPanel({ update, onUpdate }: { update: UpdateState; onUpdate: (u: UpdateState) => void }) {
   const [busy, setBusy] = useState(false);
@@ -204,37 +195,34 @@ function VersionPanel({ update, onUpdate }: { update: UpdateState; onUpdate: (u:
   }
 
   return (
-    <Panel
-      label="Version and updates"
+    <Section
+      title="Version and updates"
       action={
         !update.locked_off && (
-          <Button onClick={check} busy={busy}>
+          <Button type="button" onClick={check} busy={busy}>
             Check now
           </Button>
         )
       }
     >
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-3 text-[15px] leading-[22px]">
-          <span className={cx("h-2 w-2 shrink-0 rounded-full", dot)} />
-          <span>{line}</span>
-        </div>
-        {update.error && <span className="text-sm text-failed">{update.error}</span>}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-sm text-text">Check for updates once a day</span>
-            <span className="text-xs text-muted">
-              {update.locked_off
-                ? "Turned off with FRAMETXT_UPDATE_CHECK=0."
-                : update.checked_at
-                  ? `Last asked GitHub ${timeAgo(update.checked_at)}. FrameTxt never updates itself: pull the new image when you're ready.`
-                  : "Asks GitHub for the newest version number. FrameTxt never updates itself."}
-            </span>
-          </div>
-          <Toggle checked={update.on} onChange={toggle} label="Check for updates once a day" />
-        </div>
-      </div>
-    </Panel>
+      <Block className="flex items-center gap-4 text-sm leading-5">
+        <Dot tone={dot} />
+        <span>{line}</span>
+      </Block>
+      <Problem text={update.error} />
+      <SettingRow
+        title="Check for updates once a day"
+        note={
+          update.locked_off
+            ? "Turned off with FRAMETXT_UPDATE_CHECK=0."
+            : update.checked_at
+              ? `Last asked GitHub ${timeAgo(update.checked_at)}. FrameTxt never updates itself: pull the new image when you're ready.`
+              : "Asks GitHub for the newest version number. FrameTxt never updates itself."
+        }
+      >
+        {!update.locked_off && <Toggle checked={update.on} onChange={toggle} label="Check for updates once a day" />}
+      </SettingRow>
+    </Section>
   );
 }
 
@@ -271,26 +259,26 @@ const DOT_STYLE: Record<Release["kind"], string> = {
 function ReleaseRow({ release: r, everything }: { release: Release; everything: boolean }) {
   const lines = r.sections.flatMap((s) => s.items.map((item, i) => ({ key: `${s.title}-${i}`, title: s.title, item })));
   return (
-    <div className="flex flex-col gap-2 md:flex-row md:gap-4">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 md:w-32 md:flex-col md:items-start md:gap-0.5">
+    <div className="flex flex-col gap-2 @2xl:flex-row @2xl:gap-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 @2xl:w-32 @2xl:flex-col @2xl:items-start @2xl:gap-0.5">
         <span className={cx("font-display text-2xl leading-7 font-extrabold tracking-[-0.02em]", VERSION_COLOR[r.kind])}>{r.version}</span>
         <span className={cx("text-xs", r.kind === "available" ? "font-semibold text-stale" : "text-subtle")}>
           {r.kind === "available" ? ["Available", r.date].filter(Boolean).join(" · ") : r.date}
         </span>
         {r.kind === "installed" && (
-          <span className="md:pt-1.5">
+          <span className="@2xl:pt-1.5">
             <YouHaveThis />
           </span>
         )}
       </div>
-      <div aria-hidden className="hidden w-3 shrink-0 flex-col items-center pt-[9px] md:flex">
+      <div aria-hidden className="hidden w-3 shrink-0 flex-col items-center pt-[9px] @2xl:flex">
         <span className={cx("h-[11px] w-[11px] shrink-0 rounded-full", DOT_STYLE[r.kind])} />
         <span className={cx("w-px flex-1", r.kind === "available" ? "bg-stale/35" : "bg-raised")} />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-2 pb-7 md:pt-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 pb-7 @2xl:pt-1">
         {lines.map((l) => (
           <div key={l.key} className="flex gap-3">
-            <span className={cx("w-[68px] shrink-0 pt-[3px] text-[11px] leading-[14px] font-bold tracking-[0.08em] uppercase", sectionColor(l.title))}>
+            <span className={cx("w-[68px] shrink-0 text-[13px] leading-5 font-semibold", sectionColor(l.title))}>
               {l.title}
             </span>
             <span
@@ -319,11 +307,6 @@ function ReleaseRow({ release: r, everything }: { release: Release; everything: 
   );
 }
 
-const MODES = [
-  { label: "Headlines", everything: false },
-  { label: "Everything", everything: true },
-] as const;
-
 /** The newest releases as a timeline: one that's out but not installed (from GitHub), the one you have, and the
  * one before (three in all); every release is in the What's new window. */
 function ReleasesPanel({ update }: { update: UpdateState }) {
@@ -350,52 +333,45 @@ function ReleasesPanel({ update }: { update: UpdateState }) {
   const oldest = rest[rest.length - 1];
 
   return (
-    <Panel
-      label="Releases"
+    <Section
+      title="Releases"
       action={
-        <div role="group" aria-label="How much of each release to show" className="flex gap-1 rounded-full bg-ground p-[3px]">
-          {MODES.map((m) => (
-            <button
-              key={m.label}
-              type="button"
-              aria-pressed={everything === m.everything}
-              onClick={() => setEverything(m.everything)}
-              className={cx(
-                "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
-                everything === m.everything ? "bg-raised text-text" : "text-muted hover:text-text",
-              )}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="How much of each release to show"
+          value={everything ? "everything" : "headlines"}
+          options={[
+            { value: "headlines", label: "Headlines" },
+            { value: "everything", label: "Everything" },
+          ]}
+          onChange={(v) => setEverything(v === "everything")}
+        />
       }
     >
-      <div className="flex flex-col pt-1">
+      <Block className="pt-4 pb-0">
         {shown.map((r) => (
           <ReleaseRow key={r.version} release={r} everything={everything} />
         ))}
         {error && <p className="pb-5 text-sm text-muted">Couldn't load the list of changes.</p>}
         {!entries && !error && <Spinner className="mb-5 text-muted" />}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-3.5">
-          {all.length > 0 && (
-            <button type="button" onClick={() => setShowAll(true)} className="text-left text-[13px] font-bold text-text hover:underline md:w-[156px]">
-              See all {all.length} releases
-            </button>
-          )}
-          {oldest && (
-            <span className="hidden min-w-0 flex-1 text-[13px] text-subtle md:block">
-              {rest.length === 1 ? rest[0].version : `${rest[0].version} back to ${oldest.version}`}
-              {oldest.date ? ` · ${shortDate(oldest.date)}` : ""}
-            </span>
-          )}
-          <a href={update.releases_url} target="_blank" rel="noreferrer" className="ml-auto text-[13px] font-semibold text-muted hover:text-text">
-            Releases on GitHub ↗
-          </a>
-        </div>
-      </div>
+      </Block>
+      <Block className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {all.length > 0 && (
+          <button type="button" onClick={() => setShowAll(true)} className={textButton}>
+            See all {all.length} releases
+          </button>
+        )}
+        {oldest && (
+          <span className="hidden min-w-0 flex-1 text-[13px] text-muted @2xl:block">
+            {rest.length === 1 ? rest[0].version : `${rest[0].version} back to ${oldest.version}`}
+            {oldest.date ? ` · ${shortDate(oldest.date)}` : ""}
+          </span>
+        )}
+        <a href={update.releases_url} target="_blank" rel="noreferrer" className={cx(textButton, "ml-auto")}>
+          Releases on GitHub ↗
+        </a>
+      </Block>
       {showAll && <ChangelogDialog update={update} onClose={() => setShowAll(false)} />}
-    </Panel>
+    </Section>
   );
 }
 
@@ -406,73 +382,70 @@ function ConfigPanel({ info }: { info: AboutInfo }) {
     window.setTimeout(() => setCopied(""), 2500);
   };
   return (
-    <Panel
-      label="Configuration"
-      action={<Button onClick={copy}>{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy for a bug report"}</Button>}
+    <Section
+      title="Configuration"
+      action={
+        <Button type="button" onClick={copy}>
+          <span aria-live="polite">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy for a bug report"}</span>
+        </Button>
+      }
     >
-      <div className="flex flex-col">
+      <Block className="flex flex-col gap-3 py-4">
         {rows(info.config).map((r) => (
-          <div key={r.label} className="flex flex-col gap-0.5 py-[7px] md:flex-row md:items-baseline md:gap-4">
-            <span className="shrink-0 text-sm text-muted md:w-[190px]">{r.label}</span>
+          <div key={r.label} className="flex flex-col gap-0.5 text-sm leading-5 @2xl:flex-row @2xl:items-baseline @2xl:gap-4">
+            <span className="shrink-0 text-soft @2xl:w-[180px]">{r.label}</span>
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <span className="font-mono text-[13px] break-all text-text">{r.value}</span>
-              {r.detail && <span className={cx("text-[13px]", r.warn ? "text-stale" : "text-subtle")}>{r.detail}</span>}
+              <span className="font-mono text-[13px] break-all">{r.value}</span>
+              {r.detail && <span className={cx("text-[13px]", r.warn ? "text-stale" : "text-muted")}>{r.detail}</span>}
             </span>
           </div>
         ))}
-      </div>
-    </Panel>
+      </Block>
+    </Section>
   );
 }
 
 const SETTING_FOR: Partial<Record<AboutTask["key"], string>> = {
   auto_layout: "/settings/new-episodes",
-  webhook: "/settings/new-episodes",
-  backup: "/settings/storage",
+  webhook: "/settings/new-episodes#webhook",
+  sync: "/settings/new-episodes#sync",
+  backup: "/settings/storage#backups",
+  updates: "/settings/new-episodes#every-day",
 };
 
 function TasksPanel({ tasks }: { tasks: AboutTask[] }) {
-  const head = "text-xs font-semibold text-subtle";
   return (
-    <Panel label="Scheduled tasks">
-      <div className="hidden items-center gap-4 border-b border-line pb-2.5 md:flex">
-        <span className={cx("w-[230px] shrink-0", head)}>Task</span>
-        <span className={cx("w-[130px] shrink-0", head)}>Every</span>
-        <span className={cx("min-w-0 flex-1", head)}>Last run</span>
-        <span className={cx("w-[130px] shrink-0 text-right", head)}>Next run</span>
+    <Section title="Scheduled tasks">
+      <div aria-hidden className="hidden items-center gap-4 px-5 pb-2.5 text-xs text-muted @2xl:flex">
+        <span className="w-[220px] shrink-0">Task</span>
+        <span className="w-[120px] shrink-0">Every</span>
+        <span className="min-w-0 flex-1">Last run</span>
+        <span className="w-[110px] shrink-0 text-right">Next run</span>
       </div>
-      {tasks.map((t, i) => {
+      {tasks.map((t) => {
         const link = SETTING_FOR[t.key];
-        const name = <span className="text-sm font-semibold text-text">{t.name}</span>;
         return (
-          <div key={t.key} className={cx("flex flex-wrap items-center gap-x-4 gap-y-1 py-3 md:flex-nowrap", i < tasks.length - 1 && "border-b border-line")}>
-            <div className="flex w-full shrink-0 items-center gap-2.5 md:w-[230px]">
-              <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", DOT[t.state])} />
+          <Block key={t.key} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] leading-5 @2xl:flex-nowrap">
+            <div className="flex w-full shrink-0 items-center gap-2.5 text-sm font-semibold @2xl:w-[220px]">
+              <Dot tone={DOT[t.state]} />
               {link ? (
                 <Link href={link} className="hover:underline">
-                  {name}
+                  {t.name}
                 </Link>
               ) : (
-                name
+                t.name
               )}
             </div>
-            <span className={cx("shrink-0 text-sm md:w-[130px]", t.on ? "text-muted" : "text-subtle")}>{t.on ? every(t) : "off"}</span>
-            <span className={cx("min-w-0 flex-1 truncate text-sm", t.state === "failed" ? "text-failed" : "text-muted")} title={t.detail ?? undefined}>
+            <span className="shrink-0 text-muted @2xl:w-[120px]">{t.on ? every(t) : "off"}</span>
+            <span className={cx("min-w-0 flex-1 truncate", t.state === "failed" ? "text-failed" : "text-muted")} title={t.detail ?? undefined}>
               {t.last_at ? when(t.last_at) : "Never"}
-              {t.detail && <span className={t.state === "failed" ? "" : "text-subtle"}> · {t.detail}</span>}
+              {t.detail && ` · ${t.detail}`}
             </span>
-            <span
-              className={cx(
-                "shrink-0 text-right text-sm md:w-[130px]",
-                t.on && t.next_at && t.every.startsWith("hours") && !t.note ? "font-mono text-[13px] text-text" : "text-muted",
-              )}
-            >
-              {next(t)}
-            </span>
-          </div>
+            <span className={cx("shrink-0 text-right @2xl:w-[110px]", t.on && t.next_at && t.every.startsWith("hours") && !t.note ? "font-mono" : "text-muted")}>{next(t)}</span>
+          </Block>
         );
       })}
-    </Panel>
+    </Section>
   );
 }
 
@@ -503,57 +476,33 @@ function issueUrl(info: AboutInfo): string {
   return `${REPO}/issues/new?body=${encodeURIComponent(body)}`;
 }
 
-const linkClass = "text-[13px] font-semibold text-text hover:underline";
-
-function HelpRow({ title, note, action, first }: { title: string; note: string; action: ReactNode; first?: boolean }) {
-  return (
-    <div className={cx("flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6", !first && "border-t border-line")}>
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-[15px] leading-[22px] font-semibold text-text">{title}</span>
-        <span className="text-[13px] text-muted">{note}</span>
-      </div>
-      <div className="shrink-0">{action}</div>
-    </div>
-  );
-}
-
 function HelpPanel({ info }: { info: AboutInfo }) {
   const [keys, setKeys] = useState(false);
-  const pill = "inline-flex items-center rounded-lg px-4 py-2 text-[13px] whitespace-nowrap transition-colors";
   return (
-    <Panel label="Help">
-      <HelpRow
-        first
-        title="Something not working?"
-        note="Opens an issue on GitHub with your version and setup filled in. You see it all before you send it."
-        action={
-          <a href={issueUrl(info)} target="_blank" rel="noreferrer" className={cx(pill, "bg-accent font-bold text-on-accent hover:brightness-90")}>
-            Report a bug ↗
-          </a>
-        }
-      />
-      <HelpRow
-        title="Diagnostics file"
-        note="The app log, settings and setup in one zip, with keys, tokens and passwords taken out. Attach it to a bug report."
-        action={
-          <a href="/api/about/diagnostics" download className={cx(pill, "bg-raised font-semibold text-text hover:bg-hover")}>
-            Download
-          </a>
-        }
-      />
-      <div className="flex flex-wrap gap-x-7 gap-y-2 border-t border-line pt-4 pb-1">
-        <a href={`${REPO}#readme`} target="_blank" rel="noreferrer" className={linkClass}>
+    <Section title="Help">
+      <SettingRow title="Something not working?" note="Opens an issue on GitHub with your version and setup filled in. You see it all before you send it.">
+        <a href={issueUrl(info)} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "primary" })}>
+          Report a bug ↗
+        </a>
+      </SettingRow>
+      <SettingRow title="Diagnostics file" note="The app log, settings and setup in one zip, with keys, tokens and passwords taken out. Attach it to a bug report.">
+        <a href="/api/about/diagnostics" download className={buttonVariants()}>
+          Download
+        </a>
+      </SettingRow>
+      <Block className="flex flex-wrap gap-x-6 gap-y-2">
+        <a href={`${REPO}#readme`} target="_blank" rel="noreferrer" className={textButton}>
           Guide ↗
         </a>
-        <a href={REPO} target="_blank" rel="noreferrer" className={linkClass}>
+        <a href={REPO} target="_blank" rel="noreferrer" className={textButton}>
           Source code ↗
         </a>
-        <button onClick={() => setKeys(true)} className={cx(linkClass, "text-left")}>
+        <button type="button" onClick={() => setKeys(true)} className={textButton}>
           Keyboard shortcuts
         </button>
-      </div>
+      </Block>
       {keys && <ShortcutsDialog onClose={() => setKeys(false)} />}
-    </Panel>
+    </Section>
   );
 }
 
@@ -577,46 +526,40 @@ function PrivacyPanel() {
     { who: "GitHub", gets: "Nothing about you. It only asks for the newest version number.", when: "Once a day, if on" },
   ];
   return (
-    <Panel label="What leaves this server">
-      <p className="-mt-1 pb-3 text-[13px] text-muted">FrameTxt has no account and sends nothing about you. These are the only places it talks to.</p>
-      {places.map((p, i) => (
-        <div
-          key={p.who}
-          className={cx("flex flex-col gap-0.5 border-t border-line md:flex-row md:items-baseline md:gap-4", i === places.length - 1 ? "pt-[11px]" : "py-[11px]")}
-        >
-          <span className="shrink-0 text-sm font-semibold text-text md:w-[150px]">{p.who}</span>
-          <span className="min-w-0 flex-1 text-sm text-soft">{p.gets}</span>
-          <span className="shrink-0 text-[13px] text-subtle md:w-[170px] md:text-right">{p.when}</span>
-        </div>
+    <Section title="What leaves this server" note="FrameTxt has no account and sends nothing about you. These are the only places it talks to.">
+      {places.map((p) => (
+        <Block key={p.who} className="flex flex-col gap-0.5 text-sm leading-5 @2xl:flex-row @2xl:items-baseline @2xl:gap-4">
+          <span className="shrink-0 font-semibold @2xl:w-[180px]">{p.who}</span>
+          <span className="min-w-0 flex-1 text-soft">{p.gets}</span>
+          <span className="shrink-0 text-[13px] text-muted @2xl:w-[180px] @2xl:text-right">{p.when}</span>
+        </Block>
       ))}
-    </Panel>
+    </Section>
   );
 }
 
 function Credits() {
   return (
-    <Panel label="Credits and licence">
-      <div className="flex flex-col gap-4">
-        <p className="text-[15px] leading-[22px] text-text">
-          FrameTxt is free and open source under the <strong className="font-bold">MIT licence</strong>.
-        </p>
-        <div className="flex flex-wrap items-center gap-5 border-t border-line pt-4">
-          <TmdbLogo />
-          <span className="text-sm text-muted">{TMDB_NOTICE}</span>
-        </div>
-        <div className="flex flex-col gap-1.5 text-sm text-muted">
-          <span>The bundled title fonts are open-licence fonts from Google Fonts (SIL Open Font License).</span>
-          <span>Face detection uses the YuNet model from OpenCV Zoo (MIT licence).</span>
-          <span>Notifications are sent with Apprise (BSD licence).</span>
-          <span>FrameTxt is not affiliated with Plex Inc.</span>
-        </div>
-        <div className="border-t border-line pt-4">
-          <a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className={linkClass}>
-            Read the licence ↗
-          </a>
-        </div>
-      </div>
-    </Panel>
+    <Section
+      title="Credits and licence"
+      note="FrameTxt is free and open source under the MIT licence."
+      action={
+        <a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className={textButton}>
+          Read the licence ↗
+        </a>
+      }
+    >
+      <Block className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <TmdbLogo />
+        <span className="text-[13px] leading-[19px] text-muted">{TMDB_NOTICE}</span>
+      </Block>
+      <Block className="flex flex-col gap-1.5 text-[13px] leading-[19px] text-muted">
+        <span>The bundled title fonts are open-licence fonts from Google Fonts (SIL Open Font License).</span>
+        <span>Face detection uses the YuNet model from OpenCV Zoo (MIT licence).</span>
+        <span>Notifications are sent with Apprise (BSD licence).</span>
+        <span>FrameTxt is not affiliated with Plex Inc.</span>
+      </Block>
+    </Section>
   );
 }
 
@@ -639,24 +582,20 @@ export function AboutSettings() {
 
   return (
     <>
-      <div className="flex items-end justify-between gap-4">
-        <h1 className="font-display text-[44px] leading-[44px] font-extrabold tracking-[-0.035em]">About</h1>
-        {info && (
-          <div className="flex flex-col items-end">
-            <span className="font-display text-[28px] leading-8 font-extrabold tracking-[-0.02em]">{info.version}</span>
-            <span className={cx("text-[13px]", info.update.newer ? "text-stale" : "text-muted")}>
-              {info.update.newer
-                ? `${info.update.latest} is out`
-                : info.update.latest
-                  ? "Up to date"
-                  : info.update.on
-                    ? "Not checked yet"
-                    : "Update check off"}
-            </span>
-          </div>
-        )}
-      </div>
-      {error && <Banner tone="error" title={error} action={<Button onClick={load}>Retry</Button>} />}
+      <PageHeader
+        title="About"
+        subtitle={
+          info && (
+            <>
+              FrameTxt {info.version} ·{" "}
+              <span className={info.update.newer ? "text-stale" : undefined}>
+                {info.update.newer ? `${info.update.latest} is out` : info.update.latest ? "up to date" : info.update.on ? "not checked yet" : "update check off"}
+              </span>
+            </>
+          )
+        }
+      />
+      {error && <Banner tone="error" title={error} action={<Button type="button" onClick={load}>Retry</Button>} />}
       {!info && !error && <Spinner className="text-muted" />}
       {info && (
         <>

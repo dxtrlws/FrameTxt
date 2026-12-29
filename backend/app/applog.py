@@ -1,5 +1,5 @@
 """The app log: everything FrameTxt's code logs, kept in /config/logs/frametxt.log (rotated,
-2 MB x 5) as well as `docker logs`. The Logs page reads it back (`read`), newest first.
+2 MB x 5) as well as `docker logs`. Settings → Health and logs reads it back (`read`), newest first.
 
 History (`events.py`) is the short, user-facing record; this is the detailed one, so it says
 why something happened (e.g. why a card on Plex went back to review)."""

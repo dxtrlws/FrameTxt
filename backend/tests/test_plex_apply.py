@@ -392,7 +392,7 @@ def test_send_new_episodes_without_review(client, fake_plex):
 
 
 def test_when_a_new_episode_arrives(client, fake_plex):
-    """Settings → New episodes: one choice for the sync's layouts and the libraries that send without review."""
+    """Settings → New episodes and schedules: one choice for the sync's layouts and the libraries that send without review."""
     _setup(client, fake_plex, auto_apply=True)
     from app import settings_store
     from app.db import session_scope

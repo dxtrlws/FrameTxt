@@ -1,8 +1,11 @@
+// Settings → Storage and backups: what FrameTxt keeps on disk, its counts, and (SettingsBackups.tsx) copies of the database,
+// the settings file and Start over.
 import { useEffect, useState } from "react";
 import { api, ApiError, timeAgo } from "../api";
 import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
-import { navigate } from "../router";
 import { server } from "../server";
+import { BackupsAndData } from "./SettingsBackups";
+import { Block, Section, Stats, textButton } from "./SettingsParts";
 
 type Row = {
   key: string;
@@ -13,7 +16,7 @@ type Row = {
   free: { bytes: number; files: number } | null;
 };
 
-type Stats = {
+type Counts = {
   days: number;
   laid_out: number;
   sent_to_plex: number;
@@ -28,7 +31,7 @@ type Storage = {
   total: number;
   disk: { total: number; free: number } | null;
   rows: Row[];
-  stats: Stats;
+  stats: Counts;
   measured_at: string;
 };
 
@@ -94,13 +97,12 @@ function describe(row: Row): string {
 
 function action(row: Row): string | null {
   if (row.key === "database") return "Compact";
-  if (row.key === "backups") return "Manage";
   if (row.key === "cache") return row.bytes > 0 ? "Clear" : null;
   if (row.free && row.free.bytes > 0) return `Free ${formatBytes(row.free.bytes)}`;
   return null;
 }
 
-export function StorageSettings() {
+export function StorageAndBackups() {
   const [data, setData] = useState<Storage | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -141,10 +143,10 @@ export function StorageSettings() {
   return (
     <>
       <PageHeader
-        title="Storage and stats"
-        subtitle={`What FrameTxt keeps on disk, and what it has done.${data ? ` Measured ${timeAgo(data.measured_at)}.` : ""}`}
+        title="Storage and backups"
+        subtitle={`What FrameTxt keeps on disk, and copies of it.${data ? ` Measured ${timeAgo(data.measured_at)}.` : ""}`}
         actions={
-          <Button onClick={load} busy={loading} disabled={!!busy}>
+          <Button type="button" onClick={load} busy={loading} disabled={!!busy}>
             Measure again
           </Button>
         }
@@ -152,92 +154,76 @@ export function StorageSettings() {
       {message && <Banner tone={message.tone} title={message.text} />}
 
       {!data ? (
-        <div className="flex items-center gap-3 text-sm text-muted">
-          <Spinner /> Measuring…
-        </div>
+        loading && (
+          <div className="flex items-center gap-3 text-sm text-muted">
+            <Spinner /> Measuring…
+          </div>
+        )
       ) : (
         <>
-          <div className="flex flex-col gap-5">
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <span className="font-display text-[64px] leading-none font-extrabold tracking-[-0.04em]">{formatBytes(total)}</span>
-              <span className="text-[15px] text-muted">
-                used by FrameTxt{data.disk && ` · ${formatBytes(data.disk.free)} free on the disk`}
-              </span>
+          <section aria-label="Disk space" className="rounded-xl bg-surface">
+            <div className="flex flex-col gap-3 px-4 pt-5 pb-5 @lg:px-5">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <span className="font-display text-[34px] leading-10 font-extrabold tracking-[-0.03em]">{formatBytes(total)}</span>
+                <span className="text-sm text-muted">used by FrameTxt{data.disk && ` · ${formatBytes(data.disk.free)} free on the disk`}</span>
+              </div>
+              <div className="flex h-2 gap-0.5 overflow-hidden rounded-[3px] bg-raised" role="img" aria-label="Space used by each kind of file">
+                {data.rows
+                  .filter((r) => r.bytes > 0)
+                  .map((r) => (
+                    <span key={r.key} title={`${r.name}: ${formatBytes(r.bytes)}`} style={{ width: `${pct(r.bytes)}%`, minWidth: 4, background: COLOURS[r.key] }} />
+                  ))}
+              </div>
             </div>
-            <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-raised" role="img" aria-label="Space used by each kind of file">
-              {data.rows
-                .filter((r) => r.bytes > 0)
-                .map((r) => (
-                  <span key={r.key} title={`${r.name}: ${formatBytes(r.bytes)}`} style={{ width: `${pct(r.bytes)}%`, minWidth: 4, background: COLOURS[r.key] }} />
-                ))}
-            </div>
-          </div>
-
-          <div className="flex flex-col border-t border-line">
             {data.rows.map((r) => {
               const label = action(r);
               return (
-                <div key={r.key} className="flex items-center gap-4 border-b border-line py-3.5">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: COLOURS[r.key] }} />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-semibold">{r.name}</span>
-                    <span className="text-xs text-muted">{describe(r)}</span>
+                <Block key={r.key} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: COLOURS[r.key] }} />
+                  <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
+                    <span className="text-sm leading-5 font-semibold">{r.name}</span>
+                    <span className="text-[13px] leading-[19px] text-muted [overflow-wrap:anywhere]">{describe(r)}</span>
                   </div>
-                  <span className="w-24 shrink-0 text-right font-mono text-sm">{formatBytes(r.bytes)}</span>
-                  <span className="w-12 shrink-0 text-right font-mono text-xs text-muted">{Math.round(pct(r.bytes))}%</span>
-                  <span className="flex w-28 shrink-0 justify-end">
+                  <span className="shrink-0 text-right font-mono text-[13px]">
+                    {formatBytes(r.bytes)} <span className="inline-block w-10 text-xs text-muted">{Math.round(pct(r.bytes))}%</span>
+                  </span>
+                  <span className={cx("flex shrink-0 justify-end @lg:w-24", !label && "hidden @lg:flex")}>
                     {label && (
-                      <button
-                        onClick={() => (r.key === "backups" ? navigate("/settings/backups") : free(r))}
-                        disabled={!!busy}
-                        className="flex items-center gap-2 text-sm font-semibold text-accent hover:brightness-110 disabled:opacity-50"
-                      >
+                      <button type="button" onClick={() => free(r)} disabled={!!busy} aria-label={`${label}: ${r.name}`} className={textButton}>
                         {busy === r.key && <Spinner />}
                         {label}
                       </button>
                     )}
                   </span>
-                </div>
+                </Block>
               );
             })}
-          </div>
-
-          <StatsRow stats={data.stats} />
+          </section>
+          <StatsSection stats={data.stats} />
         </>
       )}
+      <BackupsAndData onBackedUp={load} />
     </>
   );
 }
 
-function StatsRow({ stats }: { stats: Stats }) {
-  const tiles: { value: string; label: string; bad?: boolean }[] = [
-    { value: num(stats.laid_out), label: "cards laid out" },
-    { value: num(stats.sent_to_plex), label: `sent to ${server().label}` },
-    { value: stats.avg_layout_seconds == null ? "–" : `${stats.avg_layout_seconds}s`, label: "average layout time" },
-    {
-      value: num(stats.ai_requests),
-      label: stats.ai_placement_requests ? `AI requests (${num(stats.ai_placement_requests)} for placement)` : "AI requests",
-    },
-    { value: num(stats.failed_layouts), label: "failed layouts", bad: stats.failed_layouts > 0 },
-  ];
+function StatsSection({ stats }: { stats: Counts }) {
   const a = stats.all_time;
   return (
-    <div className="flex flex-col gap-4 pt-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="label-caps">Last {stats.days} days</span>
-        <span className="text-xs text-muted">
-          All time: {plural(a.cards, "card")} · {plural(a.versions, "version")}
-          {a.title_art > 0 && ` · ${plural(a.title_art, "title art drawing")}`}
-        </span>
-      </div>
-      <div className="grid grid-cols-2 gap-y-4 sm:grid-cols-5">
-        {tiles.map((t, i) => (
-          <div key={t.label} className={cx("flex flex-col gap-1", i > 0 && "sm:border-l sm:border-line sm:pl-5")}>
-            <span className={cx("font-display text-[30px] leading-none font-extrabold tracking-[-0.03em]", t.bad && "text-failed")}>{t.value}</span>
-            <span className="text-xs text-muted">{t.label}</span>
-          </div>
-        ))}
-      </div>
-    </div>
+    <Section
+      id="stats"
+      title={`Last ${stats.days} days`}
+      note={`All time: ${plural(a.cards, "card")} · ${plural(a.versions, "version")}${a.title_art > 0 ? ` · ${plural(a.title_art, "title art drawing")}` : ""}`}
+    >
+      <Stats
+        stats={[
+          { n: stats.laid_out, label: "cards laid out" },
+          { n: stats.sent_to_plex, label: `sent to ${server().label}` },
+          { text: stats.avg_layout_seconds == null ? "–" : `${stats.avg_layout_seconds} s`, label: "average layout" },
+          { n: stats.ai_requests, label: stats.ai_placement_requests ? `AI requests (${num(stats.ai_placement_requests)} for placement)` : "AI requests" },
+          { n: stats.failed_layouts, label: stats.failed_layouts === 1 ? "failed layout" : "failed layouts", tone: stats.failed_layouts > 0 ? "text-failed" : undefined },
+        ]}
+      />
+    </Section>
   );
 }

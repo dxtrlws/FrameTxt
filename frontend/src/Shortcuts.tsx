@@ -1,6 +1,6 @@
 // The keyboard shortcuts window (Settings → About → Help, and the card editor's menu). The keys themselves are handled in
 // pages/CardEditor.tsx (`keys.current`); keep this list in step with it.
-import { ChangesDialog } from "./WhatsNew";
+import { InfoDialog } from "./ui";
 
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 export const MOD = MAC ? "⌘" : "Ctrl";
@@ -24,8 +24,8 @@ export const SHORTCUTS: { what: string; keys: string[] }[] = [
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (
-    <ChangesDialog title="Keyboard shortcuts" subtitle="In the card editor and Review." onClose={onClose}>
-      <dl className="flex flex-col pb-4">
+    <InfoDialog title="Keyboard shortcuts" subtitle="In the card editor and Review." onClose={onClose}>
+      <dl className="flex flex-col">
         {SHORTCUTS.map((s, i) => (
           <div key={s.what} className={`flex items-center justify-between gap-4 py-2.5 ${i ? "border-t border-line" : ""}`}>
             <dt className="text-sm text-text">{s.what}</dt>
@@ -39,6 +39,6 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </dl>
-    </ChangesDialog>
+    </InfoDialog>
   );
 }

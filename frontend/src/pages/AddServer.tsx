@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, type AddingServer, type ServerLibrary } from "../api";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx } from "../ui";
+import { FieldRow, monoInput, Problem } from "./SettingsParts";
 import { LibraryMapping, type Mapping } from "./EditServer";
 import { JellyfinConnect, type ServerKind } from "./SetupJellyfin";
-import { inputClass } from "./SignIn";
 
 type AddKind = ServerKind | "plex";
 const KINDS: { kind: AddKind; label: string }[] = [
@@ -80,9 +80,9 @@ export function AddServer({
 
   if (found)
     return (
-      <section aria-label="Add a server" className="flex flex-col overflow-hidden rounded-2xl bg-surface">
-        <div className="flex flex-col gap-4 border-b border-line p-5">
-          <span className="label-caps">Add a server · step 2 of 2</span>
+      <section aria-label="Add a server" className="flex flex-col rounded-xl bg-surface">
+        <div className="flex flex-col gap-4 px-4 py-4 @lg:px-5">
+          <Heading step={2} />
           <div className="flex items-center gap-3.5">
             <ServerLogo kind={found.server.kind} />
             <div className="flex min-w-0 flex-col gap-[3px]">
@@ -102,12 +102,8 @@ export function AddServer({
             onChange={(lib, change) => setChosen((now) => ({ ...now, [lib.id]: { ...now[lib.id], ...change } }))}
           />
         )}
-        {error && (
-          <p role="alert" className="px-5 pt-4 text-sm text-failed">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-end gap-2.5 px-5 py-4 max-md:[&>*]:flex-1">
+        <Problem text={error} />
+        <div className="flex justify-end gap-2 border-t border-line px-4 py-3.5 @lg:px-5 max-md:[&>*]:flex-1">
           <Button onClick={back} disabled={busy}>
             Back
           </Button>
@@ -119,9 +115,9 @@ export function AddServer({
     );
 
   return (
-    <section aria-label="Add a server" className="flex flex-col gap-4 rounded-2xl bg-surface p-5">
-      <span className="label-caps">Add a server · step 1 of 2</span>
-      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+    <section aria-label="Add a server" className="flex flex-col gap-4 rounded-xl bg-surface px-4 py-4 @lg:px-5">
+      <Heading step={1} />
+      <div className="grid grid-cols-2 gap-2 @xl:grid-cols-4">
         {KINDS.map((k) => (
           <button
             key={k.kind}
@@ -132,8 +128,8 @@ export function AddServer({
               setKind(k.kind);
             }}
             className={cx(
-              "flex items-center gap-3 rounded-xl border p-3 text-left text-[15px] font-semibold transition-colors",
-              kind === k.kind ? "border-text bg-raised" : "border-edge hover:border-accent/60 hover:bg-raised/50",
+              "flex items-center gap-3 rounded-lg border p-2.5 text-left text-sm font-semibold",
+              kind === k.kind ? "border-text bg-raised" : "border-edge hover:bg-raised/50",
             )}
           >
             <ServerLogo kind={k.kind} small />
@@ -149,10 +145,19 @@ export function AddServer({
           {error}
         </p>
       )}
-      <Button className="self-end" onClick={onClose}>
+      <Button type="button" className="self-end" onClick={onClose}>
         Cancel
       </Button>
     </section>
+  );
+}
+
+function Heading({ step }: { step: number }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4">
+      <h2 className="text-base leading-[22px] font-semibold">Add a server</h2>
+      <span className="text-[13px] text-muted">Step {step} of 2</span>
+    </div>
   );
 }
 
@@ -175,11 +180,10 @@ function PlexToken({ onSignedIn, setError }: { onSignedIn: (server: AddingServer
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="extra-plex-url">
-        Plex address
+      <FieldRow bare label="Plex address" htmlFor="extra-plex-url">
         <input
           id="extra-plex-url"
-          className={cx(inputClass, "font-mono")}
+          className={monoInput}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           placeholder="http://192.168.1.30:32400"
@@ -187,21 +191,10 @@ function PlexToken({ onSignedIn, setError }: { onSignedIn: (server: AddingServer
           autoCapitalize="none"
           required
         />
-      </label>
-      <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="extra-plex-token">
-        Plex token
-        <input
-          id="extra-plex-token"
-          type="password"
-          className={cx(inputClass, "font-mono")}
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-          required
-        />
-      </label>
-      <p className="text-xs text-muted">The token of an account that owns the server. FrameTxt keeps it encrypted.</p>
+      </FieldRow>
+      <FieldRow bare label="Plex token" htmlFor="extra-plex-token" hint="The token of an account that owns the server. FrameTxt keeps it encrypted.">
+        <input id="extra-plex-token" type="password" className={monoInput} value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" spellCheck={false} required />
+      </FieldRow>
       <Button type="submit" variant="primary" className="self-start" busy={busy} disabled={token.trim().length < 4}>
         Connect
       </Button>

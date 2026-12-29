@@ -86,9 +86,9 @@ export function App() {
   useEffect(() => {
     const series = path.match(/^\/shows\/\d+(?=\/series)/);
     if (series) navigate(series[0] + window.location.search, true);
-    if (path.startsWith("/fonts")) navigate("/settings/fonts", true);
+    if (path.startsWith("/fonts")) navigate("/settings/title-style/fonts", true);
     else if (path.startsWith("/about")) navigate("/settings/about", true);
-    else if (path.startsWith("/logs")) navigate("/settings/logs" + window.location.search, true);
+    else if (path.startsWith("/logs")) navigate("/settings/health/logs" + window.location.search, true);
   }, [path]);
 
   // First run: send people to setup until a server and at least one library are chosen.

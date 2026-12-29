@@ -50,7 +50,7 @@ export default async function savedKeys({ page, base, expect }) {
   await expect(attic).toHaveCount(0);
 
   // A settings file that moves AURA says that its key has to be typed again.
-  await page.goto(`${base}/settings/backups`);
+  await page.goto(`${base}/settings/storage`);
   const file = { format: "frametxt-settings", version: 1, settings: { "aura.url": "http://127.0.0.1:7" } };
   await page.locator('input[type="file"]').setInputFiles({ name: "settings.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
   const importing = page.getByRole("alertdialog", { name: "Import 1 change?" });

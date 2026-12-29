@@ -1,7 +1,7 @@
 """Save each card next to the episode's video file, for other media servers (Jellyfin, Emby, Kodi).
 
 "Show - S01E01.mkv" gets "Show - S01E01-thumb.jpg", the name those servers read as the episode
-thumbnail. It's on in Settings -> Files next to the video (`media.save_thumbs`), and goes with Plex:
+thumbnail. It's on in Settings -> Media servers -> Files next to the video (`media.save_thumbs`), and goes with Plex:
 
 - Sending a card to Plex also saves it next to the video. Restore removes it.
 - A file FrameTxt didn't write is never lost: it's copied byte for byte into /assets first
@@ -128,7 +128,7 @@ def save(episode_id: int, jpeg: bytes) -> Path:
         raise LocalError(f"Nothing is mounted at {root}, so there's no video folder to save the card in.", "media_missing")
     video = media.locate(plex_path, prefix, root)
     if video is None:
-        raise LocalError(f"The video file wasn't found under {root} (see Settings -> Stills -> Media folder).", "video_missing")
+        raise LocalError(f"The video file wasn't found under {root} (see Settings → TMDB and stills → Media folder).", "video_missing")
     target = thumb_for(video)
     if recorded and recorded != str(target):
         remove(episode_id)  # the video was renamed or moved: tidy up the old one first

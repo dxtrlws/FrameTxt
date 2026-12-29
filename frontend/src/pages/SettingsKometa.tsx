@@ -1,22 +1,15 @@
+import { Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, fmt, type KometaSettings, type Status } from "../api";
-import { Banner, cx, Spinner, Toggle } from "../ui";
+import { cn } from "../lib/utils";
+import { Button, copyText, cx, InfoDialog, Spinner, Toggle } from "../ui";
+import { Block, ChoiceRow, FieldRow, input, Problem, Row, Section, Stats, textButton, Choices } from "./SettingsParts";
 
-/** Settings → Media servers, "Kometa and labels" section (Plex only; docs/Kometa-Plan.md). Designs: Paper, page "10 Kometa and labels". */
+/** Settings → Media servers, "Kometa and labels" section (Plex only; docs/Kometa-Plan.md). */
 
 const GUIDE = "https://kometa.wiki/en/latest/files/overlays/";
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono text-text">{children}</span>;
-
-function InfoIcon({ color = "currentColor" }: { color?: string }) {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="mt-px shrink-0">
-      <circle cx="8" cy="8" r="6.5" fill="none" stroke={color} strokeWidth="1.5" />
-      <path d="M8 7.2V11" fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="8" cy="5" r="0.9" fill={color} />
-    </svg>
-  );
-}
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const has = (list: string[], name: string) => list.some((x) => x.toLowerCase() === name.toLowerCase());
@@ -88,223 +81,129 @@ export function KometaSection({ status }: { status: Status | null }) {
     void save({ mode, add, remove: remove.filter((r) => !has(add, r)) });
   };
 
-  const intro = (
-    <div className="flex flex-col gap-1.5 px-1">
-      <div className="flex items-center gap-3">
-        <span className="label-caps flex-1">Kometa and labels</span>
-        <button
-          type="button"
-          onClick={() => setHowOpen(true)}
-          className="flex items-center gap-1.5 text-sm font-bold text-text hover:underline"
-        >
-          <InfoIcon />
-          How it works
-        </button>
-      </div>
-      <p className="text-xs text-muted">
-        Change Plex labels when a card is sent, so Kometa puts its overlays on top of the card instead of over it.
-      </p>
-    </div>
+  const how = (
+    <Button type="button" variant="ghost" onClick={() => setHowOpen(true)}>
+      How it works
+    </Button>
   );
+  const note = "Change Plex labels when a card is sent, so Kometa puts its overlays on top of the card instead of over it.";
+  const howWindow = howOpen && <HowItWorks onClose={() => setHowOpen(false)} />;
 
   if (!st)
     return (
-      <section className="flex flex-col gap-3" aria-label="Kometa and labels">
-        {intro}
-        {error ? <Banner tone="error" title={error} /> : <Spinner className="text-muted" />}
-        {howOpen && <HowItWorks onClose={() => setHowOpen(false)} />}
-      </section>
+      <Section id="kometa" title="Kometa and labels" note={note} action={how}>
+        {error ? (
+          <Problem text={error} />
+        ) : (
+          <Block>
+            <Spinner className="text-muted" />
+          </Block>
+        )}
+        {howWindow}
+      </Section>
     );
 
   const tag = st.add[0] ?? "FrameTxt";
   const stats =
     st.mode === "on_top"
       ? [
-          { n: st.stats.sent, label: "cards sent", color: "text-text" },
-          { n: st.stats.overlays_on_top, label: "with Kometa's overlays on top", color: "text-approved" },
-          { n: st.stats.waiting, label: "waiting for Kometa's next run", color: "text-review" },
+          { n: st.stats.sent, label: "cards sent" },
+          { n: st.stats.overlays_on_top, label: "with Kometa's overlays on top", tone: "text-approved" },
+          { n: st.stats.waiting, label: "waiting for Kometa's next run", tone: "text-review" },
         ]
       : [
-          { n: st.stats.sent, label: "cards sent", color: "text-text" },
-          { n: st.stats.labelled, label: `labelled ${tag}, Kometa skips them`, color: "text-approved" },
-          { n: st.stats.with_overlay, label: "still have Kometa's overlays", color: "text-stale" },
+          { n: st.stats.sent, label: "cards sent" },
+          { n: st.stats.labelled, label: `labelled ${tag}, Kometa skips them`, tone: "text-approved" },
+          { n: st.stats.with_overlay, label: "still have Kometa's overlays", tone: "text-stale" },
         ];
   const plexExtras = (status?.extras ?? []).filter((e) => e.kind === "plex");
 
   return (
-    <section className="flex flex-col gap-3" aria-label="Kometa and labels">
-      {intro}
-      {error && <Banner tone="error" title={error} />}
-
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-4 rounded-[14px] bg-surface px-[18px] py-4">
-          <div className="flex flex-1 flex-col gap-0.5">
-            <span className="text-base leading-tight font-bold">I use Kometa overlays</span>
-            <span className="text-sm leading-[18px] text-muted">
-              {st.main_is_plex ? (
-                st.stats.found_overlay ? (
-                  <>
-                    Found the <Mono>Overlay</Mono> label on {fmt(st.stats.found_overlay)}{" "}
-                    {st.stats.found_overlay === 1 ? "episode" : "episodes"}.
-                  </>
-                ) : (
-                  <>
-                    No episode has Kometa's <Mono>Overlay</Mono> label yet.
-                  </>
-                )
-              ) : (
-                <>Labels change on {andList(plexExtras.map((e) => e.name))}, the Plex server that gets cards too.</>
-              )}
-            </span>
-          </div>
-          <Toggle checked={st.on} onChange={(on) => void save({ on })} label="I use Kometa overlays" />
-        </div>
-
-        {st.on && st.main_is_plex && (
-          <div className="flex flex-col gap-3.5 rounded-[14px] bg-surface px-[18px] pt-4 pb-[18px]">
-            <div className="flex items-center justify-between gap-3">
-              <span className="label-caps">On Plex now</span>
-              <button
-                type="button"
-                onClick={checkNow}
-                disabled={checking}
-                className="flex items-center gap-2 text-sm font-bold text-text hover:underline disabled:opacity-60"
-              >
-                {checking && <Spinner />}
-                {checking ? "Checking…" : "Check labels now"}
-              </button>
-            </div>
-            <div className="flex gap-3">
-              {stats.map((s) => (
-                <div key={s.label} className="flex flex-1 flex-col gap-0.5">
-                  <span className={cx("text-[26px] leading-[30px] font-extrabold tracking-tight", s.color)}>{fmt(s.n)}</span>
-                  <span className="text-xs text-muted">{s.label}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
+    <Section id="kometa" title="Kometa and labels" note={note} action={how}>
+      <Row
+        title="I use Kometa overlays"
+        note={
+          !st.main_is_plex ? (
+            <>Labels change on {andList(plexExtras.map((e) => e.name))}, the Plex server that gets cards too.</>
+          ) : st.stats.found_overlay ? (
+            <>
+              Found the <Mono>Overlay</Mono> label on {fmt(st.stats.found_overlay)} {st.stats.found_overlay === 1 ? "episode" : "episodes"}.
+            </>
+          ) : (
+            <>
+              No episode has Kometa's <Mono>Overlay</Mono> label yet.
+            </>
+          )
+        }
+      >
+        <Toggle checked={st.on} onChange={(on) => void save({ on })} label="I use Kometa overlays" />
+      </Row>
+      <Problem text={error} />
       {st.on && (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col rounded-[14px] bg-surface px-1.5 pb-1.5" role="radiogroup" aria-label="When a card is sent">
-            <div className="px-3 pt-3.5 pb-2.5">
-              <span className="label-caps">When a card is sent</span>
-            </div>
-            <ModeRow
-              selected={st.mode === "on_top"}
-              onPick={() => pickMode("on_top")}
-              title="Kometa's overlays go on top of the card"
-              tag="Recommended"
-            >
-              Removes the <Mono>Overlay</Mono> label, so Kometa's next run treats the card as the new picture and adds its badges
-              over it.
-            </ModeRow>
-            <ModeRow selected={st.mode === "skip"} onPick={() => pickMode("skip")} title="Keep the card clean, no overlays">
-              Adds a <Mono>{tag}</Mono> label. Tell Kometa to skip it with one line in your overlay file.
-            </ModeRow>
-            {st.mode === "skip" && <Snippet label={tag} />}
-          </div>
-
-          <div className="flex flex-col rounded-[14px] bg-surface">
-            <div className="px-[18px] pt-3.5 pb-2.5">
-              <span className="label-caps">Plex labels on the episode</span>
-            </div>
-            <div className="flex flex-col gap-2 border-b border-line px-[18px] pt-2.5 pb-3.5 sm:flex-row sm:items-center sm:gap-4">
-              <span className="w-24 shrink-0 text-base leading-tight font-bold">Add</span>
-              <LabelList
-                names={st.add}
-                max={st.max_labels}
-                onChange={(add) => !sameList(add, st.add) && void save({ add, remove: st.remove.filter((r) => !has(add, r)) })}
-              />
-            </div>
-            <div className="flex flex-col gap-2 border-b border-line px-[18px] py-3.5 sm:flex-row sm:items-center sm:gap-4">
-              <span className="w-24 shrink-0 text-base leading-tight font-bold">Remove</span>
-              <LabelList
-                names={st.remove}
-                max={st.max_labels}
-                warm
-                onChange={(remove) => !sameList(remove, st.remove) && void save({ remove, add: st.add.filter((a) => !has(remove, a)) })}
-              />
-            </div>
-            <div className="flex items-center gap-4 px-[18px] pt-3.5 pb-4">
-              <div className="flex flex-1 flex-col gap-0.5">
-                <span className="text-base leading-tight font-bold">Put labels back on Restore</span>
-                <span className="text-sm leading-[18px] text-muted">
-                  {st.add.length || st.remove.length ? (
-                    <>
-                      Restore {st.add.length ? `takes ${andList(st.add)} off` : ""}
-                      {st.add.length && st.remove.length ? " and " : ""}
-                      {st.remove.length ? `adds ${andList(st.remove)} back` : ""}
-                      {has(st.remove, "Overlay") ? ", so Kometa goes back to its own picture." : "."}
-                    </>
-                  ) : (
-                    "Restore undoes the labels a send changed."
-                  )}
-                </span>
+        <>
+          {st.main_is_plex && (
+            <>
+              <Stats stats={stats} />
+              <div className="-mt-1 px-4 pb-4 @lg:px-5">
+                <button type="button" onClick={checkNow} disabled={checking} className={textButton}>
+                  {checking && <Spinner />}
+                  {checking ? "Checking…" : "Check labels now"}
+                </button>
               </div>
-              <Toggle checked={st.undo_on_restore} onChange={(undo_on_restore) => void save({ undo_on_restore })} label="Put labels back on Restore" />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {st.on && (
-        <div className="flex items-start gap-3 rounded-lg border border-line px-4 py-3.5">
-          <InfoIcon color="var(--color-muted)" />
-          <p className="flex-1 text-sm leading-[19px] text-soft">
-            {st.mode === "skip" && st.on
+            </>
+          )}
+          <Block className="pb-2.5 text-sm text-soft">When a card is sent</Block>
+          <Choices label="When a card is sent">
+            <ChoiceRow picked={st.mode === "on_top"} onPick={() => pickMode("on_top")} title="Kometa's overlays go on top of the card" tag="Recommended">
+              Removes the <Mono>Overlay</Mono> label, so Kometa's next run treats the card as the new picture and adds its badges over it.
+            </ChoiceRow>
+            <ChoiceRow picked={st.mode === "skip"} onPick={() => pickMode("skip")} title="Keep the card clean, no overlays">
+              Adds a <Mono>{tag}</Mono> label. Tell Kometa to skip it with one line in your overlay file.
+            </ChoiceRow>
+          </Choices>
+          {st.mode === "skip" && <Snippet label={tag} />}
+          <FieldRow label="Add labels">
+            <LabelList
+              what="Add"
+              names={st.add}
+              max={st.max_labels}
+              onChange={(add) => !sameList(add, st.add) && void save({ add, remove: st.remove.filter((r) => !has(add, r)) })}
+            />
+          </FieldRow>
+          <FieldRow label="Remove labels">
+            <LabelList
+              what="Remove"
+              names={st.remove}
+              max={st.max_labels}
+              onChange={(remove) => !sameList(remove, st.remove) && void save({ remove, add: st.add.filter((a) => !has(remove, a)) })}
+            />
+          </FieldRow>
+          <Row
+            title="Put labels back on Restore"
+            note={
+              st.add.length || st.remove.length ? (
+                <>
+                  Restore {st.add.length ? `takes ${andList(st.add)} off` : ""}
+                  {st.add.length && st.remove.length ? " and " : ""}
+                  {st.remove.length ? `adds ${andList(st.remove)} back` : ""}
+                  {has(st.remove, "Overlay") ? ", so Kometa goes back to its own picture." : "."}
+                </>
+              ) : (
+                "Restore undoes the labels a send changed."
+              )
+            }
+          >
+            <Toggle checked={st.undo_on_restore} onChange={(undo_on_restore) => void save({ undo_on_restore })} label="Put labels back on Restore" />
+          </Row>
+          <Block className="text-[13px] leading-[19px] text-muted">
+            {st.mode === "skip"
               ? "Overlay is removed in both modes: if Kometa still saw it on a skipped episode, it would put its old picture back over the card."
               : "FrameTxt never runs Kometa. When Kometa redraws a card with its overlays, FrameTxt knows, and the card doesn't go back to Review."}
-          </p>
-        </div>
+          </Block>
+        </>
       )}
-
-      {howOpen && <HowItWorks onClose={() => setHowOpen(false)} />}
-    </section>
-  );
-}
-
-export function ModeRow({
-  selected,
-  onPick,
-  title,
-  tag,
-  children,
-}: {
-  selected: boolean;
-  onPick: () => void;
-  title: string;
-  tag?: string;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      onClick={onPick}
-      className={cx("flex gap-3.5 rounded-[10px] px-3 pt-3 pb-3.5 text-left", selected ? "bg-raised/70" : "hover:bg-raised/40")}
-    >
-      <span
-        className={cx(
-          "mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2",
-          selected ? "border-accent" : "border-edge-strong",
-        )}
-      >
-        {selected && <span className="h-2.5 w-2.5 rounded-full bg-accent" />}
-      </span>
-      <span className="flex flex-1 flex-col gap-0.5">
-        <span className={cx("text-base leading-tight", selected ? "font-bold text-text" : "font-semibold text-soft")}>{title}</span>
-        <span className="text-sm leading-[18px] text-muted">{children}</span>
-      </span>
-      {tag && (
-        <span className="hidden shrink-0 self-start rounded-full border border-edge px-2 py-[3px] text-xs font-medium text-muted sm:block">
-          {tag}
-        </span>
-      )}
-    </button>
+      {howWindow}
+    </Section>
   );
 }
 
@@ -312,19 +211,14 @@ function Snippet({ label }: { label: string }) {
   const [copied, setCopied] = useState(false);
   const text = `filters:\n  label.not: ${label}`;
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setCopied(false);
-    }
+    setCopied(await copyText(text));
+    window.setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <div className="mx-3 mb-3 ml-[46px] flex flex-col gap-2 rounded-lg bg-ground p-3">
+    <div className="mx-4 mb-4 flex flex-col gap-2 rounded-lg bg-ground/60 p-3 @lg:mx-5 @lg:ml-[52px]">
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-muted">Add under each overlay's filters in your Kometa overlay file</span>
-        <button type="button" onClick={copy} className="shrink-0 rounded-lg bg-raised px-2.5 py-1 text-xs font-bold text-text hover:bg-hover">
+        <button type="button" onClick={copy} className={textButton}>
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -338,7 +232,7 @@ function Snippet({ label }: { label: string }) {
 }
 
 /** Label chips with "+ Add a label" (Enter adds, Escape cancels). */
-function LabelList({ names, onChange, max, warm }: { names: string[]; onChange: (n: string[]) => void; max: number; warm?: boolean }) {
+function LabelList({ what, names, onChange, max }: { what: string; names: string[]; onChange: (n: string[]) => void; max: number }) {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
   const add = () => {
@@ -348,20 +242,12 @@ function LabelList({ names, onChange, max, warm }: { names: string[]; onChange: 
     setAdding(false);
   };
   return (
-    <div className="flex flex-1 flex-wrap items-center gap-2">
+    <div className="flex min-h-9 flex-wrap items-center gap-2">
       {names.map((n) => (
-        <span
-          key={n}
-          className={cx("flex items-center gap-2 rounded-full py-1.5 pr-2.5 pl-3", warm ? "bg-[rgb(224_168_106/14%)]" : "bg-raised")}
-        >
-          <span className={cx("font-mono text-sm leading-[18px]", warm ? "text-stale" : "text-text")}>{n}</span>
-          <button
-            type="button"
-            aria-label={`Remove ${n}`}
-            onClick={() => onChange(names.filter((x) => x !== n))}
-            className={cx("text-sm leading-[18px] hover:text-text", warm ? "text-stale/80" : "text-subtle")}
-          >
-            ×
+        <span key={n} className="flex items-center gap-1.5 rounded-lg bg-raised py-1 pr-1.5 pl-3 font-mono text-[13px] leading-[22px]">
+          {n}
+          <button type="button" aria-label={`Remove ${n}`} onClick={() => onChange(names.filter((x) => x !== n))} className="rounded p-0.5 text-muted hover:text-text">
+            <X className="size-3.5" aria-hidden />
           </button>
         </span>
       ))}
@@ -379,17 +265,19 @@ function LabelList({ names, onChange, max, warm }: { names: string[]; onChange: 
               setAdding(false);
             }
           }}
+          aria-label={`${what} a label`}
           placeholder="Label"
-          className="w-36 rounded-lg border border-line bg-ground px-3 py-1.5 font-mono text-sm text-text outline-none focus:border-edge-strong"
+          className={cn(input, "h-[30px] w-36 font-mono text-[13px]")}
         />
       ) : (
         names.length < max && (
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="rounded-lg border border-dashed border-edge-strong px-3 py-1.5 text-sm leading-[18px] font-semibold text-muted hover:text-text"
+            aria-label={`${what}: another label`}
+            className="flex items-center gap-1.5 rounded-lg border border-dashed border-edge-strong px-2.5 py-1 text-[13px] leading-5 font-medium text-muted hover:text-text"
           >
-            + Add a label
+            <Plus className="size-3.5" aria-hidden /> Add a label
           </button>
         )
       )}
@@ -468,72 +356,41 @@ const STEPS: { when: string; title: string; text: string; badges?: boolean; pill
   },
 ];
 
-/** The "How it works" window: a centred window on wide screens, a sheet from the bottom on phones. */
-export function HowItWorks({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+function HowItWorks({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 md:items-center md:p-6" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="kometa-how-title"
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-view-92 w-full flex-col gap-6 overflow-y-auto rounded-t-[20px] bg-surface px-5 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_24px_64px_#00000080] md:max-w-[880px] md:gap-7 md:rounded-[20px] md:px-8 md:pt-8 md:pb-7"
-      >
-        <div className="flex items-start gap-4">
-          <div className="flex flex-1 flex-col gap-2">
-            <h2 id="kometa-how-title" className="font-display text-[24px] leading-7 font-extrabold tracking-tight md:text-[28px] md:leading-8">
-              How FrameTxt and Kometa share the picture
-            </h2>
-            <p className="text-sm text-muted">
-              Kometa only draws on an episode without the <Mono>Overlay</Mono> label. FrameTxt removes it when a card is sent, so the
-              card becomes Kometa's new starting picture.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised hover:bg-hover"
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-              <path d="M2 2l8 8M10 2l-8 8" fill="none" stroke="var(--color-soft)" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-        <ol className="flex flex-col gap-6 md:flex-row md:gap-5">
-          {STEPS.map((s) => (
-            <li key={s.when} className="flex flex-1 flex-col gap-3.5">
-              <Still badges={s.badges} />
-              <div className="flex flex-col gap-1">
-                <span className="font-mono text-xs text-muted">{s.when}</span>
-                <span className="text-base font-bold">{s.title}</span>
-                <span className="text-sm leading-[18px] text-muted">{s.text}</span>
-              </div>
-              <div className="flex gap-2">{s.pills}</div>
-            </li>
-          ))}
-        </ol>
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
-          <span className="text-sm text-muted">
-            More in{" "}
-            <a href={GUIDE} target="_blank" rel="noreferrer" className="font-bold text-text hover:underline">
-              Kometa's overlay guide ↗
-            </a>
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-accent px-[22px] py-[11px] text-sm font-bold text-on-accent hover:brightness-90"
-          >
+    <InfoDialog
+      title="How FrameTxt and Kometa share the picture"
+      subtitle={
+        <>
+          Kometa only draws on an episode without the <Mono>Overlay</Mono> label. FrameTxt removes it when a card is sent, so the card becomes Kometa's new starting picture.
+        </>
+      }
+      onClose={onClose}
+      className="w-[880px]"
+      buttons={
+        <>
+          <a href={GUIDE} target="_blank" rel="noreferrer" className={cx(textButton, "mr-auto")}>
+            Kometa's overlay guide ↗
+          </a>
+          <Button type="button" variant="primary" onClick={onClose}>
             Got it
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <ol className="flex flex-col gap-6 md:flex-row md:gap-5">
+        {STEPS.map((s) => (
+          <li key={s.when} className="flex flex-1 flex-col gap-3.5">
+            <Still badges={s.badges} />
+            <div className="flex flex-col gap-1">
+              <span className="font-mono text-xs text-muted">{s.when}</span>
+              <span className="text-base leading-[22px] font-semibold">{s.title}</span>
+              <span className="text-[13px] leading-[19px] text-muted">{s.text}</span>
+            </div>
+            <div className="flex gap-2">{s.pills}</div>
+          </li>
+        ))}
+      </ol>
+    </InfoDialog>
   );
 }

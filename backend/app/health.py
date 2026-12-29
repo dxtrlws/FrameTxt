@@ -1,4 +1,4 @@
-"""Settings → Health: is everything FrameTxt needs working? One row per thing, a state, and a short reason.
+"""Settings → Health and logs: is everything FrameTxt needs working? One row per thing, a state, and a short reason.
 
 States: `ok`, `warning` (works, but something is off), `problem` (something doesn't work), `off` (not set up and
 not needed). `check()` asks the media servers and TMDB (short timeouts, at the same time, with no database
@@ -204,7 +204,7 @@ def _media_item(db: Session) -> dict:
             return _item("media", "server", "Media folder", "warning", f"Not found at {folder}, so files next to the video can't be saved",
                          title="FrameTxt can't find your media folder",
                          body=f"Files next to the video is on, but nothing is mounted at {folder}. {server_label(db)} still gets every card.",
-                         fix=("Open Files next to the video", "media-servers"))
+                         fix=("Open Files next to the video", "server#files"))
         return _item("media", "server", "Media folder", "off",
                      f"Not mounted. Optional: {'video frames need it' if frames else 'only needed for video frames'}.")
     if save and not local_thumbs.writable(s.media_dir):
@@ -213,7 +213,7 @@ def _media_item(db: Session) -> dict:
         return _item("media", "server", "Media folder", "warning", "Read-only, so files next to the video can't be saved",
                      title="FrameTxt can't write to your media folder",
                      body=f"Files next to the video is on, but {folder} is mounted read-only, {missed}{server_label(db)} got them as usual.",
-                     fix=("Open Files next to the video", "media-servers"))
+                     fix=("Open Files next to the video", "server#files"))
     from . import media
 
     if frames and not media.tools_available():
@@ -231,17 +231,17 @@ def _database_item(db: Session) -> dict:
     newest = next(iter(backups.listing()), None)
     if not cfg["up_to_date"]:
         return _item("database", "server", "Database", "problem", "Not up to date with this version",
-                     title="The database isn't up to date", body="Restart FrameTxt. If this stays, look at Settings → Logs.",
-                     fix=("Open Logs", "logs"))
+                     title="The database isn't up to date", body="Restart FrameTxt. If this stays, look at Settings → Health and logs.",
+                     fix=("Open Logs", "health/logs"))
     if newest is None:
         return _item("database", "server", "Database", "warning", "Up to date, but never backed up",
                      title="The database has no backup yet", body="FrameTxt makes one a day; you can make one now.",
-                     fix=("Open Backups and data", "backups"))
+                     fix=("Open Backups", "storage#backups"))
     made = newest.made
     if utcnow() - made > BACKUP_LATE:
         return _item("database", "server", "Database", "warning", f"Up to date, but last backed up {_ago(made)}",
-                     title="The daily backup isn't happening", body=f"The newest backup is from {_ago(made)}. Look at Settings → Logs for why.",
-                     fix=("Open Backups and data", "backups"))
+                     title="The daily backup isn't happening", body=f"The newest backup is from {_ago(made)}. Look at Settings → Health and logs for why.",
+                     fix=("Open Backups", "storage#backups"))
     return _item("database", "server", "Database", "ok", f"Up to date, last backed up {_ago(made)}")
 
 
@@ -256,10 +256,10 @@ def _disk_item() -> dict:
     if free < DISK_FULL:
         return _item("disk", "server", "Disk space", "problem", text, title="The disk is almost full",
                      body=f"Only {_gb(free)} is left where FrameTxt keeps its pictures. Free some space, or new cards can't be saved.",
-                     fix=("Open Storage and stats", "storage"))
+                     fix=("Open Storage and backups", "storage"))
     if free < DISK_LOW:
         return _item("disk", "server", "Disk space", "warning", text, title="Disk space is getting low",
-                     body=f"{_gb(free)} is left where FrameTxt keeps its pictures.", fix=("Open Storage and stats", "storage"))
+                     body=f"{_gb(free)} is left where FrameTxt keeps its pictures.", fix=("Open Storage and backups", "storage"))
     return _item("disk", "server", "Disk space", "ok", text)
 
 
@@ -269,7 +269,7 @@ def _tasks_item(db: Session) -> dict:
         t = failed[0]
         more = f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""
         return _item("tasks", "server", "Background tasks", "warning", f"{t['name']} failed{more}: {t['detail'] or 'see the log'}",
-                     title=f"{t['name']} failed", body=f"{t['detail'] or 'See Settings → Logs.'}", fix=("Open About", "about"))
+                     title=f"{t['name']} failed", body=f"{t['detail'] or 'See Settings → Health and logs.'}", fix=("Open About", "about"))
     stuck = worker.summary(db)["failed"]
     if stuck:
         return _item("tasks", "server", "Background tasks", "warning", f"{stuck} card job{'s' if stuck != 1 else ''} failed",

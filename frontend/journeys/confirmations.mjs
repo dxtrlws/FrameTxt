@@ -98,7 +98,7 @@ export default async function confirmations(t) {
   const deleting = page.getByRole("alertdialog", { name: "Delete everything?" });
   for (const [size, theme, viewport] of [["largest", "light", { width: 390, height: 640 }], ["larger", "dark", { width: 1280, height: 600 }], ["default", "dark", { width: 1280, height: 900 }]]) {
     await page.setViewportSize(viewport);
-    await page.goto(`${base}/settings/backups`);
+    await page.goto(`${base}/settings/storage`);
     await page.evaluate(([s, t]) => (localStorage.setItem("frametxt.textsize", s), localStorage.setItem("frametxt.theme", t)), [size, theme]);
     await page.reload();
     await over.click();

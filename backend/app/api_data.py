@@ -1,4 +1,4 @@
-"""Settings → Backups and data: going back to a backup, the settings file, Restore all and Start over."""
+"""Settings → Storage and backups: going back to a backup, the settings file, Restore all and Start over."""
 
 from __future__ import annotations
 

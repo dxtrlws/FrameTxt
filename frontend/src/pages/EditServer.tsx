@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, type LibraryInfo, type MediaServerRow, type ServerLibrary } from "../api";
+import { Segmented } from "../components/ui/segmented";
+import { Select } from "../components/ui/select";
 import { Link } from "../router";
 import { usePlexSignIn } from "../plexSignIn";
 import { ServerLogo } from "../ServerLogo";
 import { Button, cx, Dialog, Spinner, Toggle } from "../ui";
-import { ConfirmPassword, inputClass, PasswordInput, refusal, type Refusal } from "./SignIn";
+import { FieldRow, input, monoInput, Problem, Shown, textButton } from "./SettingsParts";
+import { ConfirmPassword, PasswordInput, refusal, type Refusal } from "./SignIn";
 
 type Method = "plex" | "quick" | "password" | "key";
 
@@ -175,7 +178,7 @@ export function EditServer({
           </p>
         </Dialog>
       )}
-      <div className="flex items-center gap-4 border-b border-line px-5 py-4">
+      <div className="flex items-center gap-4 px-4 py-4 @lg:px-5">
         <ServerLogo kind={server.kind} />
         <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
           <span className="flex items-center gap-2.5 text-[15px] leading-5 font-semibold">
@@ -191,11 +194,11 @@ export function EditServer({
         <div className="hidden md:block">{testButton}</div>
       </div>
 
-      <div className="flex flex-col gap-4 border-b border-line px-5 py-[18px]">
-        <Row label="Name" htmlFor={`${id}-name`}>
+      <div className="flex flex-col gap-3.5 border-t border-line px-4 py-4 @lg:px-5">
+        <FieldRow bare label="Name" htmlFor={`${id}-name`}>
           <input
             id={`${id}-name`}
-            className={inputClass}
+            className={input}
             value={name}
             maxLength={200}
             placeholder={server.own_name}
@@ -204,11 +207,11 @@ export function EditServer({
               setName(e.target.value);
             }}
           />
-        </Row>
-        <Row label="Address" htmlFor={`${id}-address`}>
+        </FieldRow>
+        <FieldRow bare label="Address" htmlFor={`${id}-address`}>
           <input
             id={`${id}-address`}
-            className={cx(inputClass, "font-mono")}
+            className={monoInput}
             value={address}
             onChange={(e) => {
               edited();
@@ -221,7 +224,7 @@ export function EditServer({
             autoCorrect="off"
             required
           />
-        </Row>
+        </FieldRow>
         {signingIn ? (
           <SignInFields
             server={server}
@@ -243,30 +246,33 @@ export function EditServer({
             }
           />
         ) : (
-          <Row label={server.kind === "tofa" ? "API key" : "Sign-in"}>
-            <div className="flex items-center gap-3 rounded-lg border border-line bg-raised px-3 py-2.5 text-sm">
-              <span className="flex-1">{server.kind === "tofa" ? <span className="font-mono">••••••••</span> : "Signed in"}</span>
-              <button
-                type="button"
-                className="text-[13px] font-medium text-muted hover:text-text"
-                onClick={() => {
-                  edited();
-                  setReplacing(true);
-                }}
-              >
-                {server.kind === "tofa" ? "Replace" : "Sign in again"}
-              </button>
-            </div>
+          <FieldRow bare label={server.kind === "tofa" ? "API key" : "Sign-in"}>
+            <Shown
+              action={
+                <button
+                  type="button"
+                  className={cx(textButton, "font-sans")}
+                  onClick={() => {
+                    edited();
+                    setReplacing(true);
+                  }}
+                >
+                  {server.kind === "tofa" ? "Replace" : "Sign in again"}
+                </button>
+              }
+            >
+              {server.kind === "tofa" ? "••••••••" : <span className="font-sans text-sm">Signed in</span>}
+            </Shown>
             <span className="text-xs text-muted">
               A new address needs {server.kind === "tofa" ? "the key" : "a sign-in"} again, and your FrameTxt password.
             </span>
-          </Row>
+          </FieldRow>
         )}
         {server.role === "main" && (
-          <Row label="Media folder" htmlFor={`${id}-media`}>
+          <FieldRow bare label="Media folder" htmlFor={`${id}-media`}>
             <input
               id={`${id}-media`}
-              className={cx(inputClass, "font-mono")}
+              className={monoInput}
               value={mediaPath}
               maxLength={500}
               placeholder="/data/tv"
@@ -280,11 +286,11 @@ export function EditServer({
             />
             <span className="text-xs text-muted">
               Your TV folder as {server.label} sees it. Video frames need it.{" "}
-              <Link href="/settings/stills" className="font-semibold text-text hover:underline">
+              <Link href="/settings/tmdb#media-folder" className="font-semibold text-text hover:underline">
                 Find it for me
               </Link>
             </span>
-          </Row>
+          </FieldRow>
         )}
         <div className="md:hidden">{testButton}</div>
       </div>
@@ -302,8 +308,8 @@ export function EditServer({
       )}
 
       {server.held && (
-        <div className="px-5 pt-4 pb-1">
-          <div className="flex flex-wrap items-center gap-4 rounded-xl bg-stale/[0.12] px-4 py-3.5">
+        <div className="border-t border-line px-4 py-4 @lg:px-5">
+          <div className="flex flex-wrap items-center gap-4 rounded-lg bg-stale/[0.12] px-4 py-3">
             <p className="min-w-0 flex-1 basis-60 text-[13px] leading-[19px] text-stale-soft">
               {lost.length > 0
                 ? `The library ${lost.map((l) => l.title).join(" and ")} got cards from is gone. Choose where cards come from now and save. Nothing is sent to ${server.name} until you do.`
@@ -314,7 +320,6 @@ export function EditServer({
             {!server.libraries.some((l) => l.enabled && l.source_lost) && (
               <Button
                 type="button"
-                variant="primary"
                 disabled={!!busy || incomplete || (signingIn && !password)}
                 onClick={() => {
                   looksRight.current = true;
@@ -342,7 +347,7 @@ export function EditServer({
       )}
 
       {signingIn && (
-        <div className="border-b border-line px-5 py-4">
+        <div className="border-t border-line px-4 py-4 @lg:px-5">
           <ConfirmPassword
             id={`${id}-password`}
             value={password}
@@ -354,12 +359,8 @@ export function EditServer({
           />
         </div>
       )}
-      {error && (
-        <p role="alert" className="px-5 pt-4 text-sm text-failed">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2.5 px-5 py-4 max-md:[&>*]:min-w-[40%] max-md:[&>*]:flex-1">
+      <Problem text={error} />
+      <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3.5 @lg:px-5 max-md:[&>*]:min-w-[40%] max-md:[&>*]:flex-1">
         {footer?.(changed)}
         <span className="hidden flex-1 md:block" />
         <Button type="button" onClick={onClose} disabled={busy === "save"}>
@@ -374,27 +375,12 @@ export function EditServer({
 }
 
 export function MainBadge() {
-  return <span className="shrink-0 rounded-full border border-edge px-[9px] py-0.5 text-xs leading-4 font-normal text-muted">Main</span>;
+  return <span className="shrink-0 rounded-full border border-edge px-2 py-px text-xs font-medium text-muted">Main</span>;
 }
 
 /** Nothing is sent to this server until its library mapping is checked. */
 export function CheckBadge() {
-  return <span className="shrink-0 rounded-full border border-stale/60 px-[9px] py-0.5 text-xs leading-4 font-semibold text-stale">Check mapping</span>;
-}
-
-function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2 md:grid md:grid-cols-[148px_1fr] md:items-start md:gap-0">
-      {htmlFor ? (
-        <label htmlFor={htmlFor} className="text-[13px] text-muted md:pt-2.5">
-          {label}
-        </label>
-      ) : (
-        <span className="text-[13px] text-muted md:pt-2.5">{label}</span>
-      )}
-      <div className="flex min-w-0 flex-col gap-2">{children}</div>
-    </div>
-  );
+  return <span className="shrink-0 rounded-full border border-stale/60 px-2 py-px text-xs font-medium text-stale">Check mapping</span>;
 }
 
 /** Signing in again. `onChange` gets how, once it's filled in. */
@@ -438,29 +424,16 @@ function SignInFields({
   return (
     <>
       {methods.length > 1 && (
-        <Row label="Sign-in">
-          <div role="tablist" aria-label="How to sign in" className="flex flex-wrap gap-1 self-start rounded-full bg-ground p-1">
-            {methods.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                role="tab"
-                aria-selected={method === m.id}
-                onClick={() => choose(m.id)}
-                className={cx("rounded-full px-3.5 py-1.5 text-[13px]", method === m.id ? "bg-raised font-semibold text-text" : "font-medium text-muted hover:text-text")}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-        </Row>
+        <FieldRow bare label="Sign-in">
+          <Segmented label="How to sign in" value={method} options={methods.map((m) => ({ value: m.id, label: m.label }))} onChange={choose} className="max-w-full flex-wrap self-start" />
+        </FieldRow>
       )}
       {method === "key" && (
-        <Row label={keyLabel} htmlFor={`${id}-key`}>
+        <FieldRow bare label={keyLabel} htmlFor={`${id}-key`}>
           <input
             id={`${id}-key`}
             type="password"
-            className={cx(inputClass, "font-mono")}
+            className={monoInput}
             value={key}
             onChange={(e) => {
               setKey(e.target.value);
@@ -470,35 +443,35 @@ function SignInFields({
             spellCheck={false}
           />
           {server.kind === "tofa" && <span className="text-xs text-muted">It needs Metadata and artwork edits access.</span>}
-        </Row>
+        </FieldRow>
       )}
       {method === "password" && (
         <>
-          <Row label="Admin user name" htmlFor={`${id}-user`}>
+          <FieldRow bare label="Admin user name" htmlFor={`${id}-user`}>
             <input
               id={`${id}-user`}
-              className={inputClass}
+              className={input}
               value={username}
               onChange={(e) => typed(e.target.value, password)}
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
             />
-          </Row>
-          <Row label={`${server.label} password`} htmlFor={`${id}-pass`}>
-            <PasswordInput id={`${id}-pass`} value={password} onChange={(v) => typed(username, v)} autoComplete="off" />
+          </FieldRow>
+          <FieldRow bare label={`${server.label} password`} htmlFor={`${id}-pass`}>
+            <PasswordInput className={monoInput} id={`${id}-pass`} value={password} onChange={(v) => typed(username, v)} autoComplete="off" />
             <span className="text-xs text-muted">FrameTxt keeps only the sign-in {server.label} gives back.</span>
-          </Row>
+          </FieldRow>
         </>
       )}
       {method === "quick" && <QuickCode key={address} server={server} address={address} onChange={onChange} setError={setError} />}
       {method === "plex" && <PlexAgain onSignedIn={() => onChange({ method: "plex" })} setError={setError} />}
       {onKeep ? (
-        <button type="button" className="self-start text-[13px] font-medium text-muted hover:text-text md:ml-[148px]" onClick={onKeep}>
+        <button type="button" className="self-start text-[13px] font-medium text-muted hover:text-text @lg:ml-[148px]" onClick={onKeep}>
           Keep the saved {server.kind === "tofa" ? "key" : "sign-in"}
         </button>
       ) : (
-        moved && <span className="text-xs text-muted md:ml-[148px]">The saved {server.kind === "tofa" ? "key" : "sign-in"} only goes to the address it was saved for.</span>
+        moved && <span className="text-xs text-muted @lg:ml-[148px]">The saved {server.kind === "tofa" ? "key" : "sign-in"} only goes to the address it was saved for.</span>
       )}
     </>
   );
@@ -508,7 +481,7 @@ function PlexAgain({ onSignedIn, setError }: { onSignedIn: () => void; setError:
   const { signIn, waiting, authUrl } = usePlexSignIn(setError);
   const [done, setDone] = useState(false);
   return (
-    <Row label="">
+    <FieldRow bare label="">
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="button"
@@ -528,7 +501,7 @@ function PlexAgain({ onSignedIn, setError }: { onSignedIn: () => void; setError:
           </a>
         )}
       </div>
-    </Row>
+    </FieldRow>
   );
 }
 
@@ -591,7 +564,7 @@ function QuickCode({
   };
 
   return (
-    <Row label={code ? "Your code" : ""}>
+    <FieldRow bare label={code ? "Your code" : ""}>
       <div className="flex flex-wrap items-center gap-4">
         {code && (
           <span className="font-mono text-2xl font-semibold tracking-[0.12em]" aria-live="polite">
@@ -611,7 +584,7 @@ function QuickCode({
           {code ? "Enter it in Jellyfin as an admin: your profile → Quick Connect. This page carries on by itself." : "You enter the code in Jellyfin while signed in as an admin."}
         </span>
       )}
-    </Row>
+    </FieldRow>
   );
 }
 
@@ -620,6 +593,9 @@ function isChanged(lib: ServerLibrary, chosen: Mapping | undefined): boolean {
   if (chosen.enabled !== undefined && chosen.enabled !== lib.enabled) return true;
   return chosen.source_id !== undefined && (chosen.source_id !== (lib.source_id ?? null) || !!lib.source_lost);
 }
+
+const ANY = "any";
+const LOST = "lost";
 
 /** Another server's libraries: whether each gets cards, and from which of the main server's. */
 export function LibraryMapping({
@@ -635,7 +611,6 @@ export function LibraryMapping({
   chosen: Record<number, Mapping>;
   onChange: (lib: ServerLibrary, change: Mapping) => void;
 }) {
-  const id = useId();
   const rows = libraries.map((lib) => ({
     lib,
     enabled: chosen[lib.id]?.enabled ?? lib.enabled,
@@ -647,50 +622,41 @@ export function LibraryMapping({
   const any = on.filter((r) => r.source === null && !r.lost).length;
   const summary = [matched && `${matched} matched`, any && `${any} on Any library`].filter(Boolean).join(", ");
   return (
-    <div className="flex flex-col border-b border-line">
-      <div className="flex items-center gap-4 px-5 py-3 text-[13px]">
+    <div className="flex flex-col border-t border-line">
+      <div className="flex items-center gap-4 px-4 py-3 text-[13px] @lg:px-5">
         <span className="min-w-0 flex-1 text-muted">
           <span className="font-semibold text-text">Libraries on {name}</span>
           {summary && ` · ${summary}`}
         </span>
-        <span className="hidden w-[232px] md:block">Gets cards from</span>
+        <span className="hidden w-[232px] @2xl:block">Gets cards from</span>
       </div>
       {rows.map(({ lib, enabled, source, lost }) => (
-        <div key={lib.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
-          <div className="order-2 md:order-1">
+        <div key={lib.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-3 @lg:px-5">
+          <div className="order-2 @2xl:order-1">
             <Toggle label={`Send cards to ${lib.title}`} checked={enabled} onChange={(v) => onChange(lib, { enabled: v })} />
           </div>
-          <div className="order-1 flex min-w-0 flex-1 flex-col gap-0.5 md:order-2">
+          <div className="order-1 flex min-w-0 flex-1 flex-col gap-0.5 @2xl:order-2">
             <span className="text-sm font-semibold">{lib.title}</span>
             <span className="text-xs text-muted">
               {!enabled ? "Gets no cards. The ones there stay." : lib.show_count === null ? "Not synced yet" : `${lib.show_count} ${lib.show_count === 1 ? "show" : "shows"}`}
             </span>
           </div>
           {enabled && (
-            <div className="order-3 flex w-full flex-col gap-1.5 md:w-[232px]">
-              <label htmlFor={`${id}-${lib.id}`} className="text-xs text-muted md:sr-only">
-                {lib.title} gets cards from
-              </label>
-              <select
-                id={`${id}-${lib.id}`}
-                className={cx(inputClass, lost && "!border-stale")}
-                value={lost ? "lost" : (source ?? "any")}
-                onChange={(e) => onChange(lib, { source_id: e.target.value === "any" ? null : Number(e.target.value) })}
-              >
-                {lost && (
-                  <option value="lost" disabled>
-                    Choose a library
-                  </option>
-                )}
-                <option value="any">Any library</option>
-                {mainLibraries
-                  .filter((m) => m.enabled || m.id === source)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.title}
-                    </option>
-                  ))}
-              </select>
+            <div className="order-3 flex w-full flex-col gap-1.5 @2xl:w-[232px]">
+              <span aria-hidden className="text-xs text-muted @2xl:hidden">
+                Gets cards from
+              </span>
+              <Select
+                label={`${lib.title} gets cards from`}
+                value={lost ? LOST : source === null ? ANY : String(source)}
+                options={[
+                  ...(lost ? [{ value: LOST, label: "Choose a library" }] : []),
+                  { value: ANY, label: "Any library" },
+                  ...mainLibraries.filter((m) => m.enabled || m.id === source).map((m) => ({ value: String(m.id), label: m.title })),
+                ]}
+                onChange={(v) => v !== LOST && onChange(lib, { source_id: v === ANY ? null : Number(v) })}
+                className={cx("w-full border border-transparent", lost && "border-stale")}
+              />
               <WhyThisOne lib={lib} source={source} lost={lost} mainLibraries={mainLibraries} onUse={(id) => onChange(lib, { source_id: id })} />
             </div>
           )}
@@ -755,8 +721,8 @@ function MainLibraries({
   onChange: (lib: LibraryInfo, change: Partial<Pick<LibraryInfo, "enabled" | "spoiler_safe">>) => void;
 }) {
   return (
-    <div className="flex flex-col border-b border-line">
-      <div className="flex items-center gap-4 px-5 py-3">
+    <div className="flex flex-col border-t border-line">
+      <div className="flex items-center gap-4 px-4 @lg:px-5 py-3">
         <span className="flex-1 text-[13px] font-semibold">TV libraries on {label}</span>
         {COLUMNS.map((c) => (
           <span key={c.field} className="w-20 text-center text-xs text-muted md:w-24">
@@ -765,16 +731,16 @@ function MainLibraries({
         ))}
       </div>
       {!libraries ? (
-        <div className="flex items-center gap-3 px-5 pb-4 text-sm text-muted">
+        <div className="flex items-center gap-3 px-4 @lg:px-5 pb-4 text-sm text-muted">
           <Spinner /> Loading…
         </div>
       ) : libraries.length === 0 ? (
-        <p className="px-5 pb-4 text-sm text-muted">No TV libraries found on this server.</p>
+        <p className="px-4 @lg:px-5 pb-4 text-sm text-muted">No TV libraries found on this server.</p>
       ) : (
         libraries.map((lib) => {
           const now = { ...lib, ...chosen[lib.id] };
           return (
-            <div key={lib.id} className="flex items-center gap-4 border-t border-line px-5 py-3">
+            <div key={lib.id} className="flex items-center gap-4 border-t border-line px-4 @lg:px-5 py-3">
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-sm font-semibold">{lib.title}</span>
                 <span className="text-xs text-muted">
@@ -790,7 +756,7 @@ function MainLibraries({
           );
         })
       )}
-      <p className="border-t border-line px-5 py-3 text-xs text-muted">Spoiler-safe stills use only TMDB stills and frames from the first third of each episode.</p>
+      <p className="border-t border-line px-4 @lg:px-5 py-3 text-xs text-muted">Spoiler-safe stills use only TMDB stills and frames from the first third of each episode.</p>
     </div>
   );
 }

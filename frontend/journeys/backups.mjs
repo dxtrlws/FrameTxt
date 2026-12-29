@@ -5,7 +5,7 @@ import { makeAccount, PASSWORD, tryPasswords } from "./steps/account.mjs";
  *  exporting the settings with keys. A wrong password leaves the window open. */
 export default async function backups({ page, base, expect }) {
   await makeAccount({ page, base });
-  await page.goto(`${base}/settings/backups`);
+  await page.goto(`${base}/settings/storage`);
   await page.getByRole("button", { name: "Back up now" }).click();
   await expect(page.getByText(/^Backed up/)).toBeVisible();
 

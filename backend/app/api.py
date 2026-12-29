@@ -93,7 +93,7 @@ def health() -> dict[str, str]:
 
 @router.get("/health/report")
 def health_report() -> dict[str, Any]:
-    """Settings → Health: the newest check (one is made now if there's none yet)."""
+    """Settings → Health and logs: the newest check (one is made now if there's none yet)."""
     return health_checks.last() or health_checks.check()
 
 

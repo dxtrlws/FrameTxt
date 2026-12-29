@@ -24,7 +24,7 @@ function whatToDo(job: QueueJob): { text: string; link?: { text: string; href: s
   if (kind === "no_still")
     return job.version_id
       ? { text: "Use a picture of your own, or try again later.", link: { text: "Open the card", href: `/cards/${job.card_id}` } }
-      : { text: "Try again later, or let FrameTxt look in more places.", link: { text: "Still sources", href: "/settings/stills" } };
+      : { text: "Try again later, or let FrameTxt look in more places.", link: { text: "Still sources", href: "/settings/tmdb#stills" } };
   if (kind.endsWith("rate_limited")) return { text: "Wait a few minutes, then try again." };
   if (kind === "tmdb_unreachable") return { text: "Check FrameTxt's internet connection, then try again." };
   if (kind.endsWith("unreachable")) return { text: "Check that it's running, then try again." };

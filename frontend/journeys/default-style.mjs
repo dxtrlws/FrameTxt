@@ -1,4 +1,5 @@
 import { makeAccount } from "./steps/account.mjs";
+import { choose } from "./steps/select.mjs";
 
 /** Saving the default title style asks first when cards already made follow it, and says what goes out without review. */
 export default async function defaultStyle({ page, base, expect }) {
@@ -7,13 +8,13 @@ export default async function defaultStyle({ page, base, expect }) {
   let count = { cards: 34, waiting: 3, send: 30, ai_requests: 34, model: "llava" };
   await page.route("**/api/settings/title-style/cards", (route) => route.fulfill({ json: count }));
   await page.goto(`${base}/settings/title-style`);
-  const bold = page.getByLabel(/^Bold/);
+  const bold = page.getByRole("combobox", { name: "Bold" });
   const save = page.getByRole("button", { name: "Save defaults" });
   const asking = page.getByRole("alertdialog", { name: "Redo 34 cards too?" });
   const press = (name) => asking.getByRole("button", { name, exact: true }).click();
   const saving = (method) => page.waitForRequest((r) => r.url().includes("/api/settings/title-style") && r.method() === method);
 
-  await bold.selectOption("season");
+  await choose(bold, "The season number");
   await save.click();
   await expect(asking).toContainText("30 cards already sent");
   await expect(asking).toContainText("The other 4 will wait in Review.");
@@ -28,7 +29,7 @@ export default async function defaultStyle({ page, base, expect }) {
   expect((await request).postDataJSON()).toMatchObject({ redo: false, defaults: { label_bold: "season" } });
   await expect(page.getByText("✓ Saved")).toBeVisible();
 
-  await bold.selectOption("episode");
+  await choose(bold, "The episode number");
   await save.click();
   request = saving("PUT");
   await press("Save and redo");
@@ -36,16 +37,16 @@ export default async function defaultStyle({ page, base, expect }) {
   await expect(asking).toHaveCount(0);
 
   request = saving("DELETE");
-  await page.getByRole("button", { name: "Back to the built-in style" }).click();
+  await page.getByRole("button", { name: "Back to built-in" }).click();
   await press("Save and redo");
   expect((await request).url()).toContain("redo=true");
-  await expect(bold).toHaveValue("none");
+  await expect(bold).toHaveText("Nothing");
 
   // No cards follow it: saved without asking.
   count = { cards: 0, waiting: 0, send: 0, ai_requests: 0, model: null };
-  await bold.selectOption("season");
+  await choose(bold, "The season number");
   await save.click();
   await expect(page.getByText("✓ Saved")).toBeVisible();
   await page.reload();
-  await expect(bold).toHaveValue("season");
+  await expect(bold).toHaveText("The season number");
 }

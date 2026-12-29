@@ -145,7 +145,7 @@ function Palette({ status: now, onClose, onChanged }: { status: Status; onClose:
 
     const settings = SETTINGS.flatMap((s) => [
       ...(has(`${s.label} ${s.group}`, q) ? [{ id: s.slug, label: s.label, note: "Settings", icon: s.icon, run: go(`/settings/${s.slug}`) }] : []),
-      ...(q.length > 1 ? s.find.filter((f) => f !== s.label && has(f, q)).map((f) => ({ id: `${s.slug} ${f}`, label: f, note: s.label, icon: s.icon, run: go(`/settings/${s.slug}`) })) : []),
+      ...(q.length > 1 ? s.find.filter((f) => f.label !== s.label && has(f.label, q)).map((f) => ({ id: `${s.slug} ${f.label}`, label: f.label, note: s.label, icon: s.icon, run: go(f.href) })) : []),
     ]);
     return [
       { value: "Shows", items: match.slice(0, SHOWS).map((s) => ({ id: `show ${s.id}`, label: s.title, note: waits(s), poster: s, run: go(`/shows/${s.id}`) })) },

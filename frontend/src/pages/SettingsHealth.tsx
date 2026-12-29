@@ -1,9 +1,13 @@
-// Settings → Health: is everything FrameTxt needs working (backend: health.py)? Design: Paper, page
-// "12 System pages", frame "Health · one thing needs a look".
+// Settings → Health and logs, as two tabs: is everything FrameTxt needs working (backend: health.py), and the app log
+// (Logs.tsx, at /settings/health/logs).
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, ApiError, timeAgo } from "../api";
-import { Link } from "../router";
-import { Banner, Button, cx, PageHeader, Spinner } from "../ui";
+import { buttonVariants } from "../components/ui/button";
+import { Link, navigate, usePath } from "../router";
+import { Banner, Button, cx, Spinner, TabHeader } from "../ui";
+import { Logs } from "./Logs";
+import { Block, Section } from "./SettingsParts";
 
 export type HealthState = "ok" | "warning" | "problem" | "off";
 type Item = {
@@ -34,34 +38,52 @@ export function HealthDot({ state, className }: { state: HealthState; className?
   return <span aria-hidden className={cx("h-2 w-2 shrink-0 rounded-full", className)} style={{ background: HEALTH_COLOR[state] }} />;
 }
 
-function Problem({ item, more }: { item: Item; more: number }) {
+type Tab = "health" | "logs";
+
+export function HealthAndLogs({ onChanged }: { onChanged: () => Promise<void> }) {
+  const [corner, setCorner] = useState<HTMLElement | null>(null);
+  const tab: Tab = usePath().split("/")[3] === "logs" ? "logs" : "health";
+  return (
+    <>
+      <TabHeader<Tab>
+        title="Health and logs"
+        tab={tab}
+        tabs={[
+          { value: "health", label: "Health" },
+          { value: "logs", label: "Logs" },
+        ]}
+        onTab={(to) => navigate(to === "logs" ? "/settings/health/logs" : "/settings/health")}
+        setCorner={setCorner}
+      />
+      {tab === "logs" ? <Logs corner={corner} /> : <Health corner={corner} onChanged={onChanged} />}
+    </>
+  );
+}
+
+function TopProblem({ item, more }: { item: Item; more: number }) {
   const color = HEALTH_COLOR[item.state];
   return (
     <section
       role="alert"
-      className="flex gap-4 rounded-2xl p-5"
-      style={{ background: `color-mix(in srgb, ${color} 9%, var(--color-surface))`, border: `1px solid color-mix(in srgb, ${color} 35%, transparent)` }}
+      className="flex flex-wrap items-start gap-x-4 gap-y-3 rounded-xl border px-4 py-4.5 @lg:px-5"
+      style={{ background: `color-mix(in srgb, ${color} 9%, var(--color-surface))`, borderColor: `color-mix(in srgb, ${color} 45%, transparent)` }}
     >
-      <HealthDot state={item.state} className="mt-[9px] h-2.5! w-2.5!" />
-      <div className="flex min-w-0 flex-col gap-1.5">
-        <h2 className="text-[19px] leading-[26px] font-bold tracking-[-0.01em]">{item.title ?? item.text}</h2>
+      <HealthDot state={item.state} className="mt-[7px]" />
+      <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1">
+        <h2 className="text-base leading-[22px] font-semibold">{item.title ?? item.text}</h2>
         {item.body && <p className="text-sm leading-[21px] text-soft">{item.body}</p>}
-        {(item.fix || more > 0) && (
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 pt-1.5 text-[13px] font-semibold">
-            {item.fix && (
-              <Link href={`/settings/${item.fix.page}`} style={{ color }} className="hover:underline">
-                {item.fix.label}
-              </Link>
-            )}
-            {more > 0 && <span className="font-normal text-muted">{more === 1 ? "1 more thing needs a look below." : `${more} more things need a look below.`}</span>}
-          </div>
-        )}
+        {more > 0 && <span className="text-[13px] text-muted">{more === 1 ? "1 more thing needs a look below." : `${more} more things need a look below.`}</span>}
       </div>
+      {item.fix && (
+        <Link href={`/settings/${item.fix.page}`} className={buttonVariants()}>
+          {item.fix.label}
+        </Link>
+      )}
     </section>
   );
 }
 
-export function HealthSettings({ onChanged }: { onChanged: () => Promise<void> }) {
+function Health({ corner, onChanged }: { corner: HTMLElement | null; onChanged: () => Promise<void> }) {
   const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,17 +115,16 @@ export function HealthSettings({ onChanged }: { onChanged: () => Promise<void> }
 
   return (
     <>
-      <PageHeader
-        title="Health"
-        actions={
+      {corner &&
+        createPortal(
           <div className="flex items-center gap-4">
             {report && <span className="text-[13px] text-muted">Checked {timeAgo(report.checked_at)}</span>}
-            <Button onClick={again} busy={busy} className="py-2! text-[13px]!">
+            <Button type="button" onClick={again} busy={busy}>
               Check again
             </Button>
-          </div>
-        }
-      />
+          </div>,
+          corner,
+        )}
       {error && <Banner tone="error" title={error} />}
       {!report ? (
         !error && (
@@ -114,10 +135,10 @@ export function HealthSettings({ onChanged }: { onChanged: () => Promise<void> }
       ) : (
         <>
           {report.top ? (
-            <Problem item={report.top} more={report.issues - 1} />
+            <TopProblem item={report.top} more={report.issues - 1} />
           ) : (
-            <div className="flex items-center gap-3 px-1 text-[15px]">
-              <HealthDot state="ok" className="h-2.5! w-2.5!" />
+            <div className="flex items-center gap-3 px-0.5 text-sm">
+              <HealthDot state="ok" />
               Everything is working.
             </div>
           )}
@@ -125,31 +146,30 @@ export function HealthSettings({ onChanged }: { onChanged: () => Promise<void> }
             const items = report.items.filter((i) => i.group === g.key);
             if (!items.length) return null;
             return (
-              <section key={g.key} className="flex flex-col rounded-2xl bg-surface p-5">
-                <span className="label-caps pb-3">{g.label}</span>
-                {items.map((i) => (
-                  <div key={i.key} className="flex flex-col gap-0.5 border-t border-line py-3 sm:flex-row sm:items-baseline sm:gap-4">
-                    <span className="flex items-center gap-3 sm:w-[200px] sm:shrink-0">
-                      <HealthDot state={i.state} />
-                      <span className="text-[15px] font-semibold">{i.name}</span>
-                    </span>
-                    <span
-                      className={cx("min-w-0 pl-5 text-sm sm:pl-0", i.state === "ok" || i.state === "off" ? "text-muted" : "")}
-                      style={i.state === "warning" || i.state === "problem" ? { color: HEALTH_COLOR[i.state] } : undefined}
-                    >
-                      {i.text}
-                      {i.fix && i.key !== report.top?.key && (i.state === "warning" || i.state === "problem") && (
-                        <>
-                          {" · "}
-                          <Link href={`/settings/${i.fix.page}`} className="font-semibold text-text hover:underline">
-                            {i.fix.label}
-                          </Link>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </section>
+              <Section key={g.key} title={g.label}>
+                {items.map((i) => {
+                  const bad = i.state === "warning" || i.state === "problem";
+                  return (
+                    <Block key={i.key} className="flex flex-col gap-0.5 text-sm leading-5 @lg:flex-row @lg:items-baseline @lg:gap-4">
+                      <span className="flex items-center gap-4 @lg:w-[204px] @lg:shrink-0">
+                        <HealthDot state={i.state} />
+                        <span className="font-semibold">{i.name}</span>
+                      </span>
+                      <span className={cx("min-w-0 pl-6 [overflow-wrap:anywhere] @lg:pl-0", !bad && "text-muted")} style={bad ? { color: HEALTH_COLOR[i.state] } : undefined}>
+                        {i.text}
+                        {bad && i.fix && i.key !== report.top?.key && (
+                          <>
+                            {" · "}
+                            <Link href={`/settings/${i.fix.page}`} className="font-semibold text-text hover:underline">
+                              {i.fix.label}
+                            </Link>
+                          </>
+                        )}
+                      </span>
+                    </Block>
+                  );
+                })}
+              </Section>
             );
           })}
         </>

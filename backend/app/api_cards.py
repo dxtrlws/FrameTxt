@@ -689,7 +689,7 @@ def _frame_reason(db: Session, ep: Episode, src: stills.StillSources, problem: s
         "no_path": f"{who} didn't say where this episode's video file is. Sync and try again.",
         "not_mounted": f"Nothing is mounted at {root}. Add your media folder as a volume in docker-compose.yml.",
         "not_found": f"FrameTxt can't find the video file. {who} has it at {ep.file_path}, and it isn't under {root}. "
-        "Check the media volume in docker-compose.yml, or the server's folder in Settings → Stills.",
+        "Check the media volume in docker-compose.yml, or the server's folder in Settings → TMDB and stills.",
         "ffmpeg_missing": "ffmpeg isn't in the container, so frames can't be grabbed.",
         "ffmpeg": f"ffmpeg couldn't read the video file ({detail}).",
     }[problem]

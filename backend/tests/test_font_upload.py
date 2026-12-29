@@ -1,4 +1,4 @@
-"""Uploading your own fonts on the Fonts page: saved in /config/fonts/uploads, usable without a restart."""
+"""Uploading your own fonts in Settings → Title style and fonts: saved in /config/fonts/uploads, usable without a restart."""
 
 from __future__ import annotations
 

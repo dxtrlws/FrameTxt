@@ -1,21 +1,25 @@
 // Settings → Appearance: the theme and accessibility (this browser only) and how dates and times are shown (everywhere).
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { api, ApiError, type Status } from "../api";
 import { setA11y, useA11y, type Motion, type TextSize } from "../a11y";
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from "../theme";
 import { allZones, formatDateTime, formatDate, formatTime, zoneName, zoneOffset, type Clock, type DateStyle, type Display } from "../time";
-import { Banner, cx, Toggle } from "../ui";
-import { Card } from "./Settings";
+import { Segmented } from "../components/ui/segmented";
+import { Select } from "../components/ui/select";
+import { cx, PageHeader, Toggle } from "../ui";
+import { Block, Problem, Row, Section, Choices } from "./SettingsParts";
 
 type Props = { status: Status | null; onChanged: () => Promise<void> };
 
 export function AppearanceSettings({ status, onChanged }: Props) {
   return (
     <>
-      <Card label="Theme">
-        <p className="-mt-2 text-xs text-muted">For this browser. Cards look the same either way.</p>
-        <ThemePicker />
-      </Card>
+      <PageHeader title="Appearance" subtitle="Dark or light, how big things are, and how dates and times are shown." />
+      <Section title="Theme" note="For this browser. Cards look the same either way.">
+        <Block className="py-4">
+          <ThemePicker />
+        </Block>
+      </Section>
       {status && <DatesAndTimes display={status.display} onChanged={onChanged} />}
       <Accessibility />
     </>
@@ -33,7 +37,7 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
 function ThemePicker() {
   const choice = useThemeChoice();
   return (
-    <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-3 md:gap-4">
+    <Choices label="Theme" className="grid grid-cols-3 gap-3 @lg:gap-4">
       {THEMES.map((t) => {
         const on = choice === t.value;
         return (
@@ -47,7 +51,7 @@ function ThemePicker() {
           >
             <span
               className={cx(
-                "block aspect-[16/10] w-full overflow-hidden rounded-xl border-2 transition-colors",
+                "block aspect-[16/10] w-full overflow-hidden rounded-lg border-2 transition-colors",
                 on ? "border-accent" : "border-line group-hover:border-edge-strong",
               )}
             >
@@ -64,7 +68,7 @@ function ThemePicker() {
           </button>
         );
       })}
-    </div>
+    </Choices>
   );
 }
 
@@ -116,30 +120,27 @@ function DatesAndTimes({ display, onChanged }: { display: Display; onChanged: ()
   }));
 
   return (
-    <Card label="Dates and times">
-      {error && <Banner tone="error" title={error} />}
-      <Row first title="Time zone" note="For History, Logs and every other time FrameTxt shows.">
+    <Section id="dates" title="Dates and times" note={`A time in History reads ${formatDateTime(now)}.`}>
+      <Row title="Time zone" note="For History, the log and every other time FrameTxt shows.">
         <ZonePicker display={display} disabled={saving} onPick={(timezone) => void save({ timezone })} />
       </Row>
       <Row title="Dates">
-        <Segmented options={dates} value={display.date} disabled={saving} onPick={(date) => void save({ date })} label="Dates" />
+        <Segmented options={dates} value={display.date} onChange={(date) => !saving && void save({ date })} label="Dates" />
       </Row>
       <Row title="Clock">
-        <Segmented options={clocks} value={display.clock} disabled={saving} onPick={(clock) => void save({ clock })} label="Clock" />
+        <Segmented options={clocks} value={display.clock} onChange={(clock) => !saving && void save({ clock })} label="Clock" />
       </Row>
-      <p className="border-t border-line pt-3.5 text-xs text-muted">
-        A time in History reads <span className="font-medium text-text">{formatDateTime(now)}</span>.
-      </p>
-    </Card>
+      <Problem text={error} />
+    </Section>
   );
 }
 
 // -- accessibility ----------------------------------------------------------------------
 
-const SIZES: { value: TextSize; label: string; className: string }[] = [
-  { value: "default", label: "Default", className: "text-xs" },
-  { value: "larger", label: "Larger", className: "text-sm" },
-  { value: "largest", label: "Largest", className: "text-base" },
+const SIZES: { value: TextSize; label: string }[] = [
+  { value: "default", label: "Default" },
+  { value: "larger", label: "Larger" },
+  { value: "largest", label: "Largest" },
 ];
 const MOTIONS: { value: Motion; label: string }[] = [
   { value: "system", label: "Match this device" },
@@ -150,82 +151,17 @@ const MOTIONS: { value: Motion; label: string }[] = [
 function Accessibility() {
   const { textSize, motion, contrast } = useA11y();
   return (
-    <Card label="Accessibility">
-      <p className="-mt-2 text-xs text-muted">For this browser, like the theme. Cards look the same either way.</p>
-      <Row first title="Text size" note="Makes every page bigger: words, buttons and pictures.">
-        <Segmented sans options={SIZES} value={textSize} onPick={(v) => setA11y({ textSize: v })} label="Text size" />
+    <Section id="accessibility" title="Accessibility" note="For this browser, like the theme. Cards look the same either way.">
+      <Row title="Text size" note="Makes every page bigger: words, buttons and pictures.">
+        <Segmented options={SIZES} value={textSize} onChange={(v) => setA11y({ textSize: v })} label="Text size" />
       </Row>
       <Row title="Motion" note="Stops fades and smooth scrolling. Loading still shows.">
-        <Segmented sans wrap options={MOTIONS} value={motion} onPick={(v) => setA11y({ motion: v })} label="Motion" />
+        <Segmented options={MOTIONS} value={motion} onChange={(v) => setA11y({ motion: v })} label="Motion" />
       </Row>
       <Row title="Stronger contrast" note="Brighter grey text, clearer edges, and a thicker outline on what has focus.">
-        <span className="self-start sm:self-auto">
-          <Toggle checked={contrast} onChange={(v) => setA11y({ contrast: v })} label="Stronger contrast" />
-        </span>
+        <Toggle checked={contrast} onChange={(v) => setA11y({ contrast: v })} label="Stronger contrast" />
       </Row>
-    </Card>
-  );
-}
-
-export function Row({ title, note, first, children }: { title: string; note?: string; first?: boolean; children: ReactNode }) {
-  return (
-    <div className={cx("flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6", !first && "border-t border-line pt-3.5")}>
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm font-semibold">{title}</span>
-        {note && <span className="text-xs text-muted">{note}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-export function Segmented<T extends string>({
-  options,
-  value,
-  onPick,
-  disabled,
-  label,
-  wrap,
-  sans,
-}: {
-  options: { value: T; label: string; className?: string }[];
-  value: T;
-  onPick: (v: T) => void;
-  disabled?: boolean;
-  label: string;
-  /** Let the choices go onto a second line on a narrow screen. */
-  wrap?: boolean;
-  /** Words rather than dates and times: the normal font instead of the fixed-width one. */
-  sans?: boolean;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className={cx("flex shrink-0 items-center self-start bg-ground p-[3px] sm:self-auto", wrap ? "flex-wrap rounded-[18px] sm:flex-nowrap sm:rounded-full" : "rounded-full")}
-    >
-      {options.map((o) => {
-        const on = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            disabled={disabled}
-            onClick={() => !on && onPick(o.value)}
-            className={cx(
-              "rounded-full px-3 py-1.5 whitespace-nowrap transition-colors",
-              !sans && "font-mono",
-              o.className ?? "text-xs",
-              on ? "bg-picked font-semibold text-text shadow-[0_1px_2px_rgb(0_0_0/0.12)]" : "text-muted hover:text-text",
-            )}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
+    </Section>
   );
 }
 
@@ -240,20 +176,6 @@ function ZonePicker({ display, onPick, disabled }: { display: Display; onPick: (
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [display.timezone]);
 
-  return (
-    <select
-      aria-label="Time zone"
-      value={display.timezone}
-      disabled={disabled}
-      onChange={(e) => onPick(e.target.value)}
-      className="w-full shrink-0 rounded-lg border border-line bg-raised px-3.5 py-2 text-sm text-text outline-none focus:border-edge-strong sm:w-72"
-    >
-      <option value="">{server ? `${zoneName(server)} (from the server)` : "From the server"}</option>
-      {zones.map((z) => (
-        <option key={z.tz} value={z.tz}>
-          {z.label}
-        </option>
-      ))}
-    </select>
-  );
+  const options = [{ value: "", label: server ? `${zoneName(server)} (from the server)` : "From the server" }, ...zones.map((z) => ({ value: z.tz, label: z.label }))];
+  return <Select label="Time zone" value={display.timezone} options={options} disabled={disabled} onChange={(tz) => tz !== display.timezone && onPick(tz)} align="end" className="w-72 max-w-full" />;
 }

@@ -622,7 +622,7 @@ def _auto_card(db: Session, card_id: int, new: bool, version_id: int | None) -> 
 
 def _auto_apply(card_id: int, version_id: int, *, new: bool) -> None:
     """Approves and sends a version that skips review: a `new` episode's (its layout was queued by a sync) in a library set
-    to "Lay out and send" (Settings → New episodes), and one that was sent and only laid out again for a new default title
+    to "Lay out and send" (Settings → New episodes and schedules), and one that was sent and only laid out again for a new default title
     style (`card.send_again`). Any other layout waits in Review.
     For a show with a set in AURA, AURA is asked once more first, so an artist's card isn't replaced."""
     with session_scope() as db:

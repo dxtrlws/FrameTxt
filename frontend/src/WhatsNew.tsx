@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, type ChangelogEntry, type UpdateState, type WhatsNew } from "./api";
-import { Button, cx, Spinner } from "./ui";
+import { cx, InfoDialog, Spinner } from "./ui";
 
 /** `**bold**` and `code` inside a changelog line (the only markup changelog.md uses). */
 export function Inline({ text }: { text: string }) {
@@ -71,41 +71,6 @@ export function ChangelogEntries({ entries, current }: { entries: ChangelogEntry
   );
 }
 
-export function ChangesDialog({ title, subtitle, onClose, children }: { title: string; subtitle?: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-8" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal
-        aria-label={title}
-        className="flex max-h-full w-[620px] max-w-full flex-col overflow-hidden rounded-2xl bg-surface"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-6 px-7 pt-7 pb-5">
-          <div className="flex flex-col gap-1">
-            <h2 className="font-display text-[28px] leading-8 font-extrabold tracking-[-0.03em]">{title}</h2>
-            {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
-          </div>
-          <button onClick={onClose} className="text-muted hover:text-text" aria-label="Close">
-            ✕
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto px-7 pb-2">{children}</div>
-        <div className="flex justify-end gap-2 border-t border-line px-7 py-4">
-          <Button variant="primary" onClick={onClose}>
-            Got it
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /** After an update, the first visit shows what changed since the version this install last showed. */
 export function WhatsNewPopup() {
   const [news, setNews] = useState<WhatsNew | null>(null);
@@ -121,13 +86,13 @@ export function WhatsNewPopup() {
     void api.post("/api/whats-new/seen").catch(() => undefined);
   };
   return (
-    <ChangesDialog
+    <InfoDialog
       title={`What's new in ${news.version}`}
       subtitle={news.since ? `Changes since ${news.since}. You can find them again in Settings → About.` : "You can find this again in Settings → About."}
       onClose={close}
     >
       <ChangelogEntries entries={news.entries} />
-    </ChangesDialog>
+    </InfoDialog>
   );
 }
 
@@ -143,7 +108,7 @@ export function ChangelogDialog({ onClose, update }: { onClose: () => void; upda
       .catch(() => setError(true));
   }, []);
   return (
-    <ChangesDialog
+    <InfoDialog
       title="What's new"
       subtitle={`What changed in each version of FrameTxt.${update ? ` You have ${update.current}.` : ""}`}
       onClose={onClose}
@@ -165,6 +130,6 @@ export function ChangelogDialog({ onClose, update }: { onClose: () => void; upda
       ) : (
         <Spinner className="text-muted" />
       )}
-    </ChangesDialog>
+    </InfoDialog>
   );
 }

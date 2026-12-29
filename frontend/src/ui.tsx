@@ -1,9 +1,11 @@
 // The set every page uses. The parts underneath are shadcn/ui's, in components/ui.
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { X } from "lucide-react";
 import { Alert } from "./components/ui/alert";
 import { Button as BaseButton } from "./components/ui/button";
-import { DialogContent, DialogFooter, DialogRoot, DialogTitle } from "./components/ui/dialog";
+import { DialogContent, DialogDescription, DialogFooter, DialogRoot, DialogTitle } from "./components/ui/dialog";
 import { ProgressBar } from "./components/ui/progress";
+import { Segmented } from "./components/ui/segmented";
 import { Spinner } from "./components/ui/spinner";
 import { Switch } from "./components/ui/switch";
 
@@ -25,9 +27,6 @@ export function useMedia(query: string): boolean {
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
-
-/** The small capitals above a section in Settings. */
-export const caps = "font-sans text-[11px] font-semibold tracking-[0.12em] uppercase text-muted";
 
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -98,6 +97,33 @@ export function Dialog({ title, icon, onClose, busy, children, buttons }: { titl
   );
 }
 
+/** A window to read or fill in, with a cross to close it. What's in it scrolls; the title and the buttons (Got it, unless `buttons` says otherwise) stay. */
+export function InfoDialog({ title, subtitle, onClose, busy, children, buttons, className }: { title: string; subtitle?: ReactNode; onClose: () => void; busy?: boolean; children: ReactNode; buttons?: ReactNode; className?: string }) {
+  return (
+    <DialogRoot open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent aria-modal="true" className={cx("w-[620px] gap-0 overflow-hidden p-0", className)} onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-6 px-6 pt-6 pb-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <DialogTitle>{title}</DialogTitle>
+            {subtitle && <DialogDescription>{subtitle}</DialogDescription>}
+          </div>
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="-m-1.5 shrink-0 rounded-md p-1.5 text-muted hover:text-text">
+            <X className="size-5" aria-hidden />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-5">{children}</div>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">
+          {buttons ?? (
+            <Button type="button" variant="primary" onClick={onClose}>
+              Got it
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </DialogRoot>
+  );
+}
+
 /** Whether a window that asks something, quick search, or a menu is open: a page's own keys wait until it's closed. */
 export function asking(): boolean {
   // A select's list stays in the page, hidden, once it's been open.
@@ -148,6 +174,21 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
         {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+    </div>
+  );
+}
+
+/** A page of two tabs. The open tab's own button goes in the corner (`setCorner`): the header stays when the tab changes,
+ *  so the keyboard keeps its place. */
+export function TabHeader<T extends string>({ title, tab, tabs, onTab, setCorner, children }: { title: string; tab: T; tabs: { value: T; label: string }[]; onTab: (to: T) => void; setCorner: (at: HTMLElement | null) => void; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-4">
+        <h1 className="font-display text-[30px] leading-9 font-extrabold tracking-[-0.035em] md:text-[36px] md:leading-10">{title}</h1>
+        <Segmented<T> label={title} value={tab} onChange={onTab} options={tabs} className="max-md:order-last max-md:w-full max-md:*:flex-1" />
+        <div ref={setCorner} className="ml-auto flex min-h-9 items-center" />
+      </div>
+      {children && <p className="text-sm text-muted">{children}</p>}
     </div>
   );
 }

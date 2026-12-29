@@ -91,7 +91,7 @@ def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None
                 return assets.open_image(db.get(Asset, st.asset_id)), (v.layers or {}).get("zone")
     have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.offered())), key=lambda s: -(s.quality_score or 0))
     if not have:
-        # The same sources a layout uses (Settings → Stills, spoiler-safe shows), so the stills
+        # The same sources a layout uses (Settings → TMDB and stills, spoiler-safe shows), so the stills
         # fetched here are the ones the show's cards get later.
         server = servers.current_server(db)
         plex = servers.client_for(db, server) if server else None

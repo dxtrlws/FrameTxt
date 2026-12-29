@@ -130,12 +130,12 @@ def test_health_problems_and_their_fixes(db, notifications_stay_here):
     sent = notifications_stay_here
     _ntfy(db)
     disk = {"key": "disk", "name": "Disk space", "state": "problem", "text": "0.6 GB free", "title": "The disk is almost full",
-            "body": "Only 0.6 GB is left.", "fix": {"label": "Open Storage and stats", "page": "storage"}}
+            "body": "Only 0.6 GB is left.", "fix": {"label": "Open Storage and backups", "page": "storage"}}
     notify.health_changed([disk, {"key": "tmdb", "name": "TMDB", "state": "ok", "text": "Answering"}])
     notify.health_changed([disk])
     notify.health_changed([{**disk, "state": "ok", "text": "40 GB free"}])
     assert [t for _, t, _ in sent] == ["The disk is almost full", "Fixed: Disk space"]
-    assert "Open Storage and stats: http://192.168.1.10:8789/settings/storage" in sent[0][2]
+    assert "Open Storage and backups: http://192.168.1.10:8789/settings/storage" in sent[0][2]
 
 
 def test_sync_failure_and_recovery_send_messages(db, notifications_stay_here):

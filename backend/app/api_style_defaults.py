@@ -1,4 +1,4 @@
-"""Settings -> Default title style: the title style a new show starts with.
+"""Settings -> Title style and fonts: the title style a new show starts with.
 
 Only the fields in style.DEFAULT_KEYS (where the text goes, sizes, the shadow, the S/E line) are
 covered; the title font and colour still come from each show's poster and genres. A show with no

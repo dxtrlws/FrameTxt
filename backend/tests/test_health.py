@@ -1,4 +1,4 @@
-"""Settings → Health (health.py): one row per thing FrameTxt needs, the worst one on top, and the sidebar dot.
+"""Settings → Health and logs (health.py): one row per thing FrameTxt needs, the worst one on top, and the sidebar dot.
 Media servers are the fake Plex; TMDB answers are stand-ins (never the real TMDB)."""
 
 from datetime import timedelta
@@ -114,7 +114,7 @@ def test_read_only_media_folder_with_files_next_to_the_video_on(client, tmdb, mo
     media = _items(client.post("/api/health/check").json())["media"]
     assert media["state"] == "warning"
     assert media["title"] == "FrameTxt can't write to your media folder"
-    assert media["fix"] == {"label": "Open Files next to the video", "page": "media-servers"}
+    assert media["fix"] == {"label": "Open Files next to the video", "page": "server#files"}
 
     monkeypatch.setattr(local_thumbs, "mounted", lambda root=None: False)
     with session_scope() as db:

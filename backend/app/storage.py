@@ -114,7 +114,7 @@ def _db_files() -> list[Path]:
 
 
 def measure(db: Session) -> dict[str, Any]:
-    """Everything the Storage and stats page shows."""
+    """Everything the Storage and backups page shows."""
     root = assets.root()
     cfg = get_settings()
 

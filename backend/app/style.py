@@ -39,7 +39,7 @@ EFFECTS = ("auto", "shadow", "glow", "outline", "none")
 SCRIMS = ("soft", "vignette", "gradient", "auto", "none")
 TEXT_POSITIONS = ("auto", "bottom_left", "bottom_center", "bottom_right", "middle_left", "middle_right")
 
-# The built-in values of the fields Settings -> Default title style can change. A new show (one
+# The built-in values of the fields Settings -> Title style and fonts can change. A new show (one
 # with no saved style of its own) starts from these, with the user's defaults on top.
 BUILTIN_DEFAULTS: dict[str, Any] = {
     "text_position": "auto",  # where the text goes: auto (the rules pick per episode) or one spot (TEXT_POSITIONS)
@@ -96,7 +96,7 @@ def _num(value: Any, lo: float, hi: float, fallback: float) -> float:
 
 def defaults(title_font: str, title_color: str, fonts: FontRegistry, user: dict[str, Any] | None = None) -> dict[str, Any]:
     """The style of a show with no saved style: the built-in one, with the user's defaults
-    (Settings -> Default title style, already cleaned by clean_defaults) on top."""
+    (Settings -> Title style and fonts, already cleaned by clean_defaults) on top."""
     fam = fonts.family(title_font)
     color = title_color or OFF_WHITE
     out = {

@@ -1,4 +1,4 @@
-"""Settings → Storage and stats: what FrameTxt keeps on disk, freeing space, and a few counts."""
+"""Settings → Storage and backups: what FrameTxt keeps on disk, freeing space, and a few counts."""
 
 from __future__ import annotations
 

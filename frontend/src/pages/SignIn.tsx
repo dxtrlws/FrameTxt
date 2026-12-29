@@ -12,6 +12,7 @@ export function PasswordInput({
   autoComplete,
   autoFocus,
   invalid,
+  className = "w-full rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm tracking-wide text-text outline-none focus:border-accent",
 }: {
   id: string;
   value: string;
@@ -19,6 +20,8 @@ export function PasswordInput({
   autoComplete: string;
   autoFocus?: boolean;
   invalid?: boolean;
+  /** The look of the field, where the ones beside it have another. */
+  className?: string;
 }) {
   const [shown, setShown] = useState(false);
   return (
@@ -31,7 +34,7 @@ export function PasswordInput({
         autoComplete={autoComplete}
         autoFocus={autoFocus}
         aria-invalid={invalid || undefined}
-        className="w-full rounded-lg border border-line bg-raised px-3 py-2.5 pr-16 font-mono text-sm tracking-wide text-text outline-none focus:border-accent"
+        className={`${className} pr-16`}
       />
       <button
         type="button"

@@ -1,5 +1,5 @@
 """Append-only activity log (the History screen reads from here). Each event is also written to
-the app log (Logs page) with all its details."""
+the app log (Settings → Health and logs) with all its details."""
 
 from __future__ import annotations
 

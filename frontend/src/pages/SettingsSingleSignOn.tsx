@@ -1,10 +1,12 @@
 // Settings → Sign-in and security → Single sign-on (OIDC): the section on that page, and its setup page.
+import { KeyRound } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, type SignedInBrowser } from "../api";
 import { isElsewhere, Link, navigate, useSearch, useShownAgain } from "../router";
 import { formatDate } from "../time";
-import { Banner, Button, caps, copyText, cx, Dialog, PageHeader, Spinner } from "../ui";
-import { ConfirmPassword, inputClass, PasswordInput, refusal, type Refusal } from "./SignIn";
+import { Banner, Button, copyText, cx, Dialog, PageHeader, Spinner } from "../ui";
+import { Block, Dot, FieldRow, input, monoInput, Row, Section, Shown, textButton } from "./SettingsParts";
+import { ConfirmPassword, PasswordInput, refusal, type Refusal } from "./SignIn";
 
 type SingleSignOn = {
   saved: boolean;
@@ -156,103 +158,95 @@ export function SingleSignOnSection({
   const sentBack = !!movedParam && !!sso && isElsewhere(sso.address);
 
   return (
-    <div className="flex flex-col gap-3">
-      <span className={caps}>Single sign-on (OIDC)</span>
-      <div className="flex flex-col rounded-2xl bg-surface">
-        <div className="flex flex-wrap items-center gap-4 px-4 py-4 md:flex-nowrap md:px-5">
-          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="8" cy="15" r="4" />
-              <path d="M11 12l8-8M16 7l3 3" />
-            </svg>
-          </span>
-          {loadError ? (
-            <p role="alert" className="flex-1 text-sm text-failed">
-              {loadError}
-            </p>
-          ) : !sso ? (
-            <Spinner className="text-muted" />
-          ) : (
+    <Section id="single-sign-on" title="Single sign-on (OIDC)">
+      {loadError ? (
+        <Block>
+          <p role="alert" className="text-sm text-failed">
+            {loadError}
+          </p>
+        </Block>
+      ) : !sso ? (
+        <Block>
+          <Spinner className="text-muted" />
+        </Block>
+      ) : (
+        <Row
+          icon={
+            <span aria-hidden className="hidden size-9 shrink-0 items-center justify-center rounded-lg bg-raised text-soft @lg:flex">
+              <KeyRound className="size-4.5" />
+            </span>
+          }
+          title={sso.linked ? `${sso.name} · connected` : sso.saved ? sso.name : "Sign in with your own provider"}
+          note={
             <>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-[15px] font-semibold break-words">
-                  {sso.linked ? `${sso.name} · connected` : sso.saved ? sso.name : "Sign in with your own provider"}
-                </span>
-                <span className="text-xs leading-[18px] break-words text-muted">
-                  {sso.linked
-                    ? `Only ${sso.linked.label ?? "your account there"} can sign in with it. Linked ${formatDate(sso.linked.since)}.`
-                    : sso.saved
-                    ? "Its details are saved, but your account there isn't linked yet. You still sign in with your password."
-                    : "Works with Pocket ID, Authentik, Authelia, Keycloak, Google and others. Your password keeps working."}
-                </span>
-                {sso.saved && sso.insecure && <span className="text-xs leading-[18px] text-stale">{INSECURE}</span>}
-              </div>
-              <Button onClick={() => navigate(SETUP_PAGE)}>{sso.linked ? "Change" : sso.saved ? "Finish setup" : "Set up"}</Button>
-              {sso.saved && <Button onClick={() => setDisconnecting(true)}>{sso.linked ? "Disconnect" : "Remove"}</Button>}
+              {sso.linked
+                ? `Only ${sso.linked.label ?? "your account there"} can sign in with it. Linked ${formatDate(sso.linked.since)}.`
+                : sso.saved
+                  ? "Its details are saved, but your account there isn't linked yet. You still sign in with your password."
+                  : "Works with Pocket ID, Authentik, Authelia, Keycloak, Google and others. Your password keeps working."}
+              {sso.saved && sso.insecure && <span className="block text-stale">{INSECURE}</span>}
             </>
+          }
+        >
+          {sso.saved && (
+            <Button type="button" variant="ghost" onClick={() => setDisconnecting(true)}>
+              {sso.linked ? "Disconnect" : "Remove"}
+            </Button>
           )}
-        </div>
-        {disconnecting && sso && (
-          <DisconnectDialog
-            name={sso.name}
-            linked={!!sso.linked}
-            onClose={() => setDisconnecting(false)}
-            onDone={(now) => {
-              setSso(now);
-              setDisconnecting(false);
-              onDisconnected(sso.name);
-            }}
-          />
-        )}
-        {sso?.linked && (movedParam === "yes" || sentBack) && (
-          <div className="flex flex-col gap-1.5 border-t border-line px-4 py-3.5 md:px-5">
-            <MovedNote name={sso.name} sentBackBy={sentBack ? sso.address : null} />
-            <span className="font-mono text-xs break-all">{sso.address + sso.return_path}</span>
-          </div>
-        )}
-        {sso?.linked &&
-          [
-            ["Issuer address", sso.issuer],
-            ["FrameTxt's address", sso.address],
-          ].map(([label, address]) => (
-            <div key={label} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-3.5 md:px-5">
-              <span className="w-[120px] shrink-0 text-xs text-muted">{label}</span>
-              <span className="min-w-0 font-mono text-xs break-all">{address}</span>
-            </div>
-          ))}
-      </div>
-    </div>
+          <Button type="button" onClick={() => navigate(SETUP_PAGE)}>
+            {sso.linked ? "Change" : sso.saved ? "Finish setup" : "Set up"}
+          </Button>
+        </Row>
+      )}
+      {disconnecting && sso && (
+        <DisconnectDialog
+          name={sso.name}
+          linked={!!sso.linked}
+          onClose={() => setDisconnecting(false)}
+          onDone={(now) => {
+            setSso(now);
+            setDisconnecting(false);
+            onDisconnected(sso.name);
+          }}
+        />
+      )}
+      {sso?.linked && (movedParam === "yes" || sentBack) && (
+        <Block className="flex flex-col gap-1.5">
+          <MovedNote name={sso.name} sentBackBy={sentBack ? sso.address : null} />
+          <span className="font-mono text-xs break-all">{sso.address + sso.return_path}</span>
+        </Block>
+      )}
+      {sso?.linked &&
+        [
+          ["Issuer address", sso.issuer],
+          ["FrameTxt's address", sso.address],
+        ].map(([label, address]) => (
+          <Block key={label} className="flex flex-col gap-1 text-sm @lg:grid @lg:grid-cols-[132px_minmax(0,1fr)] @lg:gap-4">
+            <span className="text-soft">{label}</span>
+            <span className="font-mono text-[13px] break-all">{address}</span>
+          </Block>
+        ))}
+    </Section>
   );
 }
 
 function Step({ number, title, hint, children }: { number: number; title: string; hint: string; children: ReactNode }) {
   return (
-    <section className="flex items-start gap-4 rounded-2xl bg-surface p-4 md:p-5">
-      <span aria-hidden className="hidden h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-edge-strong font-mono text-xs sm:flex">
-        {number}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-4">
-        <div className="flex flex-col gap-0.5">
-          <h2 className="text-[15px] leading-6 font-semibold">{title}</h2>
-          <p className="text-[13px] text-muted">{hint}</p>
-        </div>
-        {children}
-      </div>
-    </section>
+    <Section
+      title={
+        <span className="flex items-center gap-3">
+          <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full border border-edge-strong font-mono text-xs font-normal">
+            {number}
+          </span>
+          {title}
+        </span>
+      }
+      note={hint}
+    >
+      <Block className="flex flex-col gap-3.5 py-4">{children}</Block>
+    </Section>
   );
 }
-
-function Field({ id, label, help, children }: { id: string; label: string; help?: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-1 flex-col gap-2 text-xs text-muted">
-      <label htmlFor={id}>{label}</label>
-      {children}
-      {help && <span className="leading-[17px]">{help}</span>}
-    </div>
-  );
-}
-
-const mono = cx(inputClass, "font-mono text-[13px]");
 
 export function SingleSignOnSetup() {
   const { sso, setSso, loadError } = useSingleSignOn();
@@ -337,31 +331,31 @@ export function SingleSignOnSetup() {
           <Spinner className="text-muted" />
         )
       ) : (
-        <form onSubmit={connect} className="flex flex-col gap-5">
+        <form onSubmit={connect} className="flex flex-col gap-6">
           {problem && <Banner tone="error" title={(PROBLEMS.get(problem) ?? PROBLEMS.get("provider")!)(sso.name || "your provider")} />}
           <Step number={1} title="Add FrameTxt to your provider" hint="Make a new OIDC app there and give it this return address.">
-            <Field id="sso-address" label="FrameTxt's address" help="The address you open FrameTxt at. Single sign-on only works there.">
-              <input id="sso-address" value={form.address} onChange={(e) => set("address")(e.target.value)} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} className={mono} />
-            </Field>
-            <div className="flex flex-col gap-2 text-xs text-muted">
-              <span id="sso-return">Return address</span>
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-ground px-3 py-2.5">
-                <span aria-labelledby="sso-return" className="min-w-0 font-mono text-[13px] break-all text-text">
-                  {returnAddress}
-                </span>
-                <button type="button" onClick={() => void copy()} className="shrink-0 text-sm font-semibold text-text hover:brightness-110">
-                  <span aria-live="polite">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}</span>
-                </button>
-              </div>
+            <FieldRow bare htmlFor="sso-address" label="FrameTxt's address" hint="The address you open FrameTxt at. Single sign-on only works there.">
+              <input id="sso-address" value={form.address} onChange={(e) => set("address")(e.target.value)} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} className={monoInput} />
+            </FieldRow>
+            <FieldRow bare label="Return address">
+              <Shown
+                action={
+                  <button type="button" onClick={() => void copy()} className={cx(textButton, "font-sans")}>
+                    <span aria-live="polite">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}</span>
+                  </button>
+                }
+              >
+                {returnAddress}
+              </Shown>
               {showMovedNote && <MovedNote name={form.name.trim()} sentBackBy={sentBack ? address : null} />}
-            </div>
+            </FieldRow>
           </Step>
 
           <Step number={2} title="Copy its details here" hint="Your provider shows these after you add FrameTxt.">
-            <Field id="sso-name" label="Name on the button">
-              <input id="sso-name" value={form.name} onChange={(e) => set("name")(e.target.value)} placeholder="Pocket ID" maxLength={40} autoComplete="off" className={inputClass} />
-            </Field>
-            <Field id="sso-issuer" label="Issuer address">
+            <FieldRow bare htmlFor="sso-name" label="Name on the button">
+              <input id="sso-name" value={form.name} onChange={(e) => set("name")(e.target.value)} placeholder="Pocket ID" maxLength={40} autoComplete="off" className={input} />
+            </FieldRow>
+            <FieldRow bare htmlFor="sso-issuer" label="Issuer address">
               <input
                 id="sso-issuer"
                 value={form.issuer}
@@ -374,22 +368,20 @@ export function SingleSignOnSetup() {
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                className={mono}
+                className={monoInput}
               />
-            </Field>
-            <div className="flex flex-col gap-4 sm:flex-row">
-              <Field id="sso-client" label="Client ID">
-                <input id="sso-client" value={form.client_id} onChange={(e) => set("client_id")(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} className={mono} />
-              </Field>
-              <Field id="sso-secret" label="Client secret" help={sso.has_secret ? "Saved. Leave it empty to keep it." : undefined}>
-                <PasswordInput id="sso-secret" value={form.client_secret} onChange={set("client_secret")} autoComplete="off" />
-              </Field>
-            </div>
+            </FieldRow>
+              <FieldRow bare htmlFor="sso-client" label="Client ID">
+                <input id="sso-client" value={form.client_id} onChange={(e) => set("client_id")(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} className={monoInput} />
+              </FieldRow>
+              <FieldRow bare htmlFor="sso-secret" label="Client secret" hint={sso.has_secret ? "Saved. Leave it empty to keep it." : undefined}>
+                <PasswordInput className={monoInput} id="sso-secret" value={form.client_secret} onChange={set("client_secret")} autoComplete="off" />
+              </FieldRow>
             <div className="flex items-center justify-between gap-4">
               <div role="status" className="flex min-w-0 flex-col gap-1 text-[13px]">
                 {test && (
                   <span className="flex items-baseline gap-2">
-                    <span aria-hidden className={cx("h-[7px] w-[7px] shrink-0 rounded-full", test.ok ? "bg-approved" : "bg-failed")} />
+                    <Dot tone={test.ok ? "bg-approved" : "bg-failed"} />
                     <span className="min-w-0 break-words">{test.text}</span>
                   </span>
                 )}
@@ -418,14 +410,12 @@ export function SingleSignOnSetup() {
                 address or client ID is different.
               </p>
             )}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-              <Field id="sso-password" label="Your FrameTxt password">
-                <PasswordInput id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />
-              </Field>
-              <Button type="submit" variant="primary" busy={busy === "connect"} disabled={!!busy || !ready}>
+                          <FieldRow bare htmlFor="sso-password" label="Your FrameTxt password">
+                <PasswordInput className={monoInput} id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />
+              </FieldRow>
+              <Button type="submit" variant="primary" className="self-end" busy={busy === "connect"} disabled={!!busy || !ready}>
                 {goesThere ? "Save and continue there" : staysLinked ? "Save" : "Save and connect"}
               </Button>
-            </div>
             {error && (
               <p role="alert" className="text-sm text-failed">
                 {error}

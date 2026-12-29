@@ -1,4 +1,4 @@
-"""Settings → Schedules: when the sync and the daily backup run (schedules.py). The update check's on/off
+"""Settings → New episodes and schedules: when the sync and the daily backup run (schedules.py). The update check's on/off
 switch on that page uses /api/about/update-check."""
 
 from __future__ import annotations

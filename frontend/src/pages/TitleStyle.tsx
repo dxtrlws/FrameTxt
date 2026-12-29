@@ -17,7 +17,7 @@ import { Link } from "../router";
 import { Banner, Button, cx, Spinner } from "../ui";
 import { server } from "../server";
 
-export const field =
+const field =
   "w-full rounded-lg border border-line bg-raised px-3 py-2 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
 
 /** A separator the S/E line's picture can replace: " · ", " | ", " ▸ "… (as on the server). */
@@ -30,7 +30,7 @@ export const PRESET_NAMES: Record<string, string> = {
   season_episode: "SEASON 2 · EPISODE 1",
 };
 
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
     <label className="flex flex-col gap-1.5">
       <span className="text-xs font-semibold text-muted">{label}</span>
@@ -67,7 +67,7 @@ const POSITIONS: [TextPosition, string][] = [
 ];
 export const POSITION_NAMES = Object.fromEntries(POSITIONS) as Record<TextPosition, string>;
 // Laid out like the card: the middle spots on the top row (Automatic between them), the bottom ones below.
-const GRID: TextPosition[] = ["middle_left", "auto", "middle_right", "bottom_left", "bottom_center", "bottom_right"];
+export const GRID: TextPosition[] = ["middle_left", "auto", "middle_right", "bottom_left", "bottom_center", "bottom_right"];
 
 /** With Automatic: who picks each card's still and spot. */
 function PlacementPicker({ value, info, onChange }: {
@@ -110,7 +110,7 @@ function PlacementPicker({ value, info, onChange }: {
 }
 
 /** Where the text goes: Automatic, or one of the spots drawn on a small card. */
-export function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v: TextPosition) => void }) {
+function PositionPicker({ value, onChange }: { value: TextPosition; onChange: (v: TextPosition) => void }) {
   const dot: Record<Exclude<TextPosition, "auto">, string> = {
     bottom_left: "bottom-1 left-1",
     bottom_center: "bottom-1 left-1/2 -translate-x-1/2",
@@ -239,7 +239,7 @@ function FontPicker({ value, fonts, onChange }: { value: string; fonts: string[]
   );
 }
 
-export function Select<T extends string | number>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+function Select<T extends string | number>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <select className={field} value={String(value)} onChange={(e) => onChange(options.find(([v]) => String(v) === e.target.value)![0])}>
       {options.map(([v, text]) => (

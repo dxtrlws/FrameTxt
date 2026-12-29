@@ -59,7 +59,7 @@ export default async function gettingAround(t) {
   await open();
   await page.keyboard.type("text size");
   await search.getByRole("option", { name: /^Text size/ }).click();
-  await expect(page).toHaveURL(`${base}/settings/appearance`);
+  await expect(page).toHaveURL(`${base}/settings/appearance#accessibility`);
   await open();
   await page.keyboard.type("no such thing");
   await expect(search.getByText("Nothing found. Try another word.")).toBeVisible();

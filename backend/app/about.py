@@ -216,7 +216,7 @@ def tasks(db: Session) -> list[dict[str, Any]]:
     out.append(_task("backup", "Back up the database", every=f"daily:{schedules.backup_at(db)}", on=True,
                      last_at=_iso(daily.made.replace(tzinfo=None)) if daily else None,
                      detail=_human(daily.size) if daily else None,
-                     # The first one is made a minute after start-up; then at the time set in Schedules.
+                     # The first one is made a minute after start-up; then at the time set in New episodes and schedules.
                      next_at=_iso(schedules.next_backup(db, daily.made if daily else None, utcnow()))))
 
     # Plex webhook (Plex Pass)

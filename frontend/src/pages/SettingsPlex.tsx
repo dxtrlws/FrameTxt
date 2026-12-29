@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
-import { api, ApiError, hasPlex, timeAgo, type FinishSwitching as Left, type LibraryInfo, type MediaServerRow, type Status } from "../api";
+import { api, ApiError, fmt, hasPlex, timeAgo, type FinishSwitching as Left, type LibraryInfo, type MediaServerRow, type Status } from "../api";
 import { Link, navigate } from "../router";
-import { ServerLogo } from "../ServerLogo";
-import { Banner, Button, Spinner } from "../ui";
+import { Banner, Button, PageHeader } from "../ui";
 import { EditServer, MainBadge } from "./EditServer";
 import { FinishSwitching } from "./FinishSwitching";
 import { KometaSection } from "./SettingsKometa";
-import { libraryNames, OtherServers } from "./SettingsServers";
+import { LocalThumbsSection } from "./SettingsLocalThumbs";
+import { Block, Row } from "./SettingsParts";
+import { libraryNames, OtherServers, ServerCard, CardsState } from "./SettingsServers";
 
 type Summary = { on_plex: number; locked: number; changed: number; taken_over?: number };
-/** Settings → Media servers: the connected server, the others that get cards, its TV libraries, and Kometa (Plex only). */
+/** Settings → Media servers: the connected server, the others that get cards, Kometa (Plex only), and files next to the video. */
 export function PlexSettings({ status, onChanged }: { status: Status | null; onChanged: () => Promise<void> }) {
   const label = status?.server?.label ?? "the server";
   const canLock = status?.server?.can_lock ?? true;
@@ -17,6 +18,7 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
   const [main, setMain] = useState<MediaServerRow | null>(null);
   const [left, setLeft] = useState<Left | null>(null);
   const [editing, setEditing] = useState(() => new URLSearchParams(window.location.search).get("edit") === "main");
+  const [adding, setAdding] = useState(false);
   const [round, setRound] = useState(0); // the other servers are read again when another one is made main
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
   const [plex, setPlex] = useState<Summary | null>(null);
@@ -87,8 +89,21 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
 
   const server = status?.server;
 
+  const others = !!status?.extras?.length;
+
   return (
     <>
+      <PageHeader
+        title="Media servers"
+        subtitle="FrameTxt reads its library from your main server and sends cards to all of them."
+        actions={
+          server && (
+            <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
+              Add a server
+            </Button>
+          )
+        }
+      />
       {message && <Banner tone={message.tone} title={message.text} />}
 
       {left && main && (
@@ -102,104 +117,81 @@ export function PlexSettings({ status, onChanged }: { status: Status | null; onC
         />
       )}
 
-      <div className="flex flex-col gap-3">
-        <span className="label-caps">Main server</span>
-        {server && main && editing ? (
-          <div className="overflow-hidden rounded-2xl bg-surface">
-            <EditServer
-              server={main}
-              libraries={libs}
-              onSaved={saved}
-              onClose={() => setEditing(false)}
-            />
-          </div>
-        ) : (
-        <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-surface px-5 py-4">
-          {server ? (
-            <>
-              <ServerLogo kind={server.kind} />
-              <div className="flex min-w-[min(100%,200px)] flex-1 flex-col gap-[3px]">
-                <span className="flex items-center gap-2.5 text-[15px] leading-5 font-semibold">
-                  <span className="truncate">{server.name}</span>
-                  <MainBadge />
-                </span>
-                <span className="truncate font-mono text-xs text-muted">{server.base_url}</span>
-                {libs && libs.length > 0 && <span className="text-[13px] leading-[18px]">{libraryNames(libs)}</span>}
-                <span className="text-[13px] leading-[18px] text-muted">
-                  {server.label}
-                  {server.version && ` ${server.version}`} · {server.last_sync_at ? `synced ${timeAgo(server.last_sync_at)}` : "not synced yet"}
-                </span>
-              </div>
-              <Button onClick={() => setEditing(true)} disabled={!main} aria-label={`Edit ${server.name}`}>
-                Edit
-              </Button>
-            </>
-          ) : (
-            <>
-              <span className="h-2 w-2 shrink-0 rounded-full bg-queued" />
-              <span className="flex-1 text-sm text-muted">Not connected.</span>
-              <Button variant="primary" onClick={() => navigate("/setup?step=server")}>
-                Connect
-              </Button>
-            </>
-          )}
+      {!server ? (
+        <section aria-label="Main server" className="rounded-xl bg-surface [&>:first-child]:border-t-0">
+          <Row title="Not connected" note="FrameTxt reads your episodes from a media server and sends finished cards back.">
+            <Button type="button" variant="primary" onClick={() => navigate("/setup?step=server")}>
+              Connect
+            </Button>
+          </Row>
+        </section>
+      ) : main && editing ? (
+        <div className="rounded-xl bg-surface">
+          <EditServer server={main} libraries={libs} onSaved={saved} onClose={() => setEditing(false)} />
         </div>
-        )}
-        {server && plex && (
-          <div className="flex items-center gap-4 px-1 text-sm">
-            <span className="flex-1">
-              {plex.on_plex} {plex.on_plex === 1 ? "card" : "cards"} on {label}
-              {canLock && plex.on_plex > 0 && (
-                <span className={plex.locked === plex.on_plex ? "text-approved" : "text-stale"}>
-                  {" "}
-                  · {plex.locked === plex.on_plex ? "all locked" : `${plex.locked} locked`}
-                </span>
-              )}
-              {plex.changed > 0 && (
-                <span className="text-stale">
-                  {" "}
-                  · {plex.changed} {canLock ? "changed" : "replaced"} in {label}
-                </span>
-              )}
-              {!!plex.taken_over && <span className="text-stale"> · {plex.taken_over} replaced by another app</span>}
-            </span>
-            <button onClick={checkPlex} disabled={checking} className="flex items-center gap-2 font-semibold text-accent hover:brightness-110 disabled:opacity-50">
-              {checking && <Spinner />}
+      ) : (
+        <section aria-label="Main server" className="rounded-xl bg-surface">
+          <ServerCard
+            kind={server.kind}
+            name={server.name}
+            badge={<MainBadge />}
+            address={server.base_url}
+            libraries={libs ? libraryNames(libs) : ""}
+            about={`${server.label}${server.version ? ` ${server.version}` : ""} · ${server.last_sync_at ? `synced ${timeAgo(server.last_sync_at)}` : "not synced yet"}`}
+            state={
+              plex && (
+                <CardsState tone={plex.changed || plex.taken_over || (canLock && plex.locked !== plex.on_plex) ? "bg-stale" : "bg-approved"}>
+                  {fmt(plex.on_plex)} {plex.on_plex === 1 ? "card" : "cards"}
+                  {canLock && plex.on_plex > 0 && (plex.locked === plex.on_plex ? ", all locked" : <span className="text-stale">, {fmt(plex.locked)} locked</span>)}
+                  {plex.changed > 0 && (
+                    <span className="text-stale">
+                      {" "}
+                      · {fmt(plex.changed)} {canLock ? "changed" : "replaced"} in {label}
+                    </span>
+                  )}
+                  {!!plex.taken_over && <span className="text-stale"> · {fmt(plex.taken_over)} replaced by another app</span>}
+                </CardsState>
+              )
+            }
+          >
+            <Button type="button" variant="ghost" onClick={checkPlex} busy={checking}>
               Check {label} now
-            </button>
-          </div>
-        )}
-        {server && canLock && (
-          <p className="px-1 text-xs text-muted">
-            Every sync checks whether something else replaced a card in {label}. The originals are backed up and can be put back from
-            each show.
-          </p>
-        )}
-        {server && !canLock && (
-          <p className="flex gap-2.5 rounded-xl border border-line px-3.5 py-3 text-[13px] leading-[19px] text-muted">
-            <span className="font-mono text-accent">i</span>
-            <span>
-              {label} can't lock just the episode picture. FrameTxt checks after each sync and tells you if a card was replaced, for
-              example by a metadata refresh. The originals are backed up and can be put back from each show.
-            </span>
-          </p>
-        )}
-        {!!status?.extras?.length && <p className="px-1 text-xs text-muted">To use another server as main, open it and choose Make main.</p>}
-      </div>
+            </Button>
+            <Button type="button" onClick={() => setEditing(true)} disabled={!main} aria-label={`Edit ${server.name}`}>
+              Edit
+            </Button>
+          </ServerCard>
+          <Block className="text-[13px] leading-[19px] text-muted">
+            {canLock
+              ? `Every sync checks whether something else replaced a card in ${label}. `
+              : `${label} can't lock just the episode picture. FrameTxt checks after each sync and tells you if a card was replaced, for example by a metadata refresh. `}
+            The originals are backed up and can be put back from each show.
+          </Block>
+        </section>
+      )}
 
-      {server && <OtherServers key={round} mainLabel={label} onChanged={onChanged} onMadeMain={madeMain} />}
+      {server && <OtherServers key={round} mainLabel={label} adding={adding} setAdding={setAdding} onChanged={onChanged} onMadeMain={madeMain} />}
 
-      <p className="px-1 text-xs text-muted">
-        FrameTxt syncs on its own (every 6 hours unless you change it in Settings → Schedules). To send new episodes' cards to {label}{" "}
-        without review, see{" "}
-        <Link href="/settings/new-episodes" className="font-semibold text-text hover:underline">
-          New episodes
-        </Link>
-        .
-      </p>
+      {server && (
+        <div className="flex flex-col gap-2 px-0.5 text-[13px] leading-[19px] text-muted">
+          <p>
+            {others
+              ? `Shows, posters and stills come from ${label}. Each sync finds the same episodes on the other servers, by TMDB, TVDB or IMDb id, then by title, season and number. Sending a card sends it to all of them; each keeps its own backup of the original. To use another server as main, open it with Edit and choose Make main.`
+              : "You can add another Plex, Jellyfin, Emby or Tofa. It gets every card you send."}
+          </p>
+          <p>
+            When FrameTxt syncs, and whether new episodes' cards go out without review, is in{" "}
+            <Link href="/settings/new-episodes" className="font-semibold text-text hover:underline">
+              New episodes and schedules
+            </Link>
+            .
+          </p>
+        </div>
+      )}
 
       {/* Kometa only works with Plex: shown when a Plex server gets cards (the main one or another). */}
       {hasPlex(status) && <KometaSection status={status} />}
+      <LocalThumbsSection />
     </>
   );
 }

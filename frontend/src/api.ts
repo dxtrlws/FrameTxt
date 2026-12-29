@@ -157,7 +157,7 @@ export type Status = {
   review_count: number;
   /** Episodes of laid-out shows with no card yet (a sync didn't lay them out), and new shows never laid out. */
   new_episodes: { episodes: number; shows: number; new_shows: number };
-  /** The newest Settings → Health check (the dot in the sidebar); null until the first one. */
+  /** The newest Settings → Health and logs check (the dot in the sidebar); null until the first one. */
   health: { state: "ok" | "warning" | "problem"; issues: number; checked_at: string } | null;
   /** Artists' cards from AURA: null while Settings → AURA is off. */
   aura: { checked_at: string | null; ok: boolean; checking: boolean; progress: string | null } | null; // progress: a long look at the other servers' pictures
@@ -576,7 +576,7 @@ export type MediaSettings = {
   mounted: boolean;
   plex_prefix: string | null;
   frames: boolean;
-  /** "Video frames" is picked under Still sources → Try first. */
+  /** "Video frames" is picked under TMDB and stills → Try first. */
   frames_first: boolean;
   ffmpeg: boolean;
   sample: { plex_path: string | null; container_path: string | null; found: boolean };
@@ -881,7 +881,7 @@ export type StylePreview = {
   notes: string[];
 };
 
-/** Settings → Default title style: what a show with no title style of its own starts with. */
+/** Settings → Title style and fonts: what a show with no title style of its own starts with. */
 export type StyleDefaults = {
   text_position: TextPosition;
   title_scale: number;

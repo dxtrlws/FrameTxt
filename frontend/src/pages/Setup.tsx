@@ -181,7 +181,9 @@ export function Setup({
                 ? "The Movie Database has official episode stills, often sharper than Plex's thumbnails. Skip this and FrameTxt uses Plex's thumbnails and frames from your video files."
                 : "The Movie Database has official episode stills. Skip this and FrameTxt uses frames from your video files."}
             </p>
-            <TmdbForm />
+            <div className="@container rounded-xl border border-line [&>:first-child]:border-t-0 [&>form>:first-child]:border-t-0">
+              <TmdbForm />
+            </div>
           </OptionalStep>
         )}
         {step === "ai" && (
@@ -191,7 +193,9 @@ export function Setup({
               read images works. Where the text goes is decided by the built-in rules unless you turn on AI placement later in
               Settings.
             </p>
-            <AiModelForm primary={false} onSaved={() => setStep("media")} />
+            <div className="@container">
+              <AiModelForm primary={false} onSaved={() => setStep("media")} />
+            </div>
           </OptionalStep>
         )}
         {step === "media" && (
@@ -200,7 +204,9 @@ export function Setup({
               With your TV folders mounted read-only, FrameTxt can grab frames from the video files when no good still
               exists. Your first sync is running in the background, so Detect works once it has read a few episodes.
             </p>
-            <MediaForm />
+            <div className="@container rounded-xl border border-line [&>:first-child]:border-t-0">
+              <MediaForm />
+            </div>
           </OptionalStep>
         )}
         {error && (
