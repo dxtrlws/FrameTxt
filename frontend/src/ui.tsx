@@ -136,8 +136,8 @@ export function Progress({ value }: { value: number }) {
   return <ProgressBar value={Math.min(100, Math.max(0, value * 100))} aria-label="Progress" />;
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
-  return <Switch checked={checked} onCheckedChange={onChange} aria-label={label} />;
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} aria-label={label} />;
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {

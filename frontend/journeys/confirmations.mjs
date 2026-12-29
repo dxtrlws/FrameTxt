@@ -119,10 +119,10 @@ export default async function confirmations(t) {
   const card = seasons.flatMap((s) => s.episodes).find((e) => e.card_id).card_id;
   await page.goto(`${base}/cards/${card}`);
   const save = page.getByRole("button", { name: "Save", exact: true });
-  await page.getByRole("checkbox", { name: /shadow/i }).first().click();
+  await page.getByRole("switch", { name: "Letter shadow" }).click();
   await expect(save).toBeEnabled();
   const leave = page.getByRole("alertdialog", { name: "Leave without saving?" });
-  await page.getByRole("link", { name: /^← / }).click();
+  await page.getByRole("link", { name: /^Back to / }).click();
   await expect(leave.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("a"); // Approve and next, when nothing is asked
   await page.keyboard.press("Enter");
@@ -139,7 +139,7 @@ export default async function confirmations(t) {
     await expect(leave).toHaveCount(0);
     expect(await page.evaluate(() => new Promise((r) => setTimeout(() => r(document.activeElement.tagName), 100)))).toBe("BODY");
   }
-  await page.getByRole("link", { name: /^← / }).click();
+  await page.getByRole("link", { name: /^Back to / }).click();
   await leave.getByRole("button", { name: "Leave without saving" }).click();
   await expect(page).not.toHaveURL(`${base}/cards/${card}`);
 

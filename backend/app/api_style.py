@@ -154,10 +154,7 @@ def get_label_icon(
     cache = {"Cache-Control": "private, max-age=31536000, immutable"}
     if not (w and h):
         return FileResponse(assets.abs_path(row), media_type="image/png", headers=cache)
-    dest = assets.root() / "thumbs" / f"{row.sha256}_icon_{w}x{h}.png"
-    if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        assets.open_rgba(row).resize((w, h), Image.Resampling.LANCZOS).save(dest, "PNG")
+    dest = assets.cached(f"{row.sha256}_icon_{w}x{h}.png", lambda: assets.open_rgba(row).resize((w, h), Image.Resampling.LANCZOS), "PNG")
     return FileResponse(dest, media_type="image/png", headers=cache)
 
 

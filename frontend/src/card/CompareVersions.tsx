@@ -243,7 +243,7 @@ export function CompareVersions({
             </div>
             <div
               ref={box}
-              className="relative mx-auto aspect-video w-full max-w-[calc(58vh*16/9)] cursor-ew-resize touch-none overflow-hidden rounded-[10px] bg-raised select-none"
+              className="relative mx-auto aspect-video w-full max-w-[calc(58vh/var(--view-zoom)*16/9)] cursor-ew-resize touch-none overflow-hidden rounded-[10px] bg-raised select-none"
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
                 drag(e.clientX);

@@ -97,11 +97,7 @@ def sample_picture() -> Image.Image:
 
 
 def _sample_path():
-    path = assets.root() / "thumbs" / f"style_sample_v{SAMPLE_VERSION}.jpg"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        sample_picture().save(path, "JPEG", quality=92)
-    return path
+    return assets.cached(f"style_sample_v{SAMPLE_VERSION}.jpg", sample_picture, "JPEG", quality=92)
 
 
 class CountBody(BaseModel):

@@ -836,6 +836,10 @@ function usePageGlow(glow: string | null) {
       `radial-gradient(1500px 1150px at 0% 0%, ${glow}b3 0%, ${glow}73 30%, ${glow}26 58%, transparent 80%)`,
     );
     root.setProperty("--page-glow-on", "1");
-    return () => root.setProperty("--page-glow-on", "0");
+    root.setProperty("--page-glow-height", "1400px");
+    return () => {
+      root.setProperty("--page-glow-on", "0");
+      root.removeProperty("--page-glow-height");
+    };
   }, [glow]);
 }

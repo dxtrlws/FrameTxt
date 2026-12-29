@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, SIGNED_OUT_EVENT, type AuthStatus, type Status } from "./api";
 import { EditorPage } from "./pages/CardEditor";
+import { useWideEditor } from "./pages/CardShell";
 import { History } from "./pages/History";
 import { MatchArtist } from "./pages/MatchArtist";
 import { Library } from "./pages/Library";
@@ -12,7 +13,7 @@ import { SignIn } from "./pages/SignIn";
 import { ShowDetail } from "./pages/ShowDetail";
 import { navigate, usePath, useSearch } from "./router";
 import { QuickSearch } from "./QuickSearch";
-import { Banner, Button, Spinner, useMedia } from "./ui";
+import { Banner, Button, cx, Spinner, useMedia } from "./ui";
 import { setServer } from "./server";
 import { setDisplay } from "./time";
 import { Sidebar, TabBar } from "./Sidebar";
@@ -26,6 +27,7 @@ export function App() {
   const timer = useRef<number | undefined>(undefined);
   const signedIn = !!authState?.signed_in;
   const roomForList = useMedia("(min-width: 1024px)");
+  const wideEditor = useWideEditor();
 
   const checkAuth = useCallback(async () => {
     try {
@@ -133,13 +135,16 @@ export function App() {
   else if (path.startsWith("/settings")) page = <Settings status={status} onChanged={refresh} />;
   else page = <Library status={status} onSync={refresh} />;
 
+  // One card, in the editor or Review, has the whole window: no sidebar on a desktop, no tabs on a phone.
+  const oneCard = !!cardMatch || (path.startsWith("/review") && search.has("show") && search.has("card"));
+
   // Desktop: the sidebar, or in Settings its list of pages. Tablet: a rail of icons. Phone: tabs along the bottom
   // (the page leaves room for them).
   return (
     <div className="flex min-h-full">
-      {path.startsWith("/settings") && roomForList ? <SettingsNav status={status} /> : <Sidebar path={path} status={status} />}
-      <main className="min-w-0 flex-1 pb-[calc(var(--tabbar,61px)+24px+env(safe-area-inset-bottom))] md:pb-0">{page}</main>
-      <TabBar path={path} status={status} />
+      {oneCard && wideEditor ? null : path.startsWith("/settings") && roomForList ? <SettingsNav status={status} /> : <Sidebar path={path} status={status} />}
+      <main className={cx("min-w-0 flex-1", !oneCard && "pb-[calc(var(--tabbar,61px)+24px+env(safe-area-inset-bottom))] md:pb-0")}>{page}</main>
+      {!oneCard && <TabBar path={path} status={status} />}
       <QuickSearch status={status} onChanged={refresh} />
       <WhatsNewPopup />
     </div>

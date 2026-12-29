@@ -771,7 +771,7 @@ export const FLAG_TEXT: Record<string, string> = {
 };
 
 /** Flags worth a look before approving, with what to look at. Every other flag is a note on how the card was
- *  made (e.g. "Face detection is off") and is shown only in the editor's More settings. */
+ *  made (e.g. "Face detection is off") and is shown only in the editor's Versions. */
 export const CHECK_HINT: Record<string, string> = {
   low_contrast: "The text may be hard to read on this still. Try another still or a stronger shadow.",
   covers_face: "The text may touch a face. Drag it clear, or pick another spot or still.",

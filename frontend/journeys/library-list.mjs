@@ -46,7 +46,10 @@ export default async function libraryList(t) {
   // From a show, and from Settings, the way back is the same filter at the same place.
   await page.getByRole("button", { name: /^To review/ }).click();
   await expect(page.getByRole("link", { name: "The Quiet Year" })).toHaveCount(0);
-  await page.evaluate(() => window.scrollTo(0, 700));
+  await page.evaluate(() => new Promise((done) => {
+    window.addEventListener("scroll", () => setTimeout(done), { once: true }); // the page hears of it a frame later
+    window.scrollTo(0, 700);
+  }));
   await page.getByRole("link", { name: "Harbor Lights" }).dispatchEvent("click");
   await page.locator("main").getByRole("link", { name: "Library", exact: true }).click();
   await expect(page).toHaveURL(`${base}/?filter=to_review`);

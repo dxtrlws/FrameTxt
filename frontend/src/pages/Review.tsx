@@ -1,9 +1,9 @@
 // Review: first a list of the shows with cards waiting, then one episode at a time within the
 // show you pick, with the Plex thumbnail as a small inset. A approves and moves on, L lays the
-// card out again, S tries the next still, E opens more settings, → skips. Approving never sends
+// card out again, S tries the next still, E opens the episode's own style, → skips. Approving never sends
 // anything to Plex.
 //
-// G (or the switch) goes to the card's whole season on the show's page, where cards can be ticked and approved together.
+// G (or the button by the strip) goes to the card's whole season on the show's page, where cards can be ticked and approved together.
 //
 // URLs: /review (the show list), /review?show=ID&card=ID (reviewing one show). Old links still work: /review?card=ID
 // opens that card's show, and …&view=season its season on the show's page.
@@ -14,7 +14,8 @@ import { api, ApiError, cardImage, epLabel, fmt, plexImage, type ReviewItem } fr
 import { NumberTicker } from "../components/magicui/number-ticker";
 import { navigate, useSearch } from "../router";
 import { Banner, Button, PageHeader, Spinner } from "../ui";
-import { CardWorkspace, type StripItem } from "./CardEditor";
+import { CardWorkspace } from "./CardEditor";
+import type { StripItem } from "./CardShell";
 import { ReadyToSend, ReviewRow, seasonsText } from "./ReadyToSend";
 import { server } from "../server";
 
@@ -139,7 +140,6 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
       number: i.episode.number,
       status: done.some((d) => d.card_id === i.card_id) ? (i.status === "artist" ? "artist" : "approved") : i.status,
       thumb: i.artist_pick || i.status === "artist" ? i.episode.thumb : null,
-      show_title: i.show.title,
     }));
     return (
       <CardWorkspace
@@ -156,6 +156,7 @@ export function ReviewPage({ onChanged }: { onChanged?: () => void }) {
           const next =
             inShow.slice(idx + 1).find((i) => left.some((l) => l.card_id === i.card_id)) ?? left.find((l) => l.card_id !== id);
           onChanged?.();
+          if (window.location.pathname !== "/review" || positive(new URLSearchParams(window.location.search).get("card")) !== id) return; // gone somewhere else meanwhile
           if (next) navigate(reviewUrl(showId, next.card_id), true);
           else {
             setFinished(`${item?.show.title ?? "That show"} is all reviewed.`);

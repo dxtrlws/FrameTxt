@@ -92,16 +92,17 @@ export default async function gettingAround(t) {
   const { seasons } = await send(t, "GET", `/api/shows/${id}`);
   const card = seasons.flatMap((s) => s.episodes).find((e) => e.card_id).card_id;
   await page.goto(`${base}/cards/${card}`);
-  await page.getByRole("checkbox", { name: /shadow/i }).first().click();
+  await page.getByRole("switch", { name: "Letter shadow" }).click();
   const leave = page.getByRole("alertdialog", { name: "Leave without saving?" });
   await open();
   await page.keyboard.type("harbor");
   await expect(search.getByRole("option", { name: /^Harbor Lights/ })).toBeVisible();
   await page.keyboard.press("Enter");
   await leave.getByRole("button", { name: "Cancel" }).click();
-  await main.getByRole("link", { name: "Library" }).click();
+  await expect(main).toHaveCount(0); // the editor has the whole window
+  await page.getByRole("link", { name: "Back to Harbor Lights" }).click();
   await leave.getByRole("button", { name: "Leave without saving" }).click();
-  await expect(page).toHaveURL(`${base}/`);
+  await expect(page).toHaveURL(`${base}/shows/${id}?season=1`);
 
   // Old addresses still work.
   await page.goto(`${base}/shows/${id}/series`);

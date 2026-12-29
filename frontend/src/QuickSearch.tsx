@@ -180,7 +180,7 @@ function Palette({ status: now, onClose, onChanged }: { status: Status; onClose:
           </button>
         </div>
         <Autocomplete.Empty className="px-5 py-8 text-sm text-muted empty:hidden">{shows ? "Nothing found. Try another word." : "Looking…"}</Autocomplete.Empty>
-        <Autocomplete.List className="max-h-[calc(60dvh/var(--zoom))] scroll-py-2 overflow-y-auto p-2 data-empty:p-0">
+        <Autocomplete.List className="max-h-[calc(60dvh/var(--view-zoom))] scroll-py-2 overflow-y-auto p-2 data-empty:p-0">
           {(g: Group) => (
             <Autocomplete.Group key={g.value} items={g.items} className="pb-1.5">
               <Autocomplete.GroupLabel className="px-3 pt-2 pb-1.5 text-[13px] text-muted">{g.value}</Autocomplete.GroupLabel>

@@ -8,13 +8,13 @@ import { popupClass } from "./menu";
 export type Option<T> = { value: T; label: string; note?: ReactNode };
 
 /** `prefix`: quiet words before the choice ("Sort"). */
-export function Select<T extends string | number>({ value, options, onChange, label, prefix, align = "start", className }: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; prefix?: string; align?: "start" | "end"; className?: string }) {
+export function Select<T extends string | number>({ value, options, onChange, label, prefix, align = "start", disabled, className }: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; prefix?: string; align?: "start" | "end"; disabled?: boolean; className?: string }) {
   return (
-    <SelectPrimitive.Root value={value} items={options} onValueChange={(v) => v !== null && onChange(v as T)}>
+    <SelectPrimitive.Root value={value} items={options} disabled={disabled} onValueChange={(v) => v !== null && onChange(v as T)}>
       <SelectPrimitive.Trigger
         aria-label={label}
         className={cn(
-          "flex h-9 items-center gap-2 rounded-lg bg-raised px-3 text-sm font-medium whitespace-nowrap text-text transition-colors select-none hover:bg-hover",
+          "flex h-9 items-center gap-2 rounded-lg bg-raised px-3 text-sm font-medium whitespace-nowrap text-text transition-colors select-none hover:bg-hover data-disabled:opacity-50 data-disabled:hover:bg-raised",
           className,
         )}
       >

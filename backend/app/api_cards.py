@@ -165,10 +165,7 @@ def _still_asset(db: Session, still_id: int) -> Asset:
 def still_canvas(still_id: int, db: Session = Depends(get_db)):
     """The still cropped and scaled to the 1920×1080 card exactly as the server renderer does it."""
     asset = _still_asset(db, still_id)
-    dest = assets.root() / "thumbs" / f"{asset.sha256}_canvas.jpg"
-    if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        render.cover(assets.open_image(asset)).save(dest, "JPEG", quality=95)
+    dest = assets.cached(f"{asset.sha256}_canvas.jpg", lambda: render.cover(assets.open_image(asset)), "JPEG", quality=95)
     return FileResponse(dest, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
@@ -180,10 +177,7 @@ def art_file(asset_id: int, w: int | None = Query(default=None, ge=1, le=1920), 
         raise HTTPException(404, "Title art not found")
     if not (w and h):
         return FileResponse(assets.abs_path(asset), media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
-    dest = assets.root() / "thumbs" / f"{asset.sha256}_art_{w}x{h}.png"
-    if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        assets.open_rgba(asset).resize((w, h), Image.Resampling.LANCZOS).save(dest, "PNG")
+    dest = assets.cached(f"{asset.sha256}_art_{w}x{h}.png", lambda: assets.open_rgba(asset).resize((w, h), Image.Resampling.LANCZOS), "PNG")
     return FileResponse(dest, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 

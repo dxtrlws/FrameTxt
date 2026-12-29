@@ -8,7 +8,7 @@ export const MenuTrigger = MenuPrimitive.Trigger;
 
 /** What menus and selects open. */
 export const popupClass =
-  "max-h-(--available-height) max-w-[calc(100vw/var(--zoom)-32px)] origin-(--transform-origin) overflow-y-auto rounded-lg border border-edge bg-popover p-1 text-popover-foreground shadow-[0_16px_40px_rgba(0,0,0,0.35)] outline-none transition-[opacity,scale] duration-100 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0";
+  "max-h-(--available-height) max-w-[calc(100vw/var(--view-zoom)-32px)] origin-(--transform-origin) overflow-y-auto rounded-lg border border-edge bg-popover p-1 text-popover-foreground shadow-[0_16px_40px_rgba(0,0,0,0.35)] outline-none transition-[opacity,scale] duration-100 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0";
 
 export function MenuContent({ children, align = "start", side = "bottom" }: { children: ReactNode; align?: "start" | "center" | "end"; side?: "top" | "bottom" }) {
   return (

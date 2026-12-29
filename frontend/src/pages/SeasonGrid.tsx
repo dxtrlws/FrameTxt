@@ -6,7 +6,6 @@ import { api, ApiError, cardImage, checkFlags, epLabel, flagText, plexImage, typ
 import { server } from "../server";
 import { showsArtist, waitingText } from "../artist";
 import { Checkbox } from "../components/ui/checkbox";
-import { Segmented } from "../components/ui/segmented";
 import { Button, cx, Spinner, windowOpen } from "../ui";
 import { StatusTag } from "./Library";
 
@@ -290,24 +289,6 @@ export function TickedBar({
           </Button>
         </div>
       </div>
-    </div>
-  );
-}
-
-/** Review: one card at a time, or the card's whole season on the show's page (G). */
-export function ViewSwitch({ onSeason }: { onSeason: () => void }) {
-  return (
-    <div className="flex items-center gap-2.5" title="Switch with G">
-      <Segmented
-        label="Review"
-        value="card"
-        onChange={onSeason}
-        options={[
-          { value: "card", label: "One card" },
-          { value: "season", label: "Whole season" },
-        ]}
-      />
-      <kbd className="hidden rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted md:inline">G</kbd>
     </div>
   );
 }

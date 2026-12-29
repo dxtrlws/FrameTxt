@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 from PIL import Image
 from sqlalchemy import select
@@ -105,16 +108,30 @@ def open_image(asset: Asset) -> Image.Image:
     return img.convert("RGB")
 
 
-def thumbnail_path(asset: Asset, width: int) -> Path:
-    """A cached smaller copy for the web UI."""
-    src = abs_path(asset)
-    dest = root() / "thumbs" / f"{asset.sha256}_w{width}.jpg"
+def cached(name: str, draw: Callable[[], Image.Image], fmt: str, **options: Any) -> Path:
+    """A picture drawn once and kept in thumbs/. A page asks for the same one several times at once, so it only gets its
+    name when it's whole: browsers keep what they're sent for a year, half a picture too."""
+    dest = root() / "thumbs" / name
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        img = Image.open(src)
-        img.thumbnail((width, width))
-        img.convert("RGB").save(dest, "JPEG", quality=85)
+        tmp = dest.with_name(f".{name}.{uuid4().hex}.tmp")
+        try:
+            draw().save(tmp, fmt, **options)
+            tmp.replace(dest)
+        finally:
+            tmp.unlink(missing_ok=True)
     return dest
+
+
+def thumbnail_path(asset: Asset, width: int) -> Path:
+    """A cached smaller copy for the web UI."""
+
+    def draw() -> Image.Image:
+        img = Image.open(abs_path(asset))
+        img.thumbnail((width, width))
+        return img.convert("RGB")
+
+    return cached(f"{asset.sha256}_w{width}.jpg", draw, "JPEG", quality=85)
 
 
 # -- the S/E line picture -------------------------------------------------------------

@@ -1,9 +1,10 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode } from "react";
-import { cardImage, epLabel, plexImage, type CardDetail } from "../api";
+import { cardImage, plexImage, type CardDetail } from "../api";
 import { artistCard, artistName } from "../artist";
-import { Link } from "../router";
 import { server } from "../server";
-import { Banner, Button, Key } from "../ui";
+import { Banner, Button, cx } from "../ui";
+import { CardShell, useWideEditor } from "./CardShell";
 
 type Props = {
   detail: CardDetail;
@@ -18,18 +19,17 @@ type Props = {
   onNext?: () => void;
   backHref: string;
   backLabel: string;
-  /** Review's One card / Whole season switch. */
-  view?: ReactNode;
   /** What the other servers show, as "Tofa · artist's card". */
   others: { id: number; name: string; text: string }[];
-  /** The other cards, under everything. */
+  /** The other cards. */
   strip: ReactNode;
 };
 
 /** A card in Review while the server shows an artist's card: what's there now, large, and FrameTxt's beside it, with the
  *  two choices in place of Approve and Send. FrameTxt's card is only edited after asking for it. */
-export function PickCard({ detail, busy, picking, error, onKeep, onUse, onEdit, onPrev, onNext, backHref, backLabel, view, others, strip }: Props) {
+export function PickCard({ detail, busy, picking, error, onKeep, onUse, onEdit, onPrev, onNext, backHref, backLabel, others, strip }: Props) {
   const { card, episode: ep, artist } = detail;
+  const wide = useWideEditor();
   const label = server().label;
   const theirs = plexImage(ep.thumb, 1280, 720);
   const ours = card.current_version_id;
@@ -44,23 +44,14 @@ export function PickCard({ detail, busy, picking, error, onKeep, onUse, onEdit, 
     </Button>
   );
   return (
-    <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-8 xl:px-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Link href={backHref} className="text-xs text-muted hover:text-text">
-            ← {backLabel}
-          </Link>
-          <span className="font-mono text-xs text-muted">
-            {ep.show_title} · {epLabel(ep.season, ep.number)}
-          </span>
-          <h1 className="font-display truncate text-[32px] leading-9 font-extrabold tracking-[-0.03em]">{ep.title}</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {view}
-          <span className="rounded-full border border-line px-3 py-1 text-xs">Pick a card</span>
-        </div>
-      </div>
-
+    <CardShell
+      episode={ep}
+      backHref={backHref}
+      backLabel={backLabel}
+      strip={strip}
+      status={<span className="shrink-0 rounded-full border border-edge px-2.5 py-0.5 text-xs">Pick a card</span>}
+    >
+      <div className={cx("flex flex-col gap-5", !wide && "px-4 pb-3 md:px-7")}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-surface px-4 py-3">
         <span className="h-2 w-2 shrink-0 rounded-full bg-artist" />
         <div className="flex min-w-[220px] flex-1 flex-col gap-0.5">
@@ -114,25 +105,19 @@ export function PickCard({ detail, busy, picking, error, onKeep, onUse, onEdit, 
         </div>
       </div>
 
+      </div>
       {/* Phone: the choice in reach of a thumb, where Approve is on other cards */}
-      <div className="sticky bottom-[calc(var(--tabbar,60px)+env(safe-area-inset-bottom)+10px)] z-30 order-last flex items-stretch gap-2 md:hidden">
-        <Button onClick={onPrev} disabled={!onPrev} aria-label="Previous episode" className="h-12 w-10 shrink-0 px-0 text-lg shadow-lg">
-          ‹
+      <div className="sticky bottom-0 z-30 order-last mt-auto flex items-stretch gap-2 border-t border-line bg-ground px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:hidden">
+        <Button onClick={onPrev} disabled={!onPrev} aria-label="Previous episode" className="h-12 w-10 shrink-0 px-0">
+          <ChevronLeft className="size-4" aria-hidden />
         </Button>
-        {keep("h-12 min-w-0 flex-1 px-2! text-[13px] leading-4 whitespace-normal! shadow-lg")}
-        {use("h-12 min-w-0 flex-1 px-2! text-[13px] leading-4 whitespace-normal! shadow-lg")}
-        <Button onClick={onNext} disabled={!onNext} aria-label="Next episode" className="h-12 w-10 shrink-0 px-0 text-lg shadow-lg">
-          ›
+        {keep("h-12 min-w-0 flex-1 px-2! text-[13px] leading-4 whitespace-normal!")}
+        {use("h-12 min-w-0 flex-1 px-2! text-[13px] leading-4 whitespace-normal!")}
+        <Button onClick={onNext} disabled={!onNext} aria-label="Next episode" className="h-12 w-10 shrink-0 px-0">
+          <ChevronRight className="size-4" aria-hidden />
         </Button>
       </div>
 
-      <div className="flex flex-col gap-2.5">
-        <span className="hidden items-center gap-2 self-end text-[11px] text-muted lg:flex">
-          <Key>←</Key>
-          <Key>→</Key> back / skip{view && <> <Key>G</Key> whole season</>}
-        </span>
-        {strip}
-      </div>
-    </div>
+    </CardShell>
   );
 }

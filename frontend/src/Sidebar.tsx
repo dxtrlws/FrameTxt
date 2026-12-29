@@ -208,7 +208,7 @@ function Corner({ children }: { children: ReactNode }) {
 export function TabBar({ path, status }: { path: string; status: Status | null }) {
   const failed = status?.sync?.status === "failed";
   const now = running(status) ?? (failed ? { text: "Last sync failed", detail: "See Library", dot: "bg-failed", href: "/" } : null);
-  // Its height, for bars that sit just above it (the card editor's Approve) and the page's bottom padding.
+  // Its height, for bars that sit just above it and the page's bottom padding.
   const busy = !!now;
   useEffect(() => {
     document.documentElement.style.setProperty("--tabbar", busy ? "93px" : "61px");
