@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,7 +27,7 @@ from . import addresses, crypto, events, servers, settings_store, sync, worker
 from .api_auth import WithPassword, confirm_password
 from .api_servers import server_out
 from .config import get_settings
-from .db import get_db, write_alone, write_alone_afresh
+from .db import DB, write_alone, write_alone_afresh
 from .models import Card, Library, MediaServer
 from .plex.account import PlexAccount
 from .plex.client import PlexClient
@@ -199,7 +199,7 @@ def _reach(saved: Saved, body: Connection, *, keep: bool) -> tuple[str, str | No
 
 
 @router.post("/{server_id:int}/test")
-def test_connection(server_id: int, body: Connection, db: Session = Depends(get_db)) -> dict[str, Any]:
+def test_connection(server_id: int, body: Connection, db: Session = DB) -> dict[str, Any]:
     """Whether FrameTxt could use the server like this. `approved` is False while a Quick Connect code waits for it."""
     return _reach(_read(db, server_id), body, keep=False)[2]
 
@@ -267,7 +267,7 @@ def _send_replacements(db: Session, server: MediaServer, body: Edit, changed: se
 
 
 @router.put("/{server_id:int}")
-def edit_server(server_id: int, body: Edit, db: Session = Depends(get_db)) -> dict[str, Any]:
+def edit_server(server_id: int, body: Edit, db: Session = DB) -> dict[str, Any]:
     write_alone(db)
     server = _find(db, server_id)
     _apply(db, server, body)
@@ -278,7 +278,7 @@ def edit_server(server_id: int, body: Edit, db: Session = Depends(get_db)) -> di
 
 
 @router.put("/{server_id:int}/connection")
-def edit_connection(server_id: int, body: EditConnection, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def edit_connection(server_id: int, body: EditConnection, request: Request, db: Session = DB) -> dict[str, Any]:
     confirm_password(request, db, body.password)
     # Signing in ends the sign-in FrameTxt is using, so whatever refuses the rest has to come first
     write_alone_afresh(db)
@@ -352,7 +352,7 @@ def _plan_out(server: MediaServer, plan: swap.Plan) -> dict[str, Any]:
 
 
 @router.post("/{server_id:int}/main/preview")
-def preview_main(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def preview_main(server_id: int, db: Session = DB) -> dict[str, Any]:
     """What making this server the main one would do. Changes nothing."""
     try:
         server, _catalog, plan = _plan(db, server_id)
@@ -364,7 +364,7 @@ def preview_main(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any
 
 
 @router.post("/{server_id:int}/main")
-def make_main(server_id: int, body: MakeMain, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def make_main(server_id: int, body: MakeMain, request: Request, db: Session = DB) -> dict[str, Any]:
     """Make this the main server, and the main one another server. 409 with `plan` when it isn't what was agreed to any more."""
     confirm_password(request, db, body.password)
     try:

@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 from . import addresses, events, servers, settings_store, sync
 from .api import iso
 from .body import whole_body
-from .db import get_db, session_scope, write_alone
+from .db import DB, session_scope, write_alone
 from .models import Library, utcnow
 from .servers import emby as emby_server
 from .servers import finish
@@ -104,7 +104,7 @@ def _arrival(db: Session, server) -> dict[str, Any]:
 
 
 @router.get("/settings/plex-webhook")
-def get_webhook(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_webhook(db: Session = DB) -> dict[str, Any]:
     return _state(db)
 
 
@@ -117,7 +117,7 @@ class WebhookBody(BaseModel):
 
 
 @router.put("/settings/plex-webhook")
-def put_webhook(body: WebhookBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_webhook(body: WebhookBody, db: Session = DB) -> dict[str, Any]:
     write_alone(db)
     if body.on is not None:
         settings_store.put(db, settings_store.WEBHOOK_ON_KEY, "1" if body.on else "0")
@@ -157,7 +157,7 @@ def _set_arrival(db: Session, mode: str | None, send: list[int] | None) -> None:
 
 
 @router.post("/settings/plex-webhook/new-code")
-def new_code(db: Session = Depends(get_db)) -> dict[str, Any]:
+def new_code(db: Session = DB) -> dict[str, Any]:
     settings_store.put(db, settings_store.WEBHOOK_CODE_KEY, secrets.token_urlsafe(18), secret=True)
     events.log(db, "settings", "webhook_code_changed", None)
     return _state(db)

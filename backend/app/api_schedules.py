@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -20,7 +20,7 @@ from . import (
     sync,
     updates,
 )
-from .db import get_db
+from .db import DB
 
 router = APIRouter(prefix="/api")
 
@@ -63,12 +63,12 @@ def read(db: Session) -> dict[str, Any]:
 
 
 @router.get("/settings/schedules")
-def get_schedules(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_schedules(db: Session = DB) -> dict[str, Any]:
     return read(db)
 
 
 @router.put("/settings/schedules")
-def put_schedules(body: SchedulesBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_schedules(body: SchedulesBody, db: Session = DB) -> dict[str, Any]:
     try:
         schedules.save(db, sync=body.sync, sync_at=body.sync_at, backup=body.backup_at)
     except ValueError as e:

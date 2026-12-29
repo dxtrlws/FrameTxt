@@ -14,7 +14,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from PIL import Image, ImageDraw, ImageFilter
 from pydantic import BaseModel
@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from . import assets, events, follow_style, stills
 from . import style as style_mod
-from .db import get_db
+from .db import DB
 from .fonts import get_registry
 from .imaging.color import OFF_WHITE
 from .models import Asset, Card, CardVersion, Still
@@ -109,12 +109,12 @@ class DefaultsBody(CountBody):
 
 
 @router.get("/settings/title-style")
-def get_defaults(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_defaults(db: Session = DB) -> dict[str, Any]:
     return _out(db)
 
 
 @router.post("/settings/title-style/cards")
-def count_cards(body: CountBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def count_cards(body: CountBody, db: Session = DB) -> dict[str, Any]:
     """How many cards saving these defaults with `redo` would lay out again, send again, and ask the AI about."""
     return follow_style.count(db, body.defaults)
 
@@ -130,13 +130,13 @@ def _save(db: Session, values: dict[str, Any], action: str, redo: bool) -> dict[
 
 
 @router.put("/settings/title-style")
-def put_defaults(body: DefaultsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_defaults(body: DefaultsBody, db: Session = DB) -> dict[str, Any]:
     """Save the defaults. Without `redo`, shows without a style of their own use them from their next layout on."""
     return _save(db, body.defaults, "style_defaults_saved", body.redo)
 
 
 @router.delete("/settings/title-style")
-def reset_defaults(redo: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+def reset_defaults(redo: bool = False, db: Session = DB) -> dict[str, Any]:
     return _save(db, {}, "style_defaults_reset", redo)
 
 
@@ -152,7 +152,7 @@ class SampleBody(BaseModel):
 
 
 @router.post("/settings/title-style/sample")
-def sample_card(body: SampleBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def sample_card(body: SampleBody, db: Session = DB) -> dict[str, Any]:
     """Lay out the sample card with these defaults (built-in rules, no AI request, nothing saved)."""
     fonts = get_registry()
     values = body.defaults if body.defaults is not None else user_defaults(db, fonts)

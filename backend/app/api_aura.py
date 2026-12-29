@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import addresses, aura, events, servers, settings_store, storage, worker
-from .db import get_db, write_alone, write_alone_afresh
+from .db import DB, write_alone, write_alone_afresh
 from .models import Card, CardVersion, Show
 
 router = APIRouter(prefix="/api")
@@ -34,7 +34,7 @@ def _out(db: Session) -> dict[str, Any]:
 
 
 @router.get("/aura")
-def get_aura(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_aura(db: Session = DB) -> dict[str, Any]:
     return _out(db)
 
 
@@ -70,7 +70,7 @@ def _client(db: Session, body: Connection) -> aura.Aura:
 
 
 @router.post("/aura/test")
-def test_aura(body: Connection, db: Session = Depends(get_db)) -> dict[str, Any]:
+def test_aura(body: Connection, db: Session = DB) -> dict[str, Any]:
     """Try an address and key. Nothing is saved but the result, when it's the saved connection."""
     write_alone_afresh(db)  # so the address and the key it reads belong together
     client = _client(db, body)
@@ -86,7 +86,7 @@ def test_aura(body: Connection, db: Session = Depends(get_db)) -> dict[str, Any]
 
 
 @router.put("/aura")
-def put_aura(body: AuraBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_aura(body: AuraBody, db: Session = DB) -> dict[str, Any]:
     """Save. Turning it on, or changing where it reads from, tries the connection first and then checks AURA."""
     write_alone_afresh(db)  # so the address and the key it reads belong together
     before, saved_key = aura.config(db), settings_store.get(db, settings_store.AURA_KEY)
@@ -124,7 +124,7 @@ def put_aura(body: AuraBody, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/aura/check")
-def check_aura(db: Session = Depends(get_db)) -> dict[str, Any]:
+def check_aura(db: Session = DB) -> dict[str, Any]:
     """"Check AURA now"."""
     if not aura.config(db).on:
         raise HTTPException(409, "Turn on artist cards from AURA first")
@@ -139,7 +139,7 @@ class ShowBody(BaseModel):
 
 
 @router.put("/shows/{show_id}/aura")
-def show_aura(show_id: int, body: ShowBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def show_aura(show_id: int, body: ShowBody, db: Session = DB) -> dict[str, Any]:
     """Ignore AURA for one show (its episodes are numbered differently there), or stop ignoring it."""
     write_alone(db)  # Make main can be changing which server the cards are on
     show = db.get(Show, show_id)
@@ -161,7 +161,7 @@ class PickBody(BaseModel):
 
 
 @router.post("/cards/{card_id}/pick")
-def pick_card(card_id: int, body: PickBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def pick_card(card_id: int, body: PickBody, db: Session = DB) -> dict[str, Any]:
     """The artist's card or FrameTxt's, for an episode that has both. FrameTxt's is sent right away."""
     main_before, card = servers.main_id(db), db.get(Card, card_id)
     version = db.get(CardVersion, card.current_version_id) if card is not None and card.current_version_id else None

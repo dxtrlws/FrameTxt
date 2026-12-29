@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import addresses, crypto, events, notify, settings_store
-from .db import get_db
+from .db import DB
 
 router = APIRouter(prefix="/api/settings/notifications")
 
@@ -53,12 +53,12 @@ def read(db: Session, request: Request) -> dict[str, Any]:
 
 
 @router.get("")
-def get_notifications(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_notifications(request: Request, db: Session = DB) -> dict[str, Any]:
     return read(db, request)
 
 
 @router.put("")
-def change(body: ChangesBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def change(body: ChangesBody, request: Request, db: Session = DB) -> dict[str, Any]:
     if body.events is not None:
         notify.set_events(db, body.events)
     if body.link is not None:
@@ -75,7 +75,7 @@ def change(body: ChangesBody, request: Request, db: Session = Depends(get_db)) -
 
 
 @router.post("/services")
-def add_service(body: ServiceBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def add_service(body: ServiceBody, request: Request, db: Session = DB) -> dict[str, Any]:
     try:
         item = notify.add_target(db, body.kind, body.name, _fields(body))
     except notify.BadService as exc:
@@ -89,7 +89,7 @@ def add_service(body: ServiceBody, request: Request, db: Session = Depends(get_d
 
 
 @router.put("/services/{service_id}")
-def edit_service(service_id: str, body: ServiceBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def edit_service(service_id: str, body: ServiceBody, request: Request, db: Session = DB) -> dict[str, Any]:
     try:
         notify.update_target(db, service_id, body.name, _fields(body))
     except KeyError as exc:
@@ -101,7 +101,7 @@ def edit_service(service_id: str, body: ServiceBody, request: Request, db: Sessi
 
 
 @router.delete("/services/{service_id}")
-def remove_service(service_id: str, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def remove_service(service_id: str, request: Request, db: Session = DB) -> dict[str, Any]:
     if not notify.remove_target(db, service_id):
         raise HTTPException(404, "That service isn't there any more.")
     events.log(db, "setting", "notify_removed", None)
@@ -110,7 +110,7 @@ def remove_service(service_id: str, request: Request, db: Session = Depends(get_
 
 
 @router.post("/test")
-def send_test(body: TestBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def send_test(body: TestBody, db: Session = DB) -> dict[str, Any]:
     """A test message, from the form (not saved yet) or for a saved service (`id`, fields may be blank)."""
     old = None
     kind = body.kind

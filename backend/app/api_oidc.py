@@ -8,7 +8,7 @@ from contextlib import contextmanager, nullcontext
 from threading import BoundedSemaphore
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -24,7 +24,7 @@ from .api_auth import (
     where,
     who_is_here,
 )
-from .db import get_db, session_scope, write_alone
+from .db import DB, session_scope, write_alone
 from .models import User, utcnow
 
 router = APIRouter(prefix="/api/auth/oidc", max_body_size=64 * 1024)
@@ -51,7 +51,7 @@ def _info(db: Session) -> dict[str, Any]:
 
 
 @router.get("")
-def read(db: Session = Depends(get_db)) -> dict[str, Any]:
+def read(db: Session = DB) -> dict[str, Any]:
     return _info(db)
 
 
@@ -64,7 +64,7 @@ class Details(WithPassword):
 
 
 @router.put("")
-def save(body: Details, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def save(body: Details, request: Request, db: Session = DB) -> dict[str, Any]:
     name, client_id, secret = body.name.strip(), body.client_id.strip(), body.client_secret.strip()
     if not name or not client_id:
         raise HTTPException(422, "Fill in the name on the button and the client ID.")
@@ -94,7 +94,7 @@ def _end_link(request: Request, db: Session, user: User, provider: oidc.Provider
 
 
 @router.post("/disconnect")
-def disconnect(body: WithPassword, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def disconnect(body: WithPassword, request: Request, db: Session = DB) -> dict[str, Any]:
     """Ends the link and forgets the provider's details."""
     user = confirm_password(request, db, body.password)
     provider = oidc.saved(db)

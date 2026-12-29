@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -26,7 +26,7 @@ from . import (
     worker,
 )
 from .api import iso
-from .db import get_db, write_alone
+from .db import DB, write_alone
 from .fonts import get_registry
 from .models import Asset, Card, CardVersion, Episode, Job, Show, Still
 from .servers import links
@@ -48,7 +48,7 @@ class LayoutBody(BaseModel):
 
 
 @router.post("/shows/{show_id}/layout")
-def layout_show(show_id: int, body: LayoutBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def layout_show(show_id: int, body: LayoutBody, db: Session = DB) -> dict[str, Any]:
     if body.refresh_tmdb:
         write_alone(db)
     show = db.get(Show, show_id)
@@ -63,7 +63,7 @@ def layout_show(show_id: int, body: LayoutBody, db: Session = Depends(get_db)) -
 
 
 @router.post("/episodes/{episode_id}/layout")
-def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def layout_episode(episode_id: int, body: LayoutBody, db: Session = DB) -> dict[str, Any]:
     ep = db.get(Episode, episode_id)
     if ep is None:
         raise HTTPException(404, "Episode not found")
@@ -81,7 +81,7 @@ def layout_episode(episode_id: int, body: LayoutBody, db: Session = Depends(get_
 
 @router.get("/shows/{show_id}/layout/count")
 def layout_show_count(
-    show_id: int, force: bool = False, fresh: bool = False, season: int | None = None, db: Session = Depends(get_db),
+    show_id: int, force: bool = False, fresh: bool = False, season: int | None = None, db: Session = DB,
 ) -> dict[str, Any]:
     """How many episodes a layout would queue, how many of their cards were changed by hand, and whether each would
     send an AI placement request, so the buttons can say so first. `fresh`: for Fresh TMDB stills, which leaves the ones
@@ -104,7 +104,7 @@ def layout_show_count(
 
 
 @router.get("/new-episodes")
-def new_episodes_list(db: Session = Depends(get_db)) -> dict[str, Any]:
+def new_episodes_list(db: Session = DB) -> dict[str, Any]:
     """Review's "New episodes" bar: episodes of laid-out shows with no card yet, by show; new shows never laid
     out; and how many AI placement requests laying them all out would send."""
     out = new_episodes.summary(db)
@@ -114,7 +114,7 @@ def new_episodes_list(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/new-episodes/layout")
-def new_episodes_layout(db: Session = Depends(get_db)) -> dict[str, Any]:
+def new_episodes_layout(db: Session = DB) -> dict[str, Any]:
     """Lay out every episode the "New episodes" bar counts."""
     return worker.enqueue_layout(db, new_episodes.to_lay_out(db))
 
@@ -125,7 +125,7 @@ class SkipBody(BaseModel):
 
 
 @router.put("/shows/{show_id}/skip")
-def skip_show(show_id: int, body: SkipBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def skip_show(show_id: int, body: SkipBody, db: Session = DB) -> dict[str, Any]:
     """Skip (or stop skipping) a show or one season: its episodes are left out of new-episode layouts,
     Lay out all, Lay out all again and style re-layouts. Cards already made, in Plex too, are left as they are."""
     show = db.get(Show, show_id)
@@ -173,7 +173,7 @@ def _version_out(v: CardVersion) -> dict[str, Any]:
 
 
 @router.get("/cards/{card_id}/versions/{version_id}")
-def card_version(card_id: int, version_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def card_version(card_id: int, version_id: int, db: Session = DB) -> dict[str, Any]:
     """One version in full, for Compare versions in the editor (its still too, even one hidden since)."""
     v = db.get(CardVersion, version_id)
     if v is None or v.card_id != card_id:
@@ -183,7 +183,7 @@ def card_version(card_id: int, version_id: int, db: Session = Depends(get_db)) -
 
 
 @router.get("/cards/{card_id}")
-def card_detail(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def card_detail(card_id: int, db: Session = DB) -> dict[str, Any]:
     card = db.get(Card, card_id)
     if card is None:
         raise HTTPException(404, "Card not found")
@@ -257,7 +257,7 @@ def _render_file(db: Session, version: CardVersion | None, width: int | None):
 
 
 @router.get("/cards/{card_id}/render")
-def card_render(card_id: int, v: int | None = None, w: int | None = Query(default=None, ge=64, le=1920), db: Session = Depends(get_db)):
+def card_render(card_id: int, v: int | None = None, w: int | None = Query(default=None, ge=64, le=1920), db: Session = DB):
     """The current render (or version `v`). `v` also makes the URL change when a new version exists."""
     card = db.get(Card, card_id)
     if card is None:
@@ -269,7 +269,7 @@ def card_render(card_id: int, v: int | None = None, w: int | None = Query(defaul
 
 
 @router.get("/stills/{still_id}/image")
-def still_image(still_id: int, w: int | None = Query(default=None, ge=64, le=1920), db: Session = Depends(get_db)):
+def still_image(still_id: int, w: int | None = Query(default=None, ge=64, le=1920), db: Session = DB):
     still = db.get(Still, still_id)
     if still is None or still.asset_id is None:
         raise HTTPException(404, "Still not found")
@@ -305,7 +305,7 @@ def _job_row(db: Session, job: Job) -> dict[str, Any]:
 
 
 @router.get("/queue")
-def queue(db: Session = Depends(get_db)) -> dict[str, Any]:
+def queue(db: Session = DB) -> dict[str, Any]:
     running = list(db.scalars(select(Job).where(Job.type.in_(worker.CARD_JOBS), Job.status == "running").order_by(Job.started_at)))
     failed = list(db.scalars(select(Job).where(Job.type.in_(worker.CARD_JOBS), Job.status == "failed").order_by(Job.finished_at.desc()).limit(200)))
     waiting = list(db.scalars(select(Job).where(Job.type.in_(worker.CARD_JOBS), Job.status == "queued").order_by(Job.id).limit(50)))
@@ -322,19 +322,19 @@ class JobIds(BaseModel):
 
 
 @router.post("/queue/pause")
-def pause(db: Session = Depends(get_db)) -> dict[str, Any]:
+def pause(db: Session = DB) -> dict[str, Any]:
     worker.set_paused(db, True)
     return worker.summary(db)
 
 
 @router.post("/queue/resume")
-def resume(db: Session = Depends(get_db)) -> dict[str, Any]:
+def resume(db: Session = DB) -> dict[str, Any]:
     worker.set_paused(db, False)
     return worker.summary(db)
 
 
 @router.post("/queue/retry")
-def retry(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
+def retry(body: JobIds, db: Session = DB) -> dict[str, Any]:
     write_alone(db)  # Make main can be changing which server the cards are on
     done = worker.retry_failed(db, body.job_ids)
     db.commit()
@@ -342,7 +342,7 @@ def retry(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/queue/clear")
-def clear(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
+def clear(body: JobIds, db: Session = DB) -> dict[str, Any]:
     write_alone(db)
     n = worker.clear_failed(db, body.job_ids)
     db.commit()
@@ -350,7 +350,7 @@ def clear(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/queue/cancel")
-def cancel(body: JobIds, db: Session = Depends(get_db)) -> dict[str, Any]:
+def cancel(body: JobIds, db: Session = DB) -> dict[str, Any]:
     write_alone(db)
     n = worker.cancel_queued(db, body.job_ids)
     db.commit()
