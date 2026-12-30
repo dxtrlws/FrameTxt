@@ -335,8 +335,8 @@ export function TitleStyleDialog({ showId, showTitle, poster, aiModel, artist, o
       setCustomFormat(false);
       setAttempt(null);
       await runPreview(false);
-    } catch {
-      setError({ text: "Couldn't reset the style." });
+    } catch (e) {
+      setError({ text: e instanceof ApiError ? e.message : "Couldn't reset the style." });
       setBusy("");
     }
   };

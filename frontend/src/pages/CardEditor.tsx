@@ -10,6 +10,7 @@ import {
   api,
   ApiError,
   epLabel,
+  oneCardCost,
   placementWhyNot,
   plexImage,
   type CardCheck,
@@ -687,9 +688,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, seasons, review = fal
     if (!detail || !(await confirmLeave())) return;
     if (!opts.ai) {
       // The show can be set to have AI place its cards.
-      const n = await run("relayout", () => api.get<LayoutCount>(`/api/shows/${detail.episode.show_id}/layout/count?force=true`));
-      if (!n || shownCard.current !== cardId) return;
-      const cost = aiCostText(n.ai_requests > 0 ? 1 : 0, n.model);
+      const cost = await run("relayout", () => oneCardCost(detail.episode.show_id));
+      if (cost === undefined || shownCard.current !== cardId) return;
       if (cost && !(await confirm(doc ? { title: "Lay out this card again?", text: "The still and the spot are picked again.", cost, action: "Lay out again" } : { title: "Lay out this card?", text: "The still and the spot are picked for you.", cost, action: "Lay out" }))) return;
     }
     const ok = await run(opts.ai ? "ai" : "relayout", () => api.post(`/api/episodes/${detail.episode.id}/layout`, opts));
@@ -1297,25 +1297,31 @@ export function EditorPage({ cardId }: { cardId: number }) {
   const [show, setShow] = useState<ShowDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadStrip = useCallback(async () => {
-    try {
-      const d = await api.get<CardDetail>(`/api/cards/${cardId}`);
-      setDetail(d);
-      if (!show || show.show.id !== d.episode.show_id) setShow(await api.get<ShowDetailResponse>(`/api/shows/${d.episode.show_id}`));
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't load the card.");
-    }
-  }, [cardId, show]);
-
   useEffect(() => {
-    loadStrip();
+    let here = true; // false once another card is shown: a late answer isn't about that one
+    setError(null);
+    (async () => {
+      try {
+        const d = await api.get<CardDetail>(`/api/cards/${cardId}`);
+        if (!here) return;
+        setDetail(d);
+        if (show?.show.id === d.episode.show_id) return;
+        const itsShow = await api.get<ShowDetailResponse>(`/api/shows/${d.episode.show_id}`);
+        if (here) setShow(itsShow);
+      } catch (e) {
+        if (here) setError(e instanceof ApiError ? e.message : "Couldn't load the card.");
+      }
+    })();
+    return () => {
+      here = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardId]);
 
   const refreshShow = useCallback(async () => {
     if (!detail) return show;
     const fresh = await api.get<ShowDetailResponse>(`/api/shows/${detail.episode.show_id}`).catch(() => show);
-    setShow(fresh);
+    setShow((cur) => (!fresh || (cur && cur.show.id !== fresh.show.id) ? cur : fresh)); // on another show's card by now
     return fresh;
   }, [detail, show]);
 

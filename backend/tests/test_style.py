@@ -122,3 +122,116 @@ def test_bold_season_or_episode_number():
     theme.label_bold = "none"
     doc = layout.build(still, title="Pilot", label="S01 · E05", zone="bottom_left", theme=theme, fonts=fonts).doc
     assert "bold" not in next(ly for ly in doc["layers"] if ly["id"] == "label")
+
+
+# -- saving and resetting, with fake Plex --------------------------------------------
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from test_cards import _laid_out, client  # noqa: E402,F401  (fixture re-used)
+
+
+def _someone_else_can_write() -> bool:
+    """Whether another request could save something right now."""
+    import sqlite3
+
+    from app.config import get_settings
+
+    con = sqlite3.connect(get_settings().database_url.removeprefix("sqlite:///"), timeout=0)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        con.rollback()
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        con.close()
+
+
+def _while_the_poster_loads(monkeypatch, meanwhile):
+    """Runs `meanwhile` once, while the media server is being asked for a poster."""
+    from app.servers.plex import PlexServerClient
+
+    real, waiting = PlexServerClient.image, [meanwhile]
+
+    def image(self, *args, **kwargs):
+        if waiting:
+            waiting.pop()()
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(PlexServerClient, "image", image)
+
+
+def test_resetting_a_style_leaves_the_database_free_while_the_poster_loads(client, fake_plex, monkeypatch):  # noqa: F811
+    show, _ = _laid_out(client, fake_plex)
+    url = f"/api/shows/{show['id']}/style"
+    automatic = client.get(url).json()["style"]
+    client.put(url, json={"style": {**automatic, "title_color": "#33AAFF", "source": "user"}, "apply": False})
+    free = []
+    _while_the_poster_loads(monkeypatch, lambda: free.append(_someone_else_can_write()))
+    assert client.delete(url).json()["style"] == automatic
+    assert free == [True]
+    assert client.get(url).json()["style"] == automatic
+
+
+def test_a_style_saved_while_a_reset_waits_for_the_poster_stays(client, fake_plex, monkeypatch):  # noqa: F811
+    show, _ = _laid_out(client, fake_plex)
+    url = f"/api/shows/{show['id']}/style"
+    style = client.get(url).json()["style"]
+
+    def save(color):
+        return client.put(url, json={"style": {**style, "title_color": color, "source": "user"}, "apply": False}).json()["style"]
+
+    save("#33AAFF")
+    _while_the_poster_loads(monkeypatch, lambda: save("#FF2200"))
+    assert client.delete(url).json()["style"]["title_color"] == "#FF2200"
+    assert client.get(url).json()["style"]["title_color"] == "#FF2200"
+
+
+def test_a_reset_changes_nothing_when_the_poster_stops_partway(client, fake_plex):  # noqa: F811
+    show, _ = _laid_out(client, fake_plex)
+    url = f"/api/shows/{show['id']}/style"
+    automatic = client.get(url).json()["style"]
+    mine = client.put(url, json={"style": {**automatic, "title_color": "#33AAFF", "source": "user"}, "apply": False}).json()["style"]
+    poster = next(s["thumb"] for s in fake_plex.shows if s["title"] == "Harbor Lights")
+
+    fake_plex.cut_short.add(poster)
+    refused = client.delete(url)
+    assert refused.status_code == 502 and "poster" in refused.json()["detail"]
+    assert client.get(url).json()["style"] == mine
+    fake_plex.cut_short.clear()
+    assert client.delete(url).json()["style"] == automatic
+
+
+def test_a_show_whose_poster_is_gone_can_still_be_reset(client, fake_plex):  # noqa: F811
+    show, _ = _laid_out(client, fake_plex)
+    url = f"/api/shows/{show['id']}/style"
+    automatic = client.get(url).json()["style"]
+    client.put(url, json={"style": {**automatic, "title_case": "upper", "source": "user"}, "apply": False})
+    fake_plex.missing.add(next(s["thumb"] for s in fake_plex.shows if s["title"] == "Harbor Lights"))
+    reset = client.delete(url).json()["style"]
+    assert reset["source"] == "auto" and reset["title_case"] == automatic["title_case"]
+
+
+def test_saving_a_style_leaves_the_database_free_while_a_font_downloads(client, fake_plex, monkeypatch):  # noqa: F811
+    from app.db import session_scope
+    from app.models import Show
+
+    show, _ = _laid_out(client, fake_plex)
+    url = f"/api/shows/{show['id']}/style"
+    with session_scope() as db:
+        db.get(Show, show["id"]).theme.title_color = None  # an imported style can be without one, which is then made here
+    free = []
+
+    def download(*_args, **_kwargs):
+        free.append(_someone_else_can_write())
+        if len(free) == 1:  # and someone else saves
+            client.put(url, json={"style": {"label_format": "Ep {episode}"}, "apply": False})
+        raise gfonts.requests.ConnectionError
+
+    monkeypatch.setattr(gfonts.requests, "get", download)
+    saved = client.put(url, json={"style": {"title_font": "Rubik Moonrocks", "title_color": "#33AAFF"}, "apply": False}).json()
+    assert free == [True]
+    assert "Can't reach Google Fonts" in saved["notes"][0]
+    assert saved["style"]["title_color"] == "#33AAFF" and saved["style"]["label_format"] == "Ep {episode}"  # on top of theirs

@@ -1,7 +1,7 @@
 """A show's look: title colour from its poster, title font from its genres.
 
-Made once per show and kept (locked shows are never recomputed), so every
-episode of a show matches. One episode can still change its own title style by
+Made once per show and kept (only resetting the title style makes it again), so
+every episode of a show matches. One episode can still change its own title style by
 hand in the editor (Card.style_overrides); see card_style().
 """
 
@@ -39,19 +39,39 @@ def theme_from_poster(poster: Image.Image | None, genres: list[str], fonts: Font
     }
 
 
-def ensure_theme(db: Session, show: Show, client: ServerClient | None, *, refresh: bool = False) -> ThemeRow:
-    row = show.theme
-    if row is not None and (row.locked or not refresh) and row.title_color:
-        return row
+def poster_look(show: Show, client: ServerClient | None) -> dict:
+    """The automatic look for a show. Asks the media server for the poster, so call it with nothing written yet. Raises
+    ServerError when it didn't answer, which isn't the same as having no poster (404: a sync may never change that)."""
     poster = None
     if client is not None and show.poster_path:
         try:
             resp = client.image(show.poster_path, 400, 600)
             poster = Image.open(io.BytesIO(resp.content))
             poster.load()
-        except (ServerError, OSError) as exc:
+        except ServerError as exc:
+            if exc.kind != "not_found":
+                raise
             log.info("No poster for %s: %s", show.title, exc)
-    values = theme_from_poster(poster, show.genres or [], get_registry())
+        except OSError as exc:
+            log.info("The poster for %s can't be read: %s", show.title, exc)
+    return theme_from_poster(poster, show.genres or [], get_registry())
+
+
+def ensure_theme(db: Session, show: Show, client: ServerClient | None) -> ThemeRow:
+    row = show.theme
+    if row is not None and row.title_color:
+        return row
+    try:
+        look = poster_look(show, client)
+    except ServerError as exc:
+        log.info("No poster for %s: %s", show.title, exc)
+        look = poster_look(show, None)
+    return put_look(db, show, look)
+
+
+def put_look(db: Session, show: Show, values: dict) -> ThemeRow:
+    """Keep an automatic look (`poster_look`) as the show's."""
+    row = show.theme
     if row is None:
         row = ThemeRow(show_id=show.id, mood_keywords=[], scrim_style="vignette", locked=False, **values)
         try:
@@ -152,7 +172,7 @@ def episode_label(row: ThemeRow, fonts: FontRegistry, season: int, number: int |
 
 
 def save_style(row: ThemeRow, style: dict) -> None:
-    """Keep a style for the show (locks the theme so a refresh won't replace it)."""
+    """Keep a style for the show (`locked` says it has one of its own)."""
     row.label_style = {**(row.label_style or {}), "style": style}
     row.title_font = style["title_font"]
     row.title_color = style["title_color"]

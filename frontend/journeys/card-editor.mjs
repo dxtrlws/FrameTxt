@@ -336,6 +336,17 @@ export default async function cardEditor(t) {
   await page.keyboard.press("ArrowLeft");
   await expect(page).toHaveURL(`${base}/cards/${card}`);
 
+  // A card that couldn't be loaded says so, and going back in the browser opens the one before it.
+  const other = `**/api/cards/${cards[1].card_id}`;
+  await page.route(other, (route) => route.fulfill({ status: 503, json: { detail: "Made up" } }));
+  await strip.locator("[data-card]").nth(1).click();
+  await expect(page.getByRole("link", { name: "Back to Library" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(`${base}/cards/${card}`);
+  await expect(title).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.unroute(other);
+
   // Another season is in the list above the strip, and opens at its first card.
   const two = async (route) => {
     const json = await (await route.fetch()).json();
@@ -349,6 +360,46 @@ export default async function cardEditor(t) {
   await page.getByRole("option", { name: "Season 2" }).click();
   await expect(page).toHaveURL(`${base}/cards/${cards[1].card_id}`);
   await page.unroute(`**/api/shows/${id}`, two);
+
+  // A late answer about the card before doesn't bring its season back.
+  const split = async (route) => {
+    const json = await (await route.fetch()).json();
+    const [one] = json.seasons;
+    const only = (season, which) => ({ ...one, season, episodes: one.episodes.filter((e) => e.card_id === which.card_id).map((e) => ({ ...e, season })) });
+    await route.fulfill({ json: { ...json, seasons: [only(1, cards[0]), only(2, cards[1])] } });
+  };
+  await page.route(`**/api/shows/${id}`, split);
+  const inTwo = async (route) => {
+    const json = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...json, episode: { ...json.episode, season: 2 } } });
+  };
+  await page.route(other, inTwo);
+  await page.reload();
+  const seasonNow = page.getByRole("combobox", { name: "Season" });
+  await expect(seasonNow).toContainText("Season 2");
+  let answer;
+  const held = new Promise((r) => (answer = r));
+  let late = 0;
+  await page.route(`**/api/cards/${card}`, async (route) => {
+    late++;
+    await held;
+    await route.continue();
+  });
+  await seasonNow.click();
+  await page.getByRole("option", { name: "Season 1" }).click();
+  await expect(page).toHaveURL(`${base}/cards/${card}`);
+  await expect.poll(() => late).toBe(2); // the page and the strip
+  await page.goBack();
+  await expect(page).toHaveURL(`${base}/cards/${cards[1].card_id}`);
+  await expect(title).toHaveValue(cards[1].title);
+  const came = page.waitForResponse((r) => r.url().endsWith(`/api/cards/${card}`));
+  answer();
+  await (await came).finished();
+  await page.waitForTimeout(300); // for the page to use it
+  await expect(seasonNow).toContainText("Season 2");
+  await page.unroute(`**/api/cards/${card}`);
+  await page.unroute(other);
+  await page.unroute(`**/api/shows/${id}`, split);
 
   // Approving with the title still being typed keeps it, and goes on to the next card.
   await page.goto(`${base}/cards/${card}`);

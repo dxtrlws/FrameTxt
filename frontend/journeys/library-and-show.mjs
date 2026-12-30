@@ -85,4 +85,39 @@ export default async function libraryAndShow(t) {
   const queued = page.waitForResponse((r) => r.url().endsWith(`/api/shows/${harbor.id}/layout`));
   await again();
   await queued; // without a question
+
+  // Library's bar says when Approve or Stop skipping didn't work, and a window opened after that starts without it.
+  const busy = async () => {
+    const { queue } = await send(t, "GET", "/api/status");
+    return queue.queued + queue.running;
+  };
+  await expect.poll(busy, { timeout: 60_000 }).toBe(0);
+  await page.goto(`${base}/`);
+  await page.getByRole("button", { name: "Pick shows" }).click();
+  await page.getByRole("checkbox", { name: "Harbor Lights" }).click();
+  const bar = page.getByRole("status").filter({ hasText: "1 show" });
+  const failed = page.getByText("Made up");
+  await page.route("**/api/shows/bulk", (route) => route.fulfill({ status: 503, json: { detail: "Made up" } }));
+  await bar.getByRole("button", { name: /^Approve/ }).click();
+  await expect(bar).toContainText("Made up");
+  await bar.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: /^Skip these shows/ }).click();
+  const skip = page.getByRole("alertdialog", { name: "Skip 1 show?" });
+  await expect(skip).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await skip.getByRole("button", { name: "Skip 1 show" }).click();
+  await expect(skip).toContainText("Made up"); // said in the window while it's open
+  await expect(failed).toHaveCount(1);
+  await skip.getByRole("button", { name: "Cancel" }).click();
+  await expect(failed).toHaveCount(0);
+  await send(t, "PUT", `/api/shows/${harbor.id}/skip`, { skipped: true, season: null });
+  await bar.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("checkbox", { name: "Harbor Lights" }).click();
+  await bar.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: /^Stop skipping these shows/ }).click();
+  await expect(bar).toContainText("Made up");
+  await page.unroute("**/api/shows/bulk");
+  await bar.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: /^Stop skipping these shows/ }).click();
+  await expect(page.getByText("1 show not skipped any more.")).toBeVisible();
 }

@@ -525,6 +525,13 @@ export function aiCostText(n: number, model: string | null, upTo = false): strin
   return `With AI placement on, that's ${upTo ? "up to " : ""}${n.toLocaleString()} ${n === 1 ? "request" : "requests"} to your AI model${model ? ` (${model})` : ""}. Each one costs tokens.`;
 }
 
+/** What laying out one episode of the show by hand sends to the AI model. Asked again each time: AI placement can be turned on
+ * in another tab. And not from a layout count, which leaves out what only a layout by hand does (a skipped show, say). */
+export async function oneCardCost(showId: number): Promise<string | null> {
+  const { placement } = await api.get<ShowDetailResponse>(`/api/shows/${showId}`);
+  return placement.ai ? aiCostText(1, placement.model) : null;
+}
+
 export type EventRow = {
   id: number;
   ts: string;

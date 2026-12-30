@@ -108,6 +108,7 @@ class FakePlex:
         self.real_posters = False
         self.media_folder: set[str] = set()  # episode rating keys whose picture is a file next to the video
         self.missing: set[str] = set()  # picture paths Plex lists but answers 404 for (it never made them, or they moved)
+        self.cut_short: set[str] = set()  # picture paths whose answer stops partway
         self.can_clear = True  # False: a Plex that won't clear an episode's picture (404)
         self.fail_labels = False  # label changes answer 500 (a Plex that won't change labels)
         self.agent_thumbs = {e["ratingKey"]: e["thumb"] for e in self.episodes}
@@ -257,6 +258,13 @@ class FakePlex:
                 src = qs.get("url") if url.path == "/photo/:/transcode" else url.path
                 if src in state.missing:
                     return self._send(404, b"not found", "text/plain")
+                if src in state.cut_short:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "50000")
+                    self.end_headers()
+                    self.wfile.write(jpeg(1)[:1000])
+                    self.close_connection = True
+                    return None
                 if src in state.uploads:
                     return self._send(200, state.uploads[src], "image/jpeg")
                 if url.path == "/photo/:/transcode" or url.path.startswith("/library/metadata/"):
