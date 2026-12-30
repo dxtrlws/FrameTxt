@@ -8,6 +8,19 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 3.0.1 · Dec 29, 2026
+
+### Fixed
+- **Lay out again in the card editor always asks before it uses AI.** With AI placement on, it could still send a request
+  without asking, for example in a show you skip. A show's page asks too when AI placement was turned on in another tab.
+- **A show's page stays when it can't be refreshed.** One failed refresh used to replace the whole page with an error. Now it
+  tries again by itself while cards are being made, and has a Try again button otherwise.
+- **A show with some artist's cards opens again.** With AURA on, its page could stay blank when other episodes had no card yet.
+- **Library says when Approve or Stop skipping didn't work.** The reason is in the bar at the bottom.
+- **Back and Forward work again after a card couldn't be opened.** The error used to stay on the next card.
+- **Resetting a title style doesn't hold up everything else** while your media server is slow to send the poster.
+  If the server doesn't answer, the style stays as it is and you can try again.
+
 ## 3.0.0 · Dec 29, 2026
 
 ### New

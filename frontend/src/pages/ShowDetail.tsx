@@ -1,6 +1,6 @@
 import { ArrowLeft, Ban, Check, ChevronDown, CircleCheck, Image, LayoutGrid, Palette, RefreshCw, Send, Type, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { aiCostText, api, ApiError, byHandText, freshStillsNext, freshStillsText, kometaText, plexImage, type EpisodeRow, type FreshStills, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
+import { aiCostText, api, ApiError, byHandText, freshStillsNext, freshStillsText, kometaText, oneCardCost, plexImage, type EpisodeRow, type FreshStills, type LayoutCount, type ShowDetailResponse, type Status } from "../api";
 import { confirm } from "../confirm";
 import { artistName, showsArtist } from "../artist";
 import { BlurFade } from "../components/magicui/blur-fade";
@@ -62,19 +62,41 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
   usePageGlow((light ? color?.glowLight : color?.glow) ?? null);
   const phone = !useMedia("(min-width: 768px)");
 
+  const asking = useRef(false); // an untitled episode's question is on its way, or open
+  const here = useRef(true); // false once the page is left: nothing is asked then
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+
+  const loads = useRef(0);
+  /** False when it couldn't be loaded, or a newer load has started: only the last one counts. What was there stays, unless
+   * the show is gone. */
   const load = useCallback(
-    () =>
-      api
+    (): Promise<boolean> => {
+      const mine = ++loads.current;
+      return api
         .get<ShowDetailResponse>(`/api/shows/${id}`)
         .then((d) => {
+          if (loads.current !== mine) return false;
           setData(d);
+          setError(null);
           const asked = Number(new URLSearchParams(window.location.search).get("season"));
           const fromUrl = d.seasons.some((s) => s.season === asked) && window.location.search.includes("season=") ? asked : null;
           const card = Number(new URLSearchParams(window.location.search).get("card"));
           const ofCard = card ? d.seasons.find((s) => s.episodes.some((e) => e.card_id === card))?.season : undefined;
           setSeason((cur) => cur ?? fromUrl ?? ofCard ?? d.seasons[0]?.season ?? null);
+          return true;
         })
-        .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load this show.")),
+        .catch((e) => {
+          if (loads.current !== mine) return false;
+          if (e instanceof ApiError && e.status === 404) setData(null);
+          setError(e instanceof ApiError ? e.message : "Couldn't load this show.");
+          return false;
+        });
+    },
     [id],
   );
 
@@ -92,8 +114,17 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
   useEffect(() => {
     if (data?.fresh_stills?.left) setFreshRun(data.fresh_stills.id);
     if (!working) return;
-    const t = window.setTimeout(load, 2500);
-    return () => window.clearTimeout(t);
+    let t = 0;
+    const again = () => {
+      t = window.setTimeout(async () => {
+        if (!(await load()) && t) again(); // until it works
+      }, 2500);
+    };
+    again();
+    return () => {
+      window.clearTimeout(t);
+      t = 0;
+    };
   }, [data, working, load]);
 
   const { ticked, tick, tickAll, clear } = useTicks(
@@ -124,7 +155,7 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
     start.current(wanted);
   }, [wanted, loaded]);
 
-  if (error) return <div className="px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9"><Banner tone="error" title={error} /></div>;
+  if (error && !data) return <div className="px-4 py-5 md:px-8 md:py-8 xl:px-10 xl:py-9"><Banner tone="error" title={error} /></div>;
   if (!data)
     return (
       <div className="flex items-center gap-3 px-4 py-16 md:px-8 xl:px-10 text-sm text-muted">
@@ -248,29 +279,27 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
 
   const caps = status?.capabilities;
 
-  const placement = data.placement;
+  // What a layout costs is asked just before it, not read off this page: AI placement can be on since.
   /** `ask`: from quick search, which always asks first. */
   const layout = async (force: boolean, ask = false) => {
     setBusy(true);
     setFreshRun(null);
     try {
-      if (placement.ai || force || ask) {
-        // Say first what it costs (one AI request per card) and which work of yours it replaces.
-        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?force=${force}`);
-        const cost = aiCostText(n.ai_requests, n.model);
-        const warning = byHandText(n.by_hand);
-        const question = {
-          title: `Lay out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"}${force ? " again" : ""}?`,
-          text: `In ${show.title}.`,
-          warning,
-          cost,
-          action: `Lay out ${n.episodes}${force ? " again" : ""}`,
-          loses: !!warning,
-        };
-        if ((warning || cost || (ask && n.episodes > 0)) && !(await confirm(question))) {
-          setBusy(false);
-          return;
-        }
+      // Say first what it costs (one AI request per card) and which work of yours it replaces.
+      const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?force=${force}`);
+      const cost = aiCostText(n.ai_requests, n.model);
+      const warning = byHandText(n.by_hand);
+      const question = {
+        title: `Lay out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"}${force ? " again" : ""}?`,
+        text: `In ${show.title}.`,
+        warning,
+        cost,
+        action: `Lay out ${n.episodes}${force ? " again" : ""}`,
+        loses: !!warning,
+      };
+      if ((warning || cost || (ask && n.episodes > 0)) && !(await confirm(question))) {
+        setBusy(false);
+        return;
       }
       const r = await api.post<{ queued: number; skipped_waiting_title: number; skipped_show: number }>(`/api/shows/${show.id}/layout`, {
         force,
@@ -293,13 +322,11 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
   const layOutMissing = async (seasonNo: number) => {
     setBusy(true);
     try {
-      if (placement.ai) {
-        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?season=${seasonNo}`);
-        const cost = aiCostText(n.ai_requests, n.model);
-        if (cost && !(await confirm({ title: `Lay out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"}?`, cost, action: `Lay out ${n.episodes}` }))) {
-          setBusy(false);
-          return;
-        }
+      const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?season=${seasonNo}`);
+      const cost = aiCostText(n.ai_requests, n.model);
+      if (cost && !(await confirm({ title: `Lay out ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"}?`, cost, action: `Lay out ${n.episodes}` }))) {
+        setBusy(false);
+        return;
       }
       const r = await api.post<{ queued: number }>(`/api/shows/${show.id}/layout`, { season: seasonNo });
       setNotice(r.queued ? `${r.queued} ${r.queued === 1 ? "episode" : "episodes"} queued.` : "Nothing to lay out.");
@@ -311,13 +338,12 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
   };
 
   const layOutOne = async (ep: EpisodeRow) => {
-    const cost = placement.ai ? aiCostText(1, placement.model) : null;
-    if (!cost || (await confirm({ title: `Lay out "${ep.title}"?`, cost, action: "Lay out" }))) {
-      try {
-        await api.post(`/api/episodes/${ep.id}/layout`, {});
-      } catch (e) {
-        setNotice(e instanceof ApiError ? e.message : "Couldn't queue the layout.");
-      }
+    try {
+      const cost = await oneCardCost(show.id);
+      if (cost && !here.current) return;
+      if (!cost || (await confirm({ title: `Lay out "${ep.title}"?`, cost, action: "Lay out" }))) await api.post(`/api/episodes/${ep.id}/layout`, {});
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : "Couldn't queue the layout.");
     }
     await reload();
   };
@@ -341,14 +367,19 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
 
   // An episode waiting for its real title: lay it out by hand with the title it has now.
   const layOutAnyway = async (ep: EpisodeRow) => {
-    const cost = placement.ai ? aiCostText(1, placement.model) : null;
-    if (!(await confirm({ title: "Lay out with this title?", text: `"${ep.title || "Untitled"}" looks like a placeholder title.`, cost, action: "Lay out anyway" }))) return;
+    if (asking.current) return; // a double-click
+    asking.current = true;
     try {
+      const cost = await oneCardCost(show.id);
+      if (!here.current) return;
+      if (!(await confirm({ title: "Lay out with this title?", text: `"${ep.title || "Untitled"}" looks like a placeholder title.`, cost, action: "Lay out anyway" }))) return;
       const r = await api.post<{ card_id: number | null }>(`/api/episodes/${ep.id}/layout`, {});
       if (r.card_id) navigate(`/cards/${r.card_id}`);
       else await reload();
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : "Couldn't queue the layout.");
+    } finally {
+      asking.current = false;
     }
   };
 
@@ -356,13 +387,11 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
   const freshStills = async () => {
     setBusy(true);
     try {
-      if (placement.ai) {
-        const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?fresh=true`);
-        const cost = aiCostText(n.ai_requests, n.model, true);
-        if (cost && !(await confirm({ title: "Look for fresh TMDB stills?", text: `For ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${show.title}.`, cost: `${cost} Cards that stay the same don't use one.`, action: "Look for stills" }))) {
-          setBusy(false);
-          return;
-        }
+      const n = await api.get<LayoutCount>(`/api/shows/${show.id}/layout/count?fresh=true`);
+      const cost = aiCostText(n.ai_requests, n.model, true);
+      if (cost && !(await confirm({ title: "Look for fresh TMDB stills?", text: `For ${n.episodes} ${n.episodes === 1 ? "episode" : "episodes"} of ${show.title}.`, cost: `${cost} Cards that stay the same don't use one.`, action: "Look for stills" }))) {
+        setBusy(false);
+        return;
       }
       const r = await api.post<{ fresh_stills: FreshStills }>(`/api/shows/${show.id}/layout`, { refresh_tmdb: true });
       setNotice(null);
@@ -481,6 +510,11 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
             void reload();
           }}
         />
+      )}
+      {error && !working && (
+        <Banner tone="error" title="This page couldn't be refreshed" action={<Button onClick={reload}>Try again</Button>}>
+          {error}
+        </Banner>
       )}
       {notice && <Banner tone="info" title={notice} />}
       {fresh && (
@@ -795,7 +829,7 @@ function MissingBar({ episodes, creator, onLayOut, busy }: { episodes: EpisodeRo
   const days = Math.max(0, ...waits.map((e) => e.artist_days_left ?? 0));
   const number = (n: number, start = false) => {
     const w = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] ?? String(n);
-    return start ? w[0].toUpperCase() + w.slice(1) : w;
+    return start ? w.charAt(0).toUpperCase() + w.slice(1) : w;
   };
   const waiting = `${number(waits.length, true)} arrived lately, so FrameTxt is giving ${artistName(creator)} ${waits.length > 1 ? "up to " : ""}${days} more ${days === 1 ? "day" : "days"}.`;
   const text = !waits.length

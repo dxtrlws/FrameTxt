@@ -67,6 +67,7 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
   const key = ids.join(",");
 
   useEffect(() => {
+    setError(null);
     if (!key) {
       setCount(null);
       return;
@@ -110,6 +111,11 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
     setBusy(false);
   };
 
+  const open = (action: Action) => {
+    setError(null); // it was about something else
+    setAsk(action);
+  };
+
   const c = count;
   const allSkipped = !!c && c.skipped === c.shows.length;
   return (
@@ -125,29 +131,29 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
             )}
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button variant="primary" className="px-4 py-2" disabled={!c || c.layout === 0} onClick={() => setAsk("layout")}>
+            <Button variant="primary" className="px-4 py-2" disabled={!c || c.layout === 0 || busy} onClick={() => open("layout")}>
               Lay out {c && c.layout > 0 ? fmt(c.layout) : ""}
             </Button>
             <Button className="px-4 py-2" disabled={!c || c.approve === 0 || busy} busy={busy && ask === null} onClick={() => run("approve")}>
               Approve {c && c.approve > 0 ? fmt(c.approve) : ""}
             </Button>
-            <Button className="px-4 py-2" disabled={!c || c.send === 0} onClick={() => setAsk("send")}>
+            <Button className="px-4 py-2" disabled={!c || c.send === 0 || busy} onClick={() => open("send")}>
               Send {c && c.send > 0 ? fmt(c.send) : ""} to {server().label}
             </Button>
             <Menu>
-              <MenuTrigger render={<Button className="px-4 py-2" disabled={!c} />}>
+              <MenuTrigger render={<Button className="px-4 py-2" disabled={!c || busy} />}>
                 More <ChevronDown className="size-4" aria-hidden />
               </MenuTrigger>
               {c && (
                 <MenuContent side="top" align="end">
-                  <MenuItem icon={<RefreshCw aria-hidden />} note={c.redo ? `Every episode: ${plural(c.redo, "card")}` : "Nothing to lay out"} disabled={!c.redo} onClick={() => setAsk("redo")}>
+                  <MenuItem icon={<RefreshCw aria-hidden />} note={c.redo ? `Every episode: ${plural(c.redo, "card")}` : "Nothing to lay out"} disabled={!c.redo} onClick={() => open("redo")}>
                     Lay out again
                   </MenuItem>
-                  <MenuItem icon={<Ban aria-hidden />} note={allSkipped ? "New episodes get cards again" : "Left out of layouts. Cards already made stay"} onClick={() => (allSkipped ? run("unskip") : setAsk("skip"))}>
+                  <MenuItem icon={<Ban aria-hidden />} note={allSkipped ? "New episodes get cards again" : "Left out of layouts. Cards already made stay"} onClick={() => (allSkipped ? run("unskip") : open("skip"))}>
                     {allSkipped ? "Stop skipping these shows" : "Skip these shows"}
                   </MenuItem>
                   <MenuSeparator />
-                  <MenuItem danger icon={<Undo2 aria-hidden />} note={c.restore ? `Restores ${plural(c.restore, "original")}` : "None of these cards were sent"} disabled={!c.restore} onClick={() => setAsk("restore")}>
+                  <MenuItem danger icon={<Undo2 aria-hidden />} note={c.restore ? `Restores ${plural(c.restore, "original")}` : "None of these cards were sent"} disabled={!c.restore} onClick={() => open("restore")}>
                     Put {server().label}'s pictures back
                   </MenuItem>
                 </MenuContent>
@@ -157,6 +163,11 @@ export function ShowPickBar({ picked, onClear, onDone }: { picked: Set<number>; 
               Clear
             </Button>
           </div>
+          {error && ask === null && (
+            <p className="w-0 min-w-full text-center text-sm text-failed">
+              {error}
+            </p>
+          )}
         </div>
       </div>
       {ask && c && <Confirm action={ask} count={c} busy={busy} error={error} onClose={() => !busy && (setAsk(null), setError(null))} onGo={() => run(ask)} />}

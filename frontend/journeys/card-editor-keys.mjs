@@ -69,14 +69,19 @@ export default async function cardEditorKeys(t) {
   change = null;
   await open();
   await expect(title).toBeEnabled();
-  // With AI placement on for the show, it says what that sends first.
-  const count = `**/api/shows/${id}/layout/count*`;
-  await page.route(count, async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), ai_requests: 2, model: "some-model" } }));
-  await page.keyboard.press("l");
+  // With AI placement on for the show, it says what that sends first, also when Lay out all again would leave the card alone.
+  const { style } = await send(t, "GET", `/api/shows/${id}/style`);
+  await send(t, "PUT", `/api/shows/${id}/style`, { style: { ...style, placement: "ai" }, apply: false }); // in another tab
   const ask = page.getByRole("alertdialog", { name: "Lay out this card again?" });
-  await expect(ask).toContainText("1 request to your AI model");
-  await ask.getByRole("button", { name: "Cancel" }).click();
-  await page.unroute(count);
+  for (const skipped of [false, true]) {
+    await send(t, "PUT", `/api/shows/${id}/skip`, { skipped, season: null });
+    await page.keyboard.press("l");
+    await expect(ask, skipped ? "a skipped show" : "a show").toContainText("1 request to your AI model");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toHaveCount(0);
+  }
+  await send(t, "PUT", `/api/shows/${id}/skip`, { skipped: false, season: null });
+  await send(t, "DELETE", `/api/shows/${id}/style`);
   const versions = (await detail()).versions.length;
   const queued = answers("/layout");
   await page.keyboard.press("l");

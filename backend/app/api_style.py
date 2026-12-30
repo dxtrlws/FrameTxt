@@ -31,12 +31,21 @@ from . import style as style_mod
 from .ai.providers import AIError
 from .body import whole_body
 from .config import get_settings
-from .db import DB
+from .db import DB, write_alone_afresh
 from .fonts import get_registry
 from .imaging import render
 from .models import Asset, CardVersion, Episode, Show, Still
 from .pipeline import default_model_config, rules_layout, still_sources
-from .theme import effective_style, ensure_theme, reset_style, save_style, title_scale
+from .servers.base import ServerError
+from .theme import (
+    effective_style,
+    ensure_theme,
+    poster_look,
+    put_look,
+    reset_style,
+    save_style,
+    title_scale,
+)
 from .titles import waiting_ids
 
 log = logging.getLogger("frametxt.style")
@@ -294,10 +303,14 @@ class SaveBody(BaseModel):
 def put_style(show_id: int, body: SaveBody, db: Session = DB) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
     server = servers.current_server(db)
-    row = ensure_theme(db, show, servers.client_for(db, server) if server else None)
+    ensure_theme(db, show, servers.client_for(db, server) if server else None)
+    db.commit()
     raw = dict(body.style)
-    notes = style_auto.install_fonts(raw)
+    notes = style_auto.install_fonts(raw)  # may download them
     fonts = get_registry()
+    write_alone_afresh(db)
+    show = _show_or_404(db, show_id)
+    row = ensure_theme(db, show, None)
     style = style_mod.normalize(raw, effective_style(row, fonts), fonts)
     save_style(row, style)
     events.log(db, "show", "style_saved", show.id, source=style.get("source"), font=style["title_font"], color=style["title_color"])
@@ -308,10 +321,22 @@ def put_style(show_id: int, body: SaveBody, db: Session = DB) -> dict[str, Any]:
 @router.delete("/shows/{show_id}/style")
 def delete_style(show_id: int, db: Session = DB) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
-    if show.theme is not None:
-        reset_style(show.theme)
-        events.log(db, "show", "style_reset", show.id)
     server = servers.current_server(db)
-    row = ensure_theme(db, show, servers.client_for(db, server) if server else None, refresh=True)
-    return {"style": effective_style(row, get_registry())}
+    before = _saved_style(show)
+    try:
+        look = poster_look(show, servers.client_for(db, server) if server else None)
+    except ServerError as exc:  # its colours would be lost for good
+        log.warning("The title style of %s wasn't reset, there's no poster: %s", show.title, exc)
+        raise HTTPException(502, "The media server didn't send the show's poster, so nothing was reset. Try again in a moment") from exc
+    write_alone_afresh(db)  # the media server can take a while to answer
+    show = _show_or_404(db, show_id)
+    if _saved_style(show) == before:  # else another one was saved after this was asked: that one stays
+        if show.theme is not None:
+            reset_style(show.theme)
+            events.log(db, "show", "style_reset", show.id)
+        put_look(db, show, look)
+    return {"style": effective_style(show.theme, get_registry())}
 
+
+def _saved_style(show: Show) -> dict[str, Any] | None:
+    return (show.theme.label_style or {}).get("style") if show.theme is not None else None

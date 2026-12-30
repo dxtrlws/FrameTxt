@@ -85,8 +85,8 @@ export default async function freshStills(t) {
   await expect(page.getByText("Pick a still", { exact: true })).toHaveCount(1);
   await expect(page.getByText(/^Fresh TMDB stills: /)).toHaveCount(0); // an old result isn't said again
 
-  // With AI placement on, it says first that it's at most that many requests.
-  change = (json) => ({ ...json, placement: { ...json.placement, ai: true } });
+  // With AI placement on (also when it was turned on since the page loaded), it says first that it's at most that many requests.
+  change = (json) => json;
   await page.route(`**/api/shows/${id}/layout/count?fresh=true`, (route) =>
     route.fulfill({ json: { episodes: 2, ai_requests: 2, model: "llava", skipped: 0, by_hand: 0 } }),
   );

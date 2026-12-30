@@ -13,6 +13,90 @@ export default async function seasonPage(t) {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${base}/shows/${id}`);
 
+  // A refresh that fails leaves the page as it is, and it's asked again: by itself while cards are being made.
+  const address = `**/api/shows/${id}`;
+  const down = (route) => route.fulfill({ status: 503, json: { detail: "Made up" } });
+  const heading = page.getByRole("heading", { name: "Harbor Lights" });
+  const making = async (route) => {
+    const json = await (await route.fetch()).json();
+    const seasons = json.seasons.map((s) => ({ ...s, episodes: s.episodes.map((e) => (e.card_id ? { ...e, status: "generating" } : e)) }));
+    await route.fulfill({ json: { ...json, seasons } });
+  };
+  await page.route(address, making);
+  await page.reload();
+  await expect(page.getByText(/in the queue/)).toBeVisible();
+  await page.route(address, down);
+  for (let i = 0; i < 2; i++) await page.waitForResponse((r) => r.url().endsWith(`/api/shows/${id}`) && r.status() === 503);
+  await expect(heading).toBeVisible();
+  await page.unroute(address);
+  await expect(page.getByText(/in the queue/)).toHaveCount(0);
+  await page.route(address, down);
+  await (await inMore(page, /^Skip show/)).click();
+  await expect(page.getByRole("alert")).toContainText("Made up");
+  await expect(heading).toBeVisible();
+  await page.unroute(address);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "Don't skip" }).click();
+  await expect(page.getByText("This show is skipped")).toHaveCount(0);
+  // A refresh that fails late, after a newer one worked, isn't said.
+  await page.route(address, making);
+  await page.reload();
+  await expect(page.getByText(/in the queue/)).toBeVisible();
+  let fail;
+  const held = new Promise((r) => (fail = r));
+  let waiting = 0;
+  await page.unroute(address);
+  await page.route(address, async (route) => {
+    if (waiting++) return route.continue();
+    await held;
+    await down(route);
+  });
+  await expect.poll(() => waiting).toBe(1);
+  await (await inMore(page, /^Skip show/)).click();
+  await expect(page.getByText("This show is skipped")).toBeVisible();
+  const failed = page.waitForResponse((r) => r.url().endsWith(`/api/shows/${id}`) && r.status() === 503);
+  fail();
+  await (await failed).finished();
+  await page.waitForTimeout(300); // for the page to use it
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "Don't skip" }).click();
+  await expect(page.getByText("This show is skipped")).toHaveCount(0);
+  await page.unroute(address);
+  // Nor does one that worked bring back how the show was before.
+  await page.route(address, making);
+  await page.reload();
+  await expect(page.getByText(/in the queue/)).toBeVisible();
+  await page.unroute(address);
+  let old;
+  const kept = new Promise((r) => (old = r));
+  let polls = 0;
+  await page.route(address, async (route) => {
+    if (polls++) return route.continue();
+    const response = await route.fetch();
+    await kept;
+    await route.fulfill({ response, headers: { ...response.headers(), "x-old": "1" } });
+  });
+  const isOld = page.waitForResponse((r) => r.headers()["x-old"] === "1");
+  await expect.poll(() => polls).toBe(1);
+  await page.waitForTimeout(300); // it has its answer
+  await (await inMore(page, /^Skip show/)).click();
+  await expect(page.getByText("This show is skipped")).toBeVisible();
+  old();
+  await (await isOld).finished();
+  await page.waitForTimeout(300); // for the page to use it
+  await expect(page.getByText("This show is skipped")).toBeVisible();
+  await page.getByRole("button", { name: "Don't skip" }).click();
+  await expect(page.getByText("This show is skipped")).toHaveCount(0);
+  await page.unroute(address);
+  // A show that's gone, or a page that never loaded, has only the message.
+  await page.route(address, (route) => route.fulfill({ status: 404, json: { detail: "Show not found" } }));
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("Show not found");
+  await expect(heading).toHaveCount(0);
+  await page.unroute(address);
+  await page.reload();
+
   // Ticks: one, a run with Shift, all; Escape lets go of them. Only cards to review have a box.
   const boxes = page.getByRole("checkbox", { name: /^Tick S/ });
   const bar = page.getByRole("status").filter({ hasText: "ticked" });

@@ -7,6 +7,8 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+import requests
+
 from ..plex.client import PlexClient, PlexError
 from .base import (
     Capabilities,
@@ -47,6 +49,13 @@ def parse_webhook(data: dict[str, Any]) -> WebhookEvent:
     return WebhookEvent("plex", event, _webhook_about(meta), added, webhook_server(data.get("Server"), "uuid"))
 
 
+def _picture(resp: requests.Response) -> Picture:
+    try:
+        return Picture(resp.content, resp.headers.get("Content-Type", "image/jpeg"))
+    except requests.RequestException as exc:  # it's only read here, and Plex can stop partway
+        raise PlexError(f"Plex stopped sending a picture: {exc.__class__.__name__}", kind="unreachable") from exc
+
+
 class PlexServerClient:
     kind = "plex"
     label = "Plex"
@@ -78,8 +87,7 @@ class PlexServerClient:
         return bool(_REF.match(ref))
 
     def image(self, ref: str, width: int | None = None, height: int | None = None) -> Picture:
-        resp = self.plex.image(ref, width, height)
-        return Picture(resp.content, resp.headers.get("Content-Type", "image/jpeg"))
+        return _picture(self.plex.image(ref, width, height))
 
     def episode_thumb(self, remote_id: str) -> str | None:
         return self.plex.episode_thumb(remote_id)
@@ -88,8 +96,7 @@ class PlexServerClient:
         return self.plex.thumb_choices(remote_id)
 
     def choice_image(self, url: str, width: int = 1920, height: int = 1080) -> Picture:
-        resp = self.plex.image_url(url, width, height)
-        return Picture(resp.content, resp.headers.get("Content-Type", "image/jpeg"))
+        return _picture(self.plex.image_url(url, width, height))
 
     def upload_thumb(self, remote_id: str, image: bytes) -> None:
         self.plex.upload_thumb(remote_id, image)
