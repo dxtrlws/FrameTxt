@@ -1,27 +1,36 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, type Connected, type LibraryInfo, type PlexServerResource, type Status } from "../api";
-import { navigate } from "../router";
-import { inputClass, PasswordInput, RESET_COMMAND } from "./SignIn";
-import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
-import { JellyfinConnect } from "./SetupJellyfin";
-import { ServerLogo } from "../ServerLogo";
+// First-time setup: six steps, of which the last three can wait. Designs: Paper, page "28 shadcn rebuild", frames 16 to 25.
+import { Check } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { api, ApiError, type AIModel, type Connected, type LibraryInfo, type PlexServerResource, type Status } from "../api";
+import { BlurFade } from "../components/magicui/blur-fade";
 import { usePlexSignIn } from "../plexSignIn";
+import { navigate } from "../router";
+import { AiModelForm, MediaForm, TmdbForm } from "../SettingsForms";
 import { Button, cx, Logo, Spinner, Toggle } from "../ui";
+import { JellyfinConnect, PlexAddress, ServerKinds, type AnyServer } from "./ConnectServer";
+import { Block, Dot, FieldRow, input, message, Problem, Row } from "./SettingsParts";
+import { OptionalStep, SetupFooter, SetupSection, StepHead, type SetupNav } from "./SetupParts";
+import { PasswordInput, RESET_COMMAND } from "./SignIn";
 
-type Step = "account" | "server" | "plex" | "servers" | "manual" | "jellyfin" | "emby" | "tofa" | "libraries" | "tmdb" | "ai" | "media";
-
-const ORDER = ["account", "server", "libraries", "tmdb", "ai", "media"];
-const CONNECTING: Step[] = ["server", "plex", "servers", "manual", "jellyfin", "emby", "tofa"];
-const railIndex = (s: Step) => (CONNECTING.includes(s) ? 1 : ORDER.indexOf(s));
-
-const RAIL: { id: string; label: string; optional?: boolean }[] = [
+const STEPS = [
   { id: "account", label: "Your account" },
-  { id: "server", label: "Connect your media server" },
+  { id: "server", label: "Media server" },
   { id: "libraries", label: "TV libraries" },
   { id: "tmdb", label: "TMDB key", optional: true },
-  { id: "ai", label: "Your AI model", optional: true },
+  { id: "ai", label: "AI model", optional: true },
   { id: "media", label: "Media folder", optional: true },
-];
+] as const;
+type Step = (typeof STEPS)[number]["id"];
+
+/** `?step=`: a step, or a kind of server for the server step. Everything after it needs a server. */
+function firstStep(status: Status | null): { step: Step; kind: AnyServer } {
+  const connected = status?.server?.kind as AnyServer | undefined;
+  const asked = new URLSearchParams(window.location.search).get("step") ?? "";
+  if (["plex", "jellyfin", "emby", "tofa"].includes(asked)) return { step: "server", kind: asked as AnyServer };
+  const kind = connected ?? "plex";
+  if (!connected || asked === "server") return { step: "server", kind };
+  return { step: ["tmdb", "ai", "media"].includes(asked) ? (asked as Step) : "libraries", kind };
+}
 
 export function Setup({
   status,
@@ -35,463 +44,271 @@ export function Setup({
   accountOnly?: boolean;
   onAccountMade?: () => void;
 }) {
-  const [step, setStep] = useState<Step>(() => {
-    if (accountOnly) return "account";
-    const asked = new URLSearchParams(window.location.search).get("step") as Step | null;
-    const connecting: Step[] = ["server", "plex", "jellyfin", "emby", "tofa"];
-    if (asked && connecting.includes(asked)) return asked;
-    if (asked && ["tmdb", "ai", "media", "libraries"].includes(asked)) return status?.server ? asked : "server";
-    return status?.server ? "libraries" : "server";
-  });
-  const [error, setError] = useState<string | null>(null);
+  const [first] = useState(() => firstStep(status));
+  const [step, setStep] = useState<Step>(accountOnly ? "account" : first.step);
+  const [kind, setKind] = useState(first.kind);
   const [libraries, setLibraries] = useState<LibraryInfo[] | null>(null);
-  const [servers, setServers] = useState<PlexServerResource[]>([]);
-  const label = status?.server?.label ?? "your server";
+  const content = useRef<HTMLDivElement>(null);
+  const current = STEPS.findIndex((s) => s.id === step);
 
-  const railState = (id: string) => {
-    const i = ORDER.indexOf(id);
-    const cur = railIndex(step);
-    return i < cur ? "done" : i === cur ? "current" : "todo";
-  };
-  const current = RAIL.findIndex((item) => railState(item.id) === "current");
+  // The button that was pressed is gone: the keyboard, and a screen reader, go on from the new step's top. The account's
+  // first field has the keyboard already.
+  useEffect(() => {
+    if (step === "account") return;
+    window.scrollTo(0, 0);
+    content.current?.focus({ preventScroll: true });
+  }, [step]);
+
   const finish = async () => {
     await onChanged();
     navigate("/", true);
   };
-
-  const connected = async (libs: LibraryInfo[]) => {
-    setLibraries(libs);
-    setError(null);
-    setStep("libraries");
-    await onChanged();
-  };
+  const syncing = status?.sync?.status === "queued" || status?.sync?.status === "running";
 
   return (
-    <div
-      className="flex min-h-view flex-col gap-6 px-4 pt-6 pb-[calc(32px+env(safe-area-inset-bottom))] md:px-8 md:pt-10 lg:flex-row lg:items-center lg:justify-center lg:gap-[72px] lg:px-10 lg:py-16"
-      style={{ background: "radial-gradient(ellipse 70% 60% at 30% 20%, rgba(242,162,58,0.08), transparent 70%), var(--color-ground)" }}
-    >
+    <div className="mx-auto flex min-h-view w-full max-w-[620px] flex-col gap-6 px-4 pt-6 pb-[calc(32px+env(safe-area-inset-bottom))] md:pt-10 lg:max-w-[1048px] lg:flex-row lg:gap-[88px] lg:px-10 lg:pt-[120px] lg:pb-16">
       {/* Phone and tablet: the steps as a bar across the top */}
-      <div className="flex w-full max-w-[640px] flex-col gap-4 self-center lg:hidden">
-        <Logo size={22} />
-        <div className="flex gap-1.5">
-          {RAIL.map((item) => {
-            const state = railState(item.id);
-            return (
-              <span
-                key={item.id}
-                className={cx("h-1 flex-1 rounded-full", state === "done" ? "bg-approved" : state === "current" ? "bg-accent" : "bg-raised")}
-              />
-            );
-          })}
-        </div>
-        {current >= 0 && (
-          <span className="label-caps">
-            Step {current + 1} of {RAIL.length} · {RAIL[current].label}
-            {RAIL[current].optional && <span className="text-subtle/70"> · optional</span>}
+      <div className="flex flex-col gap-4 lg:hidden">
+        <div className="flex items-center justify-between gap-4">
+          <Logo size={20} />
+          <span className="text-[13px] text-muted">
+            Step {current + 1} of {STEPS.length}
           </span>
-        )}
+        </div>
+        <div className="flex gap-1.5" aria-hidden>
+          {STEPS.map((s, i) => (
+            <span key={s.id} className={cx("h-1 flex-1 rounded-full", i < current ? "bg-approved" : i === current ? "bg-accent" : "bg-edge")} />
+          ))}
+        </div>
       </div>
 
-      <div className="hidden w-[300px] flex-col gap-9 lg:flex">
-        <div className="flex flex-col gap-3">
-          <Logo size={30} />
-          <p className="text-sm leading-[21px] text-muted">
-            Six quick steps. Only the first three are required; the rest make the cards better.
-          </p>
-        </div>
-        <ol className="flex flex-col gap-0.5">
-          {RAIL.map((item, i) => {
-            const state = railState(item.id);
-            return (
-              <li key={item.id} className="flex items-center gap-3.5 py-2.5">
-                <span
-                  className={cx(
-                    "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full font-mono text-[11px]",
-                    state === "done" && "bg-approved text-ground",
-                    state === "current" && "border-2 border-accent font-semibold text-accent",
-                    state === "todo" && "border border-line text-muted",
-                  )}
-                >
-                  {state === "done" ? "✓" : i + 1}
-                </span>
-                <span className={cx("text-sm", state === "current" ? "font-semibold text-text" : state === "done" ? "text-text" : "text-muted")}>
-                  {item.label}
-                </span>
-                {item.optional && state === "todo" && <span className="ml-auto font-mono text-[10px] tracking-wider text-muted/60 uppercase">optional</span>}
-              </li>
-            );
-          })}
+      <div className="hidden w-[260px] shrink-0 flex-col gap-11 lg:flex">
+        <Logo size={28} />
+        <ol className="flex flex-col gap-[22px]">
+          {STEPS.map((s, i) => (
+            <li key={s.id} aria-current={i === current ? "step" : undefined} className="flex items-center gap-3.5 text-sm leading-5">
+              <span
+                className={cx(
+                  "flex size-[26px] shrink-0 items-center justify-center rounded-full text-[13px] font-semibold",
+                  i < current ? "bg-raised text-approved" : i === current ? "bg-primary text-primary-foreground" : "border border-edge text-muted",
+                )}
+              >
+                {i < current ? <Check className="size-3.5" strokeWidth={2.5} role="img" aria-label="Done" /> : i + 1}
+              </span>
+              <span className={i === current ? "font-semibold" : i < current ? "font-medium text-soft" : "font-medium text-muted"}>{s.label}</span>
+              {"optional" in s && i > current && <span className="ml-auto text-xs text-muted">Optional</span>}
+            </li>
+          ))}
         </ol>
+        <p className="text-[13px] leading-[19px] text-muted">The first three get you going. The rest make the cards better, and can wait: they're in Settings too.</p>
       </div>
 
-      <div className="flex w-full max-w-[640px] flex-col gap-6 self-center md:rounded-2xl md:border md:border-line md:bg-surface md:p-10 md:shadow-[0_30px_80px_rgba(0,0,0,0.45)] lg:w-[640px]">
-        {step === "account" && <AccountStep onMade={() => onAccountMade?.()} />}
-        {step === "server" && (
-          <ChooseServer
-            onPick={(kind) => {
-              setError(null);
-              setStep(kind);
-            }}
-          />
-        )}
-        {step === "plex" && (
-          <PlexSignIn
-            onServers={(list) => {
-              setServers(list);
-              setStep("servers");
-            }}
-            onManual={() => setStep("manual")}
-            onBack={() => setStep("server")}
-            setError={setError}
-          />
-        )}
-        {step === "servers" && (
-          <ServerPick servers={servers} onConnected={connected} onManual={() => setStep("manual")} setError={setError} />
-        )}
-        {step === "manual" && <ManualConnect onConnected={connected} onBack={() => setStep("plex")} setError={setError} />}
-        {(step === "jellyfin" || step === "emby" || step === "tofa") && (
-          <JellyfinConnect
-            key={step}
-            kind={step}
-            onConnected={connected}
-            onBack={() => {
-              setError(null);
-              setStep("server");
-            }}
-            setError={setError}
-          />
-        )}
-        {step === "libraries" && (
-          <LibraryPick
-            initial={libraries}
-            serverLabel={label}
-            onChangeServer={() => setStep("server")}
-            onDone={async () => {
-              await onChanged();
-              setStep("tmdb");
-            }}
-            setError={setError}
-          />
-        )}
-        {step === "tmdb" && (
-          <OptionalStep n={4} title="Add a TMDB key" onBack={() => setStep("libraries")} onNext={() => setStep("ai")}>
-            <p className="text-sm leading-[21px] text-muted">
-              {status?.server?.kind === "plex"
-                ? "The Movie Database has official episode stills, often sharper than Plex's thumbnails. Skip this and FrameTxt uses Plex's thumbnails and frames from your video files."
-                : "The Movie Database has official episode stills. Skip this and FrameTxt uses frames from your video files."}
-            </p>
-            <div className="@container rounded-xl border border-line [&>:first-child]:border-t-0 [&>form>:first-child]:border-t-0">
-              <TmdbForm />
-            </div>
-          </OptionalStep>
-        )}
-        {step === "ai" && (
-          <OptionalStep n={5} title="Bring your own AI model" onBack={() => setStep("tmdb")} onNext={() => setStep("media")}>
-            <p className="text-sm leading-[21px] text-muted">
-              FrameTxt uses it to read the title lettering off a show's poster. Any model that can
-              read images works. Where the text goes is decided by the built-in rules unless you turn on AI placement later in
-              Settings.
-            </p>
-            <div className="@container">
-              <AiModelForm primary={false} onSaved={() => setStep("media")} />
-            </div>
-          </OptionalStep>
-        )}
-        {step === "media" && (
-          <OptionalStep n={6} title="Your media folder" onBack={() => setStep("ai")} onNext={finish} last>
-            <p className="text-sm leading-[21px] text-muted">
-              With your TV folders mounted read-only, FrameTxt can grab frames from the video files when no good still
-              exists. Your first sync is running in the background, so Detect works once it has read a few episodes.
-            </p>
-            <div className="@container rounded-xl border border-line [&>:first-child]:border-t-0">
-              <MediaForm />
-            </div>
-          </OptionalStep>
-        )}
-        {error && (
-          <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-4 py-3 text-sm text-text">
-            {error}
-          </p>
-        )}
+      <div ref={content} tabIndex={-1} className="min-w-0 flex-1 outline-none">
+        <BlurFade key={step} className="flex flex-col gap-6">
+          {step === "account" && <AccountStep onMade={() => onAccountMade?.()} />}
+          {step === "server" && (
+            <ServerStep
+              kind={kind}
+              setKind={setKind}
+              onBack={status?.server ? () => setStep("libraries") : undefined}
+              onConnected={async (libs) => {
+                setLibraries(libs);
+                setStep("libraries");
+                await onChanged();
+              }}
+            />
+          )}
+          {step === "libraries" && (
+            <LibraryStep
+              key={status?.server?.base_url} // another server has other libraries
+              initial={libraries}
+              serverLabel={status?.server?.label ?? "your server"}
+              onChangeServer={() => setStep("server")}
+              onDone={async () => {
+                await onChanged();
+                setLibraries(null); // coming back reads what's on now
+                setStep("tmdb");
+              }}
+            />
+          )}
+          {step === "tmdb" && (
+            <>
+              <StepHead title="Add a TMDB key">
+                {status?.server?.kind === "plex"
+                  ? "The Movie Database has official episode stills, often sharper than Plex's thumbnails. Without a key, FrameTxt uses Plex's thumbnails and frames from your video files."
+                  : "The Movie Database has official episode stills. Without a key, FrameTxt uses frames from your video files."}
+              </StepHead>
+              <TmdbForm setup={{ onBack: () => setStep("libraries"), onNext: () => setStep("ai") }} />
+            </>
+          )}
+          {step === "ai" && (
+            <>
+              <StepHead title="Bring your own AI model">
+                FrameTxt uses it to read the title lettering off a show's poster. Any model that can read images works. Built-in rules decide where the text goes, unless you turn on AI placement later in Settings.
+              </StepHead>
+              <AiStep nav={{ onBack: () => setStep("tmdb"), onNext: () => setStep("media") }} />
+            </>
+          )}
+          {step === "media" && (
+            <>
+              <StepHead title="Your media folder">With your TV folders mounted read-only, FrameTxt can take a frame from the video when there's no good still.</StepHead>
+              <MediaForm
+                setup={{
+                  onBack: () => setStep("ai"),
+                  onNext: finish,
+                  last: true,
+                  note: syncing && (
+                    <p className="flex items-center gap-3 text-[13px] leading-[18px] text-muted">
+                      <Dot tone="bg-review" />
+                      Your first sync is running in the background.
+                    </p>
+                  ),
+                }}
+              />
+            </>
+          )}
+        </BlurFade>
       </div>
     </div>
   );
 }
 
-const CHEVRON = (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden className="shrink-0 text-muted">
-    <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-type ServerChoice = "plex" | "jellyfin" | "emby" | "tofa";
-
-const SERVER_KINDS: { kind: ServerChoice; name: string; hint: string }[] = [
-  { kind: "plex", name: "Plex", hint: "Sign in with your Plex account, or enter the address and a token." },
-  { kind: "jellyfin", name: "Jellyfin", hint: "Sign in as an admin with Quick Connect, a password or an API key." },
-  { kind: "emby", name: "Emby", hint: "Sign in as an admin with a password or an API key." },
-  { kind: "tofa", name: "Tofa", hint: "Connect with an API key that can change artwork." },
-];
-
-function ChooseServer({ onPick }: { onPick: (kind: ServerChoice) => void }) {
+/** Which server, and signing in to it, on one page. */
+function ServerStep({ kind, setKind, onBack, onConnected }: { kind: AnyServer; setKind: (kind: AnyServer) => void; onBack?: () => void; onConnected: (libs: LibraryInfo[]) => Promise<void> }) {
+  const [error, setError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const going = { onConnected, setError, connecting, setConnecting };
   return (
     <>
-      <StepHead n={2} title="Connect your media server">
-        FrameTxt reads your episodes from it and sends finished cards back.
-      </StepHead>
-      <div className="flex flex-col gap-2">
-        {SERVER_KINDS.map((s) => (
-          <button
-            key={s.name}
-            onClick={() => onPick(s.kind)}
-            className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5 text-left transition-colors hover:border-accent/60 hover:bg-raised/50"
-          >
-            <ServerLogo kind={s.kind} />
-            <span className="flex flex-1 flex-col gap-1">
-              <span className="text-sm font-semibold">{s.name}</span>
-              <span className="text-xs text-muted">{s.hint}</span>
-            </span>
-            {CHEVRON}
-          </button>
-        ))}
-      </div>
+      <StepHead title="Connect your media server">FrameTxt reads your episodes from it and sends finished cards back. You can add more servers later.</StepHead>
+      <SetupSection>
+        <Block className="py-4 @lg:py-5">
+          <ServerKinds
+            kind={kind}
+            disabled={connecting}
+            onPick={(k) => {
+              setError(null);
+              setKind(k);
+            }}
+          />
+        </Block>
+        {kind === "plex" ? <PlexConnect {...going} /> : <JellyfinConnect key={kind} kind={kind} {...going} />}
+        <Problem text={error} />
+      </SetupSection>
+      {onBack && <SetupFooter onBack={onBack} busy={connecting} />}
     </>
   );
 }
 
-export function StepHead({ n, title, children }: { n: number; title: string; children?: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2.5">
-      <span className="label-caps text-accent!">Step {n} of 6</span>
-      <h1 className="font-display text-[30px] leading-8 font-extrabold tracking-[-0.03em]">{title}</h1>
-      {children && <p className="text-sm leading-[21px] text-muted">{children}</p>}
-    </div>
-  );
+type PlexGoing = ComponentProps<typeof PlexAddress>;
+
+/** Signing in with a Plex account, or typing an address and a token. */
+function PlexConnect(going: PlexGoing) {
+  const [byHand, setByHand] = useState<boolean | null>(null);
+  const swap = (to: boolean) => {
+    going.setError(null);
+    setByHand(to);
+  };
+  return byHand ? <PlexAddress {...going} onBack={() => swap(false)} /> : <PlexAccount {...going} autoFocus={byHand === false} onByHand={() => swap(true)} />;
 }
 
-function OptionalStep({
-  n,
-  title,
-  onBack,
-  onNext,
-  last,
-  children,
-}: {
-  n: number;
-  title: string;
-  onBack: () => void;
-  onNext: () => void;
-  last?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <StepHead n={n} title={title} />
-      {children}
-      <div className="flex items-center justify-between border-t border-line pt-5">
-        <button className="text-sm text-muted hover:text-text" onClick={onBack}>
-          ← Back
-        </button>
-        <div className="flex items-center gap-4">
-          <button className="text-sm text-muted hover:text-text" onClick={onNext}>
-            Skip for now
-          </button>
-          <Button variant="primary" onClick={onNext}>
-            {last ? "Finish" : "Continue"}
-          </Button>
-        </div>
-      </div>
-    </>
-  );
-}
-
-function PlexSignIn({
-  onServers,
-  onManual,
-  onBack,
-  setError,
-}: {
-  onServers: (s: PlexServerResource[]) => void;
-  onManual: () => void;
-  onBack: () => void;
-  setError: (e: string | null) => void;
-}) {
+/** Signing in with a Plex account, then picking one of its servers. */
+function PlexAccount({ onConnected, setError, setConnecting, autoFocus, onByHand }: PlexGoing & { autoFocus: boolean; onByHand: () => void }) {
   const plex = usePlexSignIn(setError);
   const [reading, setReading] = useState(false);
+  const [servers, setServers] = useState<PlexServerResource[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, []);
   const waiting = plex.waiting || reading;
-  const authUrl = plex.authUrl;
 
   const signIn = async () => {
     if (!(await plex.signIn())) return;
     setReading(true);
     try {
       const { servers } = await api.get<{ servers: PlexServerResource[] }>("/api/plex/servers");
-      if (servers.length) return onServers(servers);
-      setError("Your Plex account doesn't have any servers FrameTxt can see. You can enter the address by hand instead.");
+      if (gone.current) return;
+      if (servers.length) setServers(servers);
+      else setError("Your Plex account doesn't have any servers FrameTxt can see. You can use an address and token instead.");
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Sign-in failed.");
+      if (!gone.current) setError(message(e, "Sign-in failed."));
     }
     setReading(false);
   };
 
-  return (
-    <>
-      <StepHead n={2} title="Connect Plex">
-        Sign in with your Plex account and FrameTxt finds your server. It reads your TV libraries and, later, uploads the
-        episode thumbnails you approve.
-      </StepHead>
-      <div className="flex flex-col items-start gap-4">
-        <Button variant="primary" onClick={signIn} busy={waiting}>
-          {waiting ? "Waiting for Plex…" : "Sign in with Plex"}
-        </Button>
-        {waiting && authUrl && (
-          <p className="text-xs text-muted">
-            Plex sign-in didn't open?{" "}
-            <a className="text-text underline" href={authUrl} target="_blank" rel="noreferrer">
-              Open it here
-            </a>
-            .
-          </p>
-        )}
-      </div>
-      <div className="flex items-center justify-between border-t border-line pt-5">
-        <button className="text-sm text-muted hover:text-text" onClick={onBack}>
-          ← Choose another server
-        </button>
-        <button className="text-sm text-muted underline-offset-4 hover:text-text hover:underline" onClick={onManual}>
-          Enter the address and token by hand
-        </button>
-      </div>
-    </>
-  );
-}
-
-function ServerPick({
-  servers,
-  onConnected,
-  onManual,
-  setError,
-}: {
-  servers: PlexServerResource[];
-  onConnected: (libs: LibraryInfo[]) => Promise<void>;
-  onManual: () => void;
-  setError: (e: string | null) => void;
-}) {
-  const [busy, setBusy] = useState<string | null>(null);
-
   const connect = async (s: PlexServerResource) => {
     setBusy(s.machine_id);
+    setConnecting(true);
     setError(null);
     try {
       const r = await api.post<Connected>(`/api/plex/servers/${encodeURIComponent(s.machine_id)}/connect`);
-      await onConnected(r.libraries);
+      await onConnected?.(r.libraries);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't connect to that server.");
+      setError(message(e, "Couldn't connect to that server."));
     }
+    setConnecting(false);
     setBusy(null);
   };
 
-  return (
-    <>
-      <StepHead n={2} title="Pick your server">
-        These servers are on your Plex account. FrameTxt tries the local address first.
-      </StepHead>
-      <div className="flex flex-col gap-2">
-        {servers.map((s) => (
-          <div key={s.machine_id} className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5">
-            <div className="flex flex-1 flex-col gap-1">
-              <span className="text-sm font-semibold">{s.name}</span>
-              <span className="font-mono text-[11px] text-muted">
-                {s.owned ? "Your server" : "Shared with you"}
-                {s.version ? ` · ${s.version}` : ""} · {s.connections.filter((c) => !c.relay).length} addresses
-              </span>
-            </div>
-            <Button variant={servers.length === 1 ? "primary" : "secondary"} busy={busy === s.machine_id} disabled={!!busy} onClick={() => connect(s)}>
-              Connect
-            </Button>
-          </div>
-        ))}
-      </div>
-      <button className="self-start text-sm text-muted underline-offset-4 hover:text-text hover:underline" onClick={onManual}>
-        Enter the server address by hand instead
-      </button>
-    </>
+  const hand = (
+    <Button type="button" variant="ghost" disabled={!!busy} onClick={onByHand}>
+      Use an address and token
+    </Button>
   );
-}
-
-function ManualConnect({
-  onConnected,
-  onBack,
-  setError,
-}: {
-  onConnected: (libs: LibraryInfo[]) => Promise<void>;
-  onBack: () => void;
-  setError: (e: string | null) => void;
-}) {
-  const [url, setUrl] = useState("http://");
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.post<Connected>("/api/plex/manual", { base_url: url, token });
-      await onConnected(r.libraries);
-    } catch (err) {
-      setError(
-        err instanceof ApiError && err.kind === "unauthorized"
-          ? "Plex answered, but refused that token. Check it and try again."
-          : err instanceof ApiError
-            ? err.message
-            : "Couldn't connect.",
-      );
-    }
-    setBusy(false);
-  };
-
-  const field = "rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm text-text outline-none focus:border-accent";
+  if (servers)
+    return (
+      <>
+        <Block className="flex flex-col gap-0.5">
+          <span className="text-sm leading-5 font-semibold">Pick your server</span>
+          <span className="text-[13px] leading-[19px] text-muted">These are on your Plex account. FrameTxt tries the local address first.</span>
+        </Block>
+        {servers.map((s) => {
+          const addresses = s.connections.filter((c) => !c.relay).length;
+          return (
+            <Row
+              key={s.machine_id}
+              title={s.name}
+              note={`${s.owned ? "Your server" : "Shared with you"}${s.version ? ` · ${s.version}` : ""} · ${addresses} ${addresses === 1 ? "address" : "addresses"}`}
+            >
+              <Button type="button" variant={servers.length === 1 ? "primary" : "secondary"} busy={busy === s.machine_id} disabled={!!busy} onClick={() => connect(s)}>
+                Connect
+              </Button>
+            </Row>
+          );
+        })}
+        <Block className="py-2 [&>button]:-ml-3.5">{hand}</Block>
+      </>
+    );
   return (
-    <form onSubmit={submit} className="flex flex-col gap-6">
-      <StepHead n={2} title="Connect by address">
-        Use the address FrameTxt's container can reach, for example http://192.168.1.10:32400. Your Plex token is in Plex
-        Web: open any item's menu, Get Info, View XML, and copy the X-Plex-Token value from the address.
-      </StepHead>
-      <label className="flex flex-col gap-2">
-        <span className="text-xs text-muted">Server address</span>
-        <input className={field} value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
-      </label>
-      <label className="flex flex-col gap-2">
-        <span className="text-xs text-muted">Plex token</span>
-        <input className={field} type="password" value={token} onChange={(e) => setToken(e.target.value)} required autoComplete="off" />
-      </label>
-      <div className="flex items-center justify-between pt-1">
-        <button type="button" className="text-sm text-muted hover:text-text" onClick={onBack}>
-          ← Back
-        </button>
-        <Button variant="primary" type="submit" busy={busy}>
-          Connect
+    <Block className="flex flex-col gap-4 py-5">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm leading-5 font-semibold">Sign in with your Plex account</span>
+        <span className="text-[13px] leading-[19px] text-muted">FrameTxt finds your server by itself. It never sees your Plex password.</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="primary" onClick={signIn} busy={waiting} autoFocus={autoFocus}>
+          {waiting ? "Waiting for Plex…" : "Sign in with Plex"}
         </Button>
+        {hand}
       </div>
-    </form>
+      {waiting && plex.authUrl && (
+        <p className="text-[13px] leading-[19px] text-muted">
+          Plex sign-in didn't open?{" "}
+          <a className="text-text underline" href={plex.authUrl} target="_blank" rel="noreferrer">
+            Open it here
+          </a>
+          .
+        </p>
+      )}
+    </Block>
   );
 }
 
-function LibraryPick({
-  initial,
-  serverLabel,
-  onChangeServer,
-  onDone,
-  setError,
-}: {
-  initial: LibraryInfo[] | null;
-  serverLabel: string;
-  onChangeServer: () => void;
-  onDone: () => Promise<void>;
-  setError: (e: string | null) => void;
-}) {
+function LibraryStep({ initial, serverLabel, onChangeServer, onDone }: { initial: LibraryInfo[] | null; serverLabel: string; onChangeServer: () => void; onDone: () => Promise<void> }) {
+  const [error, setError] = useState<string | null>(null);
   const [libs, setLibs] = useState<LibraryInfo[] | null>(initial);
   const [chosen, setChosen] = useState<Set<number>>(new Set((initial ?? []).filter((l) => l.enabled).map((l) => l.id)));
   const [busy, setBusy] = useState(false);
@@ -524,21 +341,19 @@ function LibraryPick({
 
   return (
     <>
-      <StepHead n={3} title="Pick your TV libraries">
-        FrameTxt only reads the libraries you switch on. Movie libraries aren't listed: FrameTxt works on episode
-        thumbnails.
-      </StepHead>
-      {!libs ? (
-        <div className="flex items-center gap-3 text-sm text-muted">
-          <Spinner /> Reading libraries from {serverLabel}…
-        </div>
-      ) : libs.length === 0 ? (
-        <p className="text-sm text-muted">This server has no TV libraries.</p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {libs.map((lib) => (
-            <div key={lib.id} className="flex items-center gap-4 rounded-lg border border-line px-4 py-3.5">
-              <span className="flex-1 text-sm font-medium">{lib.title}</span>
+      <StepHead title="Pick your TV libraries">FrameTxt only reads the ones you turn on. Movies aren't listed: it works on episode thumbnails.</StepHead>
+      <SetupSection>
+        {!libs ? (
+          !error && (
+            <Block className="flex items-center gap-3 text-sm text-muted">
+              <Spinner /> Reading libraries from {serverLabel}…
+            </Block>
+          )
+        ) : libs.length === 0 ? (
+          <Block className="text-sm text-muted">This server has no TV libraries.</Block>
+        ) : (
+          libs.map((lib) => (
+            <Row key={lib.id} title={lib.title}>
               <Toggle
                 label={`Include ${lib.title}`}
                 checked={chosen.has(lib.id)}
@@ -549,19 +364,51 @@ function LibraryPick({
                   setChosen(next);
                 }}
               />
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="flex items-center justify-between pt-1">
-        <button className="text-sm text-muted hover:text-text" onClick={onChangeServer}>
-          ← Use a different server
-        </button>
-        <Button variant="primary" onClick={start} busy={busy} disabled={!chosen.size}>
-          Start sync and continue
+            </Row>
+          ))
+        )}
+        <Problem text={error} />
+      </SetupSection>
+      <SetupFooter back="Use another server" onBack={onChangeServer} busy={busy}>
+        <Button type="button" variant="primary" onClick={start} busy={busy} disabled={!chosen.size}>
+          Start the sync and continue
         </Button>
-      </div>
+      </SetupFooter>
     </>
+  );
+}
+
+/** The model that's already there, when setup is opened again, or a form for the first one. */
+function AiStep({ nav }: { nav: SetupNav }) {
+  const [model, setModel] = useState<AIModel | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => {
+    setError(null);
+    api.get<{ models: AIModel[] }>("/api/ai-models").then(
+      (r) => setModel(r.models.find((m) => m.is_default) ?? r.models[0] ?? null),
+      (e) => setError(message(e, "Couldn't load your AI models.")),
+    );
+  };
+  useEffect(load, []);
+  if (model === null) return <AiModelForm setup={nav} />;
+  return (
+    <OptionalStep nav={nav} unsaved={!model} ready={false} busy={false} onSave={() => undefined}>
+      {model ? (
+        <Row title={model.name} note={model.supports_vision ? "Saved. You can change it, or add another, in Settings." : "Saved, but it couldn't read the test image, so FrameTxt won't use it. You can change it in Settings."}>
+          <Dot tone={model.supports_vision ? "bg-approved" : "bg-stale"} />
+        </Row>
+      ) : error ? (
+        <Row title={<span role="alert">{error}</span>}>
+          <Button type="button" onClick={load}>
+            Try again
+          </Button>
+        </Row>
+      ) : (
+        <Block>
+          <Spinner className="text-muted" />
+        </Block>
+      )}
+    </OptionalStep>
   );
 }
 
@@ -599,14 +446,12 @@ function AccountStep({ onMade }: { onMade: () => void }) {
 
   const colour = s.score <= 1 ? "bg-failed" : s.score === 2 ? "bg-stale" : "bg-approved";
   const text = s.score <= 1 ? "text-failed" : s.score === 2 ? "text-stale" : "text-approved";
+  const under = (children: ReactNode) => <span className="flex items-center gap-3 text-xs leading-[18px]">{children}</span>;
   return (
     <form onSubmit={submit} className="flex flex-col gap-6">
-      <StepHead n={1} title="Make your account">
-        You'll sign in with this to use FrameTxt. It stays on this server; nothing is sent anywhere.
-      </StepHead>
-      <div className="flex flex-col gap-4">
-        <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="setup-user">
-          Username
+      <StepHead title="Make your account">You'll sign in with this to use FrameTxt. It stays on this server.</StepHead>
+      <SetupSection>
+        <FieldRow label="Username" htmlFor="setup-user">
           <input
             id="setup-user"
             value={username}
@@ -615,46 +460,42 @@ function AccountStep({ onMade }: { onMade: () => void }) {
             autoCapitalize="none"
             spellCheck={false}
             autoFocus
-            className={inputClass}
+            className={input}
           />
-        </label>
-        <div className="flex flex-col gap-2 text-xs text-muted">
-          <label htmlFor="setup-password">Password</label>
+        </FieldRow>
+        <FieldRow label="Password" htmlFor="setup-password">
           <PasswordInput id="setup-password" value={password} onChange={setPassword} autoComplete="new-password" />
-          {password && (
-            <div className="flex items-center gap-2.5" aria-live="polite">
-              <div className="flex flex-1 gap-1">
-                {[1, 2, 3, 4].map((i) => (
-                  <span key={i} className={cx("h-1 flex-1 rounded-full", i <= s.score ? colour : "bg-line")} />
-                ))}
-              </div>
-              <span className={cx("text-xs", text)}>{s.label}</span>
-            </div>
-          )}
-        </div>
-        <div className="flex flex-col gap-2 text-xs text-muted">
-          <label htmlFor="setup-again">Password again</label>
+          <div aria-live="polite">
+            {under(
+              password ? (
+                <>
+                  <span className="flex flex-1 gap-1" aria-hidden>
+                    {[1, 2, 3, 4].map((i) => (
+                      <span key={i} className={cx("h-1 flex-1 rounded-full", i <= s.score ? colour : "bg-raised")} />
+                    ))}
+                  </span>
+                  <span className={text}>{s.label}</span>
+                </>
+              ) : (
+                <span className="text-muted">At least 10 characters.</span>
+              ),
+            )}
+          </div>
+        </FieldRow>
+        <FieldRow label="Password again" htmlFor="setup-again">
           <PasswordInput id="setup-again" value={again} onChange={setAgain} autoComplete="new-password" invalid={again.length > 0 && !matches} />
-          {again && <span className={cx("text-xs", matches ? "text-approved" : "text-failed")}>{matches ? "✓ Matches" : "Doesn't match yet"}</span>}
-        </div>
-      </div>
-      <p className="flex gap-3 rounded-lg border border-line bg-raised/70 px-4 py-3.5 text-xs leading-[18px] text-muted">
-        <span className="font-mono text-accent">i</span>
-        <span>
-          At least 10 characters. There's no email reset: if you forget it, run{" "}
-          <code className="font-mono text-text">{RESET_COMMAND}</code> in the container.
-        </span>
-      </p>
-      {error && (
-        <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-4 py-3 text-sm text-text">
-          {error}
-        </p>
-      )}
-      <div className="flex justify-end">
+          <div aria-live="polite">{again && under(<span className={matches ? "text-approved" : "text-failed"}>{matches ? "Matches" : "Doesn't match yet"}</span>)}</div>
+        </FieldRow>
+        <Block className="text-[13px] leading-[19px] text-muted">
+          There's no email reset. If you forget it, run <code className="font-mono text-text">{RESET_COMMAND}</code> in the container.
+        </Block>
+        <Problem text={error} />
+      </SetupSection>
+      <SetupFooter>
         <Button type="submit" variant="primary" busy={busy} disabled={!ready}>
           Make account and continue
         </Button>
-      </div>
+      </SetupFooter>
     </form>
   );
 }

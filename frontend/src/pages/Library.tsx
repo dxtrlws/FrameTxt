@@ -609,7 +609,7 @@ function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?
     >
       <div
         className={cx(
-          "relative aspect-[2/3] overflow-hidden rounded-lg bg-raised transition",
+          "@container relative aspect-[2/3] overflow-hidden rounded-lg bg-raised transition",
           picked ? "ring-2 ring-text" : "ring-text/0 group-hover:ring-2 group-hover:ring-text",
           show.skipped && !picked && "opacity-40 group-hover:opacity-100",
           picking && !picked && "opacity-80",
@@ -642,7 +642,7 @@ function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?
         ) : (
           t.toReview > 0 && (
             <StatusTag dot="bg-review" className="top-2 right-2">
-              {fmt(t.toReview)} to review
+              {fmt(t.toReview)} <span className="@max-[110px]:sr-only">to review</span>
             </StatusTag>
           )
         )}

@@ -31,11 +31,8 @@
   /* Labels on a picture: the same in both themes, like the cards. */
   --color-label: #121214;
   --color-on-label: #f2f2f3;
-  /* The picked button in a row of choices. */
-  --color-picked: #2a2a2e;
   /* Overridden on a show's page with the colour read off its poster. */
   --color-poster: #f2f2f3;
-  --color-on-poster: #121214;
 
   /* The names shadcn/ui's components use. Two of its names already mean something else here, so in a component copied
      from shadcn write bg-raised for its bg-muted, and bg-hover for its bg-accent. */
@@ -97,7 +94,6 @@
   --color-gold: #a87a12;
   --color-artist: #6f55d0;
   --color-poster: #17171a;
-  --color-on-poster: #ffffff;
   --color-soft: #3f3f46;
   --color-dim: #52525b;
   --color-hover: #e2e2e5;
@@ -105,7 +101,6 @@
   --color-edge-strong: #a1a1aa;
   --color-failed-soft: #b42318;
   --color-stale-soft: #8a4f0f;
-  --color-picked: #ffffff;
   --color-popover: #ffffff;
 }
 

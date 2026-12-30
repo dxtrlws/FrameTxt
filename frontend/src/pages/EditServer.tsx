@@ -459,7 +459,7 @@ function SignInFields({
             />
           </FieldRow>
           <FieldRow bare label={`${server.label} password`} htmlFor={`${id}-pass`}>
-            <PasswordInput className={monoInput} id={`${id}-pass`} value={password} onChange={(v) => typed(username, v)} autoComplete="off" />
+            <PasswordInput id={`${id}-pass`} value={password} onChange={(v) => typed(username, v)} autoComplete="off" />
             <span className="text-xs text-muted">FrameTxt keeps only the sign-in {server.label} gives back.</span>
           </FieldRow>
         </>

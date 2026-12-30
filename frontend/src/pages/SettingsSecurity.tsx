@@ -164,13 +164,13 @@ function AccountSection({
       {open && (
         <form onSubmit={save}>
           <FieldRow label="Current password" htmlFor="pw-current">
-            <PasswordInput className={monoInput} id="pw-current" value={current} onChange={setCurrent} autoComplete="current-password" autoFocus />
+            <PasswordInput id="pw-current" value={current} onChange={setCurrent} autoComplete="current-password" autoFocus />
           </FieldRow>
           <FieldRow label="New password" htmlFor="pw-new" hint="At least 10 characters. Every other browser is signed out.">
-            <PasswordInput className={monoInput} id="pw-new" value={next} onChange={setNext} autoComplete="new-password" />
+            <PasswordInput id="pw-new" value={next} onChange={setNext} autoComplete="new-password" />
           </FieldRow>
           <FieldRow label="New one again" htmlFor="pw-again">
-            <PasswordInput className={monoInput} id="pw-again" value={again} onChange={setAgain} autoComplete="new-password" invalid={again.length > 0 && again !== next} />
+            <PasswordInput id="pw-again" value={again} onChange={setAgain} autoComplete="new-password" invalid={again.length > 0 && again !== next} />
           </FieldRow>
           <Problem text={error} />
           <Block className="flex justify-end gap-2">

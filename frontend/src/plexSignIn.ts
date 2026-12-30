@@ -35,7 +35,7 @@ export function usePlexSignIn(setError: (e: string | null) => void) {
       if (!cancelled.current) setError("The Plex sign-in timed out. Try again.");
     } catch (e) {
       popup?.close();
-      setError(e instanceof ApiError ? e.message : "Sign-in failed.");
+      if (!cancelled.current) setError(e instanceof ApiError ? e.message : "Sign-in failed.");
     }
     setWaiting(false);
     return false;

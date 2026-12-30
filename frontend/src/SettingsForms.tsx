@@ -1,17 +1,21 @@
-// Forms shared by the setup wizard and the Settings pages: TMDB key, AI model, media folder. The TMDB key and the media
-// folder are rows for a section (pages/SettingsParts.tsx).
-import { useEffect, useId, useState, type FormEvent } from "react";
+// Forms shared by first-time setup and the Settings pages: TMDB key, AI model, media folder. The TMDB key and the media
+// folder are rows for a section (pages/SettingsParts.tsx). With `setup` a form is a whole step there: its rows in a box,
+// and the step's buttons, which save it, underneath. The step is the form then, so there's none inside it.
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, FRAMETXT_HEADER, type AIModel, type MediaSettings, type ModelTest } from "./api";
 import { Select } from "./components/ui/select";
 import { Button, cx, Spinner, Toggle } from "./ui";
 import { server } from "./server";
 import { Block, ChoiceBox, Dot, FieldRow, monoInput, Problem, Row, Shown, State, textButton, Choices } from "./pages/SettingsParts";
+import { OptionalStep, type SetupNav } from "./pages/SetupParts";
+
+const formIn = (setup: SetupNav | undefined) => (setup ? "div" : "form");
 
 // -- TMDB ------------------------------------------------------------------------------
 
 type TmdbKey = { configured: boolean; key: string | null };
 
-export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
+export function TmdbForm({ onSaved, setup }: { onSaved?: () => void; setup?: SetupNav }) {
   const id = useId();
   const [state, setState] = useState<TmdbKey | null>(null);
   const [replacing, setReplacing] = useState(false);
@@ -29,14 +33,16 @@ export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
     setError(null);
   };
 
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
+  const ready = key.trim().length >= 10;
+  const save = async () => {
+    if (busy || !ready) return;
     setBusy(true);
     setError(null);
     try {
       setState(await api.put("/api/settings/tmdb", { key }));
       close();
       onSaved?.();
+      setup?.onNext();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't save the key.");
     }
@@ -50,13 +56,22 @@ export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
     onSaved?.();
   };
 
+  const Form = formIn(setup);
+  const step = (rows: ReactNode) =>
+    setup ? (
+      <OptionalStep nav={setup} unsaved={!state?.configured || replacing} ready={ready} busy={busy} onSave={save}>
+        {rows}
+      </OptionalStep>
+    ) : (
+      rows
+    );
   if (!state)
-    return (
+    return step(
       <Block>
         <Spinner className="text-muted" />
-      </Block>
+      </Block>,
     );
-  return (
+  return step(
     <>
       {state.configured && !replacing ? (
         <FieldRow label="Key">
@@ -76,7 +91,12 @@ export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
           </div>
         </FieldRow>
       ) : (
-        <form onSubmit={save}>
+        <Form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
           <FieldRow
             label={replacing ? "New key" : "Key"}
             htmlFor={id}
@@ -92,9 +112,11 @@ export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
           >
             <div className="flex flex-wrap items-center gap-2">
               <input id={id} className={cx(monoInput, "flex-1 basis-48")} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="Paste it here" autoFocus={replacing} />
-              <Button busy={busy} disabled={key.trim().length < 10}>
-                Check and save
-              </Button>
+              {!setup && (
+                <Button busy={busy} disabled={!ready}>
+                  Check and save
+                </Button>
+              )}
               {replacing && (
                 <Button type="button" variant="ghost" onClick={close} disabled={busy}>
                   Cancel
@@ -102,10 +124,10 @@ export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
               )}
             </div>
           </FieldRow>
-        </form>
+        </Form>
       )}
       <Problem text={error} />
-    </>
+    </>,
   );
 }
 
@@ -179,12 +201,12 @@ export function AiModelForm({
   onSaved,
   onCancel,
   editing,
-  primary = true,
+  setup,
 }: {
   onSaved?: (m: AIModel, test: ModelTest) => void;
   onCancel?: () => void;
   editing?: AIModel;
-  primary?: boolean;
+  setup?: SetupNav;
 }) {
   const id = useId();
   const [provider, setProvider] = useState<ProviderChoice>(editing ? providerChoice(editing) : "local");
@@ -197,26 +219,31 @@ export function AiModelForm({
   const [test, setTest] = useState<ModelTest | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const listing = useRef(0);
+  const [kept, setKept] = useState<AIModel | null>(null); // saved, but its test failed: trying again changes that one
 
-  const sameProvider = !!editing && provider === providerChoice(editing);
+  const change = editing ?? kept; // the saved one this is about
+  const sameProvider = !!change && provider === providerChoice(change);
   const body = () => ({
     provider: apiProvider(provider),
-    base_url: provider === "local" ? baseUrl : sameProvider ? editing.base_url : null,
+    base_url: provider === "local" ? baseUrl : sameProvider ? change.base_url : null,
     api_key: apiKey || null,
     model,
-    model_id: editing?.id ?? null,
+    model_id: change?.id ?? null, // whose saved key a blank one stands for
   });
 
   // When changing a saved model, its key is reused if the field is left blank (only at the same address).
   const tidy = (url: string | null) => (url ?? "").trim().replace(/\/+$/, "");
-  const keepsKey = !!editing?.api_key && sameProvider && (provider !== "local" || tidy(baseUrl) === tidy(editing.base_url));
-  const keepsHint = keepsKey ? `Saved key ${editing?.api_key ?? ""} (leave blank to keep it)` : undefined;
+  const keepsKey = !!change?.api_key && sameProvider && (provider !== "local" || tidy(baseUrl) === tidy(change.base_url));
+  const keepsHint = keepsKey ? `Saved key ${change?.api_key ?? ""} (leave blank to keep it)` : undefined;
   const ready = provider === "local" ? baseUrl.length > 8 : apiKey.length > 8 || keepsKey;
 
   const loadModels = async () => {
     if (!ready) return;
+    const mine = ++listing.current;
     setLoadingModels(true);
     const r = await api.post<{ models: string[]; error?: string }>("/api/ai-models/available", body()).catch(() => ({ models: [], error: "Couldn't list models" }));
+    if (listing.current !== mine) return; // for another provider
     setAvailable(r.models);
     setTyping(false);
     if (r.error) setError(`Couldn't list models: ${r.error}`);
@@ -235,18 +262,29 @@ export function AiModelForm({
     setBusy(null);
   };
 
+  const savable = ready && !!model && !busy;
   const save = async () => {
+    if (!savable) return;
     setBusy("save");
     setError(null);
     try {
-      const r = editing
-        ? await api.put<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${editing.id}`, { ...body(), name: "" })
+      const r = change
+        ? await api.put<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${change.id}`, { ...body(), name: "" })
         : await api.post<{ model: AIModel; test: ModelTest }>("/api/ai-models", { ...body(), name: "", make_default: true });
       setTest(r.test);
-      if (r.test.reads_images) onSaved?.(r.model, r.test);
-      else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it.");
+      if (!editing) {
+        setKept(r.model);
+        if (provider === "local" && r.model.base_url) setBaseUrl(r.model.base_url); // as it was saved, or its key looks like another address's
+        if (!r.model.is_default) await api.post(`/api/ai-models/${r.model.id}/default`); // another was made the default meanwhile
+      }
+      if (r.test.reads_images) {
+        onSaved?.(r.model, r.test);
+        setup?.onNext();
+      } else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it.");
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+      const gone = !editing && kept && e instanceof ApiError && e.status === 404;
+      if (gone) setKept(null);
+      setError(gone ? "This model was removed meanwhile. Save again to add it." : e instanceof ApiError ? e.message : "Couldn't save.");
     }
     setBusy(null);
   };
@@ -254,9 +292,14 @@ export function AiModelForm({
   const names = available.map((m) => ({ value: m, label: m }));
   if (!available.includes(model)) names.unshift({ value: model, label: model || "Pick a model" });
 
-  return (
-    <div className="flex flex-col gap-4">
-      <FieldRow bare label="Provider">
+  const testButton = (
+    <Button type="button" onClick={runTest} busy={busy === "test"} disabled={!savable}>
+      Test
+    </Button>
+  );
+  const rows = (
+    <>
+      <FieldRow bare={!setup} label="Provider">
         <Choices label="Provider" className="grid grid-cols-2 gap-2 @lg:grid-cols-4">
           {PROVIDERS.map((p) => (
             <ChoiceBox
@@ -267,7 +310,10 @@ export function AiModelForm({
                 setProvider(p.id);
                 setApiKey(""); // it's for the other one
                 setAvailable([]);
+                listing.current++;
+                setLoadingModels(false);
                 setTest(null);
+                setError(null);
               }}
             >
               {p.sub}
@@ -277,11 +323,11 @@ export function AiModelForm({
       </FieldRow>
 
       {provider === "local" && (
-        <FieldRow bare label="Server address" htmlFor={`${id}-url`} hint="Ollama is usually :11434, LM Studio :1234. Use an address the container can reach.">
+        <FieldRow bare={!setup} label="Server address" htmlFor={`${id}-url`} hint="Ollama is usually :11434, LM Studio :1234. Use an address the container can reach.">
           <input id={`${id}-url`} className={monoInput} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} onBlur={loadModels} placeholder="http://192.168.1.20:11434" spellCheck={false} />
         </FieldRow>
       )}
-      <FieldRow bare label="API key" htmlFor={`${id}-key`} hint={provider === "local" ? "Only if your server needs one." : undefined}>
+      <FieldRow bare={!setup} label="API key" htmlFor={`${id}-key`} hint={provider === "local" ? "Only if your server needs one." : undefined}>
         <input
           id={`${id}-key`}
           className={monoInput}
@@ -290,10 +336,10 @@ export function AiModelForm({
           onChange={(e) => setApiKey(e.target.value)}
           onBlur={loadModels}
           autoComplete="off"
-          placeholder={keepsHint ?? (provider === "local" && editing?.api_key && sameProvider ? "Type the key again for this address" : undefined)}
+          placeholder={keepsHint ?? (provider === "local" && change?.api_key && sameProvider ? "Type the key again for this address" : undefined)}
         />
       </FieldRow>
-      <FieldRow bare label="Model" htmlFor={available.length > 0 && !typing ? undefined : `${id}-model`} hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
+      <FieldRow bare={!setup} label="Model" htmlFor={available.length > 0 && !typing ? undefined : `${id}-model`} hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
         <div className="flex gap-2">
           {available.length > 0 && !typing ? (
             <Select label="Model" value={model} options={[...names, { value: TYPE_IT, label: "Type a name…" }]} onChange={(m) => (m === TYPE_IT ? setTyping(true) : setModel(m))} className="min-w-0 flex-1" />
@@ -303,26 +349,47 @@ export function AiModelForm({
           <Button type="button" onClick={loadModels} disabled={!ready} busy={loadingModels}>
             List
           </Button>
+          {setup && testButton}
         </div>
       </FieldRow>
 
-      {test && <TestResult test={test} />}
-      {error && (
-        <p role="alert" className="text-sm text-failed">
-          {error}
-        </p>
+      {setup ? (
+        test && (
+          <Block>
+            <TestResult test={test} />
+          </Block>
+        )
+      ) : (
+        test && <TestResult test={test} />
       )}
-
+      {setup ? (
+        <Problem text={error} />
+      ) : (
+        error && (
+          <p role="alert" className="text-sm text-failed">
+            {error}
+          </p>
+        )
+      )}
+    </>
+  );
+  if (setup)
+    return (
+      <OptionalStep nav={setup} unsaved ready={savable} busy={busy === "save"} onSave={save}>
+        {rows}
+      </OptionalStep>
+    );
+  return (
+    <div className="flex flex-col gap-4">
+      {rows}
       <div className="flex flex-wrap justify-end gap-2">
         {onCancel && (
           <Button type="button" variant="ghost" onClick={onCancel} disabled={!!busy}>
             Cancel
           </Button>
         )}
-        <Button type="button" onClick={runTest} busy={busy === "test"} disabled={!ready || !model || !!busy}>
-          Test
-        </Button>
-        <Button type="button" variant={primary ? "primary" : "secondary"} onClick={save} busy={busy === "save"} disabled={!ready || !model || !!busy}>
+        {testButton}
+        <Button type="button" variant="primary" onClick={save} busy={busy === "save"} disabled={!savable}>
           {editing ? "Save changes" : "Save as default"}
         </Button>
       </div>
@@ -332,7 +399,7 @@ export function AiModelForm({
 
 // -- media folder ----------------------------------------------------------------------
 
-export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: number }) {
+export function MediaForm({ onSaved, rev = 0, setup }: { onSaved?: () => void; rev?: number; setup?: SetupNav }) {
   const id = useId();
   const [m, setM] = useState<MediaSettings | null>(null);
   const [prefix, setPrefix] = useState("");
@@ -367,28 +434,48 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
     setBusy(null);
   };
 
+  /** The folder, or only the toggle (`frames`): a folder that's being typed stays as it is, unsaved. */
   const save = async (frames?: boolean) => {
+    if (busy || !m) return;
     setBusy("save");
     setError(null);
     try {
-      apply(await api.put<MediaSettings>("/api/settings/media", { plex_prefix: prefix || null, frames: frames ?? m?.frames ?? true }));
+      const folder = frames === undefined;
+      const now = await api.put<MediaSettings>("/api/settings/media", { plex_prefix: folder ? prefix || null : m.plex_prefix, frames: frames ?? m.frames });
+      if (folder) apply(now);
+      else setM(now);
       onSaved?.();
+      if (setup && folder) {
+        if (now.mounted && now.sample.plex_path && !now.sample.found) setError("Saved, but the video file above isn't there. Try another folder, or finish and change it later in Settings.");
+        else setup.onNext();
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save.");
     }
     setBusy(null);
   };
 
-  if (!m)
-    return error ? (
-      <Problem text={error} />
+  const Form = formIn(setup);
+  const step = (rows: ReactNode) =>
+    setup ? (
+      <OptionalStep nav={setup} unsaved={!!m && prefix !== (m.plex_prefix ?? "")} ready busy={!!busy} onSave={() => void save()}>
+        {rows}
+      </OptionalStep>
     ) : (
-      <Block>
-        <Spinner className="text-muted" />
-      </Block>
+      rows
+    );
+  if (!m)
+    return step(
+      error ? (
+        <Problem text={error} />
+      ) : (
+        <Block>
+          <Spinner className="text-muted" />
+        </Block>
+      ),
     );
   const them = server().label;
-  return (
+  return step(
     <>
       <State tone={m.mounted ? "bg-approved" : "bg-stale"}>
         {m.mounted ? (
@@ -400,21 +487,23 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
           </>
         )}
       </State>
-      <form
-        onSubmit={(e) => {
+      <Form
+        onSubmit={(e: FormEvent) => {
           e.preventDefault();
           void save();
         }}
       >
-        <FieldRow label={`Folder in ${them}`} htmlFor={id} hint={`This part of each ${them} file path is swapped for ${m.media_root}.`}>
+        <FieldRow label={`Folder in ${them}`} htmlFor={id} hint={`This part of each ${them} file path is swapped for ${m.media_root}.${setup ? " Detect works once the first sync has read a few episodes." : ""}`}>
           <div className="flex flex-wrap items-center gap-2">
             <input id={id} className={cx(monoInput, "flex-1 basis-48")} value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="/data/tv  or  D:\Media\TV" spellCheck={false} />
             <Button type="button" onClick={detect} busy={busy === "detect"} disabled={!m.mounted || !!busy}>
               Detect
             </Button>
-            <Button busy={busy === "save"} disabled={!!busy}>
-              Save
-            </Button>
+            {!setup && (
+              <Button busy={busy === "save"} disabled={!!busy}>
+                Save
+              </Button>
+            )}
           </div>
           {m.sample.plex_path && (
             <div className="flex flex-col gap-1 rounded-lg bg-ground/60 px-3 py-2.5 font-mono text-xs leading-[18px] break-all text-muted">
@@ -427,7 +516,7 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
             </div>
           )}
         </FieldRow>
-      </form>
+      </Form>
       <Problem text={error} />
       {m.mounted && m.libraries.length > 0 && (
         <Block className="flex flex-col gap-3">
@@ -470,6 +559,6 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
       >
         <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
       </Row>
-    </>
+    </>,
   );
 }

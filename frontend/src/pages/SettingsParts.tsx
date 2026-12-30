@@ -3,6 +3,7 @@
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError } from "../api";
 import { NumberTicker } from "../components/magicui/number-ticker";
+import { cn } from "../lib/utils";
 import { cx } from "../ui";
 
 /** A field to type in. */
@@ -36,7 +37,7 @@ const rowClass = "border-t border-line px-4 py-3.5 @lg:px-5";
 
 /** Anything in a section that isn't a setting with its control beside it. */
 export function Block({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx(rowClass, className)}>{children}</div>;
+  return <div className={cn(rowClass, className)}>{children}</div>;
 }
 
 /** What a setting does, and its control. The control goes under the words when there's no room beside them. */

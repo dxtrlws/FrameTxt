@@ -1,6 +1,6 @@
 // Small, pure edits to a layer document for the editor (the server checks the rules on save).
 
-import type { CardDoc, Layer, ScrimLayer, TextLayer } from "./doc";
+import type { CardDoc, ScrimLayer, TextLayer } from "./doc";
 import type { Rect } from "./render";
 
 export const MARGIN = 0.05;
@@ -104,13 +104,6 @@ export function scrimOf(doc: CardDoc): ScrimLayer | undefined {
 
 export function textLayer(doc: CardDoc, id: "title" | "label"): TextLayer | undefined {
   return doc.layers.find((l): l is TextLayer => l.type === "text" && l.id === id);
-}
-
-export function updateLayer<T extends Layer>(doc: CardDoc, pick: (l: Layer) => l is T, change: (l: T) => void): CardDoc {
-  const out = clone(doc);
-  const layer = out.layers.find(pick);
-  if (layer) change(layer);
-  return out;
 }
 
 export function sameDoc(a: CardDoc | null, b: CardDoc | null): boolean {

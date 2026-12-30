@@ -1,18 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type AddingServer, type ServerLibrary } from "../api";
 import { ServerLogo } from "../ServerLogo";
-import { Button, cx } from "../ui";
-import { FieldRow, monoInput, Problem } from "./SettingsParts";
+import { Button } from "../ui";
+import { JellyfinConnect, PlexAddress, ServerKinds, type AnyServer } from "./ConnectServer";
 import { LibraryMapping, type Mapping } from "./EditServer";
-import { JellyfinConnect, type ServerKind } from "./SetupJellyfin";
-
-type AddKind = ServerKind | "plex";
-const KINDS: { kind: AddKind; label: string }[] = [
-  { kind: "plex", label: "Plex" },
-  { kind: "jellyfin", label: "Jellyfin" },
-  { kind: "emby", label: "Emby" },
-  { kind: "tofa", label: "Tofa" },
-];
+import { Problem } from "./SettingsParts";
 
 const drop = (server: AddingServer) => api.del(`/api/servers/adding/${server.adding}`).catch(() => undefined);
 
@@ -29,11 +21,12 @@ export function AddServer({
   onAdded: () => Promise<void>;
   onClose: () => void;
 }) {
-  const [kind, setKind] = useState<AddKind | null>(null);
+  const [kind, setKind] = useState<AnyServer | null>(null);
   const [found, setFound] = useState<AddingServer | null>(null);
   const [chosen, setChosen] = useState<Record<number, Mapping>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   // Signed in to and not added: dropped when this closes, also by going to another page.
   const waiting = useRef<AddingServer | null>(null);
   const closed = useRef(false);
@@ -114,40 +107,29 @@ export function AddServer({
       </section>
     );
 
+  const going = { onHeld: signedIn, setError, connecting, setConnecting };
   return (
-    <section aria-label="Add a server" className="flex flex-col gap-4 rounded-xl bg-surface px-4 py-4 @lg:px-5">
-      <Heading step={1} />
-      <div className="grid grid-cols-2 gap-2 @xl:grid-cols-4">
-        {KINDS.map((k) => (
-          <button
-            key={k.kind}
-            type="button"
-            aria-pressed={kind === k.kind}
-            onClick={() => {
-              setError(null);
-              setKind(k.kind);
-            }}
-            className={cx(
-              "flex items-center gap-3 rounded-lg border p-2.5 text-left text-sm font-semibold",
-              kind === k.kind ? "border-text bg-raised" : "border-edge hover:bg-raised/50",
-            )}
-          >
-            <ServerLogo kind={k.kind} small />
-            {k.label}
-          </button>
-        ))}
+    <section aria-label="Add a server" className="rounded-xl bg-surface">
+      <div className="flex flex-col gap-4 px-4 py-4 @lg:px-5">
+        <Heading step={1} />
+        <ServerKinds
+          kind={kind}
+          disabled={connecting}
+          onPick={(k) => {
+            setError(null);
+            setKind(k);
+          }}
+        />
+        {!kind && <p className="text-[13px] leading-[18px] text-muted">It gets every card you send to {mainLabel}.</p>}
       </div>
-      {!kind && <p className="text-[13px] leading-[18px] text-muted">It gets every card you send to {mainLabel}.</p>}
-      {kind === "plex" && <PlexToken onSignedIn={signedIn} setError={setError} />}
-      {kind && kind !== "plex" && <JellyfinConnect key={kind} kind={kind} onHeld={signedIn} setError={setError} />}
-      {error && (
-        <p role="alert" className="text-sm text-failed">
-          {error}
-        </p>
-      )}
-      <Button type="button" className="self-end" onClick={onClose}>
-        Cancel
-      </Button>
+      {kind === "plex" && <PlexAddress {...going} />}
+      {kind && kind !== "plex" && <JellyfinConnect key={kind} kind={kind} {...going} />}
+      <Problem text={error} />
+      <div className="flex justify-end border-t border-line px-4 py-3.5 @lg:px-5">
+        <Button type="button" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
     </section>
   );
 }
@@ -158,46 +140,5 @@ function Heading({ step }: { step: number }) {
       <h2 className="text-base leading-[22px] font-semibold">Add a server</h2>
       <span className="text-[13px] text-muted">Step {step} of 2</span>
     </div>
-  );
-}
-
-function PlexToken({ onSignedIn, setError }: { onSignedIn: (server: AddingServer) => Promise<void>; setError: (e: string | null) => void }) {
-  const [url, setUrl] = useState("http://");
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await onSignedIn(await api.post<AddingServer>("/api/plex/manual", { base_url: url, token: token.trim(), extra: true }));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't connect.");
-    }
-    setBusy(false);
-  };
-
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <FieldRow bare label="Plex address" htmlFor="extra-plex-url">
-        <input
-          id="extra-plex-url"
-          className={monoInput}
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="http://192.168.1.30:32400"
-          spellCheck={false}
-          autoCapitalize="none"
-          required
-        />
-      </FieldRow>
-      <FieldRow bare label="Plex token" htmlFor="extra-plex-token" hint="The token of an account that owns the server. FrameTxt keeps it encrypted.">
-        <input id="extra-plex-token" type="password" className={monoInput} value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" spellCheck={false} required />
-      </FieldRow>
-      <Button type="submit" variant="primary" className="self-start" busy={busy} disabled={token.trim().length < 4}>
-        Connect
-      </Button>
-    </form>
   );
 }

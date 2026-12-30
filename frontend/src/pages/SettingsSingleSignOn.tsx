@@ -375,7 +375,7 @@ export function SingleSignOnSetup() {
                 <input id="sso-client" value={form.client_id} onChange={(e) => set("client_id")(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} className={monoInput} />
               </FieldRow>
               <FieldRow bare htmlFor="sso-secret" label="Client secret" hint={sso.has_secret ? "Saved. Leave it empty to keep it." : undefined}>
-                <PasswordInput className={monoInput} id="sso-secret" value={form.client_secret} onChange={set("client_secret")} autoComplete="off" />
+                <PasswordInput id="sso-secret" value={form.client_secret} onChange={set("client_secret")} autoComplete="off" />
               </FieldRow>
             <div className="flex items-center justify-between gap-4">
               <div role="status" className="flex min-w-0 flex-col gap-1 text-[13px]">
@@ -411,7 +411,7 @@ export function SingleSignOnSetup() {
               </p>
             )}
                           <FieldRow bare htmlFor="sso-password" label="Your FrameTxt password">
-                <PasswordInput className={monoInput} id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />
+                <PasswordInput id="sso-password" value={form.password} onChange={set("password")} autoComplete="current-password" />
               </FieldRow>
               <Button type="submit" variant="primary" className="self-end" busy={busy === "connect"} disabled={!!busy || !ready}>
                 {goesThere ? "Save and continue there" : staysLinked ? "Save" : "Save and connect"}
