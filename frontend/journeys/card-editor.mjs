@@ -179,9 +179,13 @@ export default async function cardEditor(t) {
 
   await expect(button("Undo")).toBeDisabled();
   await expect(button("Redo")).toBeDisabled();
-  await button("Back from Versions").click();
 
-  // Back puts the keyboard on the row it came from.
+  // Back puts the keyboard on the row it came from, at once: any later and it's taken from what was pressed next.
+  const focused = await button("Back from Versions").evaluate((back) => {
+    back.click();
+    return document.activeElement?.getAttribute("data-row");
+  });
+  expect(focused).toBe("versions");
   await page.getByRole("button", { name: /^Export/ }).press("Enter");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: /^Export/ })).toBeFocused();

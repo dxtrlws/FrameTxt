@@ -4,6 +4,7 @@
 
 import { Check, ChevronLeft, ChevronRight, Columns2, Ellipsis, Keyboard, LayoutGrid, Redo2, RotateCcw, Ruler, Send, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   aiCostText,
   api,
@@ -889,8 +890,8 @@ export function CardWorkspace({ cardId, strip, stripTitle, seasons, review = fal
   /** Out of a deeper setting, with the keyboard back on the row that opened it. */
   const goBack = () => {
     const row = deeper;
-    setDeeper(null);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-row="${row}"]`)?.focus());
+    flushSync(() => setDeeper(null)); // the row is there now: a frame later, this could take the keyboard from what was pressed next
+    document.querySelector<HTMLElement>(`[data-row="${row}"]`)?.focus();
   };
 
   const stripPart = (
