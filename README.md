@@ -30,11 +30,11 @@ and can always be put back.
   current thumbnail, or a frame from the video file. **Settings → TMDB and stills → Try first** picks which comes first.
   Nothing on a card is AI-generated: the still is real and the title is typed in a font.
 - **Placement:** built-in rules pick the spot: face detection rules out spots that would cover a face, and
-  the text only goes bottom or middle, left or right (or bottom centre, if you pick it). Optionally, your AI model
+  the text only goes bottom or middle, left or right (or bottom center, if you pick it). Optionally, your AI model
   picks the still and spot among the ones the rules allow (Settings → AI models, or per show in Title style); every
   button that would send AI requests says how many first. You can move the text by hand in the editor (it saves even
   outside the rules, with a note).
-- **Title style:** colour, font and size come from the show poster and are the same on every
+- **Title style:** color, font and size come from the show poster and are the same on every
   episode, new ones included. **Settings → Title style and fonts** sets what a new show starts with (where the text
   goes, sizes, the shadow, the S/E line), with a sample card. Change it later and the cards you already have can follow,
   except the ones you changed by hand. You can still change one episode by hand in the
@@ -72,7 +72,7 @@ and can always be put back.
 
 **Pick shows:** tick several shows and lay them out, approve, send or skip them together.
 
-![Library with five shows ticked and a bar at the bottom offering Lay out 72, Approve, Send to Plex and More](docs/screenshots/pick-shows.png)
+![Library with five shows ticked and a bar at the bottom offering Lay out, Approve, Send to Plex and More](docs/screenshots/pick-shows.png)
 
 **A show:** every episode's card, which servers have it, and whether the rules or the AI model placed the text. The page
 takes its colour from the show's poster.
@@ -81,11 +81,11 @@ takes its colour from the show's poster.
 
 **Title style:** the lettering read off the show's poster, previewed on a few episodes before you use it for all.
 
-![Title style window with the style settings on the left and sample cards on the right](docs/screenshots/title-style.png)
+![Title style window with sample cards on the left and the style settings on the right](docs/screenshots/title-style.png)
 
-**Editor:** the original thumbnail next to the new card. Pick the spot, the shadow and the still, then approve.
+**Editor:** the card, large, with the season beside it. Pick the spot, the shadow and the still, then approve.
 
-![Card editor with the original and new card side by side, spot buttons and a row of stills](docs/screenshots/editor.png)
+![Card editor with the season's cards on the left, the card and its stills in the middle, and the spot, shadow and style on the right](docs/screenshots/editor.png)
 
 **Real size:** the card as small as it shows in a phone list, a web episode list and a TV row, with a note when text gets
 too small to read.
@@ -94,20 +94,19 @@ too small to read.
 
 **A show's page:** a whole season at once: tick and approve cards, then send them to your server.
 
-![A season of cards in a grid](docs/screenshots/series-review.png)
+![A season of cards in a grid, five of them ticked, with a bar at the bottom offering Approve 5](docs/screenshots/series-review.png)
 
 **Settings → New episodes and schedules:** what happens when your server adds an episode, and the Plex webhook.
 
-![New episodes settings with the three choices, the libraries to send without review, and the webhook address](docs/screenshots/settings-new-episodes.png)
+![New episodes and schedules with the three choices, how often to sync, and the Plex webhook](docs/screenshots/settings-new-episodes.png)
 
 **Settings → Title style and fonts:** what a new show starts with, on a sample card.
 
 ![Settings page for the default title style with a sample card](docs/screenshots/settings-title-style.png)
 
-**Settings → Media servers:** your main server, the others cards also go to, and which library each of theirs gets cards
-from.
+**Settings → Media servers:** your main server and which of its libraries FrameTxt reads. Other servers you add are here too.
 
-![Media server settings with Plex as the main server, and Tofa open with a main library chosen for each of its libraries](docs/screenshots/settings-media-server.png)
+![Media servers with the main Plex server open, showing its name, address and TV libraries with a switch for each](docs/screenshots/settings-media-server.png)
 
 **Settings → Health and logs:** everything FrameTxt needs, checked every half hour.
 
