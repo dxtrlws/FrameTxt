@@ -1,8 +1,10 @@
+import { Circle, CircleCheck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api, ApiError, type FinishSwitching as Left, type MediaServerRow } from "../api";
 import { navigate } from "../router";
 import { Button, cx } from "../ui";
 import { listed } from "./SettingsServers";
+import { Problem } from "./SettingsParts";
 
 /** What's left to do after another server was made the main one. Goes away when it's all done. */
 export function FinishSwitching({ left, main, onDismissed }: { left: Left; main: MediaServerRow; onDismissed: (now: Left | null) => Promise<void> }) {
@@ -34,13 +36,13 @@ export function FinishSwitching({ left, main, onDismissed }: { left: Left; main:
       title: "Media folder",
       done: `FrameTxt can read ${main.name}'s videos${left.media_path ? ` at ${left.media_path}` : ""}.`,
       todo: `FrameTxt can't find ${main.name}'s videos in your media folder yet.`,
-      action: setUp("media", "/settings/stills"),
+      action: setUp("media", "/settings/tmdb#media-folder"),
     },
     webhook: {
       title: "New-episode webhook",
       done: `${main.name} tells FrameTxt about new episodes.`,
       todo: `${main.name} has to tell FrameTxt about new episodes. ${left.old} did it until now.`,
-      action: setUp("webhook", "/settings/new-episodes"),
+      action: setUp("webhook", "/settings/new-episodes#webhook"),
     },
     mappings: {
       title: "Library mappings",
@@ -55,9 +57,9 @@ export function FinishSwitching({ left, main, onDismissed }: { left: Left; main:
   };
 
   return (
-    <section aria-label={`Finish switching to ${main.name}`} className="overflow-hidden rounded-2xl border border-stale/50 bg-surface">
-      <div className="flex items-center gap-4 px-5 py-4">
-        <h2 className="min-w-0 flex-1 text-[15px] leading-5 font-semibold text-stale">Finish switching to {main.name}</h2>
+    <section aria-label={`Finish switching to ${main.name}`} className="rounded-xl border border-stale/50 bg-surface">
+      <div className="flex items-center gap-4 px-4 py-4 @lg:px-5">
+        <h2 className="min-w-0 flex-1 text-base leading-[22px] font-semibold text-stale">Finish switching to {main.name}</h2>
         <span className="text-[13px] text-muted">
           {left.items.filter((i) => i.done).length} of {left.items.length} done
         </span>
@@ -66,7 +68,7 @@ export function FinishSwitching({ left, main, onDismissed }: { left: Left; main:
         {left.items.map(({ id, done }) => {
           const row = rows[id];
           return (
-            <li key={id} className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-line px-5 py-3.5">
+            <li key={id} className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-line px-4 py-3.5 @lg:px-5">
               <Mark done={done} />
               <div className="flex min-w-0 flex-1 basis-52 flex-col gap-0.5">
                 <span className={cx("text-sm font-semibold", done && "text-muted")}>
@@ -80,20 +82,12 @@ export function FinishSwitching({ left, main, onDismissed }: { left: Left; main:
           );
         })}
       </ul>
-      {error && (
-        <p role="alert" className="border-t border-line px-5 py-3 text-sm text-failed">
-          {error}
-        </p>
-      )}
+      <Problem text={error} />
     </section>
   );
 }
 
 function Mark({ done }: { done: boolean }) {
-  return (
-    <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden className={cx("shrink-0", done ? "text-approved" : "text-stale")}>
-      <circle cx="11" cy="11" r="10" stroke="currentColor" strokeWidth="1.6" />
-      {done && <path d="m7 11.2 2.7 2.7L15 8.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}
-    </svg>
-  );
+  const Icon = done ? CircleCheck : Circle;
+  return <Icon aria-hidden className={cx("size-5 shrink-0", done ? "text-approved" : "text-stale")} />;
 }

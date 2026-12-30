@@ -16,7 +16,7 @@ export default async function skipAtHome({ page, base, expect }) {
   await expect(toggle).toBeChecked();
 
   // A network that isn't one says so in the window, and what was typed is still there after closing it.
-  const networks = page.getByLabel("Home networks");
+  const networks = page.getByLabel("Counts as home");
   const home = dialog("Change what counts as home?");
   await page.getByRole("button", { name: "Change", exact: true }).click();
   await networks.fill("nonsense");

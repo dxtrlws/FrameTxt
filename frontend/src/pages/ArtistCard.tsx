@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api, ApiError, cardImage, plexImage, type CardDetail } from "../api";
+import { confirm } from "../confirm";
 import { artistCard, artistName, daysText, whenText } from "../artist";
-import { Link } from "../router";
 import { server, sendNote } from "../server";
 import { formatDate, formatWhen } from "../time";
 import { Banner, Button, cx } from "../ui";
+import { CardShell, useWideEditor } from "./CardShell";
 
 /** /cards/:id when an artist's card from AURA is on the server: theirs, FrameTxt's kept beside it, and what happened.
  *  Designs: Paper, "25 AURA artist cards", D. */
-export function ArtistCardPage({ detail, onPicked }: { detail: CardDetail; onPicked: () => void }) {
+export function ArtistCardPage({ detail, strip, onPicked }: { detail: CardDetail; strip: ReactNode; onPicked: () => void }) {
+  const wide = useWideEditor();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { card, episode: ep, artist } = detail;
@@ -20,7 +22,11 @@ export function ArtistCardPage({ detail, onPicked }: { detail: CardDetail; onPic
   const theirs = plexImage(ep.thumb, 960, 540);
 
   const useOurs = async () => {
-    if (!window.confirm(`Send FrameTxt's card to ${label} in place of the artist's?${sendNote(false)}`)) return;
+    if (!(await confirm({
+      title: `Use FrameTxt's card on ${label}?`,
+      text: `It's sent in place of the artist's.${sendNote(false)}`,
+      action: "Send FrameTxt's card",
+    }))) return;
     setBusy(true);
     setError(null);
     try {
@@ -33,15 +39,14 @@ export function ArtistCardPage({ detail, onPicked }: { detail: CardDetail; onPic
   };
 
   return (
-    <div className="flex flex-col gap-6 px-4 py-5 md:px-8 md:py-8 xl:px-11">
-      <div className="flex min-w-0 flex-col gap-1">
-        <Link href={`/shows/${ep.show_id}?season=${ep.season}`} className="self-start text-sm font-medium text-muted hover:text-text">
-          {ep.show_title} · {ep.season === 0 ? "Specials" : `Season ${ep.season}`}
-          {ep.number != null && ` · Episode ${ep.number}`}
-        </Link>
-        <h1 className="font-display text-[34px] leading-[38px] font-extrabold tracking-[-0.04em] md:text-[44px] md:leading-[48px]">{ep.title}</h1>
-      </div>
-
+    <CardShell
+      episode={ep}
+      backHref={`/shows/${ep.show_id}?season=${ep.season}`}
+      backLabel={ep.show_title}
+      strip={strip}
+      status={<span className="shrink-0 rounded-full border border-edge px-2.5 py-0.5 text-xs">Artist card</span>}
+    >
+      <div className={cx("flex flex-col gap-6", !wide && "px-4 pb-3 md:px-7")}>
       <div className="flex items-center gap-3.5 rounded-xl bg-surface px-4 py-3">
         <span className="h-2 w-2 shrink-0 rounded-full bg-artist" />
         <div className="flex flex-col gap-0.5">
@@ -97,7 +102,8 @@ export function ArtistCardPage({ detail, onPicked }: { detail: CardDetail; onPic
           })}
         </section>
       )}
-    </div>
+      </div>
+    </CardShell>
   );
 }
 

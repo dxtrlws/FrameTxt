@@ -1,4 +1,4 @@
-"""Settings → Schedules: when the sync and the daily backup run.
+"""Settings → New episodes and schedules: when the sync and the daily backup run.
 
 The sync runs every 1, 3, 6 or 12 hours, once a day at a set time, or not at all. Until it's set here it follows
 FRAMETXT_SYNC_HOURS (6 by default; any number of hours). The daily backup runs at a set time (3:00 AM by default).

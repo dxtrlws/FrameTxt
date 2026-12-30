@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -29,7 +29,7 @@ from . import (
 )
 from . import health as health_checks  # `health` is also the /api/health route below
 from .config import get_settings
-from .db import get_db, write_alone, write_alone_afresh
+from .db import DB, write_alone, write_alone_afresh
 from .models import Card, CardVersion, Episode, Event, Job, Library, Show, utcnow
 from .plex.account import PlexAccount, find_working_connection
 from .plex.client import PlexClient, PlexError
@@ -93,7 +93,7 @@ def health() -> dict[str, str]:
 
 @router.get("/health/report")
 def health_report() -> dict[str, Any]:
-    """Settings → Health: the newest check (one is made now if there's none yet)."""
+    """Settings → Health and logs: the newest check (one is made now if there's none yet)."""
     return health_checks.last() or health_checks.check()
 
 
@@ -111,7 +111,7 @@ def _new_browsers(request: Request, db: Session) -> int:
 
 
 @router.get("/status")
-def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def status(request: Request, db: Session = DB) -> dict[str, Any]:
     server = servers.current_server(db)
     libs = list(db.scalars(select(Library).where(Library.server_id == server.id))) if server else []
     enabled = [lib for lib in libs if lib.enabled]
@@ -179,13 +179,13 @@ def review_count(db: Session) -> int:
 
 
 @router.post("/plex/pin")
-def create_pin(db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_pin(db: Session = DB) -> dict[str, Any]:
     pin = _account(db).create_pin()
     return {"id": pin.id, "code": pin.code, "auth_url": pin.auth_url}
 
 
 @router.get("/plex/pin/{pin_id}")
-def check_pin(pin_id: int, db: Session = Depends(get_db)) -> dict[str, bool]:
+def check_pin(pin_id: int, db: Session = DB) -> dict[str, bool]:
     token = _account(db).check_pin(pin_id)
     if token:
         settings_store.put(db, settings_store.ACCOUNT_TOKEN_KEY, token, secret=True)
@@ -194,7 +194,7 @@ def check_pin(pin_id: int, db: Session = Depends(get_db)) -> dict[str, bool]:
 
 
 @router.get("/plex/servers")
-def list_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
+def list_servers(db: Session = DB) -> dict[str, Any]:
     token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
     if not token:
         raise HTTPException(409, "Sign in with Plex first")
@@ -234,7 +234,7 @@ def _finish_connect(
 
 
 @router.post("/plex/servers/{machine_id}/connect")
-def connect_server(machine_id: str, extra: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+def connect_server(machine_id: str, extra: bool = False, db: Session = DB) -> dict[str, Any]:
     account_token = settings_store.get(db, settings_store.ACCOUNT_TOKEN_KEY)
     if not account_token:
         raise HTTPException(409, "Sign in with Plex first")
@@ -265,7 +265,7 @@ class ManualServer(BaseModel):
 
 
 @router.post("/plex/manual")
-def connect_manual(body: ManualServer, db: Session = Depends(get_db)) -> dict[str, Any]:
+def connect_manual(body: ManualServer, db: Session = DB) -> dict[str, Any]:
     base_url = body.base_url.strip().rstrip("/")
     if not re.match(r"^https?://", base_url):
         base_url = "http://" + base_url
@@ -304,7 +304,7 @@ def _lib_out(db: Session, lib: Library) -> dict[str, Any]:
 
 
 @router.get("/libraries")
-def list_libraries(refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+def list_libraries(refresh: bool = False, db: Session = DB) -> dict[str, Any]:
     server = _require_server(db)
     plex_error = None
     if refresh:
@@ -331,7 +331,7 @@ class LibraryUpdates(BaseModel):
 
 
 @router.put("/libraries")
-def update_libraries(body: LibraryUpdates, db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_libraries(body: LibraryUpdates, db: Session = DB) -> dict[str, Any]:
     write_alone(db)
     server = _require_server(db)
     try:
@@ -346,7 +346,7 @@ def update_libraries(body: LibraryUpdates, db: Session = Depends(get_db)) -> dic
 
 
 @router.post("/sync")
-def start_sync(db: Session = Depends(get_db)) -> dict[str, Any]:
+def start_sync(db: Session = DB) -> dict[str, Any]:
     _require_server(db)
     db.commit()  # release the request's session before the sync thread writes
     job_id = sync.start_sync("manual")
@@ -354,7 +354,7 @@ def start_sync(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.get("/sync")
-def sync_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+def sync_status(db: Session = DB) -> dict[str, Any]:
     return {"job": job_out(sync.latest_job(db))}
 
 
@@ -406,7 +406,7 @@ def list_shows(
     library_id: int | None = None,
     q: str | None = Query(default=None, max_length=200),
     strip: int = Query(default=8, ge=0, le=24),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ) -> dict[str, Any]:
     server = servers.current_server(db)
     if server is None:
@@ -511,7 +511,7 @@ def list_shows(
 
 
 @router.get("/shows/{show_id}")
-def show_detail(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def show_detail(show_id: int, db: Session = DB) -> dict[str, Any]:
     show = db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
@@ -582,7 +582,7 @@ def plex_image(
     path: str,
     w: int | None = Query(default=None, ge=16, le=1920),
     h: int | None = Query(default=None, ge=16, le=1920),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ) -> Response:
     server = _require_server(db)
     client = servers.client_for(db, server)
@@ -669,7 +669,7 @@ def list_events(
     before_id: int | None = None,
     show_id: int | None = None,
     kind: str | None = Query(default=None, max_length=20),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ) -> dict[str, Any]:
     stmt = _event_query(db, show_id, kind).order_by(Event.id.desc()).limit(limit)
     if before_id is not None:
@@ -679,7 +679,7 @@ def list_events(
 
 
 @router.get("/events.csv")
-def events_csv(show_id: int | None = None, kind: str | None = Query(default=None, max_length=20), db: Session = Depends(get_db)):
+def events_csv(show_id: int | None = None, kind: str | None = Query(default=None, max_length=20), db: Session = DB):
     """The history as a spreadsheet (newest first, up to 20,000 rows)."""
     import csv
     import io

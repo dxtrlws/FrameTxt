@@ -45,13 +45,13 @@ export function NewEpisodesBar({ onQueued }: { onQueued?: () => void }) {
 
   const shows = data.shows;
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-line bg-surface px-5 py-4" aria-label="New episodes">
+    <section className="flex flex-col gap-4 rounded-xl bg-surface px-5 py-4" aria-label="New episodes">
       {n > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <div className="flex min-w-0 flex-col gap-1">
             <span className="text-[15px] font-semibold">
               {fmt(n)} new {n === 1 ? "episode" : "episodes"} {shows.length > 1 ? `in ${shows.length} shows ` : ""}
-              {n === 1 ? "isn't" : "aren't"} laid out yet
+              {n === 1 ? "has" : "have"} no card yet
             </span>
             <span className="text-sm text-muted">
               {shows.slice(0, LIST).map((s, i) => (
@@ -67,7 +67,7 @@ export function NewEpisodesBar({ onQueued }: { onQueued?: () => void }) {
             </span>
           </div>
           <div className="flex flex-col items-start gap-1 sm:items-end">
-            <Button variant="primary" onClick={layOut} busy={busy} disabled={busy}>
+            <Button onClick={layOut} busy={busy} disabled={busy}>
               Lay out {fmt(n)}
             </Button>
             {data.ai_requests > 0 && (

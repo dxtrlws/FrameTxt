@@ -1,7 +1,10 @@
+// Settings → Sign-in and security: the password, single sign-on, who gets in without signing in, and who is and was signed in.
+import { Monitor, Smartphone, Tablet } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, timeAgo, type SignedInBrowser, type SignedInWith } from "../api";
 import { formatDate, formatWhen } from "../time";
-import { Banner, Button, caps, cx, Dialog, Spinner, Toggle } from "../ui";
+import { Banner, Button, Dialog, PageHeader, Spinner, Toggle } from "../ui";
+import { Block, Dot, FieldRow, monoInput, Problem, Row, Section } from "./SettingsParts";
 import { SingleSignOnSection, useSingleSignOn } from "./SettingsSingleSignOn";
 import { ConfirmPassword, PasswordInput, refusal, type Refusal } from "./SignIn";
 
@@ -55,16 +58,18 @@ export function SecuritySettings({ onChanged }: { onChanged?: () => Promise<void
   };
   useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!account || !home) {
+  const header = <PageHeader title="Sign-in and security" subtitle="Who can open FrameTxt, and from where." />;
+  if (!account || !home)
     return (
-      <div className="flex items-center gap-3 text-sm text-muted">
-        <Spinner /> Loading…
-      </div>
+      <>
+        {header}
+        <Spinner className="text-muted" />
+      </>
     );
-  }
 
   return (
     <>
+      {header}
       {message && <Banner tone={message.tone} title={message.text} />}
       {account.sessions
         .filter((s) => s.new)
@@ -140,51 +145,45 @@ function AccountSection({
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <span className={caps}>Your account</span>
-      <div className="flex flex-col rounded-2xl bg-surface">
-        <div className="flex items-center gap-4 px-5 py-4">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-raised font-display text-[15px] font-extrabold text-accent">
+    <Section title="Your account">
+      <Row
+        icon={
+          <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-raised font-display text-[15px] font-extrabold">
             {account.username.slice(0, 1).toUpperCase()}
           </span>
-          <div className="flex flex-1 flex-col gap-0.5">
-            <span className="text-[15px] font-semibold">{account.username}</span>
-            <span className="text-xs text-muted">Password changed {timeAgo(account.password_changed_at)}</span>
-          </div>
-          {!open && <Button onClick={() => setOpen(true)}>Change password</Button>}
-        </div>
-        {open && (
-          <form onSubmit={save} className="flex flex-col gap-4 border-t border-line px-5 py-5">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="flex flex-col gap-2 text-xs text-muted">
-                <label htmlFor="pw-current">Current password</label>
-                <PasswordInput id="pw-current" value={current} onChange={setCurrent} autoComplete="current-password" autoFocus />
-              </div>
-              <div className="flex flex-col gap-2 text-xs text-muted">
-                <label htmlFor="pw-new">New password</label>
-                <PasswordInput id="pw-new" value={next} onChange={setNext} autoComplete="new-password" />
-              </div>
-              <div className="flex flex-col gap-2 text-xs text-muted">
-                <label htmlFor="pw-again">New password again</label>
-                <PasswordInput id="pw-again" value={again} onChange={setAgain} autoComplete="new-password" invalid={again.length > 0 && again !== next} />
-              </div>
-            </div>
-            {error && <p role="alert" className="text-sm text-failed">{error}</p>}
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-xs text-muted">At least 10 characters. Every other browser is signed out.</span>
-              <div className="flex gap-2.5">
-                <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" variant="primary" busy={busy} disabled={!current || next.length < 10 || next !== again}>
-                  Change password
-                </Button>
-              </div>
-            </div>
-          </form>
+        }
+        title={account.username}
+        note={`Password changed ${timeAgo(account.password_changed_at)}`}
+      >
+        {!open && (
+          <Button type="button" onClick={() => setOpen(true)}>
+            Change password
+          </Button>
         )}
-      </div>
-    </div>
+      </Row>
+      {open && (
+        <form onSubmit={save}>
+          <FieldRow label="Current password" htmlFor="pw-current">
+            <PasswordInput id="pw-current" value={current} onChange={setCurrent} autoComplete="current-password" autoFocus />
+          </FieldRow>
+          <FieldRow label="New password" htmlFor="pw-new" hint="At least 10 characters. Every other browser is signed out.">
+            <PasswordInput id="pw-new" value={next} onChange={setNext} autoComplete="new-password" />
+          </FieldRow>
+          <FieldRow label="New one again" htmlFor="pw-again">
+            <PasswordInput id="pw-again" value={again} onChange={setAgain} autoComplete="new-password" invalid={again.length > 0 && again !== next} />
+          </FieldRow>
+          <Problem text={error} />
+          <Block className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" busy={busy} disabled={!current || next.length < 10 || next !== again}>
+              Change password
+            </Button>
+          </Block>
+        </form>
+      )}
+    </Section>
   );
 }
 
@@ -260,65 +259,60 @@ function HomeSection({ home, setHome, setMessage }: { home: Home; setHome: (h: H
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <span className={caps}>Home network</span>
-      <div className="flex flex-col rounded-2xl bg-surface">
-        <div className="flex items-center gap-4 px-5 py-4">
-          <div className="flex flex-1 flex-col gap-1">
-            <span className="text-sm font-semibold">Skip sign-in at home</span>
-            <span className="text-xs leading-[18px] text-muted">
-              Browsers on your home network open FrameTxt without signing in. Everyone else still signs in.
-            </span>
+    <Section
+      id="home"
+      title="Home network"
+      note="Behind a reverse proxy? Add its address to FRAMETXT_TRUSTED_PROXIES so FrameTxt sees where each browser really is. Until then, nobody coming through it skips signing in."
+    >
+      <Row title="Skip sign-in at home" note="Browsers on your home network open FrameTxt without signing in. Everyone else still signs in.">
+        <Toggle label="Skip sign-in at home" checked={home.skip_at_home} onChange={(on) => setChange({ skip: on })} />
+      </Row>
+      {editing ? (
+        <Block className="flex flex-col gap-3">
+          <label htmlFor="home-networks" className="text-sm font-semibold">
+            Counts as home
+          </label>
+          <input id="home-networks" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} autoFocus className={monoInput} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="ghost" className="mr-auto" onClick={() => setText(home.default_networks.join(", "))}>
+              Defaults
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setEditing(false);
+                setText(home.home_networks.join(", "));
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="button" onClick={() => setChange({ networks: typed().length ? typed() : home.default_networks })}>
+              Save
+            </Button>
           </div>
-          <Toggle
-            label="Skip sign-in at home"
-            checked={home.skip_at_home}
-            onChange={(on) => setChange({ skip: on })}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-3.5 md:flex-nowrap md:px-5">
-          <span className="w-[120px] shrink-0 text-xs text-muted">Counts as home</span>
-          {editing ? (
-            <>
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                aria-label="Home networks"
-                spellCheck={false}
-                className="flex-1 rounded-lg border border-line bg-raised px-3 py-2 font-mono text-xs text-text outline-none focus:border-accent"
-              />
-              <button className="text-sm text-muted hover:text-text" onClick={() => setText(home.default_networks.join(", "))}>
-                Defaults
-              </button>
-              <button className="text-sm font-semibold text-accent" onClick={() => setChange({ networks: typed().length ? typed() : home.default_networks })}>
-                Save
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="flex-1 font-mono text-xs">{home.home_networks.join(" · ")}</span>
-              <button className="text-sm font-semibold text-accent hover:brightness-110" onClick={() => setEditing(true)}>
-                Change
-              </button>
-            </>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-3.5 md:flex-nowrap md:px-5">
-          <span className="w-[120px] shrink-0 text-xs text-muted">This browser</span>
-          <span className="flex-1 font-mono text-xs">
-            {home.this_ip ?? "unknown"}{" "}
-            <span className={cx("font-sans", home.this_is_home ? "text-approved" : "text-muted")}>
+        </Block>
+      ) : (
+        <Row title="Counts as home" note={<span className="font-mono text-xs">{home.home_networks.join(" · ")}</span>}>
+          <Button type="button" onClick={() => setEditing(true)}>
+            Change
+          </Button>
+        </Row>
+      )}
+      <Row
+        title="This browser"
+        note={
+          <>
+            <span className="font-mono text-xs">{home.this_ip ?? "unknown"}</span>
+            <span className={home.this_is_home ? "text-approved" : undefined}>
+              {" "}
               · {home.via_untrusted_proxy ? "through a proxy FrameTxt doesn't trust" : home.this_is_home ? "at home" : "not at home"}
             </span>
-          </span>
-        </div>
-      </div>
-      <p className="text-xs leading-[18px] text-muted">
-        Behind a reverse proxy? Add its address to FRAMETXT_TRUSTED_PROXIES so FrameTxt sees where each browser really is.
-        Until then, nobody coming through it skips signing in.
-      </p>
+          </>
+        }
+      />
       {change && <HomeChangeDialog change={change} home={home} onDone={done} onClose={() => setChange(null)} />}
-    </div>
+    </Section>
   );
 }
 
@@ -340,56 +334,62 @@ function SessionsSection({ account, onChanged, setMessage }: { account: Account;
 
   const n = account.sessions.length;
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <span className={caps}>Signed in{n > 1 ? ` · ${n} browsers` : ""}</span>
-        {others > 0 && (
-          <button
-            className="flex items-center gap-2 text-sm font-semibold text-accent hover:brightness-110 disabled:opacity-50"
+    <Section
+      id="browsers"
+      title={`Signed in${n > 1 ? ` · ${n} browsers` : ""}`}
+      action={
+        others > 0 && (
+          <Button
+            type="button"
             disabled={!!busy}
+            busy={busy === "others"}
             onClick={() => act("others", () => api.post("/api/auth/sessions/sign-out-others"), "Every other browser was signed out.")}
           >
-            {busy === "others" && <Spinner />}
             Sign out everywhere else
-          </button>
-        )}
-      </div>
-      <div className="flex flex-col overflow-hidden rounded-2xl bg-surface">
-        {n === 0 && <p className="px-5 py-4 text-sm text-muted">No browsers are signed in (you're in through your home network).</p>}
-        {account.sessions.map((s) => (
-          <div key={s.id} className={cx("flex items-center gap-3 border-t border-line px-4 py-4 first:border-t-0 md:gap-4 md:px-5", s.new && "bg-stale/[0.07]")}>
-            <DeviceIcon kind={s.device} />
-            <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold">
-                <span>
-                  {s.browser}
-                  {s.current && <span className="font-medium text-approved"> · this browser</span>}
-                </span>
-                {s.new && <span className="rounded-full bg-stale/[0.18] px-2 py-0.5 text-[11px] font-bold text-stale">New</span>}
+          </Button>
+        )
+      }
+    >
+      {n === 0 && <Block className="text-sm text-muted">No browsers are signed in (you're in through your home network).</Block>}
+      {account.sessions.map((s) => (
+        <Row
+          key={s.id}
+          icon={<DeviceIcon kind={s.device} />}
+          title={
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                {s.browser}
+                {s.current && <span className="font-medium text-approved"> · this browser</span>}
               </span>
+              {s.new && <span className="rounded-full border border-stale/60 px-2 py-px text-xs font-medium text-stale">New</span>}
+            </span>
+          }
+          note={
+            <span className="flex flex-col gap-0.5">
               <Place home={s.home} ip={s.ip} />
-              <span className="text-xs text-muted [overflow-wrap:anywhere]">
+              <span>
                 Signed in {formatWhenLower(s.created_at)} {withWhat(s.signed_in_with, s.provider)}
                 {!s.current && !s.new && ` · last used ${formatWhenLower(s.last_seen_at)}`}
                 {" · "}
                 {s.persistent ? `stays signed in until ${formatDate(s.expires_at, true)}` : `signs out after ${account.idle_hours} hours without use`}
               </span>
-            </div>
-            <span className="flex shrink-0 justify-end sm:w-[72px]">
-              {!s.current && (
-                <button
-                  className="text-sm font-medium text-muted hover:text-text disabled:opacity-50"
-                  disabled={!!busy}
-                  onClick={() => act(`s${s.id}`, () => api.del(`/api/auth/sessions/${s.id}`), `${s.browser} was signed out.`)}
-                >
-                  Sign out
-                </button>
-              )}
             </span>
-          </div>
-        ))}
-      </div>
-    </div>
+          }
+        >
+          {!s.current && (
+            <Button
+              type="button"
+              disabled={!!busy}
+              busy={busy === `s${s.id}`}
+              aria-label={`Sign out ${s.browser}`}
+              onClick={() => act(`s${s.id}`, () => api.del(`/api/auth/sessions/${s.id}`), `${s.browser} was signed out.`)}
+            >
+              Sign out
+            </Button>
+          )}
+        </Row>
+      ))}
+    </Section>
   );
 }
 
@@ -411,37 +411,19 @@ function formatWhenLower(value: string): string {
 
 function Place({ home, ip }: { home: boolean; ip: string | null }) {
   return (
-    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-soft">
-      <span className="flex items-center gap-2 whitespace-nowrap">
-        <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", home ? "bg-approved" : "bg-queued")} />
-        {home ? "Home network" : "Outside your network"}
-      </span>
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-soft">
+      <Dot tone={home ? "bg-approved" : "bg-queued"} />
+      {home ? "Home network" : "Outside your network"}
       {ip && <span className="font-mono text-xs text-muted">{ip}</span>}
     </span>
   );
 }
 
 function DeviceIcon({ kind }: { kind: SignedInBrowser["device"] }) {
+  const Icon = kind === "computer" ? Monitor : kind === "tablet" ? Tablet : Smartphone;
   return (
-    <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-raised text-soft sm:flex" aria-hidden>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        {kind === "computer" ? (
-          <>
-            <rect x="4" y="5" width="16" height="11" rx="1.5" />
-            <path d="M2 19h20" />
-          </>
-        ) : kind === "tablet" ? (
-          <>
-            <rect x="5" y="3" width="14" height="18" rx="2" />
-            <path d="M11 18h2" />
-          </>
-        ) : (
-          <>
-            <rect x="7" y="3" width="10" height="18" rx="2" />
-            <path d="M11 18h2" />
-          </>
-        )}
-      </svg>
+    <span aria-hidden className="hidden size-9 shrink-0 items-center justify-center rounded-lg bg-raised text-soft @lg:flex">
+      <Icon className="size-4.5" />
     </span>
   );
 }
@@ -504,9 +486,9 @@ function HeadsUp({
   };
 
   return (
-    <section className="flex flex-col gap-3.5 rounded-2xl border border-stale/35 bg-stale/10 p-4 md:p-5">
+    <section className="flex flex-col gap-3.5 rounded-xl border border-stale/45 bg-stale/10 px-4 py-4 @lg:px-5">
       <div className="flex flex-col gap-1">
-        <span className="text-[15px] font-semibold">A new browser signed in from outside your home network</span>
+        <span className="text-base leading-[22px] font-semibold">A new browser signed in from outside your home network</span>
         <span className="text-[13px] leading-5 text-soft">
           {b.browser}, {formatWhenLower(b.created_at)} {withWhat(b.signed_in_with, b.provider)}
           {b.ip && (
@@ -517,19 +499,13 @@ function HeadsUp({
           {tries > 0 && `, after ${tries} ${tries === 1 ? "try" : "tries"} with the wrong password`}. Was this you?
         </span>
       </div>
-      <div className="flex flex-wrap gap-2.5">
-        <Button onClick={() => void yes()} busy={busy === "yes"} disabled={!!busy}>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" onClick={() => void yes()} busy={busy === "yes"} disabled={!!busy}>
           Yes, it was me
         </Button>
-        <button
-          type="button"
-          onClick={() => void no()}
-          disabled={!!busy}
-          className="inline-flex items-center justify-center gap-2 rounded-full bg-failed/15 px-4 py-2.5 text-sm font-semibold text-failed transition-colors hover:bg-failed/25 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {busy === "no" && <Spinner />}
+        <Button type="button" variant="danger" onClick={() => void no()} busy={busy === "no"} disabled={!!busy}>
           No: sign it out{thenWhat}
-        </button>
+        </Button>
       </div>
     </section>
   );
@@ -553,48 +529,48 @@ function signInWords(r: SignIn): string {
 function RecentSignIns({ signIns }: { signIns: SignIn[] | null }) {
   if (signIns === null) return null;
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <span className={caps}>Recent sign-ins</span>
-        <span className="text-xs text-muted">The last 30 days, including wrong passwords and accounts that were refused. Kept on this server only.</span>
-      </div>
-      <div className="flex flex-col rounded-2xl bg-surface py-1.5">
-        {signIns.length === 0 && <p className="px-5 py-2.5 text-sm text-muted">No sign-ins in the last 30 days.</p>}
-        {signIns.map((r, i) => {
-          const bad = r.kind !== "signed_in" && r.kind !== "account_created";
-          return (
-            <div key={i} className="flex flex-col gap-1 px-4 py-2.5 md:flex-row md:items-center md:gap-4 md:px-5">
-              <span className="shrink-0 text-[13px] text-muted md:w-[132px]">{formatWhen(r.at)}</span>
-              <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] font-medium">
-                <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", bad ? "bg-failed" : "bg-approved")} />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {signInWords(r)}
-                  {r.tries > 1 && `, ${r.tries} tries`}
-                  <span className="font-normal text-muted">
-                    {r.kind === "refused" ? (
-                      ` · through ${providerName(r.provider)}`
-                    ) : (
-                      <>
-                        {r.browser && ` · ${r.browser}`}
-                        {r.username && ` · as “${r.username}”`}
-                      </>
-                    )}
+    <Section id="recent" title="Recent sign-ins" note="The last 30 days, including wrong passwords and accounts that were refused. Kept on this server only.">
+      {signIns.length === 0 && <Block className="text-sm text-muted">No sign-ins in the last 30 days.</Block>}
+      {signIns.length > 0 && (
+        <ul className="flex flex-col border-t border-line py-2 text-[13px] leading-[19px]">
+          {signIns.map((r, i) => {
+            const bad = r.kind !== "signed_in" && r.kind !== "account_created";
+            return (
+              <li key={i} className="flex flex-col gap-0.5 px-4 py-1.5 @2xl:flex-row @2xl:items-baseline @2xl:gap-4 @lg:px-5">
+                <span className="shrink-0 text-muted @2xl:w-[140px]">{formatWhen(r.at)}</span>
+                <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <Dot tone={bad ? "bg-failed" : "bg-approved"} className="mt-[6px]" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className="font-medium">
+                      {signInWords(r)}
+                      {r.tries > 1 && `, ${r.tries} tries`}
+                    </span>
+                    <span className="text-muted">
+                      {r.kind === "refused" ? (
+                        ` · through ${providerName(r.provider)}`
+                      ) : (
+                        <>
+                          {r.browser && ` · ${r.browser}`}
+                          {r.username && ` · as “${r.username}”`}
+                        </>
+                      )}
+                    </span>
                   </span>
                 </span>
-              </span>
-              <span className="shrink-0 pl-[17px] text-[13px] text-muted md:pl-0 md:text-right">
-                {r.home ? "Home" : "Outside"}
-                {r.ip && (
-                  <>
-                    {" · "}
-                    <span className="font-mono text-xs">{r.ip}</span>
-                  </>
-                )}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+                <span className="shrink-0 pl-[18px] text-muted @2xl:pl-0 @2xl:text-right">
+                  {r.home ? "Home" : "Outside"}
+                  {r.ip && (
+                    <>
+                      {" · "}
+                      <span className="font-mono text-xs">{r.ip}</span>
+                    </>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
   );
 }

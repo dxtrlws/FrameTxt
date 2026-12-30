@@ -1,4 +1,4 @@
-"""Settings → Schedules: when the sync and the daily backup run, in the time zone from Appearance."""
+"""Settings → New episodes and schedules: when the sync and the daily backup run, in the time zone from Appearance."""
 
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo

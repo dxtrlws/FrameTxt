@@ -2,7 +2,7 @@
 // of what's different between them, and "Use version N" to put one back on the card.
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, cardImage, flagText, type CardDetail } from "../api";
-import { Button, cx } from "../ui";
+import { asking, Button, cx } from "../ui";
 import { formatDateTime } from "../time";
 import { textPx, type CardDoc, type ImageLayer, type ScrimLayer, type TextLayer } from "./doc";
 import { ZONE_NAMES } from "./edit";
@@ -51,7 +51,7 @@ export function differences(a: Full, b: Full): { rows: Row[]; same: string[] } {
     const pct = Math.round(((pb - pa) / pa) * 100);
     if (Math.abs(pct) < 2) same.push("Title size");
     else rows.push({ what: "Title size", a: `${pa}px`, b: `${pb}px · ${Math.abs(pct)}% ${pct > 0 ? "larger" : "smaller"}` });
-    add("Colour", (ta.color ?? "#FFFFFF").toUpperCase(), (tb.color ?? "#FFFFFF").toUpperCase());
+    add("Color", (ta.color ?? "#FFFFFF").toUpperCase(), (tb.color ?? "#FFFFFF").toUpperCase());
     add("Font", `${ta.font ?? "Default"}${ta.weight ? ` ${ta.weight}` : ""}`, `${tb.font ?? "Default"}${tb.weight ? ` ${tb.weight}` : ""}`);
     add("Letter shadow", ta.shadow ? "On" : "Off", tb.shadow ? "On" : "Off");
   }
@@ -126,7 +126,7 @@ export function CompareVersions({
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || asking()) return;
     if ((e.target as HTMLElement | null)?.tagName === "SELECT") {
       if (e.key !== "Escape") return;
     }
@@ -211,7 +211,7 @@ export function CompareVersions({
                 </button>
               ))}
             </div>
-            <button onClick={onClose} className="flex items-center gap-2 rounded-full border border-line px-3.5 py-1.5 text-[13px] text-soft hover:text-text">
+            <button onClick={onClose} className="flex items-center gap-2 rounded-lg border border-line px-3.5 py-1.5 text-[13px] text-soft hover:text-text">
               Close <kbd className="font-mono text-[11px] text-subtle">Esc</kbd>
             </button>
           </div>
@@ -243,7 +243,7 @@ export function CompareVersions({
             </div>
             <div
               ref={box}
-              className="relative mx-auto aspect-video w-full max-w-[calc(58vh*16/9)] cursor-ew-resize touch-none overflow-hidden rounded-[10px] bg-raised select-none"
+              className="relative mx-auto aspect-video w-full max-w-[calc(58vh/var(--view-zoom)*16/9)] cursor-ew-resize touch-none overflow-hidden rounded-[10px] bg-raised select-none"
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
                 drag(e.clientX);

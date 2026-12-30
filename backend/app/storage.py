@@ -114,7 +114,7 @@ def _db_files() -> list[Path]:
 
 
 def measure(db: Session) -> dict[str, Any]:
-    """Everything the Storage and stats page shows."""
+    """Everything the Storage and backups page shows."""
     root = assets.root()
     cfg = get_settings()
 
@@ -313,7 +313,7 @@ def _clear_folder(path: Path) -> tuple[int, int]:
 
 
 def compact_database(db: Session) -> tuple[int, int]:
-    """Drop finished jobs older than DAYS days (not ones a Retry would count again: fresh_stills.py), then VACUUM.
+    """Drop finished jobs older than DAYS days (not ones Try again would count again: fresh_stills.py), then VACUUM.
     Returns (bytes freed, jobs removed)."""
     before = sum(_size(p) for p in _db_files())
     cutoff = utcnow() - timedelta(days=DAYS)

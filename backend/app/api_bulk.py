@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import aura, events, follow_style, placement, servers, worker
-from .db import get_db, write_alone
+from .db import DB, write_alone
 from .models import Card, Episode, Job, Show
 
 router = APIRouter(prefix="/api")
@@ -52,7 +52,7 @@ def _to_send(card: Card, cover: aura.Cover) -> bool:
 
 
 @router.post("/shows/bulk/count")
-def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
+def bulk_count(body: ShowIds, db: Session = DB) -> dict[str, Any]:
     """What each action would do to the ticked shows, so the bar and the confirm window can say so first
     (AI placement requests and the cards changed by hand that laying out again replaces included)."""
     shows = _shows(db, body.show_ids)
@@ -87,7 +87,7 @@ def bulk_count(body: ShowIds, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/shows/bulk")
-def bulk_action(body: BulkBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def bulk_action(body: BulkBody, db: Session = DB) -> dict[str, Any]:
     """Run one action on every ticked show, as each show's own button would: lay out (episodes with no card),
     lay out again (every episode), approve, send to the media server, put the originals back, skip or stop
     skipping. Skipped shows and seasons are left out of layouts, as everywhere."""

@@ -138,19 +138,63 @@ def test_every_get_route_says_whether_it_only_reads():
     assert not READS & SAVES.keys()
 
 
-def test_a_get_that_saves_something_is_caught(reading_saves_nothing):
-    """The check in conftest that keeps READS true, on a route that isn't in SAVES."""
-    from fastapi import Depends, FastAPI
+def test_a_change_is_saved_before_the_answer():
+    """A page asks again right after a click: it has to see what the click did. The answer goes out through this small
+    layer, which looks at the database just before."""
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from app import settings_store
-    from app.db import get_db, run_migrations
+    from app.db import DB, run_migrations, session_scope
+
+    run_migrations()
+    app, seen = FastAPI(), []
+
+    @app.post("/api/change")
+    def change(db=DB):
+        settings_store.put(db, "x", "new")
+
+    async def looks_first(scope, receive, send):
+        async def look(message):
+            if message["type"] == "http.response.start":
+                with session_scope() as db:
+                    seen.append(settings_store.get(db, "x"))
+            await send(message)
+
+        await app(scope, receive, look)
+
+    TestClient(looks_first).post("/api/change")
+    assert seen == ["new"]
+
+
+def test_every_route_saves_before_it_answers():
+    """`db: Session = DB`, not `Depends(get_db)`."""
+    from app.db import get_db
+
+    def under(dependant):
+        for d in dependant.dependencies:
+            yield d
+            yield from under(d)
+
+    ours = [r for r in routes() if r.endpoint.__module__.startswith("app.")]
+    sessions = [(r.path, d.scope) for r in ours for d in under(r.dependant) if d.call is get_db]
+    assert len(sessions) > 100
+    assert sorted(path for path, scope in sessions if scope != "function") == []
+
+
+def test_a_get_that_saves_something_is_caught(reading_saves_nothing):
+    """The check in conftest that keeps READS true, on a route that isn't in SAVES."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import settings_store
+    from app.db import DB, run_migrations
 
     run_migrations()
     app = FastAPI()
 
     @app.get("/api/looks-harmless")
-    def looks_harmless(db=Depends(get_db)):
+    def looks_harmless(db=DB):
         settings_store.put(db, "x", "1")
 
     TestClient(app).get("/api/looks-harmless")
@@ -160,34 +204,34 @@ def test_a_get_that_saves_something_is_caught(reading_saves_nothing):
 
 def test_a_route_that_looks_at_the_servers_first_is_caught(roles_stay_put):
     """The check in conftest, on a route like the ones Make main could cross."""
-    from fastapi import Depends, FastAPI
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from app import servers, settings_store
-    from app.db import get_db, run_migrations, write_alone, write_alone_afresh
+    from app.db import DB, run_migrations, write_alone, write_alone_afresh
 
     run_migrations()
     app = FastAPI()
 
     @app.post("/api/first")
-    def looks_first(db=Depends(get_db)):
+    def looks_first(db=DB):
         servers.current_server(db)
         settings_store.put(db, "x", "1")
 
     @app.post("/api/late")
-    def alone_too_late(db=Depends(get_db)):
+    def alone_too_late(db=DB):
         server = servers.current_server(db)
         write_alone(db)
         settings_store.put(db, "x", str(server))
 
     @app.post("/api/alone")
-    def alone(db=Depends(get_db)):
+    def alone(db=DB):
         write_alone(db)
         servers.current_server(db)
         settings_store.put(db, "x", "2")
 
     @app.post("/api/afresh")
-    def alone_afresh(db=Depends(get_db)):
+    def alone_afresh(db=DB):
         servers.current_server(db)
         write_alone_afresh(db)
         settings_store.put(db, "x", "3")

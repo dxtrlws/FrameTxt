@@ -9,7 +9,7 @@ Sources, in the order they're tried by default:
    pictures are used instead, also when such a card was saved as a still earlier.
 3. Frames grabbed from the video file with ffmpeg (needs /media mapped), only when
    1-2 gave nothing good, since it's the slowest.
-Settings → Stills → "Try first" can put Plex ahead of TMDB, or video frames first: then
+Settings → TMDB and stills → "Try first" can put Plex ahead of TMDB, or video frames first: then
 frames are grabbed before anything else (even with frame grabs switched off) and TMDB /
 Plex are only asked when no file was reachable or no frame was good. An episode that
 already has stills but no frames gets frames on its next layout.
@@ -73,7 +73,7 @@ class StillSources:
     frames_enabled: bool = True
     use_plex: bool = True  # Settings: "Use Plex's current thumbnails"
     prefer: str = "tmdb"  # "tmdb", "plex" or "frame" (Settings: "Try first")
-    say: Callable[[str], None] | None = None  # progress for the Queue screen
+    say: Callable[[str], None] | None = None  # progress for Activity
 
     @property
     def frames_on(self) -> bool:

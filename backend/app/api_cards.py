@@ -32,7 +32,7 @@ from . import (
 from . import style as style_mod
 from .api_layout import card_detail
 from .body import whole_body
-from .db import get_db, session_scope, write_alone_afresh
+from .db import DB, session_scope, write_alone_afresh
 from .fonts import get_registry
 from .imaging import check, export, layout, render, zones
 from .imaging.faces import Box, get_detector
@@ -162,28 +162,22 @@ def _still_asset(db: Session, still_id: int) -> Asset:
 
 
 @router.get("/stills/{still_id}/canvas")
-def still_canvas(still_id: int, db: Session = Depends(get_db)):
+def still_canvas(still_id: int, db: Session = DB):
     """The still cropped and scaled to the 1920×1080 card exactly as the server renderer does it."""
     asset = _still_asset(db, still_id)
-    dest = assets.root() / "thumbs" / f"{asset.sha256}_canvas.jpg"
-    if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        render.cover(assets.open_image(asset)).save(dest, "JPEG", quality=95)
+    dest = assets.cached(f"{asset.sha256}_canvas.jpg", lambda: render.cover(assets.open_image(asset)), "JPEG", quality=95)
     return FileResponse(dest, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.get("/art/{asset_id}")
-def art_file(asset_id: int, w: int | None = Query(default=None, ge=1, le=1920), h: int | None = Query(default=None, ge=1, le=1080), db: Session = Depends(get_db)):
+def art_file(asset_id: int, w: int | None = Query(default=None, ge=1, le=1920), h: int | None = Query(default=None, ge=1, le=1080), db: Session = DB):
     """Title art, optionally resized by Pillow to the exact pixel size it's drawn at on the card."""
     asset = db.get(Asset, asset_id)
     if asset is None or asset.kind != "title_art" or not assets.abs_path(asset).exists():
         raise HTTPException(404, "Title art not found")
     if not (w and h):
         return FileResponse(assets.abs_path(asset), media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
-    dest = assets.root() / "thumbs" / f"{asset.sha256}_art_{w}x{h}.png"
-    if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        assets.open_rgba(asset).resize((w, h), Image.Resampling.LANCZOS).save(dest, "PNG")
+    dest = assets.cached(f"{asset.sha256}_art_{w}x{h}.png", lambda: assets.open_rgba(asset).resize((w, h), Image.Resampling.LANCZOS), "PNG")
     return FileResponse(dest, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
@@ -282,7 +276,7 @@ class DraftBody(BaseModel):
 
 
 @router.post("/cards/{card_id}/draft")
-def draft(card_id: int, body: DraftBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def draft(card_id: int, body: DraftBody, db: Session = DB) -> dict[str, Any]:
     """Lay the card out again with the built-in rules (no AI call, nothing saved), for the
     editor's placement buttons, still strip and text fields."""
     if body.zone not in (None, "auto", *zones.ALL_ZONES):
@@ -348,7 +342,7 @@ class SaveVersionBody(DocBody):
 
 
 @router.post("/cards/{card_id}/check")
-def check_doc(card_id: int, body: DocBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def check_doc(card_id: int, body: DocBody, db: Session = DB) -> dict[str, Any]:
     return _check(db, _card(db, card_id), body.doc)
 
 
@@ -366,7 +360,7 @@ def _still_free(db: Session, card_id: int) -> Card:
 
 
 @router.post("/cards/{card_id}/versions")
-def save_version(card_id: int, body: SaveVersionBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_version(card_id: int, body: SaveVersionBody, db: Session = DB) -> dict[str, Any]:
     """Save an edited layer document as a new version and render its JPG (nothing goes to Plex)."""
     card = _card(db, card_id)
     if card.status in BUSY:
@@ -430,7 +424,7 @@ class VersionBody(BaseModel):
 
 
 @router.post("/cards/{card_id}/current")
-def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def use_version(card_id: int, body: VersionBody, db: Session = DB) -> dict[str, Any]:
     """Go back to an earlier version (it becomes the current one and needs review again)."""
     card = _card(db, card_id)
     if card.status in BUSY:
@@ -451,7 +445,7 @@ def use_version(card_id: int, body: VersionBody, db: Session = Depends(get_db)) 
 
 
 @router.post("/cards/{card_id}/approve")
-def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def approve(card_id: int, db: Session = DB) -> dict[str, Any]:
     """Mark the current version approved. Uploading to Plex is a separate step."""
     servers.hold_main(db, servers.main_id(db))
     card = _card(db, card_id)
@@ -471,7 +465,7 @@ def approve(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/cards/{card_id}/unapprove")
-def unapprove(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def unapprove(card_id: int, db: Session = DB) -> dict[str, Any]:
     card = _card(db, card_id)
     if card.status == "approved":
         card.status = "needs_review"
@@ -490,7 +484,7 @@ class PromoteBody(BaseModel):
 
 
 @router.post("/cards/{card_id}/style/promote")
-def promote_style(card_id: int, body: PromoteBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def promote_style(card_id: int, body: PromoteBody, db: Session = DB) -> dict[str, Any]:
     """"Use for whole show": move this episode's title style changes into the show's style."""
     card = _card(db, card_id)
     show = card.episode.show
@@ -535,7 +529,7 @@ def _export_name(card: Card) -> str:
 
 
 @router.get("/cards/{card_id}/export.zip")
-def export_zip(card_id: int, db: Session = Depends(get_db)):
+def export_zip(card_id: int, db: Session = DB):
     """The card as layers: card.jpg, one transparent PNG per layer, and the layer document."""
     card = _card(db, card_id)
     version, doc, layers = _export_layers(db, card)
@@ -547,7 +541,7 @@ def export_zip(card_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/cards/{card_id}/export/layers")
-def export_layers(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def export_layers(card_id: int, db: Session = DB) -> dict[str, Any]:
     """The layer list for the browser's PSD export (each image from /export/layer/{n}.png)."""
     card = _card(db, card_id)
     version, _, layers = _export_layers(db, card)
@@ -559,7 +553,7 @@ def export_layers(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]
 
 
 @router.get("/cards/{card_id}/export/layer/{index}.png")
-def export_layer(card_id: int, index: int, db: Session = Depends(get_db)):
+def export_layer(card_id: int, index: int, db: Session = DB):
     card = _card(db, card_id)
     _, _, layers = _export_layers(db, card)
     if not 0 <= index < len(layers):
@@ -600,7 +594,7 @@ def _tmdb_reason(db: Session, ep: Episode, notes: list[str]) -> str:
 
 
 @router.post("/episodes/{episode_id}/stills/tmdb")
-def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def fresh_tmdb_stills(episode_id: int, db: Session = DB) -> dict[str, Any]:
     """Download the episode's stills from TMDB again (no layout, no AI). Returns the new ones
     (`added`), every TMDB still it has (`tmdb`, so the editor can swap the card's still for
     one even when it was downloaded before), and why there's none (`reason`).
@@ -628,7 +622,7 @@ def fresh_tmdb_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[st
 
 
 @router.post("/episodes/{episode_id}/stills/plex")
-def plex_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def plex_stills(episode_id: int, db: Session = DB) -> dict[str, Any]:
     """Download every thumbnail Plex offers for the episode (its metadata agents' and the media
     folder's, not ones an app uploaded, which carry text). Returns the new ones (`added`), all of
     Plex's (`plex`), and why there's none (`reason`). Stills you deleted aren't brought back."""
@@ -664,7 +658,7 @@ def plex_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any
 
 
 @router.post("/episodes/{episode_id}/stills/frames")
-def frame_stills(episode_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def frame_stills(episode_id: int, db: Session = DB) -> dict[str, Any]:
     """Grab frames from the episode's video file under /media (asked for by hand, so it works even
     with frame grabs switched off). Returns the new ones (`added`), all the episode's frames
     (`frames`), and why there's none (`reason`)."""
@@ -695,7 +689,7 @@ def _frame_reason(db: Session, ep: Episode, src: stills.StillSources, problem: s
         "no_path": f"{who} didn't say where this episode's video file is. Sync and try again.",
         "not_mounted": f"Nothing is mounted at {root}. Add your media folder as a volume in docker-compose.yml.",
         "not_found": f"FrameTxt can't find the video file. {who} has it at {ep.file_path}, and it isn't under {root}. "
-        "Check the media volume in docker-compose.yml, or the server's folder in Settings → Stills.",
+        "Check the media volume in docker-compose.yml, or the server's folder in Settings → TMDB and stills.",
         "ffmpeg_missing": "ffmpeg isn't in the container, so frames can't be grabbed.",
         "ffmpeg": f"ffmpeg couldn't read the video file ({detail}).",
     }[problem]
@@ -802,7 +796,7 @@ def upload_still(episode_id: int, data: bytes = Depends(whole_body)) -> dict[str
 
 
 @router.delete("/stills/{still_id}")
-def delete_still(still_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def delete_still(still_id: int, db: Session = DB) -> dict[str, Any]:
     """Hide a still from this episode for good (it isn't downloaded or offered again)."""
     still = db.get(Still, still_id)
     if still is None or still.hidden or still.replaced:
@@ -827,7 +821,7 @@ class ApproveShowBody(BaseModel):
 
 
 @router.post("/shows/{show_id}/approve")
-def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def approve_show(show_id: int, body: ApproveShowBody, db: Session = DB) -> dict[str, Any]:
     """Approve every card of the show (or one season, or the cards ticked) that's waiting for review.
     Nothing goes to Plex."""
     servers.hold_main(db, servers.main_id(db))
@@ -860,7 +854,7 @@ def approve_show(show_id: int, body: ApproveShowBody, db: Session = Depends(get_
 
 
 @router.get("/review")
-def review_list(show_id: int | None = None, season: int | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+def review_list(show_id: int | None = None, season: int | None = None, db: Session = DB) -> dict[str, Any]:
     """Cards waiting for review, show by show, in episode order."""
     stmt = (
         select(Card, Episode, Show, CardVersion)

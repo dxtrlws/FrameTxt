@@ -66,7 +66,7 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     applog.start_file()
     log.info("FrameTxt %s starting; config=%s assets=%s", __version__, settings.config_dir, settings.assets_dir)
-    done = backups.apply_pending()  # going back to a backup, or starting over (Settings → Backups and data)
+    done = backups.apply_pending()  # going back to a backup, or starting over (Settings → Storage and backups)
     backups.before_migrations()  # a copy of the database before an update changes it
     run_migrations()
     init_engine()

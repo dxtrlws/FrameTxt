@@ -1,5 +1,5 @@
 """Copies of the database in /config/backups: one before every update that changes the database, and
-one a day (Settings → Backups and data lists them, and "Back up now" makes one).
+one a day (Settings → Storage and backups lists them, and "Back up now" makes one).
 
 Copies use SQLite's own backup, so they are whole and consistent while FrameTxt is running.
 Files are named `frametxt-<kind>-<when>[-<revision>].db`:
@@ -10,7 +10,7 @@ Files are named `frametxt-<kind>-<when>[-<revision>].db`:
 - `restore`: the database as it was just before going back to a backup (so that can be undone).
 - `reset`: the database as it was just before "Start over" deleted it.
 
-Going back to a backup (Settings → Backups and data) can't happen while the database is open, so `ask()`
+Going back to a backup (Settings → Storage and backups) can't happen while the database is open, so `ask()`
 writes what to do in /config/pending.json and FrameTxt restarts itself (`restart_soon`: the same process
 runs again, so it works without a Docker restart policy). At start-up, before anything opens the database,
 `apply_pending()` backs the database up and copies the backup over it, or deletes it for "Start over".
@@ -180,7 +180,7 @@ def newest_daily() -> Backup | None:
 
 
 def next_daily_at() -> datetime:
-    """When the daily backup is made next: at the time set in Settings → Schedules (naive UTC)."""
+    """When the daily backup is made next: at the time set in Settings → New episodes and schedules (naive UTC)."""
     from . import schedules
     from .db import session_scope
 
@@ -194,7 +194,7 @@ def daily_due() -> bool:
 
 
 class BackupScheduler:
-    """Checks every minute whether today's backup is due (it's made at the time set in Settings → Schedules)."""
+    """Checks every minute whether today's backup is due (it's made at the time set in Settings → New episodes and schedules)."""
 
     def __init__(self, check_every: float = 60) -> None:
         self.check_every = check_every
@@ -219,11 +219,11 @@ class BackupScheduler:
                 if get_settings().db_path.is_file() and daily_due():
                     make("daily")
                     notify.fixed("backup", "The daily backup works again", "Today's database backup was made.",
-                                 page="/settings/backups", link_label="Open Backups and data")
+                                 page="/settings/storage#backups", link_label="Open Backups")
             except Exception as exc:  # noqa: BLE001
                 log.exception("Daily database backup failed")
                 notify.problem("backup", "The daily backup failed", f"{exc.__class__.__name__}: {exc}"[:300],
-                               page="/settings/logs", link_label="Open Logs")
+                               page="/settings/health/logs", link_label="Open Logs")
 
 
 # -- going back to a backup, and starting over --------------------------------------------

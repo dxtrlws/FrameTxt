@@ -385,7 +385,7 @@ def recover_interrupted_jobs() -> None:
 
 
 def schedule_hours() -> float:
-    """FRAMETXT_SYNC_HOURS: how often the scheduled sync runs until it's set in Settings → Schedules (0: off)."""
+    """FRAMETXT_SYNC_HOURS: how often the scheduled sync runs until it's set in Settings → New episodes and schedules (0: off)."""
     try:
         return max(0.0, float(os.environ.get("FRAMETXT_SYNC_HOURS", "6")))
     except ValueError:
@@ -398,7 +398,7 @@ def iso_now() -> str:
 
 class SyncScheduler:
     """Runs the scheduled sync while a server is connected: every few hours or once a day at a set time, as
-    picked in Settings → Schedules (schedules.py). Looks once a minute, so a change there counts at once."""
+    picked in Settings → New episodes and schedules (schedules.py). Looks once a minute, so a change there counts at once."""
 
     def __init__(self) -> None:
         self._stop = threading.Event()

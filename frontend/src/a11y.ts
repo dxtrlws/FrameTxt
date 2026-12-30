@@ -61,7 +61,25 @@ function apply(): void {
   else root.dataset.motion = motion;
   if (contrast) root.dataset.contrast = "more";
   else delete root.dataset.contrast;
+  measureView();
   listeners.forEach((l) => l());
+}
+
+/** Safari leaves the zoom out of vh and vw, other browsers don't: compares them with what really fills the window. */
+function measureView(): void {
+  const probe = (style: string) => {
+    const el = document.createElement("div");
+    el.style.cssText = `position:fixed;visibility:hidden;top:0;width:0;${style}`;
+    document.body.append(el);
+    const { height } = el.getBoundingClientRect();
+    el.remove();
+    return height;
+  };
+  const root = document.documentElement.style;
+  root.removeProperty("--view-zoom");
+  if (pageZoom() === 1) return;
+  const ratio = probe("height:100dvh") / probe("bottom:0");
+  if (Math.abs(ratio - 1) < Math.abs(ratio - pageZoom())) root.setProperty("--view-zoom", "1");
 }
 
 export function setA11y(change: Partial<A11y>): void {

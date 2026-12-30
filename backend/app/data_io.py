@@ -1,4 +1,4 @@
-"""Settings → Backups and data: the settings file (export and import), what changed since a backup, and the
+"""Settings → Storage and backups: the settings file (export and import), what changed since a backup, and the
 counts behind "Restore all" and "Start over".
 
 The settings file is JSON: FrameTxt's settings, the AI models, and every show's saved Title style. Keys and

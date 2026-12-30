@@ -1,4 +1,5 @@
-"""Ask the AI model to read the title lettering off a show's poster (one request per show)."""
+"""Ask the AI model to read the title lettering off a show's poster (one request, or two when
+the first answer can't be read)."""
 
 from __future__ import annotations
 

@@ -58,6 +58,8 @@ Not obvious from the code:
 - Tests use `tests/fakeplex.py` and `tests/fakehttp.py`; never call real services in tests.
 - Migrations run with foreign keys off (`migrations/env.py`): a batch table rebuild with them on deletes every row
   pointing at that table. A new migration needs `test_upgrading_keeps_cards` to cover its revision.
+- Pages use the shared parts in `frontend/src/ui.tsx`; shadcn/ui's, on Base UI, are underneath in `components/ui/`. Ask "are you sure?" with
+  `confirm()` (`confirm.tsx`), never the browser's window.
 - UI copy: short, plain English, no jargon.
 - Violet (`artist` in the theme) always means "made by an artist"; green is FrameTxt's, amber is missing.
 - Before every `git commit` and `git push`, run the `pii-secret-audit` skill. This repo is public. On BLOCK, stop and show Dexter the findings; don't commit or push until they're fixed and the audit has been run again.

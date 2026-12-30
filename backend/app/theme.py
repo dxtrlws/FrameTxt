@@ -74,7 +74,7 @@ def ensure_theme(db: Session, show: Show, client: ServerClient | None, *, refres
 
 
 def user_defaults(db: Session | None, fonts: FontRegistry) -> dict:
-    """The user's default title style (Settings -> Default title style): only the fields that differ
+    """The user's default title style (Settings -> Title style and fonts): only the fields that differ
     from the built-in ones (style.DEFAULT_KEYS). Empty when none are set."""
     if db is None:
         return {}
@@ -98,8 +98,8 @@ def put_user_defaults(db: Session, values: dict, fonts: FontRegistry) -> dict:
 
 def effective_style(row: ThemeRow, fonts: FontRegistry) -> dict:
     """The show's full title style: saved style (AI or hand-made) over the automatic one. The
-    automatic one is the built-in style with the user's defaults on top (Settings -> Default title
-    style), so a show with no saved style of its own follows them; a saved style keeps its own values."""
+    automatic one is the built-in style with the user's defaults on top (Settings -> Title style
+    and fonts), so a show with no saved style of its own follows them; a saved style keeps its own values."""
     user = user_defaults(object_session(row), fonts)
     base = style_mod.defaults(row.title_font if fonts.has(row.title_font) else fonts.for_genres([]), row.title_color or OFF_WHITE, fonts, user)
     saved = (row.label_style or {}).get("style")

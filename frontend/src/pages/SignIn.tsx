@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, type AuthStatus } from "../api";
+import { BlurFade } from "../components/magicui/blur-fade";
+import { Checkbox } from "../components/ui/checkbox";
+import { cn } from "../lib/utils";
 import { isElsewhere, navigate, useSearch, useShownAgain } from "../router";
 import { Button, Logo } from "../ui";
+import { input, monoInput } from "./SettingsParts";
 
 export const RESET_COMMAND = "frametxt reset-password";
 
@@ -12,6 +16,7 @@ export function PasswordInput({
   autoComplete,
   autoFocus,
   invalid,
+  className,
 }: {
   id: string;
   value: string;
@@ -19,6 +24,7 @@ export function PasswordInput({
   autoComplete: string;
   autoFocus?: boolean;
   invalid?: boolean;
+  className?: string;
 }) {
   const [shown, setShown] = useState(false);
   return (
@@ -31,12 +37,12 @@ export function PasswordInput({
         autoComplete={autoComplete}
         autoFocus={autoFocus}
         aria-invalid={invalid || undefined}
-        className="w-full rounded-lg border border-line bg-raised px-3 py-2.5 pr-16 font-mono text-sm tracking-wide text-text outline-none focus:border-accent"
+        className={cn(monoInput, "pr-16", className)}
       />
       <button
         type="button"
         onClick={() => setShown(!shown)}
-        className="absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted hover:text-text"
+        className="absolute top-1/2 right-3 -translate-y-1/2 text-[13px] font-semibold text-text hover:underline"
         aria-label={shown ? "Hide password" : "Show password"}
       >
         {shown ? "Hide" : "Show"}
@@ -53,8 +59,8 @@ export const refusal = (err: unknown, otherwise: string): Refusal =>
 /** "Your FrameTxt password", for what needs it typed again, and why it didn't work. */
 export function ConfirmPassword({ id, value, onChange, error, autoFocus }: { id: string; value: string; onChange: (v: string) => void; error: Refusal | null; autoFocus?: boolean }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-2 text-xs text-muted">
-      <label htmlFor={id}>Your FrameTxt password</label>
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <label htmlFor={id} className="text-[13px] leading-[18px] text-soft">Your FrameTxt password</label>
       <PasswordInput id={id} value={value} onChange={onChange} autoComplete="current-password" autoFocus={autoFocus} invalid={error?.wrongPassword} />
       {error && (
         <p role="alert" className="text-sm text-failed">
@@ -66,7 +72,6 @@ export function ConfirmPassword({ id, value, onChange, error, autoFocus }: { id:
 }
 
 const alertClass = "rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text";
-export const inputClass = "w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-sm text-text outline-none focus:border-accent";
 
 /** Why signing in at the provider didn't work, by the short code the server gives (`Problem` in oidc.py). */
 const PROBLEMS = new Map<string, (name: string) => string>([
@@ -172,8 +177,8 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
   };
 
   const keep = (
-    <label className="flex items-center gap-2.5 text-sm text-text">
-      <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-[var(--color-accent)]" />
+    <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+      <Checkbox checked={remember} onCheckedChange={setRemember} />
       Keep me signed in for 30 days
     </label>
   );
@@ -181,14 +186,11 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
   const providerFirst = !!provider && !problem && !error;
 
   return (
-    <div
-      className="flex min-h-view flex-col items-center justify-center gap-7 px-4 py-16"
-      style={{ background: "radial-gradient(ellipse 60% 50% at 50% 0%, rgba(242,162,58,0.08), transparent 70%), var(--color-ground)" }}
-    >
+    <BlurFade className="flex min-h-view flex-col items-center justify-center gap-7 px-4 py-16">
       <Logo size={30} />
       <form
         onSubmit={submit}
-        className="flex w-full max-w-[400px] flex-col gap-5 rounded-2xl border border-line bg-surface p-9 shadow-[0_30px_80px_rgba(0,0,0,0.45)]"
+        className="flex w-full max-w-[400px] flex-col gap-5 rounded-xl bg-surface p-6 sm:p-8"
       >
         <h1 className="font-display text-2xl leading-7 font-extrabold tracking-[-0.03em]">Sign in</h1>
         {problem && (
@@ -199,7 +201,7 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
         {provider && (
           <>
             <div className="flex flex-col gap-3">
-              <Button type="button" variant={providerFirst ? "primary" : "secondary"} busy={busy === "provider"} disabled={!!busy} onClick={() => void withProvider()} className="min-w-0">
+              <Button type="button" variant={providerFirst ? "primary" : "secondary"} busy={busy === "provider"} disabled={!!busy} onClick={() => void withProvider()} className="h-10 min-w-0">
                 <span className="truncate">Sign in with {provider.name}</span>
               </Button>
               {elsewhere && (
@@ -208,7 +210,7 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
                 </p>
               )}
             </div>
-            <div className="flex items-center gap-3 text-xs text-muted">
+            <div className="flex items-center gap-3 text-[13px] text-muted">
               <span className="h-px flex-1 bg-line" />
               or use your password
               <span className="h-px flex-1 bg-line" />
@@ -216,7 +218,7 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
           </>
         )}
         <div className="flex flex-col gap-3.5">
-          <label className="flex flex-col gap-2 text-xs text-muted" htmlFor="signin-user">
+          <label className="flex flex-col gap-2 text-[13px] leading-[18px] text-soft" htmlFor="signin-user">
             Username
             <input
               id="signin-user"
@@ -226,12 +228,12 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
               autoCapitalize="none"
               spellCheck={false}
               autoFocus={!providerFirst} // on a phone the keyboard would cover the button
-              className={inputClass}
+              className={cn(input, "h-10")}
             />
           </label>
-          <div className="flex flex-col gap-2 text-xs text-muted">
-            <label htmlFor="signin-password">Password</label>
-            <PasswordInput id="signin-password" value={password} onChange={setPassword} autoComplete="current-password" invalid={!!error} />
+          <div className="flex flex-col gap-2">
+            <label htmlFor="signin-password" className="text-[13px] leading-[18px] text-soft">Password</label>
+            <PasswordInput id="signin-password" value={password} onChange={setPassword} autoComplete="current-password" invalid={!!error} className="h-10" />
           </div>
           {!provider && keep}
         </div>
@@ -240,14 +242,14 @@ export function SignIn({ provider, onSignedIn }: { provider: AuthStatus["provide
             {error}
           </p>
         )}
-        <Button type="submit" variant={providerFirst ? "secondary" : "primary"} busy={busy === "password"} disabled={!!busy || !username || !password}>
+        <Button type="submit" variant={providerFirst ? "secondary" : "primary"} busy={busy === "password"} disabled={!!busy || !username || !password} className="h-10">
           Sign in
         </Button>
         {provider && <div className="border-t border-line pt-5">{keep}</div>}
       </form>
-      <p className="max-w-[400px] text-center text-xs leading-[18px] text-muted">
+      <p className="max-w-[480px] text-center text-[13px] leading-[18px] text-muted">
         Forgot your password? Run <code className="font-mono text-text">{RESET_COMMAND}</code> in the container.
       </p>
-    </div>
+    </BlurFade>
   );
 }

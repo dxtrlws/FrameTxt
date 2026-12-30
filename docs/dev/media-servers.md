@@ -75,7 +75,7 @@ change check keeps a card Kometa drew its badges on as sent (`kometa_redrawn`).
 
 ## Files next to the video
 
-`local_thumbs.py`: Settings → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is
+`local_thumbs.py`: Settings → Media servers → Files next to the video (`media.save_thumbs`, off by default). Each card sent to Plex is
 also saved next to the video as `<video>-thumb.jpg` (Jellyfin / Emby / Kodi), and Restore removes it. A file FrameTxt
 didn't write is copied into `/assets` first and put back; one changed since is left alone. Problems never fail the Plex
 job (`episode.local_thumb_error`). Needs `/media` mounted read-write.

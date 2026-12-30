@@ -1,104 +1,133 @@
-// Forms shared by the setup wizard and the Settings page: TMDB key, AI model, media folder.
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  api,
-  ApiError,
-  FRAMETXT_HEADER,
-  placementWhyNot,
-  timeAgo,
-  type AIModel,
-  type MediaSettings,
-  type ModelTest,
-  type PlacementSettings,
-  type StillSettings,
-} from "./api";
+// Forms shared by first-time setup and the Settings pages: TMDB key, AI model, media folder. The TMDB key and the media
+// folder are rows for a section (pages/SettingsParts.tsx). With `setup` a form is a whole step there: its rows in a box,
+// and the step's buttons, which save it, underneath. The step is the form then, so there's none inside it.
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { api, ApiError, FRAMETXT_HEADER, type AIModel, type MediaSettings, type ModelTest } from "./api";
+import { Select } from "./components/ui/select";
 import { Button, cx, Spinner, Toggle } from "./ui";
 import { server } from "./server";
+import { Block, ChoiceBox, Dot, FieldRow, monoInput, Problem, Row, Shown, State, textButton, Choices } from "./pages/SettingsParts";
+import { OptionalStep, type SetupNav } from "./pages/SetupParts";
 
-const field =
-  "w-full rounded-lg border border-line bg-raised px-3 py-2.5 font-mono text-sm text-text outline-none placeholder:text-muted/60 focus:border-accent";
-
-function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <label className="flex min-w-0 flex-1 flex-col gap-2">
-      <span className="text-xs text-muted">{label}</span>
-      {children}
-      {hint && <span className="text-[11px] leading-4 text-muted">{hint}</span>}
-    </label>
-  );
-}
-
-function ErrorLine({ text }: { text: string | null }) {
-  if (!text) return null;
-  return (
-    <p role="alert" className="rounded-lg border border-failed/40 bg-failed/10 px-3.5 py-2.5 text-sm text-text">
-      {text}
-    </p>
-  );
-}
+const formIn = (setup: SetupNav | undefined) => (setup ? "div" : "form");
 
 // -- TMDB ------------------------------------------------------------------------------
 
-export function TmdbForm({ onSaved }: { onSaved?: () => void }) {
-  const [state, setState] = useState<{ configured: boolean; key: string | null } | null>(null);
+type TmdbKey = { configured: boolean; key: string | null };
+
+export function TmdbForm({ onSaved, setup }: { onSaved?: () => void; setup?: SetupNav }) {
+  const id = useId();
+  const [state, setState] = useState<TmdbKey | null>(null);
+  const [replacing, setReplacing] = useState(false);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.get<{ configured: boolean; key: string | null }>("/api/settings/tmdb").then(setState).catch(() => setState({ configured: false, key: null }));
+    api.get<TmdbKey>("/api/settings/tmdb").then(setState).catch(() => setState({ configured: false, key: null }));
   }, []);
 
+  const close = () => {
+    setReplacing(false);
+    setKey("");
+    setError(null);
+  };
+
+  const ready = key.trim().length >= 10;
   const save = async () => {
+    if (busy || !ready) return;
     setBusy(true);
     setError(null);
     try {
       setState(await api.put("/api/settings/tmdb", { key }));
-      setKey("");
+      close();
       onSaved?.();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save the key.");
+      setup?.onNext();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save the key.");
     }
     setBusy(false);
   };
 
   const remove = async () => {
     const r = await fetch("/api/settings/tmdb", { method: "DELETE", headers: FRAMETXT_HEADER });
-    if (r.ok) setState(await r.json());
+    if (!r.ok) return setError("Couldn't remove the key.");
+    setState(await r.json());
+    onSaved?.();
   };
 
-  return (
-    <div className="flex flex-col gap-4">
-      {state?.configured && (
-        <div className="flex items-center gap-3 rounded-lg border border-approved/30 bg-approved/5 px-3.5 py-2.5 text-sm">
-          <span className="text-approved">✓ Key saved</span>
-          <span className="font-mono text-xs text-muted">{state.key}</span>
-          <button className="ml-auto text-xs text-muted hover:text-text" onClick={remove}>
-            Remove
-          </button>
-        </div>
-      )}
-      <div className="flex items-end gap-3">
-        <Field
-          label={state?.configured ? "Replace key" : "TMDB API key or read access token"}
-          hint={
-            <>
-              Free from{" "}
-              <a className="underline" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">
-                themoviedb.org → Settings → API
-              </a>
-              . Either the short API key or the long read access token works.
-            </>
-          }
+  const Form = formIn(setup);
+  const step = (rows: ReactNode) =>
+    setup ? (
+      <OptionalStep nav={setup} unsaved={!state?.configured || replacing} ready={ready} busy={busy} onSave={save}>
+        {rows}
+      </OptionalStep>
+    ) : (
+      rows
+    );
+  if (!state)
+    return step(
+      <Block>
+        <Spinner className="text-muted" />
+      </Block>,
+    );
+  return step(
+    <>
+      {state.configured && !replacing ? (
+        <FieldRow label="Key">
+          <div className="flex items-center gap-2">
+            <Shown
+              action={
+                <button type="button" onClick={() => setReplacing(true)} className={cx(textButton, "font-sans")}>
+                  Replace
+                </button>
+              }
+            >
+              {state.key}
+            </Shown>
+            <Button type="button" variant="ghost" onClick={remove}>
+              Remove
+            </Button>
+          </div>
+        </FieldRow>
+      ) : (
+        <Form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            void save();
+          }}
         >
-          <input className={field} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="paste it here" />
-        </Field>
-        <Button onClick={save} busy={busy} disabled={key.trim().length < 10} className="mb-[22px]">
-          Check and save
-        </Button>
-      </div>
-      <ErrorLine text={error} />
-    </div>
+          <FieldRow
+            label={replacing ? "New key" : "Key"}
+            htmlFor={id}
+            hint={
+              <>
+                Free from{" "}
+                <a className="underline" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">
+                  themoviedb.org → Settings → API
+                </a>
+                . Either the short API key or the long read access token works.
+              </>
+            }
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <input id={id} className={cx(monoInput, "flex-1 basis-48")} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder="Paste it here" autoFocus={replacing} />
+              {!setup && (
+                <Button busy={busy} disabled={!ready}>
+                  Check and save
+                </Button>
+              )}
+              {replacing && (
+                <Button type="button" variant="ghost" onClick={close} disabled={busy}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </FieldRow>
+        </Form>
+      )}
+      <Problem text={error} />
+    </>,
   );
 }
 
@@ -132,8 +161,8 @@ export function TestResult({ test }: { test: ModelTest }) {
   return (
     <div
       className={cx(
-        "flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border px-4 py-3 text-sm",
-        test.ok ? "border-approved/30 bg-approved/5" : "border-failed/40 bg-failed/5",
+        "flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border px-3.5 py-3 text-sm",
+        test.ok ? "border-approved/40" : "border-failed/40",
       )}
     >
       <span className={test.reads_images ? good : bad}>{test.reads_images ? "✓" : "✕"} Reads images</span>
@@ -164,18 +193,22 @@ function providerChoice(m: AIModel): ProviderChoice {
   return m.base_url && !/^https:\/\/api\.openai\.com(\/|$)/.test(m.base_url) ? "local" : "openai";
 }
 
+/** The choice in the list of models that lets you type one. */
+const TYPE_IT = "__type__";
+
 /** Add a model, or change a saved one (`editing`): a blank API key keeps the saved key, at the same address. */
 export function AiModelForm({
   onSaved,
   onCancel,
   editing,
-  primary = true,
+  setup,
 }: {
   onSaved?: (m: AIModel, test: ModelTest) => void;
   onCancel?: () => void;
   editing?: AIModel;
-  primary?: boolean;
+  setup?: SetupNav;
 }) {
+  const id = useId();
   const [provider, setProvider] = useState<ProviderChoice>(editing ? providerChoice(editing) : "local");
   const [baseUrl, setBaseUrl] = useState(editing?.base_url && providerChoice(editing) === "local" ? editing.base_url : "http://");
   const [apiKey, setApiKey] = useState("");
@@ -186,26 +219,31 @@ export function AiModelForm({
   const [test, setTest] = useState<ModelTest | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const listing = useRef(0);
+  const [kept, setKept] = useState<AIModel | null>(null); // saved, but its test failed: trying again changes that one
 
-  const sameProvider = !!editing && provider === providerChoice(editing);
+  const change = editing ?? kept; // the saved one this is about
+  const sameProvider = !!change && provider === providerChoice(change);
   const body = () => ({
     provider: apiProvider(provider),
-    base_url: provider === "local" ? baseUrl : sameProvider ? editing.base_url : null,
+    base_url: provider === "local" ? baseUrl : sameProvider ? change.base_url : null,
     api_key: apiKey || null,
     model,
-    model_id: editing?.id ?? null,
+    model_id: change?.id ?? null, // whose saved key a blank one stands for
   });
 
   // When changing a saved model, its key is reused if the field is left blank (only at the same address).
   const tidy = (url: string | null) => (url ?? "").trim().replace(/\/+$/, "");
-  const keepsKey = !!editing?.api_key && sameProvider && (provider !== "local" || tidy(baseUrl) === tidy(editing.base_url));
-  const keepsHint = keepsKey ? `Saved key ${editing?.api_key ?? ""} (leave blank to keep it)` : undefined;
+  const keepsKey = !!change?.api_key && sameProvider && (provider !== "local" || tidy(baseUrl) === tidy(change.base_url));
+  const keepsHint = keepsKey ? `Saved key ${change?.api_key ?? ""} (leave blank to keep it)` : undefined;
   const ready = provider === "local" ? baseUrl.length > 8 : apiKey.length > 8 || keepsKey;
 
   const loadModels = async () => {
     if (!ready) return;
+    const mine = ++listing.current;
     setLoadingModels(true);
     const r = await api.post<{ models: string[]; error?: string }>("/api/ai-models/available", body()).catch(() => ({ models: [], error: "Couldn't list models" }));
+    if (listing.current !== mine) return; // for another provider
     setAvailable(r.models);
     setTyping(false);
     if (r.error) setError(`Couldn't list models: ${r.error}`);
@@ -224,239 +262,145 @@ export function AiModelForm({
     setBusy(null);
   };
 
+  const savable = ready && !!model && !busy;
   const save = async () => {
+    if (!savable) return;
     setBusy("save");
     setError(null);
     try {
-      const r = editing
-        ? await api.put<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${editing.id}`, { ...body(), name: "" })
+      const r = change
+        ? await api.put<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${change.id}`, { ...body(), name: "" })
         : await api.post<{ model: AIModel; test: ModelTest }>("/api/ai-models", { ...body(), name: "", make_default: true });
       setTest(r.test);
-      if (r.test.reads_images) onSaved?.(r.model, r.test);
-      else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it.");
+      if (!editing) {
+        setKept(r.model);
+        if (provider === "local" && r.model.base_url) setBaseUrl(r.model.base_url); // as it was saved, or its key looks like another address's
+        if (!r.model.is_default) await api.post(`/api/ai-models/${r.model.id}/default`); // another was made the default meanwhile
+      }
+      if (r.test.reads_images) {
+        onSaved?.(r.model, r.test);
+        setup?.onNext();
+      } else setError("Saved, but this model couldn't read the test image, so FrameTxt won't use it.");
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save.");
+      const gone = !editing && kept && e instanceof ApiError && e.status === 404;
+      if (gone) setKept(null);
+      setError(gone ? "This model was removed meanwhile. Save again to add it." : e instanceof ApiError ? e.message : "Couldn't save.");
     }
     setBusy(null);
   };
 
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <span className="text-xs text-muted">Provider</span>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+  const names = available.map((m) => ({ value: m, label: m }));
+  if (!available.includes(model)) names.unshift({ value: model, label: model || "Pick a model" });
+
+  const testButton = (
+    <Button type="button" onClick={runTest} busy={busy === "test"} disabled={!savable}>
+      Test
+    </Button>
+  );
+  const rows = (
+    <>
+      <FieldRow bare={!setup} label="Provider">
+        <Choices label="Provider" className="grid grid-cols-2 gap-2 @lg:grid-cols-4">
           {PROVIDERS.map((p) => (
-            <button
+            <ChoiceBox
               key={p.id}
-              type="button"
-              onClick={() => {
+              title={p.label}
+              picked={provider === p.id}
+              onPick={() => {
                 setProvider(p.id);
                 setApiKey(""); // it's for the other one
                 setAvailable([]);
+                listing.current++;
+                setLoadingModels(false);
                 setTest(null);
+                setError(null);
               }}
-              className={cx(
-                "flex flex-col items-start gap-1 rounded-lg px-3 py-3 text-left",
-                provider === p.id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line hover:bg-raised",
-              )}
             >
-              <span className={cx("text-sm", provider === p.id ? "font-semibold" : "font-medium")}>{p.label}</span>
-              <span className={cx("text-[11px]", provider === p.id ? "text-accent" : "text-muted")}>{p.sub}</span>
-            </button>
+              {p.sub}
+            </ChoiceBox>
           ))}
-        </div>
-      </div>
-
-      <div className="flex gap-3">
-        {provider === "local" ? (
-          <Field label="Server URL" hint="Ollama is usually :11434, LM Studio :1234. Use an address the container can reach.">
-            <input className={field} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} onBlur={loadModels} placeholder="http://192.168.1.20:11434" />
-          </Field>
-        ) : (
-          <Field label="API key">
-            <input
-              className={field}
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              onBlur={loadModels}
-              autoComplete="off"
-              placeholder={keepsHint}
-            />
-          </Field>
-        )}
-        <Field label="Model" hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
-          <div className="flex gap-2">
-            {available.length > 0 && !typing ? (
-              // A real list: every model on the server, whatever is picked now (a datalist hides
-              // the names that don't match what's already in the box).
-              <select
-                className={field}
-                value={model}
-                onChange={(e) => (e.target.value === "__type__" ? setTyping(true) : setModel(e.target.value))}
-              >
-                {!model && <option value="">Pick a model</option>}
-                {model && !available.includes(model) && <option value={model}>{model}</option>}
-                {available.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-                <option value="__type__">Type a name…</option>
-              </select>
-            ) : (
-              <input className={field} value={model} onChange={(e) => setModel(e.target.value)} placeholder="model name" />
-            )}
-            <Button type="button" variant="ghost" onClick={loadModels} disabled={!ready} busy={loadingModels} className="px-2">
-              List
-            </Button>
-          </div>
-        </Field>
-      </div>
+        </Choices>
+      </FieldRow>
 
       {provider === "local" && (
-        <Field label="API key" hint="Only if your server needs one.">
-          <input
-            className={field}
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            onBlur={loadModels}
-            autoComplete="off"
-            placeholder={keepsHint ?? (editing?.api_key && sameProvider ? "Type the key again for this address" : undefined)}
-          />
-        </Field>
+        <FieldRow bare={!setup} label="Server address" htmlFor={`${id}-url`} hint="Ollama is usually :11434, LM Studio :1234. Use an address the container can reach.">
+          <input id={`${id}-url`} className={monoInput} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} onBlur={loadModels} placeholder="http://192.168.1.20:11434" spellCheck={false} />
+        </FieldRow>
       )}
+      <FieldRow bare={!setup} label="API key" htmlFor={`${id}-key`} hint={provider === "local" ? "Only if your server needs one." : undefined}>
+        <input
+          id={`${id}-key`}
+          className={monoInput}
+          type="password"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          onBlur={loadModels}
+          autoComplete="off"
+          placeholder={keepsHint ?? (provider === "local" && change?.api_key && sameProvider ? "Type the key again for this address" : undefined)}
+        />
+      </FieldRow>
+      <FieldRow bare={!setup} label="Model" htmlFor={available.length > 0 && !typing ? undefined : `${id}-model`} hint={available.length ? `${available.length} models on this server` : "Pick one that can read images"}>
+        <div className="flex gap-2">
+          {available.length > 0 && !typing ? (
+            <Select label="Model" value={model} options={[...names, { value: TYPE_IT, label: "Type a name…" }]} onChange={(m) => (m === TYPE_IT ? setTyping(true) : setModel(m))} className="min-w-0 flex-1" />
+          ) : (
+            <input id={`${id}-model`} className={cx(monoInput, "flex-1")} value={model} onChange={(e) => setModel(e.target.value)} placeholder="model name" spellCheck={false} />
+          )}
+          <Button type="button" onClick={loadModels} disabled={!ready} busy={loadingModels}>
+            List
+          </Button>
+          {setup && testButton}
+        </div>
+      </FieldRow>
 
-      {test && <TestResult test={test} />}
-      <ErrorLine text={error} />
-
-      <div className="flex gap-2.5">
-        <Button onClick={runTest} busy={busy === "test"} disabled={!ready || !model || !!busy}>
-          Test
-        </Button>
-        <Button variant={primary ? "primary" : "secondary"} onClick={save} busy={busy === "save"} disabled={!ready || !model || !!busy}>
-          {editing ? "Save changes" : "Save as default"}
-        </Button>
+      {setup ? (
+        test && (
+          <Block>
+            <TestResult test={test} />
+          </Block>
+        )
+      ) : (
+        test && <TestResult test={test} />
+      )}
+      {setup ? (
+        <Problem text={error} />
+      ) : (
+        error && (
+          <p role="alert" className="text-sm text-failed">
+            {error}
+          </p>
+        )
+      )}
+    </>
+  );
+  if (setup)
+    return (
+      <OptionalStep nav={setup} unsaved ready={savable} busy={busy === "save"} onSave={save}>
+        {rows}
+      </OptionalStep>
+    );
+  return (
+    <div className="flex flex-col gap-4">
+      {rows}
+      <div className="flex flex-wrap justify-end gap-2">
         {onCancel && (
-          <Button variant="ghost" onClick={onCancel} disabled={!!busy}>
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={!!busy}>
             Cancel
           </Button>
         )}
-      </div>
-    </div>
-  );
-}
-
-export function AiModelList() {
-  const [models, setModels] = useState<AIModel[] | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<number | null>(null);
-  const [saved, setSaved] = useState<{ id: number; text: string } | null>(null);
-  const [tests, setTests] = useState<Record<number, ModelTest>>({});
-  const [busy, setBusy] = useState<number | null>(null);
-
-  const load = () => api.get<{ models: AIModel[] }>("/api/ai-models").then((r) => setModels(r.models));
-  useEffect(() => {
-    load();
-  }, []);
-
-  const retest = async (m: AIModel) => {
-    setBusy(m.id);
-    const r = await api.post<{ model: AIModel; test: ModelTest }>(`/api/ai-models/${m.id}/test`);
-    setTests({ ...tests, [m.id]: r.test });
-    await load();
-    setBusy(null);
-  };
-
-  if (!models) return <Spinner className="text-muted" />;
-  return (
-    <div className="flex flex-col gap-3">
-      {models.map((m) => (
-        <div key={m.id} className="flex flex-col gap-2 border-t border-line pt-3">
-          <div className="flex items-center gap-3">
-            <div className="flex flex-1 flex-col gap-0.5">
-              <span className="text-sm font-medium">
-                {m.name} {m.is_default && <span className="ml-1.5 rounded-full border border-accent/50 px-2 py-0.5 text-[10px] text-accent">default</span>}
-              </span>
-              <span className="font-mono text-[11px] text-muted">
-                {m.provider === "openai_compatible" ? m.base_url : m.provider} · {m.model}
-              </span>
-              <span className={cx("text-xs", m.used_for_layout ? "text-approved" : "text-stale")}>
-                {m.used_for_layout
-                  ? "✓ Used to read the poster for Title style and, if it's on, for AI placement"
-                  : !m.supports_vision
-                    ? "Not used: it couldn't read the test image. Test again, or pick a model that supports images."
-                    : "Not used: only the default model is used"}
-              </span>
-            </div>
-            <Button variant="ghost" onClick={() => setEditing(editing === m.id ? null : m.id)}>
-              Edit
-            </Button>
-            <Button variant="ghost" onClick={() => retest(m)} busy={busy === m.id}>
-              Test
-            </Button>
-            {!m.is_default && (
-              <Button variant="ghost" onClick={async () => setModels((await api.post<{ models: AIModel[] }>(`/api/ai-models/${m.id}/default`)).models)}>
-                Make default
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              onClick={async () => {
-                const r = await fetch(`/api/ai-models/${m.id}`, { method: "DELETE", headers: FRAMETXT_HEADER });
-                if (r.ok) setModels((await r.json()).models);
-              }}
-            >
-              Remove
-            </Button>
-          </div>
-          {saved?.id === m.id && editing !== m.id && <p className="text-xs text-approved">✓ {saved.text}</p>}
-          {tests[m.id] && editing !== m.id && <TestResult test={tests[m.id]} />}
-          {editing === m.id && (
-            <div className="pt-2">
-              <AiModelForm
-                key={m.id}
-                editing={m}
-                onCancel={() => setEditing(null)}
-                onSaved={(nm, test) => {
-                  setEditing(null);
-                  setTests({ ...tests, [nm.id]: test });
-                  setSaved({
-                    id: nm.id,
-                    text: `Saved. FrameTxt now uses ${nm.model}${nm.is_default ? " for every AI request" : ""}.`,
-                  });
-                  load();
-                }}
-              />
-            </div>
-          )}
-        </div>
-      ))}
-      {models.length === 0 && !adding && (
-        <p className="text-sm text-muted">No model yet. Without one, the built-in rules decide where the text goes.</p>
-      )}
-      {adding ? (
-        <div className="border-t border-line pt-4">
-          <AiModelForm
-            onSaved={() => {
-              setAdding(false);
-              load();
-            }}
-          />
-        </div>
-      ) : (
-        <Button className="self-start" onClick={() => setAdding(true)}>
-          Add a model
+        {testButton}
+        <Button type="button" variant="primary" onClick={save} busy={busy === "save"} disabled={!savable}>
+          {editing ? "Save changes" : "Save as default"}
         </Button>
-      )}
+      </div>
     </div>
   );
 }
 
 // -- media folder ----------------------------------------------------------------------
 
-export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: number }) {
+export function MediaForm({ onSaved, rev = 0, setup }: { onSaved?: () => void; rev?: number; setup?: SetupNav }) {
+  const id = useId();
   const [m, setM] = useState<MediaSettings | null>(null);
   const [prefix, setPrefix] = useState("");
   const [busy, setBusy] = useState<"detect" | "save" | null>(null);
@@ -467,8 +411,15 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
     setPrefix(r.plex_prefix ?? "");
   };
   useEffect(() => {
-    // A change under Still sources (rev > 0) only refreshes the toggle: keep a folder being typed.
-    api.get<MediaSettings>("/api/settings/media").then(rev ? setM : apply);
+    // Once it's here, a change under Which stills to use only refreshes the toggle: keep a folder being typed.
+    api.get<MediaSettings>("/api/settings/media").then(
+      (r) => {
+        if (m) setM(r);
+        else apply(r);
+        setError(null);
+      },
+      () => setError("Couldn't load this setting."),
+    );
   }, [rev]);
 
   const detect = async () => {
@@ -483,542 +434,131 @@ export function MediaForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: nu
     setBusy(null);
   };
 
+  /** The folder, or only the toggle (`frames`): a folder that's being typed stays as it is, unsaved. */
   const save = async (frames?: boolean) => {
+    if (busy || !m) return;
     setBusy("save");
     setError(null);
     try {
-      apply(await api.put<MediaSettings>("/api/settings/media", { plex_prefix: prefix || null, frames: frames ?? m?.frames ?? true }));
+      const folder = frames === undefined;
+      const now = await api.put<MediaSettings>("/api/settings/media", { plex_prefix: folder ? prefix || null : m.plex_prefix, frames: frames ?? m.frames });
+      if (folder) apply(now);
+      else setM(now);
       onSaved?.();
+      if (setup && folder) {
+        if (now.mounted && now.sample.plex_path && !now.sample.found) setError("Saved, but the video file above isn't there. Try another folder, or finish and change it later in Settings.");
+        else setup.onNext();
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save.");
     }
     setBusy(null);
   };
 
-  if (!m) return <Spinner className="text-muted" />;
-  return (
-    <div className="flex flex-col gap-4">
-      <div className={cx("rounded-lg border px-3.5 py-2.5 text-sm", m.mounted ? "border-approved/30 bg-approved/5" : "border-stale/40 bg-stale/5")}>
+  const Form = formIn(setup);
+  const step = (rows: ReactNode) =>
+    setup ? (
+      <OptionalStep nav={setup} unsaved={!!m && prefix !== (m.plex_prefix ?? "")} ready busy={!!busy} onSave={() => void save()}>
+        {rows}
+      </OptionalStep>
+    ) : (
+      rows
+    );
+  if (!m)
+    return step(
+      error ? (
+        <Problem text={error} />
+      ) : (
+        <Block>
+          <Spinner className="text-muted" />
+        </Block>
+      ),
+    );
+  const them = server().label;
+  return step(
+    <>
+      <State tone={m.mounted ? "bg-approved" : "bg-stale"}>
         {m.mounted ? (
-          <span className="text-approved">✓ Your TV folders are mounted at {m.media_root}</span>
+          `FrameTxt can read your TV folders at ${m.media_root}`
         ) : (
-          <span className="text-stale">
-            Nothing is mounted at {m.media_root}. Add your TV folders read-only in docker-compose.yml (e.g.
-            <span className="font-mono"> D:/Media/TV:/media:ro</span>) and restart. Until then FrameTxt uses {server().label} and TMDB stills only.
-          </span>
-        )}
-      </div>
-      <div className="flex items-end gap-3">
-        <Field label={`Folder as ${server().label} sees it`} hint={`This part of each ${server().label} file path is swapped for /media.`}>
-          <input className={field} value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="/data/tv  or  D:\Media\TV" />
-        </Field>
-        <Button onClick={detect} busy={busy === "detect"} disabled={!m.mounted || !!busy} className="mb-[22px]">
-          Detect
-        </Button>
-        <Button onClick={() => save()} busy={busy === "save"} disabled={!!busy} className="mb-[22px]">
-          Save
-        </Button>
-      </div>
-      {m.sample.plex_path && (
-        <div className="flex flex-col gap-1 rounded-lg bg-raised px-3.5 py-2.5 font-mono text-[11px] break-all text-muted">
-          <span>{server().label}: {m.sample.plex_path}</span>
-          <span className={m.sample.found ? "text-approved" : "text-stale"}>
-            {m.sample.found ? "✓ " : "✕ "}FrameTxt: {m.sample.container_path ?? "not under that folder"}
-          </span>
-        </div>
-      )}
-      {m.mounted && m.libraries.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs text-muted">Video files FrameTxt can reach, from a few episodes of each library</span>
-          <div className="flex flex-col rounded-lg border border-line">
-            {m.libraries.map((lib) => {
-              const ok = lib.checked > 0 && lib.found === lib.checked;
-              const none = lib.checked > 0 && lib.found === 0;
-              return (
-                <div key={lib.id} className="flex flex-col gap-0.5 border-t border-line px-3.5 py-2.5 first:border-t-0">
-                  <div className="flex items-center justify-between gap-3 text-sm">
-                    <span>{lib.title}</span>
-                    <span className={cx("text-xs", ok ? "text-approved" : none ? "text-failed" : "text-stale")}>
-                      {lib.checked === 0 ? `No file paths from ${server().label} yet` : `${ok ? "✓ " : ""}${lib.found} of ${lib.checked} found`}
-                    </span>
-                  </div>
-                  {lib.missing_example && (
-                    <span className="truncate font-mono text-[11px] text-muted" title={lib.missing_example}>
-                      Not found: {lib.missing_example}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {m.libraries.some((l) => l.found < l.checked) && (
-            <span className="text-xs leading-5 break-words text-muted">
-              A library whose files aren't found is probably in a folder that isn't mounted. Mount that folder under {m.media_root} too,
-              keeping the folder name {server().label} uses (if {server().label} has it at <span className="font-mono">/mnt/disk2/anime</span>, mount it as{" "}
-              <span className="font-mono">{m.media_root}/anime</span>). FrameTxt finds each file by the end of its {server().label} path.
-            </span>
-          )}
-        </div>
-      )}
-      <div className="flex items-center justify-between">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-sm">Grab frames from video files</span>
-          <span className="text-xs text-muted">
-            {m.frames_first
-              ? 'Tried first, because "Video frames" is picked under Still sources. Turning this off goes back to TMDB stills first.'
-              : `Used automatically when ${server().label} and TMDB have no good still.`}{" "}
-            You can always grab frames for one episode with "Video frames" in the editor. {m.ffmpeg ? "" : "ffmpeg isn't available."}
-          </span>
-        </div>
-        <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
-      </div>
-      <ErrorLine text={error} />
-    </div>
-  );
-}
-
-
-// -- still sources -----------------------------------------------------------------------
-
-export function StillsForm({ onSaved, rev = 0 }: { onSaved?: () => void; rev?: number }) {
-  const [st, setSt] = useState<StillSettings | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api.get<StillSettings>("/api/settings/stills").then(setSt);
-  }, [rev]);
-  const save = async (next: Partial<StillSettings>) => {
-    if (!st) return;
-    setError(null);
-    try {
-      setSt(await api.put<StillSettings>("/api/settings/stills", { prefer: next.prefer ?? st.prefer, use_plex: next.use_plex ?? st.use_plex }));
-      onSaved?.();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save.");
-    }
-  };
-  if (!st) return <Spinner className="text-muted" />;
-  const choices = [
-    ["tmdb", "TMDB stills", "Official episode stills. Recommended: other apps can't change them.", null],
-    ["plex", `${server().label}'s thumbnails`, `Whatever ${server().label} shows today, which other apps may have changed.`, null],
-    [
-      "frame",
-      "Video frames",
-      `Moments picked from the episode's own video file. TMDB and ${server().label} only when no file or no good frame.`,
-      st.media_mounted ? null : `Mount your TV folders at ${st.media_root} first (see Media folder below)`,
-    ],
-  ] as const;
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
-        <span className="text-xs text-muted">Try first</span>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {choices.map(([id, label, sub, whyNot]) => (
-            <button
-              key={id}
-              onClick={() => save({ prefer: id })}
-              disabled={!!whyNot && st.prefer !== id}
-              title={whyNot ?? undefined}
-              className={cx(
-                "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-50",
-                st.prefer === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line enabled:hover:bg-raised",
-              )}
-            >
-              <span className="text-sm font-medium">{label}</span>
-              <span className="text-[11px] leading-4 text-muted [overflow-wrap:anywhere]">{whyNot ?? sub}</span>
-            </button>
-          ))}
-        </div>
-        {!st.tmdb_configured && <span className="text-xs text-stale">Add a TMDB key above to use TMDB stills.</span>}
-        {st.prefer === "frame" && (
-          <span className="text-xs text-muted">Frame grabs (Media folder below) stay on while video frames come first.</span>
-        )}
-        <ErrorLine text={error} />
-      </div>
-      <div className="flex items-center justify-between">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-sm">Use {server().label}'s current thumbnails</span>
-          <span className="text-xs text-muted">Turn off if other apps have put overlays or their own cards on them.</span>
-        </div>
-        <Toggle label={`Use ${server().label} thumbnails`} checked={st.use_plex} onChange={(on) => save({ use_plex: on })} />
-      </div>
-      <p className="text-xs text-muted">
-        Changes apply to new layouts. To fetch new stills for cards you already have, use "Fresh TMDB stills" on a show,
-        or "Fresh TMDB still" on a card.
-      </p>
-    </div>
-  );
-}
-
-// -- where the text goes: built-in rules or the AI model ------------------------------
-
-/** The default for every show (each show can change it in Title style). */
-export function PlacementForm() {
-  const [st, setSt] = useState<PlacementSettings | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api.get<PlacementSettings>("/api/settings/placement").then(setSt, () => setError("Couldn't load this setting."));
-  }, []);
-  const save = async (mode: "rules" | "ai") => {
-    setError(null);
-    try {
-      setSt(await api.put<PlacementSettings>("/api/settings/placement", { mode }));
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save.");
-    }
-  };
-  if (!st) return error ? <ErrorLine text={error} /> : <Spinner className="text-muted" />;
-  const whyNot = placementWhyNot(st);
-  const options = [
-    ["rules", "Built-in rules", "Free. Picks the clearest, most readable spot on the best still. Recommended."],
-    ["ai", st.model ? `AI model (${st.model})` : "AI model", "For each episode, your AI model picks the best still and spot among the ones the rules allow. One request per card, each time a card is laid out."],
-  ] as const;
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-2">
-        {options.map(([id, label, sub]) => (
-          <button
-            key={id}
-            onClick={() => save(id)}
-            disabled={id === "ai" && !!whyNot && st.mode !== "ai"}
-            title={id === "ai" && whyNot ? whyNot : undefined}
-            className={cx(
-              "flex flex-col items-start gap-1 rounded-lg px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-40",
-              st.mode === id ? "border-[1.5px] border-accent bg-accent/10" : "border border-line hover:bg-raised",
-            )}
-          >
-            <span className="text-sm font-medium">{label}</span>
-            <span className="text-[11px] leading-4 text-muted">{sub}</span>
-          </button>
-        ))}
-      </div>
-      {whyNot && <span className="text-xs text-stale">{whyNot}{st.mode === "ai" ? " Until then the rules pick, and each card says so." : ""}</span>}
-      <p className="text-xs text-muted">
-        Each show can change this in Title style. The rules always decide what's allowed: never the top, never over a face,
-        always readable. Cards you already have don't change until they're laid out again, and every button that lays out
-        cards says how many AI requests it will send first.
-        {st.shows_using_ai > 0 && <> {st.shows_using_ai} {st.shows_using_ai === 1 ? "show uses" : "shows use"} the AI model now.</>}
-      </p>
-      <ErrorLine text={error} />
-    </div>
-  );
-}
-
-// -- new episodes: automatic layout and the Plex webhook ------------------------------
-
-type WebhookSettings = {
-  kind: string; // the connected server's kind: whose steps to show
-  label: string;
-  path: string; // where that kind of server sends its calls
-  on: boolean;
-  code: string;
-  base_url: string | null;
-  last: { at: string; kind?: string; event: string; about: string; action: "sync" | "ignored" | "off" | "other_server" } | null;
-  auto_layout: boolean;
-  /** When a new episode arrives: no card, a card for review, or (libraries ticked) straight to the server. */
-  mode: "off" | "review" | "send";
-  libraries: { id: number; title: string; send: boolean }[];
-};
-
-const LAST_ACTION: Record<string, string> = {
-  sync: "sync started; new episodes of laid-out shows get cards",
-  ignored: "not about something added, so nothing to do",
-  off: "the webhook is off, so nothing happened",
-  other_server: "from a server FrameTxt isn't connected to, so nothing to do",
-};
-
-function isLocal(url: string): boolean {
-  return /^https?:\/\/(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(url);
-}
-
-const ARRIVAL: { id: WebhookSettings["mode"]; title: string; text: (label: string) => string }[] = [
-  { id: "off", title: "Do nothing", text: () => "New episodes get no card until you lay them out (Review lists them under New episodes)." },
-  { id: "review", title: "Lay out and wait for review", text: () => "Each new episode gets a card in its show's style, and waits in Review." },
-  {
-    id: "send",
-    title: "Lay out and send to the server",
-    text: (label) => `Each new episode gets a card and goes straight to ${label}, without review. Originals are still backed up.`,
-  },
-];
-
-/** "When a new episode arrives" (of a show you've already laid out): one choice for the sync's layouts and
- *  for the libraries that send without review. Layouts you start yourself always go to Review. */
-function ArrivalChoice({
-  st,
-  label,
-  placement,
-  error,
-  onSave,
-}: {
-  st: WebhookSettings;
-  label: string;
-  placement: PlacementSettings | null;
-  error: string | null;
-  onSave: (body: { mode?: WebhookSettings["mode"]; send_libraries?: number[] }) => void;
-}) {
-  const sending = st.libraries.filter((l) => l.send).map((l) => l.id);
-  const pick = (mode: WebhookSettings["mode"]) => {
-    if (mode === st.mode) return;
-    if (mode === "send" && !window.confirm(`Send each new episode's card straight to ${label}, without review? Originals are still backed up.`)) return;
-    onSave({ mode });
-  };
-  const tick = (id: number, on: boolean) => onSave({ send_libraries: on ? [...sending, id] : sending.filter((x) => x !== id) });
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm">When a new episode arrives</span>
-        <span className="text-xs text-muted">
-          Of a show you've already laid out. Episodes without a real title yet wait for it. Layouts you start yourself (Lay out
-          again, Lay out all again, Ask AI) always go to Review.
-        </span>
-      </div>
-      <div className="flex flex-col gap-2" role="radiogroup" aria-label="When a new episode arrives">
-        {ARRIVAL.map((a) => (
-          <label
-            key={a.id}
-            className={cx(
-              "flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3",
-              st.mode === a.id ? "border-text bg-raised" : "border-line hover:border-muted",
-            )}
-          >
-            <input type="radio" name="arrival" checked={st.mode === a.id} onChange={() => pick(a.id)} className="mt-1 accent-current" />
-            <span className="flex flex-col gap-0.5">
-              <span className="text-sm font-semibold">{a.id === "send" ? `Lay out and send to ${label}` : a.title}</span>
-              <span className="text-xs text-muted">{a.text(label)}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-      {st.mode === "send" && st.libraries.length > 1 && (
-        <div className="flex flex-col gap-2 pl-1">
-          <span className="text-xs text-muted">Send without review for these libraries; the others wait in Review:</span>
-          <div className="flex flex-wrap gap-x-5 gap-y-2">
-            {st.libraries.map((l) => (
-              <label key={l.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                <input type="checkbox" checked={l.send} onChange={(e) => tick(l.id, e.target.checked)} className="accent-current" />
-                {l.title}
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-      {error && <span className="text-xs text-failed">{error}</span>}
-      {st.mode !== "off" && placement && placement.shows_using_ai > 0 && (
-        <span className="text-xs text-stale">
-          {placement.shows_using_ai} {placement.shows_using_ai === 1 ? "show uses" : "shows use"} AI placement: each new episode of{" "}
-          {placement.shows_using_ai === 1 ? "it" : "them"} sends one request to your AI model
-          {placement.model ? ` (${placement.model})` : ""}.
-        </span>
-      )}
-    </div>
-  );
-}
-
-export function NewEpisodesForm() {
-  const [st, setSt] = useState<WebhookSettings | null>(null);
-  const [base, setBase] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [placement, setPlacement] = useState<PlacementSettings | null>(null);
-
-  const load = () =>
-    api.get<WebhookSettings>("/api/settings/plex-webhook").then((s) => {
-      setSt(s);
-      setBase(s.base_url ?? window.location.origin);
-    });
-  useEffect(() => {
-    load();
-    api.get<PlacementSettings>("/api/settings/placement").then(setPlacement, () => undefined);
-  }, []);
-
-  const [arrivalError, setArrivalError] = useState<string | null>(null);
-  const save = async (body: Partial<{ on: boolean; base_url: string; mode: WebhookSettings["mode"]; send_libraries: number[] }>) => {
-    try {
-      const s = await api.put<WebhookSettings>("/api/settings/plex-webhook", body);
-      setSt(s);
-      setArrivalError(null);
-      if (body.base_url !== undefined) setBase(s.base_url ?? window.location.origin);
-    } catch (e) {
-      setArrivalError(e instanceof ApiError ? e.message : "Couldn't save that.");
-    }
-  };
-
-  if (!st) return <Spinner className="text-muted" />;
-  const address = `${(base || window.location.origin).replace(/\/+$/, "")}${st.path}?code=${st.code}`;
-  const local = isLocal(base || window.location.origin);
-  const label = st.label;
-  const jellyfin = st.kind === "jellyfin";
-  const emby = st.kind === "emby";
-  const tofa = st.kind === "tofa";
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-5">
-      <ArrivalChoice st={st} label={label} placement={placement} error={arrivalError} onSave={save} />
-
-      <div className="flex flex-col gap-3 border-t border-line pt-4">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-sm">
-              {jellyfin
-                ? "Jellyfin webhook (Webhook plugin)"
-                : emby
-                  ? "Emby webhook (Notifications)"
-                  : tofa
-                    ? "Tofa webhook (Notifications)"
-                    : "Plex webhook (Plex Pass)"}
-            </span>
-            <span className="text-xs text-muted">
-              {label} tells FrameTxt the moment something is added, so new episodes are picked up in about a minute instead of at
-              the next sync (every 6 hours).
-            </span>
-          </div>
-          <Toggle label={`${label} webhook`} checked={st.on} onChange={(on) => save({ on })} />
-        </div>
-
-        {st.on && (
           <>
-            <Field
-              label={`FrameTxt address the ${label} server can reach`}
-              hint={
-                local ? (
-                  <span className="text-stale">
-                    This address only works on this computer. Use the address of the machine FrameTxt runs on, e.g.
-                    http://192.168.1.20:8789.
-                  </span>
-                ) : (
-                  "Usually the address you use to open FrameTxt."
-                )
-              }
-            >
-              <input
-                className={field}
-                value={base}
-                onChange={(e) => setBase(e.target.value)}
-                onBlur={() => base !== (st.base_url ?? window.location.origin) && save({ base_url: base })}
-                placeholder="http://192.168.1.20:8789"
-              />
-            </Field>
-
-            <div className="flex flex-col gap-2">
-              <span className="text-xs text-muted">Paste this into {label}</span>
-              <div className="flex gap-2">
-                <input className={cx(field, "text-xs")} readOnly value={address} onFocus={(e) => e.target.select()} />
-                <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
-              </div>
-              {address.includes("•••@") && (
-                <span className="text-xs text-stale">After pasting, type the login of this address in place of •••.</span>
-              )}
-            </div>
-
-            {tofa ? (
-              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
-                <li>
-                  In Tofa, open <span className="text-text">Settings → Notifications</span>, click{" "}
-                  <span className="text-text">Add destination</span> and pick <span className="text-text">Any URL</span>.
-                </li>
-                <li>
-                  Paste the address above as the <span className="text-text">URL</span>.
-                </li>
-                <li>
-                  Tick <span className="text-text">New episodes</span> only, then <span className="text-text">Save</span>.
-                </li>
-                <li>Add an episode to Tofa (or wait for one): it shows up below. Tofa may wait a minute or two before calling.</li>
-              </ol>
-            ) : emby ? (
-              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
-                <li>
-                  In Emby, open <span className="text-text">Settings → Notifications</span>, click{" "}
-                  <span className="text-text">Add Notification</span> and pick <span className="text-text">Webhooks</span>.
-                </li>
-                <li>
-                  Paste the address above as the <span className="text-text">Url</span>, and leave the request type on{" "}
-                  <span className="text-text">application/json</span>.
-                </li>
-                <li>
-                  Under Library tick <span className="text-text">New Media Added</span>, then <span className="text-text">Save</span>.
-                </li>
-                <li>Add an episode to Emby (or wait for one): it shows up below.</li>
-              </ol>
-            ) : jellyfin ? (
-              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
-                <li>
-                  In Jellyfin, open <span className="text-text">Dashboard → Plugins</span>, install{" "}
-                  <span className="text-text">Webhook</span> from the catalog, and restart Jellyfin.
-                </li>
-                <li>
-                  Open the Webhook plugin's settings and click <span className="text-text">Add Generic Destination</span>. Paste
-                  the address above as the <span className="text-text">Webhook Url</span>.
-                </li>
-                <li>
-                  Under Notification Type tick <span className="text-text">Item Added</span>; under Item Type tick{" "}
-                  <span className="text-text">Episodes</span>, <span className="text-text">Season</span> and{" "}
-                  <span className="text-text">Series</span>; and tick{" "}
-                  <span className="text-text">Send All Properties (ignores template)</span>. Then{" "}
-                  <span className="text-text">Save</span>.
-                </li>
-                <li>Add an episode to Jellyfin (or wait for one): it shows up below.</li>
-              </ol>
-            ) : (
-              <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs text-muted">
-                <li>
-                  Open Plex Web, then <span className="text-text">Settings → Webhooks</span> (under your account).
-                </li>
-                <li>
-                  Click <span className="text-text">Add Webhook</span>, paste the address above, and click{" "}
-                  <span className="text-text">Save Changes</span>.
-                </li>
-                <li>Add an episode to Plex (or wait for one): it shows up below.</li>
-              </ol>
-            )}
-
-            <div className="flex items-center justify-between gap-4 rounded-lg border border-line px-4 py-3">
-              <div className="flex flex-col gap-0.5 text-xs">
-                <span className="text-muted">Last heard from {label}</span>
-                {st.last ? (
-                  <span className="text-text">
-                    {timeAgo(st.last.at)}: {st.last.event} · {st.last.about || "—"} (
-                    {st.last.action === "sync" && st.mode === "off"
-                      ? "sync started; new episodes aren't laid out, because of the choice above"
-                      : (LAST_ACTION[st.last.action] ?? st.last.action)}
-                    )
-                  </span>
-                ) : (
-                  <span className="text-text">Nothing received yet</span>
-                )}
-              </div>
-              <Button variant="ghost" onClick={load}>
-                Check again
-              </Button>
-            </div>
-
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-xs text-muted">
-                Make a new code if the address got out. The old address stops working; paste the new one into {label}.
-              </span>
-              <Button
-                variant="ghost"
-                busy={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setSt(await api.post<WebhookSettings>("/api/settings/plex-webhook/new-code"));
-                  setBusy(false);
-                }}
-              >
-                Make a new code
-              </Button>
-            </div>
+            Nothing is mounted at {m.media_root}. Add your TV folders read-only in docker-compose.yml (e.g.{" "}
+            <span className="font-mono text-[13px]">D:/Media/TV:/media:ro</span>) and restart. Until then FrameTxt uses {them} and TMDB stills only.
           </>
         )}
-      </div>
-    </div>
+      </State>
+      <Form
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <FieldRow label={`Folder in ${them}`} htmlFor={id} hint={`This part of each ${them} file path is swapped for ${m.media_root}.${setup ? " Detect works once the first sync has read a few episodes." : ""}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <input id={id} className={cx(monoInput, "flex-1 basis-48")} value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="/data/tv  or  D:\Media\TV" spellCheck={false} />
+            <Button type="button" onClick={detect} busy={busy === "detect"} disabled={!m.mounted || !!busy}>
+              Detect
+            </Button>
+            {!setup && (
+              <Button busy={busy === "save"} disabled={!!busy}>
+                Save
+              </Button>
+            )}
+          </div>
+          {m.sample.plex_path && (
+            <div className="flex flex-col gap-1 rounded-lg bg-ground/60 px-3 py-2.5 font-mono text-xs leading-[18px] break-all text-muted">
+              <span>
+                {them}: {m.sample.plex_path}
+              </span>
+              <span className={m.sample.found ? "text-approved" : "text-stale"}>
+                {m.sample.found ? "✓ " : "✕ "}FrameTxt: {m.sample.container_path ?? "not under that folder"}
+              </span>
+            </div>
+          )}
+        </FieldRow>
+      </Form>
+      <Problem text={error} />
+      {m.mounted && m.libraries.length > 0 && (
+        <Block className="flex flex-col gap-3">
+          <span className="text-[13px] text-muted">Video files FrameTxt can reach, from a few episodes of each library</span>
+          {m.libraries.map((lib) => {
+            const ok = lib.checked > 0 && lib.found === lib.checked;
+            const none = lib.checked > 0 && lib.found === 0;
+            return (
+              <div key={lib.id} className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-4 text-sm">
+                  <Dot tone={ok ? "bg-approved" : none ? "bg-failed" : "bg-stale"} />
+                  <span className="min-w-0 flex-1">{lib.title}</span>
+                  <span className={cx("text-[13px]", ok ? "text-muted" : none ? "text-failed" : "text-stale")}>
+                    {lib.checked === 0 ? `No file paths from ${them} yet` : `${lib.found} of ${lib.checked} found`}
+                  </span>
+                </div>
+                {lib.missing_example && <span className="pl-6 font-mono text-xs leading-[18px] break-all text-muted">Not found: {lib.missing_example}</span>}
+              </div>
+            );
+          })}
+          {m.libraries.some((l) => l.found < l.checked) && (
+            <span className="text-xs leading-5 [overflow-wrap:anywhere] text-muted">
+              A library whose files aren't found is probably in a folder that isn't mounted. Mount that folder under {m.media_root} too, keeping the folder
+              name {them} uses (if {them} has it at <span className="font-mono">/mnt/disk2/anime</span>, mount it as{" "}
+              <span className="font-mono">{m.media_root}/anime</span>). FrameTxt finds each file by the end of its {them} path.
+            </span>
+          )}
+        </Block>
+      )}
+      <Row
+        title="Grab frames from video files"
+        note={
+          <>
+            {m.frames_first
+              ? 'Tried first, because "Video frames" is picked under Which stills to use. Turning this off goes back to TMDB stills first.'
+              : `Used when ${them} and TMDB have no good still.`}{" "}
+            You can always grab frames for one episode with "Video frames" in the editor.{m.ffmpeg ? "" : " ffmpeg isn't available."}
+          </>
+        }
+      >
+        <Toggle label="Grab frames" checked={m.frames} onChange={(on) => save(on)} />
+      </Row>
+    </>,
   );
 }

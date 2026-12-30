@@ -1,5 +1,5 @@
 """Title style API. The AI model reads the lettering off the show's poster only when you ask
-here ("Read the poster now"); laying out cards never does. Here you can see the style, read
+here ("Read the poster"); laying out cards never does. Here you can see the style, read
 the poster again, adjust it by hand, preview it on a few episodes (free: no AI calls) and use
 it for every episode."""
 
@@ -31,7 +31,7 @@ from . import style as style_mod
 from .ai.providers import AIError
 from .body import whole_body
 from .config import get_settings
-from .db import get_db
+from .db import DB
 from .fonts import get_registry
 from .imaging import render
 from .models import Asset, CardVersion, Episode, Show, Still
@@ -91,7 +91,7 @@ def _still_for(db: Session, ep: Episode, show: Show) -> tuple[Image.Image | None
                 return assets.open_image(db.get(Asset, st.asset_id)), (v.layers or {}).get("zone")
     have = sorted(db.scalars(select(Still).where(Still.episode_id == ep.id, Still.offered())), key=lambda s: -(s.quality_score or 0))
     if not have:
-        # The same sources a layout uses (Settings → Stills, spoiler-safe shows), so the stills
+        # The same sources a layout uses (Settings → TMDB and stills, spoiler-safe shows), so the stills
         # fetched here are the ones the show's cards get later.
         server = servers.current_server(db)
         plex = servers.client_for(db, server) if server else None
@@ -112,7 +112,7 @@ def list_fonts() -> dict[str, Any]:
 
 
 @router.get("/shows/{show_id}/style")
-def get_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_style(show_id: int, db: Session = DB) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
     server = servers.current_server(db)
     row = ensure_theme(db, show, servers.client_for(db, server) if server else None)
@@ -124,7 +124,7 @@ def get_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/shows/{show_id}/style/label-icon")
-def upload_label_icon(show_id: int, data: bytes = Depends(whole_body), db: Session = Depends(get_db)) -> dict[str, Any]:
+def upload_label_icon(show_id: int, data: bytes = Depends(whole_body), db: Session = DB) -> dict[str, Any]:
     """A picture to draw in place of the separator in the S/E line (the request body is the file,
     ideally a PNG with a transparent background). Returns the style fields to set; it's only used
     once the style is saved."""
@@ -145,7 +145,7 @@ def upload_label_icon(show_id: int, data: bytes = Depends(whole_body), db: Sessi
 @router.get("/label-icons/{asset_id}")
 def get_label_icon(
     asset_id: int, w: int | None = Query(default=None, ge=1, le=1920), h: int | None = Query(default=None, ge=1, le=1080),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     """The S/E line picture, optionally resized by Pillow to the exact size it's drawn at on the card."""
     row = db.get(Asset, asset_id)
@@ -154,20 +154,17 @@ def get_label_icon(
     cache = {"Cache-Control": "private, max-age=31536000, immutable"}
     if not (w and h):
         return FileResponse(assets.abs_path(row), media_type="image/png", headers=cache)
-    dest = assets.root() / "thumbs" / f"{row.sha256}_icon_{w}x{h}.png"
-    if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        assets.open_rgba(row).resize((w, h), Image.Resampling.LANCZOS).save(dest, "PNG")
+    dest = assets.cached(f"{row.sha256}_icon_{w}x{h}.png", lambda: assets.open_rgba(row).resize((w, h), Image.Resampling.LANCZOS), "PNG")
     return FileResponse(dest, media_type="image/png", headers=cache)
 
 
 class PreviewBody(BaseModel):
     style: dict[str, Any] | None = None  # edits to try (merged over the current style)
-    design: bool = False  # ask the AI model to design a style first (one request)
+    design: bool = False  # ask the AI model to design a style first (one request, or two when the first answer can't be read)
 
 
 @router.post("/shows/{show_id}/style/preview")
-def preview_style(show_id: int, body: PreviewBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def preview_style(show_id: int, body: PreviewBody, db: Session = DB) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
     server = servers.current_server(db)
     row = ensure_theme(db, show, servers.client_for(db, server) if server else None)
@@ -241,7 +238,7 @@ def _artist_info(db: Session, show: Show) -> dict[str, Any]:
 
 
 @router.get("/shows/{show_id}/style/match")
-def match_info(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def match_info(show_id: int, db: Session = DB) -> dict[str, Any]:
     """"Match the artist's cards", before anything is asked: the cards the AI model would look at, and which
     model (one request, only when the button is pressed)."""
     show = _show_or_404(db, show_id)
@@ -250,7 +247,7 @@ def match_info(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/shows/{show_id}/style/match")
-def match_artist(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def match_artist(show_id: int, db: Session = DB) -> dict[str, Any]:
     """One AI request: the closest title style to the artist's cards, shown on episodes they haven't made. Nothing is
     saved; "Use this style" saves it with PUT /style."""
     show = _show_or_404(db, show_id)
@@ -294,7 +291,7 @@ class SaveBody(BaseModel):
 
 
 @router.put("/shows/{show_id}/style")
-def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_style(show_id: int, body: SaveBody, db: Session = DB) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
     server = servers.current_server(db)
     row = ensure_theme(db, show, servers.client_for(db, server) if server else None)
@@ -309,7 +306,7 @@ def put_style(show_id: int, body: SaveBody, db: Session = Depends(get_db)) -> di
 
 
 @router.delete("/shows/{show_id}/style")
-def delete_style(show_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def delete_style(show_id: int, db: Session = DB) -> dict[str, Any]:
     show = _show_or_404(db, show_id)
     if show.theme is not None:
         reset_style(show.theme)

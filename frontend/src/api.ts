@@ -157,7 +157,7 @@ export type Status = {
   review_count: number;
   /** Episodes of laid-out shows with no card yet (a sync didn't lay them out), and new shows never laid out. */
   new_episodes: { episodes: number; shows: number; new_shows: number };
-  /** The newest Settings → Health check (the dot in the sidebar); null until the first one. */
+  /** The newest Settings → Health and logs check (the dot in the sidebar); null until the first one. */
   health: { state: "ok" | "warning" | "problem"; issues: number; checked_at: string } | null;
   /** Artists' cards from AURA: null while Settings → AURA is off. */
   aura: { checked_at: string | null; ok: boolean; checking: boolean; progress: string | null } | null; // progress: a long look at the other servers' pictures
@@ -451,6 +451,12 @@ export function byHandText(n: number): string | null {
   return n > 0 ? `${n.toLocaleString()} ${n === 1 ? "card" : "cards"} you changed by hand will be replaced.` : null;
 }
 
+/** Said before sending `n` cards that carry Kometa's label, or null when none do. */
+export function kometaText(n: number): string | null {
+  if (n <= 0) return null;
+  return `${n.toLocaleString()} of them ${n === 1 ? "carries" : "carry"} Kometa's "Overlay" label. Kometa may replace ${n === 1 ? "it" : "them"} on its next run.`;
+}
+
 /** The show's last Fresh TMDB stills: how its cards came out. `made`: a first card; `failed`: TMDB didn't answer, say (`why`). */
 export type FreshStills = {
   id: number;
@@ -464,7 +470,7 @@ export type FreshStills = {
   needs_still: number;
   /** TMDB doesn't have the show, so nothing was looked at. */
   unknown_show: boolean;
-  /** What failed can be retried on the Queue page. */
+  /** What failed can be tried again in Activity. */
   retry: boolean;
   why: string | null;
 };
@@ -494,7 +500,7 @@ export function freshStillsText(f: FreshStills): string {
     `${parts.join(", ")}.`,
     f.unknown_show ? "TMDB doesn't know this show." : null,
     f.needs_still ? `${f.needs_still} ${f.needs_still === 1 ? "needs" : "need"} a still picked.` : null,
-    f.failed ? `${f.failed} couldn't be done${f.why ? `: ${f.why.replace(/\.$/, "")}` : ""}. ${f.retry ? "You can retry from the Queue page." : "Press Fresh TMDB stills to try again."}` : null,
+    f.failed ? `${f.failed} couldn't be done${f.why ? `: ${f.why.replace(/\.$/, "")}` : ""}. ${f.retry ? "You can try again in Activity." : "Press Fresh TMDB stills to try again."}` : null,
   ].filter(Boolean).join(" ");
 }
 
@@ -570,7 +576,7 @@ export type MediaSettings = {
   mounted: boolean;
   plex_prefix: string | null;
   frames: boolean;
-  /** "Video frames" is picked under Still sources → Try first. */
+  /** "Video frames" is picked under TMDB and stills → Try first. */
   frames_first: boolean;
   ffmpeg: boolean;
   sample: { plex_path: string | null; container_path: string | null; found: boolean };
@@ -726,6 +732,8 @@ export type QueueJob = {
   episode: { id: number; title: string; season: number; number: number | null; thumb: string | null } | null;
   show: { id: number; title: string } | null;
   needs_fix: boolean;
+  /** It's part of Fresh TMDB stills: laying the card out again isn't the same. */
+  fresh: boolean;
 };
 
 export type QueueResponse = { summary: QueueSummary; running: QueueJob[]; failed: QueueJob[]; waiting: QueueJob[] };
@@ -765,7 +773,7 @@ export const FLAG_TEXT: Record<string, string> = {
 };
 
 /** Flags worth a look before approving, with what to look at. Every other flag is a note on how the card was
- *  made (e.g. "Face detection is off") and is shown only in the editor's More settings. */
+ *  made (e.g. "Face detection is off") and is shown only in the editor's Versions. */
 export const CHECK_HINT: Record<string, string> = {
   low_contrast: "The text may be hard to read on this still. Try another still or a stronger shadow.",
   covers_face: "The text may touch a face. Drag it clear, or pick another spot or still.",
@@ -873,7 +881,7 @@ export type StylePreview = {
   notes: string[];
 };
 
-/** Settings → Default title style: what a show with no title style of its own starts with. */
+/** Settings → Title style and fonts: what a show with no title style of its own starts with. */
 export type StyleDefaults = {
   text_position: TextPosition;
   title_scale: number;

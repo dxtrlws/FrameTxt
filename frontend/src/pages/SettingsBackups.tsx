@@ -1,11 +1,15 @@
-// Settings → Backups and data: database backups (and going back to one), the settings file, Restore all and
-// Start over. Design: Paper, page "12 System pages", frames "Backups and data" and "Restore a backup · confirm".
+// The second half of Settings → Storage and backups: database backups (and going back to one), the settings file,
+// Restore all and Start over.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { api, ApiError, fmt } from "../api";
 import { formatDateTime, formatWhen } from "../time";
-import { Banner, Button, cx, Dialog, PageHeader, Spinner } from "../ui";
+import { buttonVariants } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import { Banner, Button, Dialog, Spinner } from "../ui";
 import { saveFile } from "../saveFile";
 import { server } from "../server";
+import { Block, input as field, Row, Section, textButton } from "./SettingsParts";
 import { formatBytes } from "./SettingsStorage";
 import { ConfirmPassword, refusal, type Refusal } from "./SignIn";
 
@@ -42,39 +46,21 @@ export function when(iso: string): string {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
 
-function Panel({ label, note, action, danger, children }: { label: string; note?: string; action?: ReactNode; danger?: boolean; children: ReactNode }) {
+/** How the last thing done in a section went. */
+function Said({ message }: { message: Message | null }) {
   return (
-    <section className={cx("flex flex-col rounded-2xl p-5", danger ? "border border-failed/40" : "bg-surface")}>
-      <div className="flex items-start justify-between gap-4 pb-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className={cx("label-caps", danger && "text-failed!")}>{label}</span>
-          {note && <span className="text-[13px] text-muted">{note}</span>}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
+    message && (
+      <Block>
+        <Banner tone={message.tone} title={message.text} />
+      </Block>
+    )
   );
 }
-
-function Row({ title, note, action, first }: { title: string; note: ReactNode; action: ReactNode; first?: boolean }) {
-  return (
-    <div className={cx("flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6", !first && "border-t border-line")}>
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-[15px] leading-[22px] font-semibold text-text">{title}</span>
-        <span className="text-[13px] text-muted">{note}</span>
-      </div>
-      <div className="shrink-0">{action}</div>
-    </div>
-  );
-}
-
-const smallButton = "rounded-full bg-raised px-3 py-1.5 text-[13px] font-semibold text-text hover:bg-hover disabled:opacity-50";
 
 function Box({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl bg-ground/70 p-4 text-sm leading-[21px]">
-      <span className="label-caps">{label}</span>
+    <div className="flex flex-col gap-2.5 rounded-lg bg-ground/60 p-4 text-sm leading-[21px]">
+      <span className="text-[13px] text-muted">{label}</span>
       {children}
     </div>
   );
@@ -94,7 +80,8 @@ function Restarting({ text, then }: { text: string; then: string }) {
         try {
           const r = await fetch("/api/health", { cache: "no-store" });
           if (r.ok) {
-            window.location.assign(then);
+            window.history.replaceState(null, "", then); // going to a "#…" on this same page wouldn't load it again
+            window.location.reload();
             return;
           }
         } catch {
@@ -107,16 +94,17 @@ function Restarting({ text, then }: { text: string; then: string }) {
       stop = true;
     };
   }, [then]);
-  return (
-    <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-ground/95 p-8 text-center">
+  return createPortal(
+    <div role="status" className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-ground/95 p-8 text-center">
       <Spinner className="h-6! w-6!" />
       <span className="text-lg font-semibold">{text}</span>
       <span className="max-w-md text-sm text-muted">
         {slow
-          ? "This is taking longer than it should. If FrameTxt doesn't come back, restart the container and look at Settings → Logs."
+          ? "This is taking longer than it should. If FrameTxt doesn't come back, restart the container and look at the log in Settings → Health and logs."
           : "This page loads again by itself when FrameTxt is back."}
       </span>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -200,14 +188,14 @@ function RestoreDialog({ backup, onClose, onRestarting }: { backup: Backup; onCl
   );
 }
 
-function BackupsPanel({ onRestarting }: { onRestarting: (text: string, then: string) => void }) {
+function BackupsSection({ onRestarting, onBackedUp }: { onRestarting: (text: string, then: string) => void; onBackedUp: () => void }) {
   const [list, setList] = useState<Backups | null>(null);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [restoring, setRestoring] = useState<Backup | null>(null);
 
-  const load = () => api.get<Backups>("/api/storage/backups").then(setList, () => setList(null));
+  const load = () => api.get<Backups>("/api/storage/backups").then(setList, () => setMessage({ tone: "error", text: "Couldn't load the backups." }));
   useEffect(() => {
     load();
   }, []);
@@ -218,6 +206,7 @@ function BackupsPanel({ onRestarting }: { onRestarting: (text: string, then: str
     try {
       const r = await api.post<Backups & { made: Backup }>("/api/storage/backups");
       setList(r);
+      onBackedUp();
       setMessage({ tone: "info", text: `Backed up (${formatBytes(r.made.bytes)}).` });
     } catch (e) {
       setMessage({ tone: "error", text: e instanceof ApiError ? e.message : "Couldn't back up." });
@@ -227,62 +216,54 @@ function BackupsPanel({ onRestarting }: { onRestarting: (text: string, then: str
 
   const shown = list ? (all ? list.backups : list.backups.slice(0, SHOWN)) : [];
   return (
-    <Panel
-      label="Backups"
+    <Section
+      id="backups"
+      title="Backups"
       note="Copies of your settings, shows and cards. Pictures aren't in them: they stay where they are."
       action={
-        <Button onClick={backUp} busy={busy} className="py-2! text-[13px]!">
+        <Button type="button" onClick={backUp} busy={busy}>
           Back up now
         </Button>
       }
     >
-      {message && (
-        <div className="pb-3">
-          <Banner tone={message.tone} title={message.text} />
-        </div>
-      )}
+      <Said message={message} />
       {!list ? (
-        <div className="flex items-center gap-3 border-t border-line py-3 text-sm text-muted">
-          <Spinner /> Loading…
-        </div>
+        message?.tone !== "error" && (
+          <Block>
+            <Spinner className="text-muted" />
+          </Block>
+        )
       ) : list.backups.length === 0 ? (
-        <span className="border-t border-line py-3 text-[13px] text-muted">None yet. FrameTxt makes one before each update and once a day.</span>
+        <Block className="text-sm text-muted">None yet. FrameTxt makes one before each update and once a day.</Block>
       ) : (
         shown.map((b) => (
-          <div key={b.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line py-2.5">
-            <span className="w-full text-[15px] font-semibold sm:w-[200px]" title={formatDateTime(b.made_at, { full: true })}>
-              {when(b.made_at)}
-            </span>
-            <span className="min-w-0 flex-1 text-sm text-muted">{KIND[b.kind]}</span>
-            <span className="font-mono text-xs text-subtle">{formatBytes(b.bytes)}</span>
-            <button onClick={() => setRestoring(b)} className={smallButton}>
+          <Row key={b.name} title={<span title={formatDateTime(b.made_at, { full: true })}>{when(b.made_at)}</span>} note={`${KIND[b.kind]} · ${formatBytes(b.bytes)}`}>
+            <Button type="button" onClick={() => setRestoring(b)}>
               Restore
-            </button>
-          </div>
+            </Button>
+          </Row>
         ))
       )}
       {list && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line pt-3">
-          {list.backups.length > SHOWN ? (
-            <button onClick={() => setAll(!all)} className="text-[13px] font-semibold text-text hover:underline">
+        <Block className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <span className="text-[13px] leading-[19px] text-muted [overflow-wrap:anywhere]">
+            Keeps {list.keep.update} before updates, {list.keep.daily} daily and {list.keep.manual} by hand, in <span className="font-mono text-xs">{list.folder}</span>
+          </span>
+          {list.backups.length > SHOWN && (
+            <button type="button" onClick={() => setAll(!all)} className={textButton}>
               {all ? "Show fewer" : `Show all ${list.backups.length}`}
             </button>
-          ) : (
-            <span />
           )}
-          <span className="text-xs text-subtle">
-            Keeps {list.keep.update} before updates, {list.keep.daily} daily and {list.keep.manual} by hand · {list.folder}
-          </span>
-        </div>
+        </Block>
       )}
       {restoring && (
         <RestoreDialog
           backup={restoring}
           onClose={() => setRestoring(null)}
-          onRestarting={() => onRestarting(`Going back to ${when(restoring.made_at)}…`, "/settings/backups")}
+          onRestarting={() => onRestarting(`Going back to ${when(restoring.made_at)}…`, "/settings/storage#backups")}
         />
       )}
-    </Panel>
+    </Section>
   );
 }
 
@@ -425,7 +406,7 @@ function ExportKeysDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function SettingsFilePanel() {
+function SettingsFile() {
   const [keys, setKeys] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
@@ -453,50 +434,29 @@ function SettingsFilePanel() {
   };
 
   return (
-    <Panel label="Settings file">
-      {message && (
-        <div className="pb-3">
-          <Banner tone={message.tone} title={message.text} />
-        </div>
-      )}
-      <Row
-        first
-        title="Export settings"
-        note={
-          <span className="flex flex-col gap-2">
-            <span>Your settings, default title style and every show's Title style, in one file. Keys, tokens and logins in addresses are left out unless you tick the box.</span>
-            <label className="flex items-center gap-2 text-text">
-              <input type="checkbox" checked={keys} onChange={(e) => setKeys(e.target.checked)} className="h-4 w-4 accent-text" />
-              Include keys and tokens
-              {keys && <span className="text-stale">· keep the file somewhere safe</span>}
-            </label>
-          </span>
-        }
-        action={
-          keys ? (
-            <button onClick={() => setExporting(true)} className={cx(smallButton, "inline-flex px-4! py-2!")}>
-              Export
-            </button>
-          ) : (
-            <a href="/api/data/export" download className={cx(smallButton, "inline-flex px-4! py-2!")}>
-              Export
-            </a>
-          )
-        }
-      />
-      <Row
-        title="Import settings"
-        note="Shows you what will change before anything does. Cards aren't laid out again."
-        action={
-          <>
-            <input ref={input} type="file" accept=".json,application/json" className="hidden" onChange={(e) => choose(e.target.files?.[0])} />
-            <button onClick={() => input.current?.click()} disabled={reading} className={cx(smallButton, "inline-flex items-center gap-2 px-4! py-2!")}>
-              {reading && <Spinner />}
-              Choose a file
-            </button>
-          </>
-        }
-      />
+    <Section id="settings-file" title="Settings file">
+      <Said message={message} />
+      <Row title="Export settings" note="Your settings, default title style and every show's Title style, in one file. Keys, tokens and logins in addresses are left out unless you tick the box.">
+        <label className="mr-2 flex cursor-pointer items-center gap-2.5 text-sm text-soft">
+          <Checkbox checked={keys} onCheckedChange={setKeys} />
+          Include keys and tokens
+        </label>
+        {keys ? (
+          <Button type="button" onClick={() => setExporting(true)}>
+            Export
+          </Button>
+        ) : (
+          <a href="/api/data/export" download className={buttonVariants()}>
+            Export
+          </a>
+        )}
+      </Row>
+      <Row title="Import settings" note="Shows you what will change before anything does. Cards aren't laid out again.">
+        <input ref={input} type="file" accept=".json,application/json" aria-label="Settings file" className="hidden" onChange={(e) => choose(e.target.files?.[0])} />
+        <Button type="button" onClick={() => input.current?.click()} busy={reading}>
+          Choose a file
+        </Button>
+      </Row>
       {exporting && <ExportKeysDialog onClose={() => setExporting(false)} />}
       {pending && (
         <ImportDialog
@@ -509,14 +469,15 @@ function SettingsFilePanel() {
           }}
         />
       )}
-    </Panel>
+    </Section>
   );
 }
 
 // -- start over -----------------------------------------------------------------------------------
 
-function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: string) => void }) {
+function StartOver({ onRestarting }: { onRestarting: (text: string, then: string) => void }) {
   const [sent, setSent] = useState<number | null>(null);
+  const [unknown, setUnknown] = useState(false); // how many are sent couldn't be read, which isn't none
   const [ask, setAsk] = useState<"restore" | "reset" | null>(null);
   const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
@@ -525,7 +486,13 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
   const [message, setMessage] = useState<Message | null>(null);
   const label = server().label;
 
-  const load = () => api.get<{ sent: number }>("/api/data").then((r) => setSent(r.sent), () => setSent(null));
+  const load = () => api.get<{ sent: number }>("/api/data").then(
+      (r) => {
+        setSent(r.sent);
+        setUnknown(false);
+      },
+      () => setUnknown(true),
+    );
   useEffect(() => {
     load();
   }, []);
@@ -545,7 +512,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
       setMessage({
         tone: "info",
         text: r.queued
-          ? `Putting back ${plural(r.queued, "original picture")}. Follow it in the queue.${r.skipped ? ` ${fmt(r.skipped)} busy right now, try those again later.` : ""}`
+          ? `Putting back ${plural(r.queued, "original picture")}. Follow it in Activity.${r.skipped ? ` ${fmt(r.skipped)} busy right now, try those again later.` : ""}`
           : "Nothing to put back right now.",
       });
       load();
@@ -570,39 +537,32 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
 
   const n = sent ?? 0;
   return (
-    <Panel label="Start over" danger>
-      {message && (
-        <div className="pb-3">
-          <Banner tone={message.tone} title={message.text} />
-        </div>
-      )}
+    <Section id="start-over" title="Start over">
+      <Said message={message} />
       <Row
-        first
         title={`Put every original picture back in ${label}`}
         note={
-          n > 0
-            ? `Restores all ${plural(n, "sent card")}, as if you'd never used FrameTxt. Your cards stay here, so you can send them again.`
-            : `No cards are on ${label} right now.`
+          unknown
+            ? `Couldn't check how many cards are on ${label}. Reload the page to try again.`
+            : sent === null
+              ? `Checking how many cards are on ${label}…`
+              : n > 0
+                ? `Restores all ${plural(n, "sent card")}, as if you'd never used FrameTxt. Your cards stay here, so you can send them again.`
+                : `No cards are on ${label} right now.`
         }
-        action={
-          <button
-            onClick={() => setAsk("restore")}
-            disabled={n === 0}
-            className="rounded-full border border-failed/60 px-4 py-2 text-[13px] font-semibold text-failed hover:bg-failed/10 disabled:opacity-40"
-          >
-            Restore all
-          </button>
-        }
-      />
+      >
+        <Button type="button" variant="danger" onClick={() => setAsk("restore")} disabled={n === 0 || unknown}>
+          Restore all
+        </Button>
+      </Row>
       <Row
         title="Delete everything and start setup again"
         note={`Deletes your cards, shows and settings. Restore all first, or the cards stay in ${label}. A backup is made before anything is deleted.`}
-        action={
-          <button onClick={() => setAsk("reset")} className="rounded-full bg-failed px-4 py-2 text-[13px] font-bold text-ground hover:brightness-110">
-            Start over
-          </button>
-        }
-      />
+      >
+        <Button type="button" variant="danger" onClick={() => setAsk("reset")}>
+          Start over
+        </Button>
+      </Row>
       {ask === "restore" && (
         <Dialog
           title={`Put back ${plural(n, "original picture")}?`}
@@ -613,14 +573,14 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
               <Button variant="ghost" onClick={close} disabled={busy}>
                 Cancel
               </Button>
-              <Button onClick={restoreAll} busy={busy} className="bg-failed! font-bold text-ground! hover:brightness-110">
+              <Button variant="danger" onClick={restoreAll} busy={busy}>
                 Restore all {fmt(n)}
               </Button>
             </>
           }
         >
           <p className="text-[15px] leading-[22px] text-muted">
-            Each episode on {label} gets back the picture it had before FrameTxt, one at a time in the queue. Your cards stay here as they are, so
+            Each episode on {label} gets back the picture it had before FrameTxt, one at a time. You can follow it in Activity. Your cards stay here as they are, so
             you can send them again.
           </p>
           {error && <Banner tone="error" title={error.text} />}
@@ -638,10 +598,10 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
               </Button>
               <Button
                 type="submit"
-                form="start-over"
+                form="start-over-form"
                 busy={busy}
                 disabled={typed.trim().toLowerCase() !== "start over" || !password}
-                className="bg-failed! font-bold text-ground! hover:brightness-110"
+                variant="danger"
               >
                 Delete and start over
               </Button>
@@ -651,6 +611,11 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
           <p className="text-[15px] leading-[22px] text-muted">
             FrameTxt deletes your cards, shows, settings and sign-in, restarts, and opens setup. Pictures on disk and backups are kept.
           </p>
+          {unknown && n === 0 && (
+            <Banner tone="error" title={`FrameTxt couldn't check whether cards are still on ${label}.`}>
+              After starting over it can't take them off. Cancel and reload the page first, to be sure.
+            </Banner>
+          )}
           {n > 0 && (
             <Banner tone="error" title={`${plural(n, "card")} ${n === 1 ? "is" : "are"} still on ${label}.`}>
               After starting over FrameTxt can't take {n === 1 ? "it" : "them"} off. Cancel and use Restore all first if you want {label}'s own pictures
@@ -658,7 +623,7 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
             </Banner>
           )}
           <p className="text-[13px] text-muted">A backup is made first, so you can go back to it from this page after setup.</p>
-          <form id="start-over" onSubmit={startOver} className="flex flex-col gap-4">
+          <form id="start-over-form" onSubmit={startOver} className="flex flex-col gap-4">
             <label className="flex flex-col gap-1.5 text-sm">
               <span>
                 Type <b>start over</b> to confirm
@@ -668,26 +633,25 @@ function StartOverPanel({ onRestarting }: { onRestarting: (text: string, then: s
                 onChange={(e) => setTyped(e.target.value)}
                 autoFocus
                 autoComplete="off"
-                className="rounded-lg border border-line bg-ground px-3 py-2 text-sm outline-none focus:border-edge-strong"
+                className={field}
               />
             </label>
             <ConfirmPassword id="start-over-password" value={password} onChange={setPassword} error={error} />
           </form>
         </Dialog>
       )}
-    </Panel>
+    </Section>
   );
 }
 
-export function BackupsSettings() {
+export function BackupsAndData({ onBackedUp }: { onBackedUp: () => void }) {
   const [restarting, setRestarting] = useState<{ text: string; then: string } | null>(null);
   const onRestarting = (text: string, then: string) => setRestarting({ text, then });
   return (
     <>
-      <PageHeader title="Backups and data" />
-      <BackupsPanel onRestarting={onRestarting} />
-      <SettingsFilePanel />
-      <StartOverPanel onRestarting={onRestarting} />
+      <BackupsSection onRestarting={onRestarting} onBackedUp={onBackedUp} />
+      <SettingsFile />
+      <StartOver onRestarting={onRestarting} />
       {restarting && <Restarting text={restarting.text} then={restarting.then} />}
     </>
   );

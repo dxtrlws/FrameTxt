@@ -23,16 +23,6 @@ export function whenText(at: string): string {
   return m ? `${m[1].toLowerCase()} at ${m[2]}` : `on ${formatDate(at, true)}`;
 }
 
-export function InfoIcon({ className }: { className?: string }) {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden className={cx("shrink-0", className)}>
-      <circle cx="8" cy="8" r="6.5" />
-      <path d="M8 7.2V11" strokeLinecap="round" />
-      <circle cx="8" cy="5" r="0.9" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
 /** Whose cards a show's episodes have, as one thin bar. */
 export function CoverageBar({ of }: { of: Coverage }) {
   const parts = [

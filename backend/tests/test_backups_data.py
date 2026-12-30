@@ -1,4 +1,4 @@
-"""Settings → Backups and data: going back to a backup, Start over, the settings file and Restore all.
+"""Settings → Storage and backups: going back to a backup, Start over, the settings file and Restore all.
 
 FrameTxt restarts itself to put a backup in place; FRAMETXT_RESTART=0 (conftest) skips that, and the tests
 "restart" by opening a new TestClient, whose start-up does what was asked (backups.apply_pending).

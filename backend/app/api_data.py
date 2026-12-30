@@ -1,4 +1,4 @@
-"""Settings → Backups and data: going back to a backup, the settings file, Restore all and Start over."""
+"""Settings → Storage and backups: going back to a backup, the settings file, Restore all and Start over."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from . import backups, data_io, events, worker
 from .api_auth import WithPassword, confirm_password
 from .body import whole_body
-from .db import get_db, write_alone
+from .db import DB, write_alone
 from .models import Card
 
 router = APIRouter(prefix="/api")
@@ -23,7 +23,7 @@ MAX_SETTINGS_FILE = 5 * 1024 * 1024
 
 
 @router.get("/data")
-def data_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+def data_summary(db: Session = DB) -> dict[str, Any]:
     """The numbers the page shows: cards on the media server (Restore all)."""
     return {"sent": data_io.sent_count(db)}
 
@@ -41,14 +41,14 @@ def _backup(name: str) -> backups.Backup:
 
 
 @router.get("/data/backups/{name}")
-def restore_preview(name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+def restore_preview(name: str, db: Session = DB) -> dict[str, Any]:
     """What going back to this backup would undo."""
     b = _backup(name)
     return {"backup": b.out(), **data_io.since(db, b.made)}
 
 
 @router.post("/data/backups/{name}/restore")
-def restore_backup(name: str, body: WithPassword, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def restore_backup(name: str, body: WithPassword, request: Request, db: Session = DB) -> dict[str, Any]:
     """Go back to a backup: FrameTxt restarts and puts it in place at start-up (backups.apply_pending). The password,
     signed-in browsers and single sign-on go back too, so it asks for the password."""
     b = _backup(name)
@@ -76,13 +76,13 @@ def _settings_file(db: Session, *, with_keys: bool) -> Response:
 
 
 @router.get("/data/export")
-def export_settings(db: Session = Depends(get_db)) -> Response:
+def export_settings(db: Session = DB) -> Response:
     """The settings file, never with keys: a link can't ask for the password."""
     return _settings_file(db, with_keys=False)
 
 
 @router.post("/data/export")
-def export_with_keys(body: WithPassword, request: Request, db: Session = Depends(get_db)) -> Response:
+def export_with_keys(body: WithPassword, request: Request, db: Session = DB) -> Response:
     """The settings file with the keys and tokens in it, readable, so it asks for the password."""
     confirm_password(request, db, body.password)
     return _settings_file(db, with_keys=True)
@@ -98,13 +98,13 @@ def _sent_file(raw: bytes = Depends(whole_body)) -> dict:
 
 
 @router.post("/data/import/preview")
-def import_preview(data: dict = Depends(_sent_file), db: Session = Depends(get_db)) -> dict[str, Any]:
+def import_preview(data: dict = Depends(_sent_file), db: Session = DB) -> dict[str, Any]:
     """What importing this file (the request body) would change. Nothing is changed."""
     return data_io.plan(db, data)
 
 
 @router.post("/data/import")
-def import_settings(data: dict = Depends(_sent_file), db: Session = Depends(get_db)) -> dict[str, Any]:
+def import_settings(data: dict = Depends(_sent_file), db: Session = DB) -> dict[str, Any]:
     done = data_io.apply(db, data)
     events.log(db, "settings", "settings_imported", None, changes=done["changes"])
     db.commit()
@@ -115,7 +115,7 @@ def import_settings(data: dict = Depends(_sent_file), db: Session = Depends(get_
 
 
 @router.post("/data/restore-all")
-def restore_all(db: Session = Depends(get_db)) -> dict[str, Any]:
+def restore_all(db: Session = DB) -> dict[str, Any]:
     """Put the original picture back for every card FrameTxt sent."""
     write_alone(db)  # Make main can be changing which server the cards are on
     cards = list(db.scalars(select(Card).where(Card.applied_version_id.is_not(None) | (Card.status == "artist"))))
@@ -130,7 +130,7 @@ class StartOver(WithPassword):
 
 
 @router.post("/data/start-over")
-def start_over(body: StartOver, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def start_over(body: StartOver, request: Request, db: Session = DB) -> dict[str, Any]:
     """Delete the database and start setup again (a backup is made first, at start-up). Whoever does setup next is
     the owner, so it asks for the password."""
     if body.confirm.strip().lower() != "start over":

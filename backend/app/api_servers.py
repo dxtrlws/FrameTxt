@@ -26,14 +26,14 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import addresses, events, servers, settings_store, worker
 from .config import get_settings
-from .db import get_db, write_alone, write_alone_afresh
+from .db import DB, write_alone, write_alone_afresh
 from .models import Card, Episode, Library, MediaServer, Show
 from .servers import emby, finish, jellyfin, links, pairs, tofa
 from .servers.base import LibraryInfo
@@ -122,7 +122,7 @@ class JellyfinQuickConnect(ServerAddress):
 
 
 @router.post("/{kind}/check")
-def server_check(kind: str, body: ServerAddress, db: Session = Depends(get_db)) -> dict[str, Any]:
+def server_check(kind: str, body: ServerAddress, db: Session = DB) -> dict[str, Any]:
     """Is there a Jellyfin, Emby or Tofa server at this address? Its name and version, and whether
     Quick Connect is on (Jellyfin only). Needs no sign-in."""
     _client, public_info, _sign_in = _kind(kind)
@@ -138,7 +138,7 @@ def server_check(kind: str, body: ServerAddress, db: Session = Depends(get_db)) 
 
 
 @router.post("/{kind}/password")
-def server_password(kind: str, body: ServerPassword, db: Session = Depends(get_db)) -> dict[str, Any]:
+def server_password(kind: str, body: ServerPassword, db: Session = DB) -> dict[str, Any]:
     _client, public_info, sign_in = _kind(kind)
     if sign_in is None:
         raise HTTPException(404, f"{servers.label(kind)} signs in with an API key")
@@ -154,19 +154,19 @@ def server_password(kind: str, body: ServerPassword, db: Session = Depends(get_d
 
 
 @router.post("/{kind}/api-key")
-def server_api_key(kind: str, body: ServerApiKey, db: Session = Depends(get_db)) -> dict[str, Any]:
+def server_api_key(kind: str, body: ServerApiKey, db: Session = DB) -> dict[str, Any]:
     _kind(kind)
     return _connect(db, kind=kind, base_url=_base_url(body.base_url), token=body.api_key.strip(), extra=body.extra)
 
 
 @router.post("/jellyfin/quick-connect")
-def jellyfin_quick_connect(body: ServerAddress, db: Session = Depends(get_db)) -> dict[str, Any]:
+def jellyfin_quick_connect(body: ServerAddress, db: Session = DB) -> dict[str, Any]:
     """Start Quick Connect: show `code`, then call .../quick-connect/finish with `secret` until it says authorized."""
     return jellyfin.quick_connect_start(_base_url(body.base_url), settings_store.client_identifier(db), timeout=_timeout())
 
 
 @router.post("/jellyfin/quick-connect/finish")
-def jellyfin_quick_connect_finish(body: JellyfinQuickConnect, db: Session = Depends(get_db)) -> dict[str, Any]:
+def jellyfin_quick_connect_finish(body: JellyfinQuickConnect, db: Session = DB) -> dict[str, Any]:
     base, cid = _base_url(body.base_url), settings_store.client_identifier(db)
     if body.extra:
         servers.can_add(db, "jellyfin", str(jellyfin.public_info(base, cid, timeout=_timeout())["Id"]))
@@ -293,7 +293,7 @@ class Add(BaseModel):
 
 
 @router.post("/adding/{adding}")
-def add_extra(adding: str, body: Add, db: Session = Depends(get_db)) -> dict[str, Any]:
+def add_extra(adding: str, body: Add, db: Session = DB) -> dict[str, Any]:
     """Add the server that was signed in to, with what was chosen for its libraries."""
     signed = _take(adding)
     try:
@@ -332,7 +332,7 @@ def dont_add(adding: str) -> dict[str, Any]:
 
 
 @router.get("")
-def list_media_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
+def list_media_servers(db: Session = DB) -> dict[str, Any]:
     """The main server, the other servers that get every card, and what's left to do after the main one changed."""
     main = servers.current_server(db)
     return {
@@ -343,7 +343,7 @@ def list_media_servers(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/finish/{item}/dismiss")
-def dismiss_finish(item: Literal["media", "webhook"], db: Session = Depends(get_db)) -> dict[str, Any]:
+def dismiss_finish(item: Literal["media", "webhook"], db: Session = DB) -> dict[str, Any]:
     """Take something off "Finish switching" that the owner doesn't want to do."""
     finish.done(db, item)
     db.commit()
@@ -358,7 +358,7 @@ def _extra(db: Session, server_id: int) -> MediaServer:
 
 
 @router.delete("/{server_id:int}")
-def remove_extra(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def remove_extra(server_id: int, db: Session = DB) -> dict[str, Any]:
     """Stop sending cards to another server. Cards already there stay there."""
     write_alone(db)  # it could be about to become the main server
     server = _extra(db, server_id)
@@ -377,7 +377,7 @@ class SendTo(BaseModel):
 
 
 @router.post("/{server_id:int}/send")
-def send_missing(server_id: int, body: SendTo | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+def send_missing(server_id: int, body: SendTo | None = None, db: Session = DB) -> dict[str, Any]:
     """Send the cards already on the main server that this server hasn't got (added later, or a send that failed).
     With `episode_id` or `show_id`: only that card or that show's cards, and only to this server (also the
     ones replaced there)."""
@@ -402,7 +402,7 @@ class Keep(BaseModel):
 
 
 @router.post("/{server_id:int}/keep")
-def keep_theirs(server_id: int, body: Keep, db: Session = Depends(get_db)) -> dict[str, Any]:
+def keep_theirs(server_id: int, body: Keep, db: Session = DB) -> dict[str, Any]:
     """Keep the picture that replaced an episode's card on this server ("Keep theirs"), or stop keeping it."""
     write_alone(db)
     server = _extra(db, server_id)
@@ -422,7 +422,7 @@ def keep_theirs(server_id: int, body: Keep, db: Session = Depends(get_db)) -> di
 
 
 @router.get("/{server_id:int}/missing")
-def missing_shows(server_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def missing_shows(server_id: int, db: Session = DB) -> dict[str, Any]:
     """Shows with cards that weren't found on this server at the last sync (or only some of their episodes),
     each with why: no_match / title_shared / hand_gone / episodes."""
     server = _extra(db, server_id)
@@ -430,7 +430,7 @@ def missing_shows(server_id: int, db: Session = Depends(get_db)) -> dict[str, An
 
 
 @router.get("/{server_id:int}/shows")
-def search_shows(server_id: int, q: str = Query(min_length=1, max_length=100), db: Session = Depends(get_db)) -> dict[str, Any]:
+def search_shows(server_id: int, q: str = Query(min_length=1, max_length=100), db: Session = DB) -> dict[str, Any]:
     """Shows on that server whose title has `q` in it, to match one by hand (reads the server now)."""
     server = _extra(db, server_id)
     client = servers.client_for(db, server)
@@ -454,7 +454,7 @@ class HandMatch(BaseModel):
 
 
 @router.put("/{server_id:int}/match")
-def match_by_hand(server_id: int, body: HandMatch, db: Session = Depends(get_db)) -> dict[str, Any]:
+def match_by_hand(server_id: int, body: HandMatch, db: Session = DB) -> dict[str, Any]:
     """Match one of FrameTxt's shows to a show on that server (every copy of it there, TV and 4K, gets the cards),
     or forget the match. A sync starts so it's used at once."""
     from . import sync

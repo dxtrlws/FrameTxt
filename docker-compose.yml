@@ -16,7 +16,7 @@ services:
       # To run as root instead, remove both, and the cap_drop and cap_add lines below.
       - PUID=1000
       - PGID=1000
-      # Hours between automatic syncs with Plex (0 turns them off), until it's changed in Settings → Schedules.
+      # Hours between automatic syncs with Plex (0 turns them off), until it's changed in Settings → New episodes and schedules.
       - FRAMETXT_SYNC_HOURS=6
       # Cards laid out at the same time.
       - FRAMETXT_WORKERS=2
@@ -35,8 +35,8 @@ services:
       - ./data/assets:/assets   # stills, renders, backed-up original thumbnails
       # Your TV folders, for frame grabs when Plex/TMDB have no good still.
       # Uncomment and point it at the folders Plex uses, e.g. "D:/Media/TV:/media:ro",
-      # then use Settings -> Media folder -> Detect.
-      # To also save cards next to the videos for Jellyfin/Emby/Kodi (Settings -> Files next to the video),
+      # then use Settings -> TMDB and stills -> Media folder -> Detect.
+      # To also save cards next to the videos for Jellyfin/Emby/Kodi (Settings -> Media servers -> Files next to the video),
       # leave off ":ro" so FrameTxt can write there, e.g. "D:/Media/TV:/media".
       # - /path/to/tv:/media:ro
     # Safety: FrameTxt only writes to the folders above, so the rest of the container is read-only, and it

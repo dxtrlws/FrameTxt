@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from . import events, kometa
-from .db import get_db
+from .db import DB
 from .servers import current_server
 
 router = APIRouter(prefix="/api")
@@ -35,12 +35,12 @@ def _out(db: Session) -> dict[str, Any]:
 
 
 @router.get("/kometa")
-def get_kometa(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_kometa(db: Session = DB) -> dict[str, Any]:
     return _out(db)
 
 
 @router.put("/kometa")
-def put_kometa(body: KometaBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_kometa(body: KometaBody, db: Session = DB) -> dict[str, Any]:
     if body.mode not in kometa.MODES:
         raise HTTPException(422, "Pick how Kometa should treat a sent card")
     add, remove = kometa.clean_labels(body.add), kometa.clean_labels(body.remove)

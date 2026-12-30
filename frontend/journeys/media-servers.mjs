@@ -1,5 +1,6 @@
 import { makeAccount, PASSWORD } from "./steps/account.mjs";
 import { connectPlex, layOut, send, TOFA_KEY } from "./steps/servers.mjs";
+import { choose } from "./steps/select.mjs";
 
 /** Settings → Media servers: every server with its logo and its own libraries, and changing one. */
 export default async function mediaServers(t) {
@@ -24,7 +25,7 @@ export default async function mediaServers(t) {
 
   // Its libraries are paired by the shows they share before it's added. Going back leaves nothing behind.
   const adding = page.getByRole("region", { name: "Add a server" });
-  await expect(adding.getByLabel("TV Shows gets cards from", { exact: true })).toHaveValue(/\d+/);
+  await expect(adding.getByRole("combobox", { name: "TV Shows gets cards from", exact: true })).toHaveText("TV Shows");
   await expect(adding.getByText("2 of 2 shows match")).toBeVisible();
   await adding.getByRole("button", { name: "Back" }).click();
   await adding.getByRole("button", { name: "Cancel" }).click();
@@ -37,7 +38,7 @@ export default async function mediaServers(t) {
   await page.getByRole("button", { name: "Check", exact: true }).click();
   await page.getByLabel("API key").fill(TOFA_KEY);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await adding.getByLabel("TV Shows gets cards from", { exact: true }).selectOption("any");
+  await choose(adding.getByRole("combobox", { name: "TV Shows gets cards from", exact: true }), "Any library");
   await adding.getByRole("button", { name: "Add Tofa" }).click();
   await expect(page.getByText("4K TV Shows and TV Shows")).toBeVisible();
 
@@ -69,13 +70,13 @@ export default async function mediaServers(t) {
 
   // Each of its libraries gets cards from one of the main server's, or none.
   await page.getByRole("button", { name: "Edit Attic" }).click();
-  await attic.getByLabel("4K TV Shows gets cards from").selectOption("TV Shows");
+  await choose(attic.getByRole("combobox", { name: "4K TV Shows gets cards from" }), "TV Shows");
   await attic.getByRole("switch", { name: "Send cards to TV Shows", exact: true }).click();
   await expect(attic.getByText("1 matched")).toBeVisible();
   await attic.getByRole("button", { name: "Save" }).click();
   await expect(attic).toBeHidden();
   await page.getByRole("button", { name: "Edit Attic" }).click();
-  await expect(attic.getByLabel("4K TV Shows gets cards from")).toHaveValue(/\d+/);
+  await expect(attic.getByRole("combobox", { name: "4K TV Shows gets cards from" })).toHaveText("TV Shows");
   await expect(attic.getByRole("switch", { name: "Send cards to TV Shows", exact: true })).not.toBeChecked();
   await attic.getByRole("button", { name: "Cancel" }).click();
 

@@ -13,11 +13,16 @@
     "test:browser": "node scripts/browser-test.mjs"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
     "ag-psd": "34.1.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "konva": "^9.3.18",
+    "lucide-react": "^1.96.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-konva": "^19.0.3"
+    "react-konva": "^19.0.3",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

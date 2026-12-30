@@ -668,7 +668,7 @@ def _check() -> None:
     except Exception as exc:  # noqa: BLE001 - shown in Settings → AURA
         log.exception("Checking AURA failed")
         with session_scope() as db:
-            why = str(exc) if isinstance(exc, ServerError) else "The check stopped because of a problem in FrameTxt. Settings → Logs has the details."
+            why = str(exc) if isinstance(exc, ServerError) else "The check stopped because of a problem in FrameTxt. Settings → Health and logs has the details."
             note(db, error=AuraError(why))
     finally:
         _checking.clear()

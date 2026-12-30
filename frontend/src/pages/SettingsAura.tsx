@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, fmt, timeAgo, type AuraSettings, type AuraTest } from "../api";
-import { InfoIcon } from "../artist";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { api, timeAgo, type AuraSettings, type AuraTest } from "../api";
+import { Segmented } from "../components/ui/segmented";
 import { server } from "../server";
-import { Banner, Button, cx, PageHeader, Spinner, Toggle } from "../ui";
-import { ModeRow } from "./SettingsKometa";
+import { Banner, Button, cx, InfoDialog, PageHeader, Spinner, Toggle } from "../ui";
+import { Block, ChoiceRow, Dot, FieldRow, monoInput, Problem, Row, Section, Shown, Stats, textButton, Choices, message } from "./SettingsParts";
 
-/** Settings → AURA: artists' title cards come first and FrameTxt fills the gaps. Designs: Paper, "25 AURA artist cards", A. */
-
-const box = "rounded-[14px] bg-surface";
-const input = "min-w-0 w-full rounded-[10px] bg-ground px-3 py-2.5 font-mono text-[13px] text-text outline-none placeholder:text-subtle focus:ring-1 focus:ring-text";
-const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+/** Settings → AURA: artists' title cards come first and FrameTxt fills the gaps. */
 
 export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void> }) {
+  const id = useId();
   const [st, setSt] = useState<AuraSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settingUp, setSettingUp] = useState(false); // turned on with no connection saved yet
@@ -129,13 +126,18 @@ export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void>
   };
 
   const header = (
-    <div className="flex flex-col items-start gap-2.5">
-      <PageHeader title="AURA" subtitle="Artists' title cards from AURA come first. FrameTxt fills in the episodes they haven't made yet." />
-      <button type="button" onClick={() => setHow(true)} className="flex items-center gap-1.5 text-[13px] font-bold text-text hover:underline">
-        <InfoIcon /> How it works
-      </button>
+    <>
+      <PageHeader
+        title="AURA"
+        subtitle="Artists' title cards from AURA come first. FrameTxt fills in the episodes they haven't made yet."
+        actions={
+          <Button type="button" onClick={() => setHow(true)}>
+            How it works
+          </Button>
+        }
+      />
       {how && <HowItWorks onClose={() => setHow(false)} />}
-    </div>
+    </>
   );
 
   if (!st)
@@ -156,169 +158,130 @@ export function AuraSettingsPage({ onChanged }: { onChanged: () => Promise<void>
     <>
       {header}
       {error && <Banner tone="error" title={error} />}
-      <div className="flex flex-col gap-2.5">
-        <div className={cx(box, "flex items-center gap-4 p-[18px]")}>
-          <Words title="Use artist cards from AURA">Off: FrameTxt ignores AURA and lays out every episode, as it does today.</Words>
+      <section aria-label="Connection" className="rounded-xl bg-surface [&>:first-child]:border-t-0">
+        <Row title="Use artist cards from AURA" note="Off: FrameTxt ignores AURA and lays out every episode.">
           <Toggle checked={on} onChange={(v) => void toggle(v)} label="Use artist cards from AURA" />
-        </div>
-
+        </Row>
         {on && (
           <form
-            className={cx(box, "flex flex-col gap-3.5 p-[18px]")}
             onSubmit={(e) => {
               e.preventDefault();
               if (connecting) void connect();
             }}
           >
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", problem ? "bg-failed" : settingUp && !test?.ok ? "bg-queued" : "bg-approved")} />
-              <span className="text-[15px] font-bold">
-                {problem ? "Can't read AURA" : test?.ok ? "It works" : settingUp ? "Not connected yet" : "Connected"}
-              </span>
-              <span className="text-[13px] text-muted">
-                {[version ? `aura ${version}` : null, !settingUp && st.last?.ok_at ? `checked ${timeAgo(st.last.ok_at)}` : null].filter(Boolean).join(" · ")}
-              </span>
-              <button type="button" onClick={tryIt} disabled={!!busy} className="ml-auto flex items-center gap-2 text-[13px] font-bold hover:underline disabled:opacity-60">
-                {busy === "test" && <Spinner />} Test connection
-              </button>
-            </div>
-            {problem && <p className="text-[13px] text-failed">{problem}</p>}
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="flex flex-col gap-1.5">
-                <span className="text-[13px] text-muted">Address</span>
-                <input value={url} onChange={(e) => typeUrl(e.target.value)} placeholder="http://192.168.1.20:3000" className={input} spellCheck={false} inputMode="url" />
-              </label>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-[13px] text-muted">API key</span>
-                {key === null ? (
-                  <span className="flex items-center gap-3 rounded-[10px] bg-ground px-3 py-2.5 font-mono text-[13px]">
-                    <span className="flex-1" aria-label="Saved">••••••••••••</span>
-                    <button type="button" onClick={() => setKey("")} className="font-sans font-bold hover:underline">
-                      Change
+            <Row
+              icon={<Dot tone={problem ? "bg-failed" : settingUp && !test?.ok ? "bg-queued" : "bg-approved"} />}
+              title={problem ? "Can't read AURA" : test?.ok ? "It works" : settingUp ? "Not connected yet" : "Connected"}
+              note={[version ? `aura ${version}` : null, !settingUp && st.last?.ok_at ? `checked ${timeAgo(st.last.ok_at)}` : null].filter(Boolean).join(" · ")}
+            >
+              <Button type="button" onClick={tryIt} busy={busy === "test"} disabled={!!busy}>
+                Test connection
+              </Button>
+            </Row>
+            <Problem text={problem} />
+            <FieldRow label="Address" htmlFor={`${id}-url`}>
+              <input id={`${id}-url`} value={url} onChange={(e) => typeUrl(e.target.value)} placeholder="http://192.168.1.20:3000" className={monoInput} spellCheck={false} inputMode="url" />
+            </FieldRow>
+            <FieldRow
+              label="API key"
+              htmlFor={key === null ? undefined : `${id}-key`}
+              hint="Already use a key for Sonarr? Use the same one. AURA has one key, and making a new one stops the old one working."
+            >
+              {key === null ? (
+                <Shown
+                  action={
+                    <button type="button" onClick={() => setKey("")} className={cx(textButton, "font-sans")}>
+                      Replace
                     </button>
+                  }
+                >
+                  <span role="img" aria-label="Saved">
+                    ••••••••••••
                   </span>
-                ) : (
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={key}
-                    onChange={(e) => (setKey(e.target.value), setTest(null))}
-                    placeholder={st.has_key ? (sameUrl(url) ? "New key" : "Type the key again for this address") : "From AURA's settings"}
-                    className={input}
-                  />
-                )}
-              </label>
-            </div>
-            <p className="text-[13px] leading-[18px] text-muted">
-              Already use a key for Sonarr? Use the same one. AURA has one key, and making a new one stops the old one working.
-            </p>
+                </Shown>
+              ) : (
+                <input
+                  id={`${id}-key`}
+                  type="password"
+                  autoComplete="off"
+                  value={key}
+                  onChange={(e) => (setKey(e.target.value), setTest(null))}
+                  placeholder={st.has_key ? (sameUrl(url) ? "New key" : "Type the key again for this address") : "From AURA's settings"}
+                  className={monoInput}
+                />
+              )}
+            </FieldRow>
             {connecting && (
-              <div className="flex gap-2">
-                <Button type="submit" variant="primary" busy={busy === "save"} disabled={!url.trim() || key?.trim() === ""}>
-                  {settingUp ? "Connect" : "Save"}
-                </Button>
+              <Block className="flex justify-end gap-2">
                 {!settingUp && (
                   <Button type="button" variant="ghost" onClick={() => (take(st), setTest(null))}>
                     Cancel
                   </Button>
                 )}
-              </div>
+                <Button type="submit" variant="primary" busy={busy === "save"} disabled={!url.trim() || key?.trim() === ""}>
+                  {settingUp ? "Connect" : "Save"}
+                </Button>
+              </Block>
             )}
           </form>
         )}
-
-        {st.on && (
-          <div className={cx(box, "flex flex-col gap-3 p-[18px]")}>
-            <div className="flex items-center justify-between gap-3">
-              <span className="label-caps">In your library now</span>
-              <button type="button" onClick={check} disabled={checking || !!busy} className="flex items-center gap-2 text-[13px] font-bold hover:underline disabled:opacity-60">
-                {(checking || busy === "check") && <Spinner />} {checking ? "Checking AURA…" : "Check AURA now"}
-              </button>
-            </div>
-            {st.progress && <p className="text-[13px] text-muted">{st.progress}</p>}
-            <div className="grid grid-cols-3 gap-3">
-              <Stat n={st.counts?.artist} color="text-artist" label="episodes with an artist card" />
-              <Stat n={st.counts?.frametxt} color="text-approved" label="gaps filled by FrameTxt" />
-              <Stat n={st.counts?.missing} color="text-stale" label="still missing a card" />
-            </div>
-          </div>
-        )}
-      </div>
+      </section>
 
       {st.on && (
         <>
-          <div className={cx(box, "flex flex-col px-1.5 pb-1.5")} role="radiogroup" aria-label="When an artist has made a card">
-            <span className="label-caps px-3 pt-3.5 pb-2.5">When an artist has made a card</span>
-            <ModeRow selected={st.mode === "wins"} onPick={() => st.mode !== "wins" && void put({ mode: "wins" })} title="The artist's card wins" tag="Recommended">
-              FrameTxt leaves the episode alone. If the artist makes a card later, it takes over from FrameTxt's and stays out of Review.
-            </ModeRow>
-            <ModeRow selected={st.mode === "ask"} onPick={() => st.mode !== "ask" && void put({ mode: "ask" })} title="Ask me each time">
-              When a new artist card replaces FrameTxt's, the episode goes to Review so you can pick one.
-            </ModeRow>
-          </div>
+          <Section
+            title="In your library now"
+            note={st.progress ?? undefined}
+            action={
+              <Button type="button" onClick={check} disabled={checking || !!busy} busy={checking || busy === "check"}>
+                {checking ? "Checking AURA…" : "Check AURA now"}
+              </Button>
+            }
+          >
+            <Stats
+              stats={[
+                { n: st.counts?.artist, label: "episodes with an artist card", tone: "text-artist" },
+                { n: st.counts?.frametxt, label: "gaps filled by FrameTxt", tone: "text-approved" },
+                { n: st.counts?.missing, label: "still missing a card", tone: "text-stale" },
+              ]}
+            />
+          </Section>
 
-          <div className={cx(box, "flex flex-col")}>
-            <span className="label-caps px-[18px] pt-3.5">When an episode has no artist card</span>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line px-[18px] py-3.5">
-              <Words title="Give the artist time first">Only for shows with an AURA set. Others are laid out straight away.</Words>
-              <div className="flex rounded-full bg-ground p-1" role="radiogroup" aria-label="Give the artist time first">
-                {st.waits.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    role="radio"
-                    aria-checked={st.wait_days === d}
-                    onClick={() => st.wait_days !== d && void put({ wait_days: d })}
-                    className={cx("rounded-full px-3 py-1.5 text-[13px] whitespace-nowrap", st.wait_days === d ? "bg-text font-bold text-ground" : "font-medium text-soft hover:text-text")}
-                  >
-                    {d === 0 ? "No wait" : `${d} days`}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="flex items-center gap-4 px-[18px] py-3.5">
-              <Words title="Suggest the artist's style">Offer a title style close to the artist's cards, so filled-in episodes blend in.</Words>
+          <Section title="When an artist has made a card">
+            <Choices label="When an artist has made a card">
+              <ChoiceRow picked={st.mode === "wins"} onPick={() => void put({ mode: "wins" })} title="The artist's card wins" tag="Recommended">
+                FrameTxt leaves the episode alone. If the artist makes a card later, it takes over from FrameTxt's and stays out of Review.
+              </ChoiceRow>
+              <ChoiceRow picked={st.mode === "ask"} onPick={() => void put({ mode: "ask" })} title="Ask me each time">
+                When a new artist card replaces FrameTxt's, the episode goes to Review so you can pick one.
+              </ChoiceRow>
+            </Choices>
+          </Section>
+
+          <Section title="When an episode has no artist card">
+            <Row title="Give the artist time first" note="Only for shows with an AURA set. Others are laid out straight away.">
+              <Segmented
+                label="Give the artist time first"
+                value={String(st.wait_days)}
+                options={st.waits.map((d) => ({ value: String(d), label: d === 0 ? "No wait" : `${d} days` }))}
+                onChange={(d) => void put({ wait_days: Number(d) as AuraSettings["wait_days"] })}
+              />
+            </Row>
+            <Row title="Suggest the artist's style" note="Offer a title style close to the artist's cards, so filled-in episodes blend in.">
               <Toggle checked={st.suggest_style} onChange={(v) => void put({ suggest_style: v })} label="Suggest the artist's style" />
-            </div>
-          </div>
+            </Row>
+          </Section>
 
-          <div className="flex items-start gap-3 rounded-[14px] border border-line px-4 py-3.5 text-muted">
-            <InfoIcon className="mt-0.5" />
-            <p className="flex-1 text-[13px] leading-[19px] text-soft">
-              FrameTxt only reads from AURA and never changes anything there. For new artist cards to arrive by themselves, turn on Auto
-              Download for the set in AURA.
-            </p>
-          </div>
+          <p className="px-0.5 text-[13px] leading-[19px] text-muted">
+            FrameTxt only reads from AURA and never changes anything there. For new artist cards to arrive by themselves, turn on Auto Download for the set in AURA.
+          </p>
         </>
       )}
     </>
   );
 }
 
-function Words({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-[200px] flex-1 flex-col gap-0.5">
-      <span className="text-[15px] leading-5 font-bold">{title}</span>
-      <span className="text-[13px] leading-[18px] text-muted">{children}</span>
-    </div>
-  );
-}
-
-function Stat({ n, color, label }: { n: number | undefined; color: string; label: string }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className={cx("text-[26px] leading-[30px] font-extrabold tracking-tight", color)}>{n == null ? "–" : fmt(n)}</span>
-      <span className="text-xs text-muted">{label}</span>
-    </div>
-  );
-}
-
 function HowItWorks({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   const s = server().label;
   const steps = [
     ["AURA puts artists' cards on your server", `You pick a set in AURA, and it sends the title cards to ${s}. FrameTxt has no part in that.`],
@@ -327,33 +290,23 @@ function HowItWorks({ onClose }: { onClose: () => void }) {
     ["The artist catches up", "When their card arrives it takes over. FrameTxt's card is kept, and you can go back to it from the episode's page."],
   ];
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 md:items-center md:p-6" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="aura-how-title"
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-view-92 w-full flex-col gap-5 overflow-y-auto rounded-t-[20px] bg-surface px-5 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:max-w-[560px] md:rounded-[20px] md:px-8 md:py-8"
-      >
-        <h2 id="aura-how-title" className="font-display text-2xl leading-7 font-extrabold tracking-tight">
-          How FrameTxt and AURA share the work
-        </h2>
-        <ol className="flex flex-col gap-4">
-          {steps.map(([title, text], i) => (
-            <li key={title} className="flex gap-3">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-raised text-xs font-bold">{i + 1}</span>
-              <span className="flex flex-col gap-0.5">
-                <span className="text-[15px] font-bold">{title}</span>
-                <span className="text-[13px] leading-[18px] text-muted">{text}</span>
-              </span>
-            </li>
-          ))}
-        </ol>
-        <p className="text-[13px] leading-[18px] text-muted">If a show's episodes are numbered differently in AURA (some anime and specials), turn AURA off for it on the show's page.</p>
-        <Button variant="primary" onClick={onClose} className="self-end" autoFocus>
-          Got it
-        </Button>
-      </div>
-    </div>
+    <InfoDialog title="How FrameTxt and AURA share the work" onClose={onClose} className="w-[560px]">
+      <ol className="flex flex-col gap-4 pb-5">
+        {steps.map(([title, text], i) => (
+          <li key={title} className="flex gap-3">
+            <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-raised text-xs font-semibold">
+              {i + 1}
+            </span>
+            <span className="flex flex-col gap-0.5">
+              <span className="text-sm leading-6 font-semibold">{title}</span>
+              <span className="text-[13px] leading-[19px] text-muted">{text}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="text-[13px] leading-[19px] text-muted">
+        If a show's episodes are numbered differently in AURA (some anime and specials), turn AURA off for it on the show's page.
+      </p>
+    </InfoDialog>
   );
 }

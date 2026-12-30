@@ -1,9 +1,9 @@
-// The keyboard shortcuts window (Settings → About → Help). The keys themselves are handled in
+// The keyboard shortcuts window (Settings → About → Help, and the card editor's menu). The keys themselves are handled in
 // pages/CardEditor.tsx (`keys.current`); keep this list in step with it.
-import { ChangesDialog } from "./WhatsNew";
+import { InfoDialog } from "./ui";
 
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
-const MOD = MAC ? "⌘" : "Ctrl";
+export const MOD = MAC ? "⌘" : "Ctrl";
 
 export const SHORTCUTS: { what: string; keys: string[] }[] = [
   { what: "Approve", keys: ["A"] },
@@ -14,8 +14,9 @@ export const SHORTCUTS: { what: string; keys: string[] }[] = [
   { what: "Show faces", keys: ["F"] },
   { what: "Real size preview", keys: ["R"] },
   { what: "Compare versions", keys: ["C"] },
-  { what: "More options", keys: ["E"] },
+  { what: "This episode's style", keys: ["E"] },
   { what: "Whole season (Review)", keys: ["G"] },
+  { what: "Quick search, on any page", keys: [`${MOD} K`] },
   { what: "Save", keys: [`${MOD} S`] },
   { what: "Undo", keys: [`${MOD} Z`] },
   { what: "Redo", keys: [MAC ? "⇧⌘ Z" : "Ctrl Y"] },
@@ -23,8 +24,8 @@ export const SHORTCUTS: { what: string; keys: string[] }[] = [
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (
-    <ChangesDialog title="Keyboard shortcuts" subtitle="In the card editor and Review." onClose={onClose}>
-      <dl className="flex flex-col pb-4">
+    <InfoDialog title="Keyboard shortcuts" subtitle="In the card editor and Review." onClose={onClose}>
+      <dl className="flex flex-col">
         {SHORTCUTS.map((s, i) => (
           <div key={s.what} className={`flex items-center justify-between gap-4 py-2.5 ${i ? "border-t border-line" : ""}`}>
             <dt className="text-sm text-text">{s.what}</dt>
@@ -38,6 +39,6 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </dl>
-    </ChangesDialog>
+    </InfoDialog>
   );
 }

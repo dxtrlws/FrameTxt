@@ -1,24 +1,81 @@
-// Settings → Default title style: the title style a new show starts with (where the text goes,
-// sizes, the shadow, the S/E line), with a sample card drawn by the browser renderer. The sample is
-// laid out by the built-in rules on the server: no AI request.
+// Settings → Title style and fonts, as two tabs: the title style a new show starts with (where the text goes, sizes, the
+// shadow, the S/E line), with a sample card drawn by the browser renderer, and the font library (Fonts.tsx, at
+// /settings/title-style/fonts). The sample is laid out by the built-in rules on the server: no AI request.
 
-import { useEffect, useRef, useState } from "react";
-import { aiCostText, api, ApiError, flagText, type StyleDefaults, type StyleDefaultsCards, type StyleDefaultsInfo, type StyleDefaultsSample, type StyleDefaultsSaved } from "../api";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { aiCostText, api, ApiError, flagText, type Status, type StyleDefaults, type StyleDefaultsCards, type StyleDefaultsInfo, type StyleDefaultsSample, type StyleDefaultsSaved } from "../api";
 import { CardStage, type StageSources } from "../card/CardStage";
 import type { CardDoc } from "../card/doc";
 import { loadDocFonts } from "../card/render";
 import { fontBook, loadImage } from "../card/sources";
+import { Select } from "../components/ui/select";
+import { Slider } from "../components/ui/slider";
+import { confirm } from "../confirm";
+import { leaveTo, useAskBeforeLeaving, usePath } from "../router";
 import { server } from "../server";
-import { Button, cx, Dialog, Spinner } from "../ui";
-import { Card } from "./Settings";
-import { Field, field, PositionPicker, PRESET_NAMES, SCRIM_NAMES, Select, WEIGHTS } from "./TitleStyle";
+import { Banner, Button, cx, Dialog, Spinner, TabHeader, Toggle } from "../ui";
+import { Fonts } from "./Fonts";
+import { Block, Dot, input, monoInput, Section, Choices } from "./SettingsParts";
+import { GRID, POSITION_NAMES, PRESET_NAMES, SCRIM_NAMES, WEIGHTS } from "./TitleStyle";
+
+type Tab = "style" | "fonts";
+
+export function TitleStyleAndFonts({ status }: { status: Status | null }) {
+  const [corner, setCorner] = useState<HTMLElement | null>(null);
+  const tab: Tab = usePath().split("/")[3] === "fonts" ? "fonts" : "style";
+  return (
+    <>
+      <TabHeader<Tab>
+        title="Title style and fonts"
+        tab={tab}
+        tabs={[
+          { value: "style", label: "Default style" },
+          { value: "fonts", label: "Fonts" },
+        ]}
+        onTab={(to) => void leaveTo(to === "fonts" ? "/settings/title-style/fonts" : "/settings/title-style")}
+        setCorner={setCorner}
+      >
+        {tab === "fonts"
+          ? "The title fonts FrameTxt can use. A show's font is chosen in its Title style, and is the same on every episode."
+          : "What a new show's title style starts with, so there's less to change per show."}
+      </TabHeader>
+      {tab === "fonts" ? <Fonts corner={corner} /> : <DefaultStyle faces={status?.capabilities.face_detection ?? null} />}
+    </>
+  );
+}
+
+/** A setting's name with its control on the right. */
+function Line({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Block className="flex items-center justify-between gap-4">
+      <span className="text-sm text-soft">{label}</span>
+      {children}
+    </Block>
+  );
+}
+
+/** A setting's name and what it's at, with a slider under it. */
+function Slide({ label, shown, hint, ...slider }: { label: string; shown: string; hint?: string; name: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
+  const { name, ...rest } = slider;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-baseline justify-between gap-4">
+        <span className="text-sm text-soft">{label}</span>
+        <span className="font-mono text-xs">{shown}</span>
+      </div>
+      <Slider label={name} className="w-full" {...rest} />
+      {hint && <span className="text-xs leading-[18px] text-muted">{hint}</span>}
+    </div>
+  );
+}
 
 const API = "/api/settings/title-style";
 const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
 const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
 const same = (a: StyleDefaults, b: StyleDefaults) => (Object.keys(a) as (keyof StyleDefaults)[]).every((k) => a[k] === b[k]);
 
-export function DefaultTitleStyle() {
+function DefaultStyle({ faces }: { faces: boolean | null }) {
+  const id = useId();
   const [info, setInfo] = useState<StyleDefaultsInfo | null>(null);
   const [values, setValues] = useState<StyleDefaults | null>(null);
   const [customFormat, setCustomFormat] = useState(false);
@@ -74,13 +131,15 @@ export function DefaultTitleStyle() {
     return () => window.clearTimeout(t);
   }, [values, title, stillId]);
 
-  if (!info || !values) return <Card>{error ? <span className="text-xs text-failed">{error}</span> : <Spinner className="text-muted" />}</Card>;
+  const dirty = !!info && !!values && !same(values, info.defaults);
+  useAskBeforeLeaving(dirty ? () => confirm({ title: "Leave without saving?", text: "You have changes that aren't saved.", action: "Leave without saving", danger: true }) : null);
+
+  if (!info || !values) return error ? <Banner tone="error" title={error} /> : <Spinner className="text-muted" />;
 
   const set = <K extends keyof StyleDefaults>(k: K, v: StyleDefaults[K]) => {
     setSavedNote("");
     setValues({ ...values, [k]: v });
   };
-  const dirty = !same(values, info.defaults);
   const builtIn = same(values, info.builtin);
   const presets = info.presets;
   const matched = Object.keys(presets).find((k) => presets[k] === values.label_format);
@@ -112,161 +171,202 @@ export function DefaultTitleStyle() {
     setBusy("");
   };
 
+  const selects = "w-[180px] max-w-[60%]";
   return (
-    <>
-      <Card label="Sample card">
-        <div className="relative">
-          {sample ? (
-            <CardStage doc={sample.doc} sources={sample.sources} editable={false} />
-          ) : (
-            <div className="flex aspect-video w-full items-center justify-center rounded-lg bg-raised text-sm text-muted">
-              {sampleError ?? "Drawing the sample…"}
-            </div>
-          )}
-          {drawing && sample && <Spinner className="absolute top-3 right-3 text-text" />}
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex min-w-[220px] flex-1 flex-col gap-1.5">
-            <span className="text-xs font-semibold text-muted">Sample title</span>
-            <input className={field} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} spellCheck={false} />
-          </label>
-          <Button onClick={() => setPicture((picture + 1) % pictures)} disabled={pictures < 2} title={pictures < 2 ? "Lay out a card first to try your own stills" : undefined}>
-            {picture === 0 ? "Try one of your stills" : picture + 1 < pictures ? "Another still" : "Back to the sample picture"}
-          </Button>
-        </div>
-        <span className="text-[11px] text-muted/80">
-          {picture === 0 ? "A made-up picture." : "One of your latest stills."} The title font and colour here are the built-in ones; each
-          show's come from its poster. Drawing the sample is free: no AI request.
-          {sample && sample.flags.length > 0 && <> {sample.flags.map(flagText).join(" · ")}.</>}
-          {sampleError && sample && <span className="text-failed"> {sampleError}</span>}
-        </span>
-      </Card>
-
-      <Card label="Where the text goes">
-        <PositionPicker value={values.text_position} onChange={(v) => set("text_position", v)} />
-        <span className="text-[11px] text-muted/80">
-          {values.text_position === "auto"
-            ? "The rules pick the clearest spot on each episode."
-            : "Every episode puts the text here, unless a face is in the way and no other still has room."}
-        </span>
-      </Card>
-
-      <Card label="Title">
-        <Field label={`Text size ${pct(values.title_scale)} of the height`}>
-          <input type="range" min={0.08} max={0.22} step={0.005} value={values.title_scale} onChange={(e) => set("title_scale", Number(e.target.value))} className="accent-[var(--color-accent)]" />
-        </Field>
-        <Field
-          label={`Widest title ${Math.round(values.max_width * 100)}% of the width`}
-          hint="Titles use 40% of the width. A long title may spread up to this wide before it gets smaller."
-        >
-          <input type="range" min={0.3} max={0.8} step={0.01} value={values.max_width} onChange={(e) => set("max_width", Number(e.target.value))} className="accent-[var(--color-accent)]" />
-        </Field>
-      </Card>
-
-      <Card label="Shadow behind the text">
-        <Field label="Type">
-          <Select
-            value={values.scrim_style}
-            options={[
-              ["soft", SCRIM_NAMES.soft],
-              ["vignette", SCRIM_NAMES.vignette],
-              ["gradient", SCRIM_NAMES.gradient],
-              ["auto", "Automatic (oval, or a corner gradient on bright stills)"],
-              ["none", "None"],
-            ]}
-            onChange={(v) => set("scrim_style", v)}
-          />
-        </Field>
-        {values.scrim_style !== "none" && (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-semibold text-muted">
-              Strength {values.scrim_strength == null ? "· automatic" : `${Math.round(values.scrim_strength * 100)}%`}
-            </span>
-            <div className="flex items-center gap-3">
-              <input
-                type="range"
-                min={0.1}
-                max={0.9}
-                step={0.01}
-                value={values.scrim_strength ?? 0.6}
-                onChange={(e) => set("scrim_strength", Number(e.target.value))}
-                className={cx("flex-1 accent-[var(--color-accent)]", values.scrim_strength == null && "opacity-50")}
-              />
-              <label className="flex items-center gap-1.5 text-xs text-muted">
-                <input
-                  type="checkbox"
-                  checked={values.scrim_strength == null}
-                  onChange={(e) => set("scrim_strength", e.target.checked ? null : 0.6)}
-                  className="accent-[var(--color-accent)]"
-                />
-                Automatic
-              </label>
-            </div>
-            <span className="text-[11px] text-muted/80">Automatic uses just enough shadow to make the text easy to read.</span>
+    // Beside each other when there's room, with the sample staying in view; otherwise the sample, the settings, and Save under them.
+    <div className="flex flex-col gap-4 @3xl:grid @3xl:grid-cols-[minmax(0,452fr)_minmax(0,388fr)] @3xl:items-start @3xl:gap-6">
+      <div className="contents @3xl:sticky @3xl:top-8 @3xl:flex @3xl:flex-col @3xl:gap-5">
+        <div className="flex flex-col gap-3">
+          <div className="relative overflow-hidden rounded-xl">
+            {sample ? (
+              <CardStage doc={sample.doc} sources={sample.sources} editable={false} />
+            ) : (
+              <div className="flex aspect-video w-full items-center justify-center bg-raised p-4 text-center text-sm text-muted">{sampleError ?? "Drawing the sample…"}</div>
+            )}
+            {drawing && sample && <Spinner className="absolute top-3 right-3 text-text" />}
           </div>
-        )}
-      </Card>
+          <div className="flex flex-wrap gap-2">
+            <input aria-label="Sample title" className={cx(input, "flex-1 basis-40")} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} spellCheck={false} />
+            <Button type="button" onClick={() => setPicture((picture + 1) % pictures)} disabled={pictures < 2} title={pictures < 2 ? "Lay out a card first to try your own stills" : undefined}>
+              {picture === 0 ? "Try one of your stills" : picture + 1 < pictures ? "Another still" : "Back to the sample picture"}
+            </Button>
+          </div>
+          <p className="text-[13px] leading-[19px] text-muted">
+            {picture === 0 ? "A made-up picture." : "One of your latest stills."} The title font and color come from each show's poster; the ones here are only a sample. Drawing it is
+            free: no AI request.
+            {sample && sample.flags.length > 0 && <> {sample.flags.map(flagText).join(" · ")}.</>}
+            {sampleError && sample && <span className="text-failed"> {sampleError}</span>}
+          </p>
+        </div>
+        <div className="order-last flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="primary" onClick={() => save(values)} busy={busy === "save"} disabled={!dirty || !!busy || !values.label_format.trim()}>
+              Save defaults
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => loaded(info)} disabled={!dirty || !!busy}>
+              Undo
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => save(null)} busy={busy === "reset"} disabled={!!busy || (builtIn && info.changed.length === 0)}>
+              Back to built-in
+            </Button>
+          </div>
+          <div role="status" className="text-[13px] empty:hidden">
+            {savedNote && !dirty && <span className="text-approved">{savedNote}</span>}
+          </div>
+          {error && (
+            <p role="alert" className="text-[13px] text-failed">
+              {error}
+            </p>
+          )}
+          <p className="text-[13px] leading-[19px] text-muted">
+            A show without a title style of its own uses these. Shows you've styled in Title style keep their own, and so do episodes you've changed by hand. When you save,
+            FrameTxt asks before it lays out the cards you already have again.
+          </p>
+        </div>
+      </div>
 
-      <Card label="Season and episode line">
-        <Field label="Format">
-          <Select
-            value={presetKey}
-            options={[...Object.keys(presets).map((k) => [k, PRESET_NAMES[k] ?? presets[k]] as [string, string]), ["custom", "Custom…"]]}
-            onChange={(k) => {
-              setCustomFormat(k === "custom");
-              if (k !== "custom") set("label_format", presets[k]);
-            }}
-          />
-        </Field>
-        {presetKey === "custom" && (
-          <Field label="Your format" hint="Type the line, with {season} {season2} {season_word} {episode} {episode2} {episode_word} where the numbers go, e.g. Season {season} | Ep. {episode}">
-            <input className={field} value={values.label_format} maxLength={60} onChange={(e) => set("label_format", e.target.value)} spellCheck={false} />
-          </Field>
-        )}
-        <Field label={`Text size ${pct(values.label_scale)} of the height`}>
-          <input type="range" min={0.025} max={0.08} step={0.0025} value={values.label_scale} onChange={(e) => set("label_scale", Number(e.target.value))} className="accent-[var(--color-accent)]" />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Weight">
-            <Select value={values.label_weight} options={WEIGHTS} onChange={(v) => set("label_weight", v)} />
-          </Field>
-          <Field label="Bold">
+      <div className="flex min-w-0 flex-col gap-4">
+        <Section title="Where the text goes">
+          <Block className="flex flex-col gap-3 pb-4">
+            <Choices label="Where the text goes" className="grid grid-cols-3 gap-2">
+              {GRID.map((at) => (
+                <button
+                  key={at}
+                  type="button"
+                  role="radio"
+                  aria-checked={values.text_position === at}
+                  onClick={() => set("text_position", at)}
+                  className={cx(
+                    "min-h-9 rounded-lg border px-1.5 py-1.5 text-[13px] leading-[18px] font-medium",
+                    values.text_position === at ? "border-text bg-raised text-text" : "border-edge text-soft hover:bg-raised/50 hover:text-text",
+                  )}
+                >
+                  {POSITION_NAMES[at]}
+                </button>
+              ))}
+            </Choices>
+            <p className="text-[13px] leading-[19px] text-muted">
+              {values.text_position === "auto"
+                ? "The rules pick the clearest spot on each episode."
+                : "Every episode puts the text here, unless a face is in the way and no other still has room."}
+            </p>
+            {faces !== null && (
+              <p className={cx("flex items-start gap-2 text-[13px] leading-[19px]", faces ? "text-muted" : "text-stale")}>
+                <Dot tone={faces ? "bg-approved" : "bg-stale"} className="mt-[6px]" />
+                {faces ? "Face detection is on: never over a face." : "Face detection is off: the model file is missing from the image."}
+              </p>
+            )}
+          </Block>
+        </Section>
+
+        <Section title="Title">
+          <Block className="flex flex-col gap-4 pb-4">
+            <Slide label="Text size" name="Title text size" shown={pct(values.title_scale)} min={0.08} max={0.22} step={0.005} value={values.title_scale} onChange={(v) => set("title_scale", v)} />
+            <Slide
+              label="Widest title"
+              name="Widest title"
+              shown={`${Math.round(values.max_width * 100)}%`}
+              hint="Titles use 40% of the width. A long title may spread up to this wide before it gets smaller."
+              min={0.3}
+              max={0.8}
+              step={0.01}
+              value={values.max_width}
+              onChange={(v) => set("max_width", v)}
+            />
+          </Block>
+        </Section>
+
+        <Section title="Shadow behind the text">
+          <Line label="Type">
             <Select
+              label="Shadow type"
+              value={values.scrim_style}
+              options={[
+                { value: "soft", label: SCRIM_NAMES.soft },
+                { value: "vignette", label: SCRIM_NAMES.vignette },
+                { value: "gradient", label: SCRIM_NAMES.gradient },
+                { value: "auto", label: SCRIM_NAMES.auto, note: "Oval, or a corner on bright stills" },
+                { value: "none", label: "None" },
+              ]}
+              onChange={(v) => set("scrim_style", v)}
+              align="end"
+              className={selects}
+            />
+          </Line>
+          {values.scrim_style !== "none" && (
+            <>
+              <Line label="Automatic strength">
+                <Toggle label="Automatic strength" checked={values.scrim_strength == null} onChange={(on) => set("scrim_strength", on ? null : 0.6)} />
+              </Line>
+              {values.scrim_strength == null ? (
+                <p className="-mt-1 px-4 pb-3.5 text-xs leading-[18px] text-muted @lg:px-5">Just enough shadow to make the text easy to read.</p>
+              ) : (
+                <Block className="pb-4">
+                  <Slide
+                    label="Strength"
+                    name="Shadow strength"
+                    shown={`${Math.round(values.scrim_strength * 100)}%`}
+                    min={0.1}
+                    max={0.9}
+                    step={0.01}
+                    value={values.scrim_strength}
+                    onChange={(v) => set("scrim_strength", v)}
+                  />
+                </Block>
+              )}
+            </>
+          )}
+        </Section>
+
+        <Section title="Season and episode line">
+          <Line label="Format">
+            <Select
+              label="Format"
+              value={presetKey}
+              options={[...Object.keys(presets).map((k) => ({ value: k, label: PRESET_NAMES[k] ?? presets[k] })), { value: "custom", label: "Custom…" }]}
+              onChange={(k) => {
+                setCustomFormat(k === "custom");
+                if (k !== "custom") set("label_format", presets[k]);
+              }}
+              align="end"
+              className={selects}
+            />
+          </Line>
+          {presetKey === "custom" && (
+            <Block className="flex flex-col gap-2 pb-4">
+              <label htmlFor={`${id}-format`} className="text-sm text-soft">
+                Your format
+              </label>
+              <input id={`${id}-format`} className={monoInput} value={values.label_format} maxLength={60} onChange={(e) => set("label_format", e.target.value)} spellCheck={false} />
+              <span className="text-xs leading-[18px] text-muted">
+                Type the line, with {"{season} {season2} {season_word} {episode} {episode2} {episode_word}"} where the numbers go, e.g. Season {"{season}"} | Ep. {"{episode}"}
+              </span>
+            </Block>
+          )}
+          <Line label="Weight">
+            <Select label="Weight" value={values.label_weight} options={WEIGHTS.map(([value, label]) => ({ value, label }))} onChange={(v) => set("label_weight", v)} align="end" className={selects} />
+          </Line>
+          <Line label="Bold">
+            <Select
+              label="Bold"
               value={values.label_bold}
               options={[
-                ["none", "Nothing (same weight)"],
-                ["season", "The season number"],
-                ["episode", "The episode number"],
+                { value: "none", label: "Nothing" },
+                { value: "season", label: "The season number" },
+                { value: "episode", label: "The episode number" },
               ]}
               onChange={(v) => set("label_bold", v)}
+              align="end"
+              className={selects}
             />
-          </Field>
-        </div>
-      </Card>
-
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" onClick={() => save(values)} busy={busy === "save"} disabled={!dirty || !!busy || !values.label_format.trim()}>
-            Save defaults
-          </Button>
-          <Button variant="ghost" onClick={() => loaded(info)} disabled={!dirty || !!busy}>
-            Undo changes
-          </Button>
-          <Button variant="ghost" onClick={() => save(null)} busy={busy === "reset"} disabled={!!busy || (builtIn && info.changed.length === 0)}>
-            Back to the built-in style
-          </Button>
-          {savedNote && !dirty && <span className="text-xs text-approved">{savedNote}</span>}
-          {error && <span className="text-xs text-failed">{error}</span>}
-        </div>
-        <p className="text-xs text-muted">
-          A show without a title style of its own uses these. Shows you've styled in Title style keep their own, and so do
-          episodes you've changed by hand. When you save, FrameTxt asks before it lays out the cards you already have again.
-        </p>
+          </Line>
+          <Block className="pb-4">
+            <Slide label="Text size" name="Season and episode text size" shown={pct(values.label_scale)} min={0.025} max={0.08} step={0.0025} value={values.label_scale} onChange={(v) => set("label_scale", v)} />
+          </Block>
+        </Section>
       </div>
-      {asking && (
-        <RedoDialog cards={asking.cards} busy={!!busy} onSave={(redo) => save(asking.next, redo)} onClose={() => setAsking(null)} />
-      )}
-    </>
+      {asking && <RedoDialog cards={asking.cards} busy={!!busy} onSave={(redo) => save(asking.next, redo)} onClose={() => setAsking(null)} />}
+    </div>
   );
 }
 

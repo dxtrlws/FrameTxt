@@ -104,7 +104,7 @@ def _counted(db: Session, run: Event) -> dict[str, Any]:
         "skipped": dict(Counter(run.details["skipped_first"]) + Counter(late)),
         "needs_still": sum(bool(j.details.get("needs_still")) for j in jobs),
         "unknown_show": any(j.details.get("unknown_show") for j in jobs),
-        "retry": any(j.status == "failed" and (j.message or "") not in worker.NO_RETRY_KINDS for j in jobs),  # on the Queue page
+        "retry": any(j.status == "failed" and (j.message or "") not in worker.NO_RETRY_KINDS for j in jobs),  # in Activity
         "why": next((j.details["why"] for j in jobs if j.details.get("why")), None),
     }
 
@@ -117,7 +117,7 @@ def _tally(db: Session, run: Event | None) -> None:
 
 
 def recount(db: Session, runs: set[int | None]) -> None:
-    """Failed jobs of these runs were taken off the Queue page. In a transaction nobody else can write in."""
+    """Failed jobs of these runs were taken off Activity. In a transaction nobody else can write in."""
     for run_id in runs - {None}:
         _tally(db, db.get(Event, run_id))
 
@@ -206,7 +206,7 @@ def cancelled(db: Session, job: Job) -> None:
 
 
 def again(db: Session, job: Job) -> bool:
-    """Retry on the Queue page: the job starts over. False when the card is busy with something else."""
+    """Try again in Activity: the job starts over. False when the card is busy with something else."""
     card = db.get(Card, job.card_id) if job.card_id else None
     if card is None or card.status in worker.BUSY_STATUSES:
         return False

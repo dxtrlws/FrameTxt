@@ -1,22 +1,22 @@
-"""Settings → Storage and stats: what FrameTxt keeps on disk, freeing space, and a few counts."""
+"""Settings → Storage and backups: what FrameTxt keeps on disk, freeing space, and a few counts."""
 
 from __future__ import annotations
 
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from . import backups, events, storage
-from .db import get_db
+from .db import DB
 
 router = APIRouter(prefix="/api")
 
 
 @router.get("/storage")
-def storage_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+def storage_summary(db: Session = DB) -> dict[str, Any]:
     return storage.measure(db)
 
 
@@ -25,7 +25,7 @@ class FreeBody(BaseModel):
 
 
 @router.post("/storage/free")
-def storage_free(body: FreeBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def storage_free(body: FreeBody, db: Session = DB) -> dict[str, Any]:
     if body.what not in storage.FREE_ACTIONS:
         raise HTTPException(422, "Nothing to free there")
     freed = storage.free(db, body.what)
@@ -50,7 +50,7 @@ def list_backups() -> dict[str, Any]:
 
 
 @router.post("/storage/backups")
-def back_up_now(db: Session = Depends(get_db)) -> dict[str, Any]:
+def back_up_now(db: Session = DB) -> dict[str, Any]:
     db.commit()  # the copy reads the database file
     try:
         made = backups.make("manual")

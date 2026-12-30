@@ -6,14 +6,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import assets, aura, kometa, worker
-from .db import get_db, write_alone
+from .db import DB, write_alone
 from .models import Asset, Card, Episode, Show
 
 router = APIRouter(prefix="/api")
@@ -27,7 +27,7 @@ def _card(db: Session, card_id: int) -> Card:
 
 
 @router.post("/cards/{card_id}/apply")
-def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def apply_card(card_id: int, db: Session = DB) -> dict[str, Any]:
     """Send one approved card to Plex (backs up the original first, then locks the thumbnail)."""
     write_alone(db)
     card = _card(db, card_id)
@@ -44,7 +44,7 @@ def apply_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/cards/{card_id}/restore")
-def restore_card(card_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def restore_card(card_id: int, db: Session = DB) -> dict[str, Any]:
     """Put the original Plex thumbnail back and unlock it."""
     write_alone(db)
     card = _card(db, card_id)
@@ -69,7 +69,7 @@ def _show_cards(db: Session, show_id: int, season: int | None) -> list[Card]:
 
 
 @router.post("/shows/{show_id}/apply")
-def apply_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> dict[str, Any]:
+def apply_show(show_id: int, body: ShowScope, db: Session = DB) -> dict[str, Any]:
     """Send every approved card of the show (or one season) to Plex."""
     write_alone(db)
     res = worker.enqueue_apply(db, _show_cards(db, show_id, body.season))
@@ -78,7 +78,7 @@ def apply_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> 
 
 
 @router.post("/shows/{show_id}/restore")
-def restore_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -> dict[str, Any]:
+def restore_show(show_id: int, body: ShowScope, db: Session = DB) -> dict[str, Any]:
     """Put the original Plex thumbnails back for every card of the show (or season) on Plex."""
     write_alone(db)
     res = worker.enqueue_apply(db, _show_cards(db, show_id, body.season), restore=True)
@@ -87,7 +87,7 @@ def restore_show(show_id: int, body: ShowScope, db: Session = Depends(get_db)) -
 
 
 @router.get("/episodes/{episode_id}/original")
-def original_thumb(episode_id: int, w: int | None = None, db: Session = Depends(get_db)):
+def original_thumb(episode_id: int, w: int | None = None, db: Session = DB):
     """The Plex thumbnail as it was before FrameTxt's first upload."""
     ep = db.get(Episode, episode_id)
     row = db.get(Asset, ep.original_thumb_asset_id) if ep and ep.original_thumb_asset_id else None
@@ -98,7 +98,7 @@ def original_thumb(episode_id: int, w: int | None = None, db: Session = Depends(
 
 
 @router.get("/plex/summary")
-def plex_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+def plex_summary(db: Session = DB) -> dict[str, Any]:
     """How many cards FrameTxt has on Plex, how many of those are locked, and how many changed since."""
     picking = aura.to_pick(db)  # sent, but the artist's card is what shows
     rows = [
@@ -141,7 +141,7 @@ def _approved(db: Session, show_id: int | None = None):
 
 
 @router.get("/ready")
-def ready_to_send(db: Session = Depends(get_db)) -> dict[str, Any]:
+def ready_to_send(db: Session = DB) -> dict[str, Any]:
     """Approved cards not sent to Plex yet, show by show."""
     shows: dict[int, dict[str, Any]] = {}
     # With Kometa and labels on, a send takes `Overlay` off, so Kometa draws on top instead of over the card.
@@ -173,7 +173,7 @@ def ready_to_send(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/ready/send")
-def send_all_ready(db: Session = Depends(get_db)) -> dict[str, Any]:
+def send_all_ready(db: Session = DB) -> dict[str, Any]:
     """Send every approved card, in every show, to Plex."""
     write_alone(db)
     res = worker.enqueue_apply(db, [card for card, _, _ in _approved(db)])

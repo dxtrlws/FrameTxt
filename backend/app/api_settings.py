@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -30,7 +30,7 @@ from .ai.providers import (
     same_address,
 )
 from .config import get_settings
-from .db import get_db, write_alone, write_alone_afresh
+from .db import DB, write_alone, write_alone_afresh
 from .fonts import get_registry
 from .imaging.faces import get_detector
 from .models import AIModel, Episode, Job, Library, Show
@@ -69,7 +69,7 @@ def capabilities(db: Session) -> dict[str, Any]:
 
 
 @router.get("/settings/capabilities")
-def get_capabilities(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_capabilities(db: Session = DB) -> dict[str, Any]:
     return capabilities(db)
 
 
@@ -81,13 +81,13 @@ class TMDBKey(BaseModel):
 
 
 @router.get("/settings/tmdb")
-def get_tmdb(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_tmdb(db: Session = DB) -> dict[str, Any]:
     key = settings_store.get(db, settings_store.TMDB_KEY)
     return {"configured": bool(key), "key": _mask(key)}
 
 
 @router.put("/settings/tmdb")
-def put_tmdb(body: TMDBKey, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_tmdb(body: TMDBKey, db: Session = DB) -> dict[str, Any]:
     key = body.key.strip()
     try:
         TMDB(key, timeout=10).check()
@@ -99,7 +99,7 @@ def put_tmdb(body: TMDBKey, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.delete("/settings/tmdb")
-def delete_tmdb(db: Session = Depends(get_db)) -> dict[str, Any]:
+def delete_tmdb(db: Session = DB) -> dict[str, Any]:
     settings_store.delete(db, settings_store.TMDB_KEY)
     events.log(db, "settings", "tmdb_key_removed")
     return {"configured": False, "key": None}
@@ -173,12 +173,12 @@ def _config(db: Session, body: ProbeBody | ModelBody, model: str | None = None, 
 
 
 @router.get("/ai-models")
-def get_models(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_models(db: Session = DB) -> dict[str, Any]:
     return {"models": [_model_out(m) for m in db.scalars(select(AIModel).order_by(AIModel.id))]}
 
 
 @router.post("/ai-models/available")
-def available_models(body: ProbeBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def available_models(body: ProbeBody, db: Session = DB) -> dict[str, Any]:
     try:
         return {"models": list_models(_config(db, body, "x"))}
     except AIError as exc:
@@ -186,7 +186,7 @@ def available_models(body: ProbeBody, db: Session = Depends(get_db)) -> dict[str
 
 
 @router.post("/ai-models/test")
-def test_unsaved(body: ProbeBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def test_unsaved(body: ProbeBody, db: Session = DB) -> dict[str, Any]:
     if not body.model:
         raise HTTPException(400, "Pick a model first")
     return test_model(_config(db, body))
@@ -204,7 +204,7 @@ def _reads_images(provider: str, result: dict, previous: bool = False) -> bool:
 
 
 @router.post("/ai-models")
-def save_model(body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_model(body: ModelBody, db: Session = DB) -> dict[str, Any]:
     cfg = _config(db, body)
     result = test_model(cfg)
     if body.make_default:
@@ -226,7 +226,7 @@ def save_model(body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]
 
 
 @router.put("/ai-models/{model_id}")
-def update_model(model_id: int, body: ModelBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_model(model_id: int, body: ModelBody, db: Session = DB) -> dict[str, Any]:
     """Change a saved model (e.g. to a cheaper one). A blank API key keeps the saved key at the same
     address; at another one it's forgotten."""
     row = db.get(AIModel, model_id)
@@ -258,7 +258,7 @@ def update_model(model_id: int, body: ModelBody, db: Session = Depends(get_db)) 
 
 
 @router.post("/ai-models/{model_id}/test")
-def test_saved(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def test_saved(model_id: int, db: Session = DB) -> dict[str, Any]:
     row = db.get(AIModel, model_id)
     if row is None:
         raise HTTPException(404, "Model not found")
@@ -269,7 +269,7 @@ def test_saved(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/ai-models/{model_id}/default")
-def make_default(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def make_default(model_id: int, db: Session = DB) -> dict[str, Any]:
     row = db.get(AIModel, model_id)
     if row is None:
         raise HTTPException(404, "Model not found")
@@ -279,7 +279,7 @@ def make_default(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]
 
 
 @router.delete("/ai-models/{model_id}")
-def delete_model(model_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def delete_model(model_id: int, db: Session = DB) -> dict[str, Any]:
     row = db.get(AIModel, model_id)
     if row is None:
         raise HTTPException(404, "Model not found")
@@ -338,12 +338,12 @@ def _library_check(db: Session, prefix: str | None, root) -> list[dict[str, Any]
 
 
 @router.get("/settings/media")
-def get_media(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_media(db: Session = DB) -> dict[str, Any]:
     return _media_out(db)
 
 
 @router.put("/settings/media")
-def put_media(body: MediaBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_media(body: MediaBody, db: Session = DB) -> dict[str, Any]:
     write_alone(db)
     servers.set_media_path(db, body.plex_prefix)
     settings_store.put(db, settings_store.FRAMES_KEY, "1" if body.frames else "0")
@@ -356,7 +356,7 @@ def put_media(body: MediaBody, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/settings/media/detect")
-def detect_media(db: Session = Depends(get_db)) -> dict[str, Any]:
+def detect_media(db: Session = DB) -> dict[str, Any]:
     settings, main = get_settings(), servers.current_server(db)
     asked = main.id if main is not None else None
     paths = list(db.scalars(select(Episode.file_path).where(Episode.file_path.is_not(None)).limit(25)))
@@ -402,12 +402,12 @@ def _stills_out(db: Session) -> dict[str, Any]:
 
 
 @router.get("/settings/stills")
-def get_stills(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_stills(db: Session = DB) -> dict[str, Any]:
     return _stills_out(db)
 
 
 @router.put("/settings/stills")
-def put_stills(body: StillsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_stills(body: StillsBody, db: Session = DB) -> dict[str, Any]:
     if body.prefer == "frame":
         if not _mounted():
             raise HTTPException(409, f"Mount your TV folders at {get_settings().media_dir} first (see Media folder)")
@@ -450,12 +450,12 @@ def _local_out(db: Session) -> dict[str, Any]:
 
 
 @router.get("/settings/local-thumbs")
-def get_local_thumbs(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_local_thumbs(db: Session = DB) -> dict[str, Any]:
     return _local_out(db)
 
 
 @router.put("/settings/local-thumbs")
-def put_local_thumbs(body: LocalThumbsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_local_thumbs(body: LocalThumbsBody, db: Session = DB) -> dict[str, Any]:
     root = get_settings().media_dir
     if body.on and not local_thumbs.mounted(root):
         raise HTTPException(409, f"Mount your TV folders at {root} first (see Stills → Media folder)")
@@ -467,7 +467,7 @@ def put_local_thumbs(body: LocalThumbsBody, db: Session = Depends(get_db)) -> di
 
 
 @router.post("/settings/local-thumbs/save")
-def save_local_thumbs(db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_local_thumbs(db: Session = DB) -> dict[str, Any]:
     """Save every card that's on Plex next to its video (for cards sent before this was on)."""
     if not local_thumbs.enabled(db):
         raise HTTPException(409, "Turn on saving cards next to the video first")
@@ -479,7 +479,7 @@ def save_local_thumbs(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/settings/local-thumbs/remove")
-def remove_local_thumbs(db: Session = Depends(get_db)) -> dict[str, Any]:
+def remove_local_thumbs(db: Session = DB) -> dict[str, Any]:
     """Take away every file FrameTxt saved next to a video, putting back what was there before."""
     db.commit()
     local_thumbs.start("remove")
@@ -510,12 +510,12 @@ def _placement_out(db: Session) -> dict[str, Any]:
 
 
 @router.get("/settings/placement")
-def get_placement(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_placement(db: Session = DB) -> dict[str, Any]:
     return _placement_out(db)
 
 
 @router.put("/settings/placement")
-def put_placement(body: PlacementBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_placement(body: PlacementBody, db: Session = DB) -> dict[str, Any]:
     if body.mode not in placement.MODES:
         raise HTTPException(400, "Choose the built-in rules or the AI model")
     if body.mode == "ai" and not placement.model_status(db)["usable"]:
@@ -535,12 +535,12 @@ class DisplayBody(BaseModel):
 
 
 @router.get("/settings/display")
-def get_display(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_display(db: Session = DB) -> dict[str, Any]:
     return display.read(db)
 
 
 @router.put("/settings/display")
-def put_display(body: DisplayBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def put_display(body: DisplayBody, db: Session = DB) -> dict[str, Any]:
     try:
         display.save(db, timezone=body.timezone, date=body.date, clock=body.clock)
     except ValueError as e:

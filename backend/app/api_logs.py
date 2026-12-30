@@ -1,4 +1,4 @@
-"""The Logs page: read back the app log (signed in only)."""
+"""Settings → Health and logs → Logs: read back the app log (signed in only)."""
 
 from __future__ import annotations
 

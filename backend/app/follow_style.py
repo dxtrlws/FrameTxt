@@ -1,4 +1,4 @@
-"""Cards already made follow the default title style (Settings -> Default title style) when it changes.
+"""Cards already made follow the default title style (Settings -> Title style and fonts) when it changes.
 
 Saving the defaults can lay out again every card that follows them. A card someone changed by hand stays as it is, and
 so do the cards of a show with a Title style of its own, a skipped show or season, a library that's turned off, and an

@@ -401,6 +401,7 @@ def test_tmdb_not_answering_isnt_nothing_new(show, tmdb, what):
     r = show.fresh()
     assert counts(r) == only(failed=2) and "TMDB" in r["why"] and show.all() == before
     failed = show.client.get("/api/queue").json()["failed"]
+    assert all(j["fresh"] for j in failed)  # Activity says to press Fresh TMDB stills again, not Lay out
     assert len(failed) == 2
     # Retry, or the button again.
     tmdb.down = None
@@ -759,7 +760,7 @@ def test_retry_leaves_a_waiting_card_to_its_turn(show, tmdb, kind, status):
     assert show.client.post("/api/queue/retry", json={}).json()["retried"] == 0
     drain()
     assert show.all() == before
-    # What failed before still did, so it's still on the Queue page.
+    # What failed before still did, so it's still in Activity.
     assert len(show.client.get("/api/queue").json()["failed"]) == 1
 
 

@@ -6,14 +6,14 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import auth, events, notify, oidc, oidc_flow, settings_store
-from .db import get_db
+from .db import DB
 from .models import AuthSession, Event, User, utcnow
 
 router = APIRouter(prefix="/api/auth", max_body_size=64 * 1024)  # signed out: a username and a password
@@ -52,7 +52,7 @@ def _visitor(request: Request) -> auth.Visitor:
 
 
 @router.get("/status")
-def status(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def status(request: Request, db: Session = DB) -> dict[str, Any]:
     user = auth.owner(db)
     who = who_is_here(request, db) if user else None
     provider = oidc.saved(db)
@@ -74,7 +74,7 @@ class Credentials(BaseModel):
 
 
 @router.post("/setup")
-def setup(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
+def setup(body: Credentials, request: Request, response: Response, db: Session = DB) -> dict[str, Any]:
     """Make the owner account. Only works while there's no account yet."""
     if auth.owner(db) is not None:
         raise HTTPException(409, "FrameTxt already has an account. Sign in instead.")
@@ -124,7 +124,7 @@ def note_refused(request: Request, db: Session, identity: oidc_flow.Identity, pr
 
 
 @router.post("/login")
-def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
+def login(body: Credentials, request: Request, response: Response, db: Session = DB) -> dict[str, Any]:
     spot = where(request)
     agent = request.headers.get("user-agent")
     wait = auth.wait_seconds(spot.ip, body.username, own_tries_only=auth.trusted_home(db, spot))
@@ -148,7 +148,7 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, bool]:
+def logout(request: Request, response: Response, db: Session = DB) -> dict[str, bool]:
     auth.end_session(db, request.cookies.get(auth.COOKIE))
     db.commit()
     response.delete_cookie(auth.COOKIE, path="/")
@@ -182,7 +182,7 @@ class PasswordBody(BaseModel):
 
 
 @router.post("/password")
-def change_password(body: PasswordBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def change_password(body: PasswordBody, request: Request, db: Session = DB) -> dict[str, Any]:
     """Change the password; every other browser is signed out."""
     who = _visitor(request)
     user = confirm_password(request, db, body.current)
@@ -199,7 +199,7 @@ def change_password(body: PasswordBody, request: Request, db: Session = Depends(
 
 
 @router.get("/account")
-def account(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def account(request: Request, db: Session = DB) -> dict[str, Any]:
     who = _visitor(request)
     user = db.get(User, who.user_id)
     rows = db.scalars(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.expires_at > utcnow()).order_by(AuthSession.last_seen_at.desc()))
@@ -231,7 +231,7 @@ def account(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.delete("/sessions/{session_id}")
-def sign_out_session(session_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, bool]:
+def sign_out_session(session_id: int, request: Request, db: Session = DB) -> dict[str, bool]:
     who = _visitor(request)
     row = db.get(AuthSession, session_id)
     if row is None or row.user_id != who.user_id:
@@ -243,7 +243,7 @@ def sign_out_session(session_id: int, request: Request, db: Session = Depends(ge
 
 
 @router.post("/sessions/{session_id}/confirm")
-def confirm_session(session_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, bool]:
+def confirm_session(session_id: int, request: Request, db: Session = DB) -> dict[str, bool]:
     """ "Yes, it was me" for a browser that signed in from outside the home network."""
     who = _visitor(request)
     row = db.get(AuthSession, session_id)
@@ -289,7 +289,7 @@ def _recent(db: Session, kinds: dict[str, str], lines: int) -> list[tuple[Event,
 
 
 @router.get("/sign-ins")
-def recent_sign_ins(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def recent_sign_ins(request: Request, db: Session = DB) -> dict[str, Any]:
     """The last 30 days of sign-ins, wrong passwords and refused accounts (a run of the same from one address is
     one line), and addresses made to wait, newest first."""
     owner = _visitor(request).username.lower()
@@ -317,7 +317,7 @@ def recent_sign_ins(request: Request, db: Session = Depends(get_db)) -> dict[str
 
 
 @router.post("/sessions/sign-out-others")
-def sign_out_others(request: Request, db: Session = Depends(get_db)) -> dict[str, int]:
+def sign_out_others(request: Request, db: Session = DB) -> dict[str, int]:
     who = _visitor(request)
     n = auth.end_other_sessions(db, who.user_id, who.session_id)
     events.log(db, "user", "signed_out_others", who.user_id, count=n)
@@ -339,7 +339,7 @@ def _home_info(request: Request, db: Session) -> dict[str, Any]:
 
 
 @router.get("/home")
-def home(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def home(request: Request, db: Session = DB) -> dict[str, Any]:
     _visitor(request)
     return _home_info(request, db)
 
@@ -355,7 +355,7 @@ class HomeBody(WithPassword):
 
 
 @router.put("/home")
-def save_home(body: HomeBody, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_home(body: HomeBody, request: Request, db: Session = DB) -> dict[str, Any]:
     """Who gets in without signing in, so any change asks for the password, turning it off included."""
     try:
         nets = auth.parse_networks(body.home_networks or [])

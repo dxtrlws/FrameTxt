@@ -314,7 +314,7 @@ def test_the_media_folder_path_is_the_main_servers(client, plex):
     r = client.put(f"/api/servers/{plex['id']}", json={"media_path": " /data/tv ", "name": "Living room"})
     assert r.json()["server"]["media_path"] == "/data/tv" == _media_path(client)
 
-    client.put("/api/settings/media", json={"plex_prefix": "/srv/tv", "frames": True})  # Settings → Stills
+    client.put("/api/settings/media", json={"plex_prefix": "/srv/tv", "frames": True})  # Settings → TMDB and stills
     assert client.get("/api/servers").json()["main"]["media_path"] == "/srv/tv"
     client.put(f"/api/servers/{plex['id']}", json={"name": "Attic"})
     assert _media_path(client) == "/srv/tv", "not sent, so not changed"

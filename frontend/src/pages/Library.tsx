@@ -1,8 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, cardImage, epLabel, fmt, plexImage, timeAgo, type NewEpisode, type ShowRow, type ShowsResponse, type Status } from "../api";
+import { ChevronLeft, ChevronRight, RefreshCw, Search, SlidersHorizontal, SquareCheck } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, ApiError, cardImage, epLabel, fmt, plexImage, type NewEpisode, type ShowRow, type ShowsResponse, type Status } from "../api";
 import { CoverageBar, CoverageLegend, coverageText, showsArtist, waitingText } from "../artist";
 import { Link, navigate, useSearch } from "../router";
-import { Banner, Button, cx, Icons, Progress, Spinner } from "../ui";
+import { motionOk } from "../a11y";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
+import { Select } from "../components/ui/select";
+import { rememberLibrary } from "../libraryPlace";
+import { save, saved } from "../saved";
+import { openSearch } from "../search";
+import { LastSync } from "../Sidebar";
+import { Banner, Button, cx, Progress, Spinner, useMedia, windowOpen } from "../ui";
 import { SendAllButton } from "./ReadyToSend";
 import { ShowPickBar, usePicks } from "./ShowPicker";
 import { server } from "../server";
@@ -54,11 +62,11 @@ function withCard(s: ShowRow) {
 }
 
 const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = [
-  { id: "all", label: "All shows", test: () => true },
-  { id: "laid_out", label: "Laid out", test: (s) => withCard(s) > 0 },
+  { id: "all", label: "All", test: () => true },
   { id: "not_laid_out", label: "Not laid out", test: (s) => withCard(s) === 0 && !s.skipped },
-  { id: "new", label: "With new episodes", test: (s) => s.to_lay_out > 0 },
+  { id: "laid_out", label: "Laid out", test: (s) => withCard(s) > 0 },
   { id: "to_review", label: "To review", test: (s) => tally(s).toReview > 0 },
+  { id: "new", label: "With new episodes", test: (s) => s.to_lay_out > 0 },
   { id: "ready", label: "Ready to send", test: (s) => tally(s).ready > 0 },
   { id: "failed", label: "Failed", test: (s) => tally(s).failed > 0 },
   { id: "missing", label: "With missing cards", test: (s) => (s.coverage?.missing ?? 0) > 0 },
@@ -67,6 +75,7 @@ const FILTERS: { id: Filter; label: string; test: (s: ShowRow) => boolean }[] = 
 ];
 /** Shown only when something matches (or the filter is on). */
 const OPTIONAL: Filter[] = ["new", "ready", "failed", "missing", "artist", "skipped"];
+const FILTER_DOT: Partial<Record<Filter, string>> = { to_review: "bg-review", ready: "bg-approved", failed: "bg-failed", missing: "bg-stale", artist: "bg-artist" };
 
 const NONE: Record<Filter, string> = {
   all: "",
@@ -80,13 +89,6 @@ const NONE: Record<Filter, string> = {
   artist: "None of these shows has an artist's card.",
   skipped: "No show is skipped.",
 };
-
-function chipClass(on: boolean) {
-  return cx(
-    "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px]",
-    on ? "bg-text text-ground" : "bg-surface text-soft hover:text-text",
-  );
-}
 
 // Kept while the app is open, so coming back from a show draws the Library at once (and the browser's Back
 // can put you where you were) while the list loads again quietly; with where you were scrolled, by filter.
@@ -117,20 +119,21 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   useKeepScroll(!!data);
   const asked = useSearch().get("filter") as Filter | null;
   const filter: Filter = FILTERS.some((f) => f.id === asked) ? (asked as Filter) : "all";
+  useEffect(rememberLibrary, [filter]);
   const setFilter = (f: Filter) => navigate(f === "all" ? "/" : `/?filter=${f}`, true);
   const [sent, setSent] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [sort, setSortState] = useState<Sort>(() => {
-    const saved = localStorage.getItem(SORT_KEY) as Sort | null;
-    return SORTS.some((s) => s.id === saved) ? (saved as Sort) : "az";
+    const last = saved(SORT_KEY) as Sort | null;
+    return SORTS.some((s) => s.id === last) ? (last as Sort) : "az";
   });
   const setSort = (s: Sort) => {
-    localStorage.setItem(SORT_KEY, s);
+    save(SORT_KEY, s);
     setSortState(s);
   };
-  const [newHidden, setNewHiddenState] = useState(() => localStorage.getItem(NEW_HIDDEN_KEY) === "1");
+  const [newHidden, setNewHiddenState] = useState(() => saved(NEW_HIDDEN_KEY) === "1");
   const setNewHidden = (h: boolean) => {
-    localStorage.setItem(NEW_HIDDEN_KEY, h ? "1" : "0");
+    save(NEW_HIDDEN_KEY, h ? "1" : "0");
     setNewHiddenState(h);
   };
 
@@ -177,7 +180,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   useEffect(() => {
     if (!picking) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector("[role=alertdialog]")) {
+      if (e.key === "Escape" && !windowOpen()) {
         setPicking(false);
         clear();
       }
@@ -199,53 +202,66 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
   };
 
   const libs = data?.libraries ?? [];
-  const heading = filter === "all" ? "All shows" : FILTERS.find((f) => f.id === filter)?.label ?? "All shows";
+  const phone = !useMedia("(min-width: 768px)");
+  const some = !!data && data.shows.length > 0;
+  const togglePicking = () => (picking ? stopPicking() : setPicking(true));
+  const field = (
+    <label className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg border border-edge px-3 text-muted focus-within:border-text md:max-w-[300px] md:basis-[180px]">
+      <Search className="size-4 shrink-0" aria-hidden />
+      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search shows" className="w-full bg-transparent text-sm text-text outline-none placeholder:text-subtle" />
+    </label>
+  );
+  const which = libs.length > 1 && (
+    <Select
+      label="Library"
+      value={libraryId ?? 0}
+      onChange={(id) => setLibraryId(id || null)}
+      options={[{ value: 0, label: "All libraries" }, ...libs.map((l) => ({ value: l.id, label: l.title }))]}
+      className="md:max-w-[200px] md:min-w-[150px]"
+    />
+  );
+  const sorting = <Select label="Sort shows" align="end" prefix="Sort" value={sortBy} onChange={setSort} options={SORTS.filter((s) => s.id !== "missing" || data?.aura).map((s) => ({ value: s.id, label: s.label }))} />;
+  const pills = FILTERS.filter((f) => !OPTIONAL.includes(f.id) || counts[f.id] > 0 || filter === f.id).map((f) => (
+    <button
+      key={f.id}
+      type="button"
+      onClick={() => setFilter(filter === f.id ? "all" : f.id)}
+      aria-pressed={filter === f.id}
+      className={cx(
+        "flex h-8 shrink-0 items-center gap-2 rounded-full border px-3 text-[13px] font-medium whitespace-nowrap",
+        filter === f.id ? "border-text bg-raised text-text" : "border-edge text-soft hover:border-edge-strong hover:text-text",
+      )}
+    >
+      {FILTER_DOT[f.id] && <span className={cx("size-2 rounded-full", FILTER_DOT[f.id])} />}
+      {f.label}
+      <span className="font-mono text-xs text-muted">{fmt(counts[f.id])}</span>
+    </button>
+  ));
 
   return (
-    <div className="flex flex-col gap-6 px-4 pt-5 pb-12 md:gap-7 md:px-8 md:pt-6">
-      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-4">
-        <div className="order-3 flex min-w-0 items-center gap-3 lg:order-none">
-          <SyncPill status={status} />
-        </div>
-        {libs.length > 1 ? (
-          <div className="order-2 flex max-w-full gap-1 self-start overflow-x-auto rounded-full bg-surface p-1.5 lg:order-none lg:self-auto" role="group" aria-label="Library">
-            {[{ id: null as number | null, title: "All" }, ...libs].map((lib) => (
-              <button
-                key={lib.id ?? "all"}
-                onClick={() => setLibraryId(lib.id)}
-                aria-pressed={libraryId === lib.id}
-                className={cx(
-                  "shrink-0 rounded-full px-4 py-2 text-sm font-semibold",
-                  libraryId === lib.id ? "bg-raised text-text ring-1 ring-text" : "text-muted hover:text-text",
-                )}
-              >
-                {lib.title}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <span />
-        )}
-        <div className="order-1 flex items-center justify-end gap-2.5 lg:order-none">
-          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full lg:w-56 lg:flex-none bg-surface px-4 py-2.5 text-muted focus-within:ring-1 focus-within:ring-text">
-            {Icons.search}
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search shows"
-              className="w-full bg-transparent text-sm text-text outline-none placeholder:text-subtle"
-            />
-          </label>
-          {data && data.shows.length > 0 && (
-            <Button variant={picking ? "primary" : "secondary"} onClick={() => (picking ? stopPicking() : setPicking(true))} aria-pressed={picking}>
-              {picking ? "Done" : <><span className="md:hidden">Pick</span><span className="hidden md:inline">Pick shows</span></>}
+    <div className="flex flex-col gap-6 px-4 pt-5 pb-12 md:px-8 md:pt-8">
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="font-display text-[30px] leading-9 font-extrabold tracking-[-0.035em] md:text-[36px] md:leading-10">Library</h1>
+        <div className="flex items-center gap-2 md:gap-3">
+          {phone && !picking && (
+            <Button type="button" variant="ghost" onClick={openSearch} aria-label="Search" className="h-9 px-2.5">
+              <Search className="size-[18px]" aria-hidden />
             </Button>
           )}
-          <Button variant={picking ? "secondary" : "primary"} onClick={syncNow} busy={syncBusy || running} disabled={running}>
-            {!running && !syncBusy && Icons.sync}
-            {running ? "Syncing…" : <><span className="md:hidden">Sync</span><span className="hidden md:inline">Sync with {server().label}</span></>}
+          {some && (!phone || picking) && (
+            <Button onClick={togglePicking} aria-pressed={picking} className="h-9">
+              {picking ? "Done" : <><SquareCheck className="size-4" aria-hidden /> Pick shows</>}
+            </Button>
+          )}
+          <Button variant={picking || phone || (filter === "ready" && !!status?.ready_to_send) ? "secondary" : "primary"} onClick={syncNow} busy={syncBusy || running} aria-label={phone ? `Sync with ${server().label}` : undefined} className="h-9 max-md:px-2.5">
+            {!running && !syncBusy && <RefreshCw className="size-4" aria-hidden />}
+            {!phone && (running ? "Syncing…" : `Sync with ${server().label}`)}
           </Button>
         </div>
+      </div>
+
+      <div className="-mt-4 flex text-[13px] text-muted empty:hidden xl:hidden">
+        <LastSync status={status} />
       </div>
 
       <SyncBanner status={status} onRetry={syncNow} />
@@ -268,29 +284,39 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
               onHide={setNewHidden}
             />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <h1 className="flex items-baseline gap-3 font-display text-[28px] leading-8 font-extrabold tracking-[-0.03em]">
-              {heading}
-              <span className="font-sans text-[26px] font-medium tracking-normal text-subtle">{fmt(shows.length)}</span>
-            </h1>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Show which shows">
-              {FILTERS.filter((f) => f.id !== "all" && (!OPTIONAL.includes(f.id) || counts[f.id] > 0 || filter === f.id)).map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => setFilter(filter === f.id ? "all" : f.id)}
-                  aria-pressed={filter === f.id}
-                  className={chipClass(filter === f.id)}
-                >
-                  <span className={cx("font-semibold", filter !== f.id && f.id === "failed" && "text-failed", filter !== f.id && f.id === "ready" && "text-approved")}>
-                    {fmt(counts[f.id])}
-                  </span>
-                  {f.label.toLowerCase()}
-                </button>
-              ))}
-              <SortMenu sort={sortBy} onSort={setSort} missing={!!data?.aura} />
+          {phone ? (
+            <div className="-mx-4 flex items-center gap-2 pl-4">
+              <Popover>
+                <PopoverTrigger aria-label="Search, library and sort" className="relative flex size-9 shrink-0 items-center justify-center rounded-lg border border-edge text-soft">
+                  <SlidersHorizontal className="size-4" aria-hidden />
+                  {(query.trim() || libraryId != null) && <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-text" title="Not every show is listed" />}
+                </PopoverTrigger>
+                <PopoverContent className="flex w-72 flex-col gap-3 p-4 [&_[role=combobox]]:w-full">
+                  <div className="flex">{field}</div>
+                  {which}
+                  {sorting}
+                  {some && !picking && (
+                    <Button onClick={togglePicking}>
+                      <SquareCheck className="size-4" aria-hidden /> Pick shows
+                    </Button>
+                  )}
+                </PopoverContent>
+              </Popover>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pr-4" role="group" aria-label="Show which shows">
+                {pills}
+              </div>
             </div>
-          </div>
-          {picking ? (
+          ) : (
+            <div className="flex flex-wrap items-start gap-x-2.5 gap-y-3">
+              {field}
+              {which}
+              <div className="flex min-w-0 flex-[1_1_540px] flex-wrap items-center gap-2 pt-0.5" role="group" aria-label="Show which shows">
+                {pills}
+              </div>
+              {sorting}
+            </div>
+          )}
+          {picking && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
               <span className="text-muted">Tick shows to act on them together.<span className="hidden md:inline"> Shift-click ticks a run.</span></span>
               {shows.length > 0 && (
@@ -299,11 +325,9 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
                 </button>
               )}
             </div>
-          ) : (
-            status && <Capabilities status={status} />
           )}
-          {filter === "ready" && !!status?.ready_to_send && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-5 py-3.5">
+          {filter === "ready" && !picking && !!status?.ready_to_send && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface px-5 py-3.5">
               <span className="text-sm text-muted">
                 Approved cards wait here until you send them. Open a show to look them over, or send every show's at once.
               </span>
@@ -311,7 +335,7 @@ export function Library({ status, onSync }: { status: Status | null; onSync: () 
             </div>
           )}
           {sent && <Banner tone="info" title={sent} />}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-3 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(168px,1fr))] md:gap-x-[18px] md:gap-y-6">
+          <div className="grid grid-cols-3 gap-x-3 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] md:gap-x-4 md:gap-y-6">
             {shows.map((s) => (
               <PosterCard key={s.id} show={s} picking={picking} picked={picked.has(s.id)} onPick={(range) => pick(s.id, range)} />
             ))}
@@ -362,37 +386,27 @@ function useKeepScroll(ready: boolean) {
   }, [ready]);
 }
 
-function SortMenu({ sort, onSort, missing }: { sort: Sort; onSort: (s: Sort) => void; missing: boolean }) {
+const NEW_BADGE: Record<string, { text: string; dot: string } | undefined> = {
+  none: { text: "Not laid out", dot: "bg-queued" },
+  needs_review: { text: "To review", dot: "bg-review" },
+  stale: { text: "To review", dot: "bg-review" },
+  approved: { text: "Approved", dot: "bg-approved/60" },
+  applied: { text: "Sent", dot: "bg-approved" },
+  queued: { text: "In the queue", dot: "bg-stale" },
+  generating: { text: "Laying out", dot: "bg-stale" },
+  failed: { text: "Failed", dot: "bg-failed" },
+  artist: { text: "Artist card", dot: "bg-artist" },
+};
+
+/** What a picture is, on the picture: a dark label with a dot. */
+export function StatusTag({ dot, children, className }: { dot: string; children: ReactNode; className?: string }) {
   return (
-    <label className="flex items-center gap-1.5 rounded-full border border-line py-1 pr-2 pl-3.5 text-[13px] focus-within:ring-1 focus-within:ring-text">
-      <span className="text-subtle">Sort</span>
-      <select
-        value={sort}
-        onChange={(e) => onSort(e.target.value as Sort)}
-        className="cursor-pointer bg-transparent py-0.5 text-text outline-none"
-        aria-label="Sort shows"
-      >
-        {SORTS.filter((s) => s.id !== "missing" || missing).map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <span className={cx("absolute flex items-center gap-1.5 rounded-full bg-label/85 px-2 py-1 text-[11px] leading-[14px] font-semibold whitespace-nowrap text-on-label", className)}>
+      <span className={cx("size-1.5 rounded-full", dot)} />
+      {children}
+    </span>
   );
 }
-
-const NEW_BADGE: Record<string, { text: string; tone: string } | undefined> = {
-  none: { text: "Not laid out", tone: "text-soft" },
-  needs_review: { text: "To review", tone: "text-text" },
-  stale: { text: "To review", tone: "text-text" },
-  approved: { text: "Approved", tone: "text-approved" },
-  applied: { text: "Sent", tone: "text-approved" },
-  queued: { text: "In the queue", tone: "text-stale" },
-  generating: { text: "Laying out", tone: "text-stale" },
-  failed: { text: "Failed", tone: "text-failed" },
-  artist: { text: "Artist card", tone: "text-artist" },
-};
 
 /** "Today", "Yesterday", or the weekday a sync found it. */
 function dayFound(at: string): string {
@@ -416,66 +430,66 @@ function NewThisWeek({
   hidden: boolean;
   onHide: (hidden: boolean) => void;
 }) {
-  // From md up: a grid that fills the width (no card cut off), two rows until "Show all". On a phone: a row
-  // you swipe, the next card peeking in.
-  const grid = useRef<HTMLDivElement>(null);
-  const [cols, setCols] = useState(0);
-  const [all, setAll] = useState(false);
+  // One row that scrolls sideways: with the arrows, a trackpad, or a finger.
+  const row = useRef<HTMLDivElement>(null);
+  const [ends, setEnds] = useState({ start: true, end: true });
+  const look = useCallback(() => {
+    const el = row.current;
+    if (el) setEnds({ start: el.scrollLeft < 2, end: el.scrollLeft + el.clientWidth > el.scrollWidth - 2 });
+  }, []);
   useEffect(() => {
-    const el = grid.current;
+    const el = row.current;
     if (!el) return;
-    const measure = () => {
-      const style = getComputedStyle(el);
-      setCols(style.display === "grid" ? style.gridTemplateColumns.split(" ").filter(Boolean).length : 0);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
+    look();
+    const ro = new ResizeObserver(look);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hidden]);
-  const limit = cols ? cols * 2 : episodes.length;
-  const more = episodes.length - limit;
+  }, [hidden, episodes, look]);
+  const turn = (way: 1 | -1) => row.current?.scrollBy({ left: way * row.current.clientWidth * 0.8, behavior: motionOk() ? "smooth" : "auto" });
+  const arrow = "hidden size-8 items-center justify-center rounded-lg text-soft enabled:hover:bg-raised enabled:hover:text-text disabled:opacity-35 md:flex";
   return (
     <section className="flex flex-col gap-3" aria-label="New this week">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="flex flex-wrap items-baseline gap-x-2.5 font-display text-[22px] leading-7 font-extrabold tracking-[-0.02em]">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="flex flex-wrap items-baseline gap-x-2.5 text-base leading-6 font-semibold">
           New this week
-          <span className="font-sans text-sm font-normal tracking-normal text-subtle">
-            {fmt(total)} {total === 1 ? "episode" : "episodes"} · {fmt(showCount)} {showCount === 1 ? "show" : "shows"}
+          <span className="text-[13px] font-normal text-muted">
+            {fmt(total)} {total === 1 ? "episode" : "episodes"} in {fmt(showCount)} {showCount === 1 ? "show" : "shows"}{total > episodes.length && `, the newest ${fmt(episodes.length)} here`}
           </span>
         </h2>
-        <button className="text-[13px] font-semibold text-muted hover:text-text" onClick={() => onHide(!hidden)} aria-expanded={!hidden}>
-          {hidden ? "Show" : "Hide"}
-        </button>
+        <div className="flex items-center gap-1">
+          <button type="button" className="rounded-lg px-2 py-1 text-[13px] font-medium text-muted hover:text-text" onClick={() => onHide(!hidden)} aria-expanded={!hidden}>
+            {hidden ? "Show" : "Hide"}
+          </button>
+          {!hidden && !(ends.start && ends.end) && (
+            <>
+              <button type="button" className={arrow} onClick={() => turn(-1)} disabled={ends.start} aria-label="Newer episodes">
+                <ChevronLeft className="size-4" aria-hidden />
+              </button>
+              <button type="button" className={arrow} onClick={() => turn(1)} disabled={ends.end} aria-label="Older episodes">
+                <ChevronRight className="size-4" aria-hidden />
+              </button>
+            </>
+          )}
+        </div>
       </div>
       {!hidden && (
-        <>
-          <div
-            ref={grid}
-            className="-mx-4 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:mx-0 md:grid md:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] md:gap-x-[18px] md:gap-y-5 md:overflow-visible md:px-0 md:pb-0"
-          >
-            {episodes.map((e, i) => (
-              <NewTile key={e.id} ep={e} hidden={!all && cols > 0 && i >= limit} />
-            ))}
-          </div>
-          {cols > 0 && more > 0 && (
-            <button className="self-start text-[13px] font-semibold text-muted hover:text-text" onClick={() => setAll((a) => !a)} aria-expanded={all}>
-              {all ? "Show fewer" : total > episodes.length ? `Show the newest ${fmt(episodes.length)}` : `Show all ${fmt(episodes.length)}`}
-            </button>
-          )}
-        </>
+        <div ref={row} onScroll={look} className="no-scrollbar -mx-4 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pt-0.5 pb-1 md:-mx-1 md:scroll-px-1 md:px-1">
+          {episodes.map((e) => (
+            <NewTile key={e.id} ep={e} />
+          ))}
+        </div>
       )}
     </section>
   );
 }
 
-function NewTile({ ep, hidden }: { ep: NewEpisode; hidden?: boolean }) {
+function NewTile({ ep }: { ep: NewEpisode }) {
   const theirs = showsArtist(ep); // the artist's card is on the server
   const waits = !theirs && !ep.waiting_title ? ep.artist_days_left : null;
-  const badge = ep.artist_pick ? { text: "Pick a card", tone: "text-artist" } : theirs ? NEW_BADGE.artist : ep.waiting_title ? { text: "No title yet", tone: "text-muted" } : waits ? undefined : NEW_BADGE[ep.status];
+  const badge = ep.artist_pick ? { text: "Pick a card", dot: "bg-artist" } : theirs ? NEW_BADGE.artist : ep.waiting_title ? { text: "No title yet", dot: "bg-queued" } : waits ? undefined : NEW_BADGE[ep.status];
   const href = ep.card_id && ep.version_id ? `/cards/${ep.card_id}` : `/shows/${ep.show_id}?season=${ep.season}`;
   return (
-    <Link href={href} className={cx("group flex w-[62vw] max-w-[240px] shrink-0 snap-start flex-col gap-1.5 md:w-auto md:max-w-none", hidden && "md:hidden")}>
+    <Link href={href} className="group flex w-[170px] shrink-0 snap-start flex-col gap-1.5 md:w-[214px]">
       <div className="relative aspect-video overflow-hidden rounded-lg bg-raised ring-text/0 transition group-hover:ring-2 group-hover:ring-text">
         {theirs ? (
           <Thumb path={ep.thumb} title={ep.title} w={320} h={180} fluid />
@@ -490,55 +504,16 @@ function NewTile({ ep, hidden }: { ep: NewEpisode; hidden?: boolean }) {
           </>
         )}
         {badge && (
-          <span className={cx("absolute top-1.5 left-1.5 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold backdrop-blur-sm", badge.tone)}>
+          <StatusTag dot={badge.dot} className="top-1.5 left-1.5">
             {badge.text}
-          </span>
+          </StatusTag>
         )}
       </div>
       <span className="truncate text-[13px] leading-[18px] font-semibold text-text">{ep.show_title}</span>
-      <span className="truncate font-mono text-[11px] leading-[14px] text-muted">
-        {epLabel(ep.season, ep.number)} · {ep.title} · {dayFound(ep.first_seen_at)}
+      <span className="truncate font-mono text-[11px] leading-[14px] text-muted" title={ep.title}>
+        {epLabel(ep.season, ep.number)} · {dayFound(ep.first_seen_at)}
       </span>
     </Link>
-  );
-}
-
-function SyncPill({ status }: { status: Status | null }) {
-  const job = status?.sync;
-  const running = job?.status === "running" || job?.status === "queued";
-  const failed = job?.status === "failed";
-  const at = status?.server?.last_sync_at;
-  // Each sync checks AURA too; when that didn't work, only the sync is said.
-  const both = !!status?.aura?.ok && !!at && !!status.aura.checked_at && Date.parse(status.aura.checked_at) >= Date.parse(at) - 60_000;
-  const looking = !running && !failed ? status?.aura?.progress : null;
-  if (!running && !failed && !at) return null;
-  return (
-    <span className="flex items-center gap-2 truncate rounded-full bg-surface px-3.5 py-1.5 text-[13px] text-soft">
-      <span className={cx("h-2 w-2 shrink-0 rounded-full", failed ? "bg-failed" : running || looking ? "bg-text" : "bg-approved")} />
-      {looking ? `${looking}…` : running ? `Syncing with ${server().label}…` : failed ? "Last sync failed" : `${server().label} synced ${both ? "and AURA checked " : ""}${timeAgo(at!)}`}
-    </span>
-  );
-}
-
-/** What FrameTxt will use for new cards, so it's clear whether the AI model is involved. */
-function Capabilities({ status }: { status: Status }) {
-  const c = status.capabilities;
-  const item = (on: boolean, text: string, title?: string) => (
-    <span title={title} className={cx("flex items-center gap-1.5", on ? "text-text" : "text-muted")}>
-      <span className={cx("h-1.5 w-1.5 rounded-full", on ? "bg-approved" : "bg-queued")} />
-      {text}
-    </span>
-  );
-  return (
-    <div className="-mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
-      {item(true, c.placement === "ai" ? `Placement by AI model${c.ai_model ? ` (${c.ai_model})` : ""}` : "Placement by built-in rules")}
-      {item(c.face_detection, c.face_detection ? "Face detection on" : "Face detection off")}
-      {item(c.tmdb, c.tmdb ? "TMDB stills" : "No TMDB key")}
-      {item(c.media_folder, c.media_folder ? "Frame grabs" : "No media folder")}
-      <Link href="/settings/stills" className="text-muted underline-offset-4 hover:text-text hover:underline">
-        Change
-      </Link>
-    </div>
   );
 }
 
@@ -634,9 +609,9 @@ function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?
     >
       <div
         className={cx(
-          "relative aspect-[2/3] overflow-hidden rounded-xl bg-raised transition",
+          "@container relative aspect-[2/3] overflow-hidden rounded-lg bg-raised transition",
           picked ? "ring-2 ring-text" : "ring-text/0 group-hover:ring-2 group-hover:ring-text",
-          show.skipped && !picked && "opacity-55 group-hover:opacity-100",
+          show.skipped && !picked && "opacity-40 group-hover:opacity-100",
           picking && !picked && "opacity-80",
         )}
       >
@@ -660,71 +635,37 @@ function PosterCard({ show, picking, picked, onPick }: { show: ShowRow; picking?
             )}
           </span>
         )}
-        {(t.toReview > 0 || show.to_lay_out > 0 || !!cover?.missing) && (
-          <span className={cx("absolute left-2 flex flex-col items-start gap-1", picking ? "top-10" : "top-2")}>
-            {t.toReview > 0 && (
-              <span className="rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-text backdrop-blur-sm">{fmt(t.toReview)} to review</span>
-            )}
-            {!!cover?.missing && (
-              <span className="rounded-full bg-ground/85 px-2 py-0.5 text-[11px] font-bold text-stale backdrop-blur-sm">{fmt(cover.missing)} missing</span>
-            )}
-            {show.to_lay_out > 0 && (
-              <span className="rounded-full bg-text px-2 py-0.5 text-[11px] font-bold text-ground">{fmt(show.to_lay_out)} new</span>
-            )}
+        {busy > 0 ? (
+          <span className="absolute top-2 right-2 flex items-center gap-1.5 rounded-full bg-label/85 px-2 py-1 text-[11px] leading-[14px] font-semibold text-on-label" title="In the queue">
+            <Spinner className="size-2.5" /> {fmt(busy)}
           </span>
+        ) : (
+          t.toReview > 0 && (
+            <StatusTag dot="bg-review" className="top-2 right-2">
+              {fmt(t.toReview)} <span className="@max-[110px]:sr-only">to review</span>
+            </StatusTag>
+          )
         )}
-        {busy > 0 && (
-          <span className="absolute top-2 right-2 flex items-center gap-1.5 rounded-full bg-ground/85 px-2 py-0.5 text-[11px] text-text backdrop-blur-sm">
-            <Spinner className="h-2.5 w-2.5" /> {fmt(busy)}
-          </span>
-        )}
-        {!cover && (
+        {cover ? (
+          <div className="absolute inset-x-0 bottom-0 bg-black/60 p-[3px]">
+            <CoverageBar of={cover} />
+          </div>
+        ) : (
           <div className="absolute inset-x-0 bottom-0 h-[5px] bg-black/45">
-            {done > 0 && <div className={cx("h-full", complete ? "bg-approved" : "bg-text")} style={{ width: `${(done / Math.max(1, total)) * 100}%` }} />}
+            {done > 0 && <div className={cx("h-full", complete ? "bg-approved" : "bg-white")} style={{ width: `${(done / Math.max(1, total)) * 100}%` }} />}
           </div>
         )}
       </div>
-      {cover && <CoverageBar of={cover} />}
-      <div className="flex items-start gap-1.5">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[15px] leading-5 font-bold text-text">{show.title}</span>
-          <span className="truncate text-[13px] leading-[18px] text-muted">
-            {show.skipped && "Skipped · "}
-            {cover ? coverageText(cover) : `${fmt(done)}/${fmt(total)} episodes`}
-            {t.failed > 0 && <span className="text-failed"> · {fmt(t.failed)} failed</span>}
-          </span>
-        </div>
-        {complete && !cover && (
-          <svg width="20" height="20" viewBox="0 0 24 24" className="mt-0.5 shrink-0" aria-label="Every episode has a card">
-            <path d="m4 13 5 5L20 6" fill="none" stroke="currentColor" strokeWidth="2.4" />
-          </svg>
-        )}
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="truncate text-sm leading-5 font-semibold text-text max-md:text-[13px]">{show.title}</span>
+        <span className="truncate text-[13px] leading-[18px] text-muted max-md:text-xs">
+          {show.skipped ? "Skipped" : cover ? coverageText(cover) : complete ? `All ${fmt(total)} laid out` : `${fmt(done)} of ${fmt(total)} laid out`}
+          {!show.skipped && !!cover?.missing && ` · ${fmt(cover.missing)} missing`}
+          {show.to_lay_out > 0 && <span className="text-text"> · {fmt(show.to_lay_out)} new</span>}
+          {t.failed > 0 && <span className="text-failed"> · {fmt(t.failed)} failed</span>}
+        </span>
       </div>
     </Link>
-  );
-}
-
-/** `onImage`: a solid dark backing so the pill stays readable over a busy still. */
-export function Pill({
-  tone,
-  onImage = false,
-  children,
-}: {
-  tone: "muted" | "stale" | "review" | "approved";
-  onImage?: boolean;
-  children: ReactNode;
-}) {
-  const color = { muted: "var(--color-queued)", stale: "var(--color-stale)", review: "var(--color-review)", approved: "var(--color-approved)" }[tone];
-  return (
-    <span
-      className={cx(
-        "rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap",
-        onImage && "bg-ground/85 font-medium shadow-sm backdrop-blur-sm",
-      )}
-      style={{ color, border: `1px solid color-mix(in srgb, ${color} ${onImage ? 70 : 45}%, transparent)` }}
-    >
-      {children}
-    </span>
   );
 }
 
@@ -745,14 +686,12 @@ export function Poster({ path, title, w = 44, h = 64, className }: { path: strin
 export function Thumb({
   path,
   title,
-  dim,
   w = 112,
   h = 63,
   fluid,
 }: {
   path: string | null;
   title: string;
-  dim?: boolean;
   w?: number;
   h?: number;
   fluid?: boolean;
@@ -765,12 +704,10 @@ export function Thumb({
       className={cx(
         "relative shrink-0 overflow-hidden rounded bg-raised",
         fluid && "aspect-video w-full",
-        dim && "outline outline-1 -outline-offset-1 outline-dashed outline-line",
       )}
       style={fluid ? undefined : { width: w, height: h }}
     >
-      {src && !failed && <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className={cx("h-full w-full object-cover", dim && "opacity-35")} />}
-      {dim && <span className="absolute inset-x-0 bottom-1 text-center font-mono text-[9px] tracking-wider text-muted uppercase">no title yet</span>}
+      {src && !failed && <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />}
     </div>
   );
 }

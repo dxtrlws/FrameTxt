@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from fastapi import Depends
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -87,9 +88,14 @@ def write_alone_afresh(db: Session) -> None:
 
 
 def get_db() -> Iterator[Session]:
-    """FastAPI dependency."""
+    """A route's session: `db: Session = DB`."""
     with session_scope() as session:
         yield session
+
+
+# "function": what the route changed is saved before its answer goes out. FastAPI's own default saves it after, so a page
+# that asks again straight away could still see the old state, and a save that fails would have answered "done".
+DB = Depends(get_db, scope="function")
 
 
 def run_migrations(url: str | None = None) -> None:

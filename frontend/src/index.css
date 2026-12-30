@@ -28,15 +28,58 @@
   --color-edge-strong: #4a4a50;
   --color-failed-soft: #ffb3b5;
   --color-stale-soft: #f2d2ae;
-  /* The picked button in a row of choices. */
-  --color-picked: #2a2a2e;
+  /* Labels on a picture: the same in both themes, like the cards. */
+  --color-label: #121214;
+  --color-on-label: #f2f2f3;
   /* Overridden on a show's page with the colour read off its poster. */
   --color-poster: #f2f2f3;
-  --color-on-poster: #121214;
+
+  /* The names shadcn/ui's components use. Two of its names already mean something else here, so in a component copied
+     from shadcn write bg-raised for its bg-muted, and bg-hover for its bg-accent. */
+  --color-background: var(--color-ground);
+  --color-foreground: var(--color-text);
+  --color-popover: #232327;
+  --color-popover-foreground: var(--color-text);
+  --color-primary: var(--color-accent);
+  --color-primary-foreground: var(--color-on-accent);
+  --color-muted-foreground: var(--color-muted);
+  --color-destructive: var(--color-failed);
+  --color-border: var(--color-line);
+  --color-input: var(--color-edge);
+  --color-ring: var(--color-accent);
+
+  --animate-blur-fade: blur-fade 0.4s ease-out both;
+  @keyframes blur-fade {
+    from {
+      opacity: 0;
+      filter: blur(6px);
+      translate: 0 -6px;
+    }
+  }
+
+  --animate-slide-up: slide-up 0.25s ease-out both;
+  @keyframes slide-up {
+    from {
+      translate: 0 40px;
+      opacity: 0;
+    }
+  }
 
   --font-display: "Inter Tight", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* short: hardly any height (a phone on its side). compact: that, or a phone: a big window fills the screen. */
+@custom-variant short {
+  @media (max-height: 620px) {
+    @slot;
+  }
+}
+@custom-variant compact {
+  @media (max-width: 639px), (max-height: 620px) {
+    @slot;
+  }
 }
 
 /* Settings → Appearance → Light. Set on <html> by theme.ts (and the script in index.html, before the first paint).
@@ -63,7 +106,6 @@
   --color-gold: #a87a12;
   --color-artist: #6f55d0;
   --color-poster: #17171a;
-  --color-on-poster: #ffffff;
   --color-soft: #3f3f46;
   --color-dim: #52525b;
   --color-hover: #e2e2e5;
@@ -71,7 +113,7 @@
   --color-edge-strong: #a1a1aa;
   --color-failed-soft: #b42318;
   --color-stale-soft: #8a4f0f;
-  --color-picked: #ffffff;
+  --color-popover: #ffffff;
 }
 
 /* Settings → Appearance → Accessibility → Stronger contrast: brighter secondary text, firmer edges. */
@@ -94,10 +136,12 @@
   --color-edge-strong: #71717a;
 }
 
-/* Text size: the whole page is zoomed, so words, buttons and pictures grow together. --zoom lets heights tied to
-   the window (h-view, max-h-view-*) stay the window's size. Keep in step with ZOOM in a11y.ts. */
+/* Text size: the whole page is zoomed, so words, buttons and pictures grow together. --zoom is how much.
+   Heights tied to the window (h-view, max-h-view-*) divide by --view-zoom to stay the window's size: browsers don't agree
+   on whether vh and vw count the zoom, so a11y.ts measures it. Keep in step with ZOOM there. */
 :root {
   --zoom: 1;
+  --view-zoom: var(--zoom);
 }
 :root[data-text-size="larger"] {
   --zoom: 1.125;
@@ -132,13 +176,13 @@
 }
 
 @utility h-view {
-  height: calc(100dvh / var(--zoom));
+  height: calc(100dvh / var(--view-zoom));
 }
 @utility min-h-view {
-  min-height: calc(100dvh / var(--zoom));
+  min-height: calc(100dvh / var(--view-zoom));
 }
 @utility max-h-view-92 {
-  max-height: calc(92dvh / var(--zoom));
+  max-height: calc(92dvh / var(--view-zoom));
 }
 
 @layer base {
@@ -160,7 +204,8 @@
     content: "";
     position: absolute;
     inset: 0 0 auto 0;
-    height: max(100vh, 1400px);
+    /* Only as tall as the window elsewhere, or a page that fits the window would scroll. */
+    height: max(calc(100dvh / var(--view-zoom)), var(--page-glow-height, 0px));
     background-image: var(--page-glow, none);
     background-repeat: no-repeat;
     opacity: var(--page-glow-on, 0);
@@ -182,6 +227,14 @@
   :root[data-contrast="more"] :focus-visible {
     outline-width: 3px;
     outline-offset: 3px;
+  }
+}
+
+/* A row that scrolls sideways without a scroll bar under it. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 

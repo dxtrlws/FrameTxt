@@ -1,4 +1,4 @@
-"""Settings -> Default title style: what a new show starts with, and what still wins over it."""
+"""Settings -> Title style and fonts: what a new show starts with, and what still wins over it."""
 
 from __future__ import annotations
 

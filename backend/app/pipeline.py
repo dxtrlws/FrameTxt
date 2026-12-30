@@ -371,7 +371,7 @@ def run_card(
     still_id: use exactly this still (picked by hand in the preview).
     ai: ask the AI model to pick the still and spot whatever the show's setting ("Ask AI" in the
         editor). Otherwise it's asked only when the show uses AI placement (placement.uses_ai).
-    progress: optional callback(str) for the Queue screen.
+    progress: optional callback(str) for Activity.
     also: called with the new version, to save something together with it.
     """
     # 1. Inputs, theme and stills (DB + network).

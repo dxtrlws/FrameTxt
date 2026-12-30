@@ -1,5 +1,6 @@
 import { makeAccount } from "./steps/account.mjs";
 import { connectPlex, layOut, send } from "./steps/servers.mjs";
+import { inMore } from "./steps/show.mjs";
 
 /** The Library's filters count artists' cards, and the show page says what laying out again replaces. */
 export default async function libraryAndShow(t) {
@@ -16,7 +17,7 @@ export default async function libraryAndShow(t) {
   await page.goto(`${base}/?filter=laid_out`);
   await expect(poster("Harbor Lights")).toBeVisible();
   await expect(poster("The Quiet Year")).toHaveCount(0);
-  await expect(filter(/with artist's cards$/)).toHaveCount(0);
+  await expect(filter(/^With artist's cards/)).toHaveCount(0);
 
   // AURA is on (its part is made up): The Quiet Year has only an artist's cards.
   const coverage = { "Harbor Lights": { artist: 0, frametxt: 2, missing: 1 }, "The Quiet Year": { artist: 1, frametxt: 0, missing: 1 } };
@@ -28,34 +29,37 @@ export default async function libraryAndShow(t) {
   await page.goto(`${base}/?filter=laid_out`);
   await expect(poster("Harbor Lights")).toBeVisible();
   await expect(poster("The Quiet Year")).toBeVisible();
-  await filter(/with artist's cards$/).click();
+  await filter(/^With artist's cards/).click();
   await expect(poster("The Quiet Year")).toBeVisible();
   await expect(poster("Harbor Lights")).toHaveCount(0);
-  await filter(/with missing cards$/).click();
+  await filter(/^With missing cards/).click();
   await expect(poster("The Quiet Year")).toBeVisible();
-  await filter(/not laid out$/).click();
-  await expect(page.getByRole("heading", { name: /^Not laid out/ })).toBeVisible();
+  await filter(/^Not laid out/).click();
+  await expect(filter(/^Not laid out/)).toHaveAttribute("aria-pressed", "true");
   await expect(poster("The Quiet Year")).toHaveCount(0);
 
-  // The season row never scrolls up and down; on a phone many seasons still scroll sideways.
+  // Seasons are tabs, and a menu when they don't fit. The page never scrolls sideways.
   await page.goto(`${base}/shows/${harbor.id}`);
-  const row = page.getByRole("button", { name: /^Season 1/ }).first().locator("..");
-  const scroll = () => row.evaluate((e) => ({ down: getComputedStyle(e).overflowY !== "visible" && e.scrollHeight > e.clientHeight, across: e.scrollWidth > e.clientWidth }));
-  await row.waitFor();
-  expect(await scroll()).toEqual({ down: false, across: false });
+  const tabs = page.getByRole("group", { name: "Season" });
+  const menu = page.getByRole("combobox", { name: "Season" });
+  await expect(tabs.getByRole("button", { name: /^Season 1/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(menu).toHaveCount(0);
   await page.route(`**/api/shows/${harbor.id}`, async (route) => {
     const json = await (await route.fetch()).json();
     const more = Array.from({ length: 11 }, (_, i) => ({ ...json.seasons[0], season: i + 2, episodes: [] }));
     await route.fulfill({ json: { ...json, seasons: [...json.seasons, ...more] } });
   });
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await page.getByRole("button", { name: /^Season 12/ }).waitFor();
-  expect(await scroll()).toEqual({ down: false, across: true });
-  await row.evaluate((e) => e.scrollTo(200, 0));
-  expect(await row.evaluate((e) => e.scrollLeft)).toBe(200);
+  await expect(menu).toBeVisible();
+  await expect(tabs).toHaveCount(0);
+  await menu.click();
+  await page.getByRole("option", { name: /^Season 12/ }).click();
+  await expect(menu).toContainText("Season 12");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 2400, height: 900 });
+  await expect(tabs.getByRole("button", { name: /^Season 12/ })).toHaveAttribute("aria-pressed", "true"); // they fit now
   await page.setViewportSize({ width: 1280, height: 900 });
-  expect(await scroll()).toEqual({ down: false, across: false }); // on more lines instead
   await page.unroute(`**/api/shows/${harbor.id}`);
 
   // Laying out again says first how many cards changed by hand it replaces, and asks nothing when there are none.
@@ -64,21 +68,21 @@ export default async function libraryAndShow(t) {
   const { version } = await send(t, "GET", `/api/cards/${edited}`);
   await send(t, "POST", `/api/cards/${edited}/versions`, { doc: version.layers });
   await page.reload();
-  const again = page.getByRole("button", { name: "Lay out all again" });
-  let asked = "";
-  page.once("dialog", (d) => ((asked = d.message()), d.dismiss()));
-  await again.click();
-  await expect.poll(() => asked).toContain("1 card you changed by hand will be replaced.");
-  await expect(again).toBeEnabled();
+  const again = async () => (await inMore(page, /^Lay out all again/)).click();
+  const more = page.getByRole("button", { name: "More" });
+  const asked = page.getByRole("alertdialog", { name: /^Lay out \d+ episodes again\?$/ });
+  await again();
+  await expect(asked).toContainText("1 card you changed by hand will be replaced.");
+  await expect(asked.getByRole("button", { name: "Cancel" })).toBeFocused(); // a yes loses something
+  await asked.getByRole("button", { name: "Cancel" }).click();
+  await expect(asked).toHaveCount(0);
+  await expect(more).toBeFocused(); // what was chosen went away with its menu
   expect((await send(t, "GET", `/api/cards/${edited}`)).version.version_no).toBe(2); // cancelled: nothing queued
-  page.once("dialog", (d) => d.accept());
-  await again.click();
+  await again();
+  await asked.getByRole("button", { name: /^Lay out \d+ again$/ }).click();
   await expect(page.getByText(/episodes queued\./)).toBeVisible();
-  await expect(again).toBeEnabled({ timeout: 60_000 });
-  asked = "";
-  page.once("dialog", (d) => ((asked = d.message()), d.accept()));
+  await expect(page.getByText(/in the queue/)).toHaveCount(0, { timeout: 60_000 });
   const queued = page.waitForResponse((r) => r.url().endsWith(`/api/shows/${harbor.id}/layout`));
-  await again.click();
-  await queued;
-  expect(asked).toBe("");
+  await again();
+  await queued; // without a question
 }
