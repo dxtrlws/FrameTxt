@@ -8,7 +8,7 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
-## 3.0.1 · Dec 29, 2026
+## 3.0.1 · Dec 30, 2026
 
 ### Fixed
 - **Lay out again in the card editor always asks before it uses AI.** With AI placement on, it could still send a request
