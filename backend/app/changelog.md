@@ -8,6 +8,36 @@ Format: "## <version> · <date>", then "### New" / "### Fixed" / "### Changed", 
 **bold** and `code` work inside a line; a line that ends with nothing else carries on the line above.
 -->
 
+## 3.0.0 · Dec 29, 2026
+
+### New
+- **A new look for every screen.** FrameTxt is redesigned from sign-in to Settings, on computers, tablets and phones. Your cards,
+  settings and servers stay as they are: there's nothing to set up again, and old bookmarks still work.
+- **Quick search.** Press ⌘K on a Mac or Ctrl+K to find a show, a page or a setting, or to start something like a sync.
+- **A bigger card editor.** The card fills the window, with the season on its left and the settings on its right. The title
+  redraws as you type. On a phone the settings are along the bottom, with Approve in reach.
+- **A smaller sidebar.** It can shrink to icons. On a phone it's a row of tabs along the bottom.
+
+### Changed
+- **Series review is on the show's page.** Tick and approve cards there, switch between the new cards and the originals, change
+  their size, or show only the cards to check.
+- **Queue and History are one page, Activity.** What failed comes first, with the reason and what to do about it.
+- **Settings has 12 pages instead of 18.** Pages that belong together are one now, and no setting is gone. Files next to the
+  video is in Media servers, for example, and Backups is in Storage and backups.
+- **Title style keeps its previews in view** while you change the settings beside them.
+- **FrameTxt asks in its own window** before it sends, replaces or deletes something, and says there what will happen.
+
+### Fixed
+- **Two more buttons say first how many AI requests they send.** Lay out again in the editor, and Use for all episodes in Title style, could send some
+  without saying how many. The button that reads a show's poster now says it takes one or two.
+- **Reading the poster doesn't lose its answer.** Changing a setting just before could throw the AI model's answer away.
+- **Setup saves what you typed.** Going on without pressing Save dropped a TMDB key, AI model or media folder.
+- **Your own title stays on the card.** After you saved one, the next edit could put the episode's title back.
+- **Clicks show their result straight away.** A page could still show how things were just before, or say something was saved
+  when it wasn't.
+- **Shift-click ticks every card or show in between,** not only the first and the last.
+- **No more half-drawn pictures.** A card's picture asked for twice at the same moment could be cut off, and stay that way.
+
 ## 2.6.0 · Dec 27, 2026
 
 ### New
