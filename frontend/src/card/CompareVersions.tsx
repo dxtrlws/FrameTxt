@@ -51,7 +51,7 @@ export function differences(a: Full, b: Full): { rows: Row[]; same: string[] } {
     const pct = Math.round(((pb - pa) / pa) * 100);
     if (Math.abs(pct) < 2) same.push("Title size");
     else rows.push({ what: "Title size", a: `${pa}px`, b: `${pb}px · ${Math.abs(pct)}% ${pct > 0 ? "larger" : "smaller"}` });
-    add("Colour", (ta.color ?? "#FFFFFF").toUpperCase(), (tb.color ?? "#FFFFFF").toUpperCase());
+    add("Color", (ta.color ?? "#FFFFFF").toUpperCase(), (tb.color ?? "#FFFFFF").toUpperCase());
     add("Font", `${ta.font ?? "Default"}${ta.weight ? ` ${ta.weight}` : ""}`, `${tb.font ?? "Default"}${tb.weight ? ` ${tb.weight}` : ""}`);
     add("Letter shadow", ta.shadow ? "On" : "Off", tb.shadow ? "On" : "Off");
   }

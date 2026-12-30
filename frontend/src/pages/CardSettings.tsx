@@ -257,7 +257,7 @@ export function EpisodeStyle({
       {style && (
         <>
           {row("title_font", "Title font", <Select label="Title font" value={value("title_font")} options={style.fonts.map((f) => ({ value: f, label: f }))} onChange={(f) => f !== value("title_font") && set("title_font", f)} disabled={disabled} align="end" className="h-8 w-[150px]" />)}
-          {row("title_color", "Title colour", color("title_color", "Title colour"))}
+          {row("title_color", "Title color", color("title_color", "Title color"))}
           {row("title_scale", "Title size", size("title_scale", "Title size", 0.12, { min: 8, max: 22, step: 0.5 }))}
         </>
       )}
@@ -267,7 +267,7 @@ export function EpisodeStyle({
       </label>
       {style && (
         <>
-          {row("label_color", "Its colour", color("label_color", "Season and episode colour"))}
+          {row("label_color", "Its color", color("label_color", "Season and episode color"))}
           {row("label_scale", "Its size", size("label_scale", "Season and episode size", 0.045, { min: 2.5, max: 8, step: 0.25 }))}
         </>
       )}

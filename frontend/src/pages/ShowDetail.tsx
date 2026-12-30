@@ -620,6 +620,7 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
         <TitleStyleDialog
           showId={show.id}
           showTitle={show.title}
+          poster={show.poster}
           aiModel={caps?.ai_model ?? null}
           artist={aura?.suggest_style ? aura.creator : null}
           onClose={() => setStyling(false)}

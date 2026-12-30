@@ -1,6 +1,6 @@
 """Read a show's title style off its poster with the AI model.
 
-Only runs when you ask for it in the show's Title style window ("Read the poster now").
+Only runs when you ask for it in the show's Title style window ("Read the poster").
 Laying out cards never calls this, so a layout without a saved style uses the poster
 colour and the genre font."""
 
@@ -90,7 +90,7 @@ def install_fonts(raw: dict) -> list[str]:
 
 
 def design(db: Session, show: Show, row: ThemeRow, client: ServerClient | None, cfg: ModelConfig) -> tuple[dict, list[str]]:
-    """One AI request: the poster's lettering as a style (not saved). Raises AIError."""
+    """One AI request, or two when the first answer can't be read: the poster's lettering as a style (not saved). Raises AIError."""
     imgs = posters(show, client)
     if not imgs:
         raise AIError("No poster to read the lettering from", kind="no_poster")

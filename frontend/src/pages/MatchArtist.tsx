@@ -96,7 +96,7 @@ export function MatchArtist({ id }: { id: number }) {
               )}
               <div className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl bg-surface px-[18px] py-3.5 md:grid-cols-5">
                 <Fact label="Font">{style.title_font}</Fact>
-                <Fact label="Colour">{colorName(style.title_color)}</Fact>
+                <Fact label="Color">{colorName(style.title_color)}</Fact>
                 <Fact label="Position">{POSITION_NAMES[style.text_position ?? "auto"]}</Fact>
                 <Fact label="Label">{sampleLabel(style.label_format, data)}</Fact>
                 <Fact label="Shading">{SCRIM_NAMES[style.scrim_style ?? "soft"]}</Fact>

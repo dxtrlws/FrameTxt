@@ -70,6 +70,18 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* short: hardly any height (a phone on its side). compact: that, or a phone: a big window fills the screen. */
+@custom-variant short {
+  @media (max-height: 620px) {
+    @slot;
+  }
+}
+@custom-variant compact {
+  @media (max-width: 639px), (max-height: 620px) {
+    @slot;
+  }
+}
+
 /* Settings → Appearance → Light. Set on <html> by theme.ts (and the script in index.html, before the first paint).
    Status colours are darker than on graphite so they still read on white. Cards look the same in both. */
 :root {

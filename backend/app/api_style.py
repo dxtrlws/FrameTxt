@@ -1,5 +1,5 @@
 """Title style API. The AI model reads the lettering off the show's poster only when you ask
-here ("Read the poster now"); laying out cards never does. Here you can see the style, read
+here ("Read the poster"); laying out cards never does. Here you can see the style, read
 the poster again, adjust it by hand, preview it on a few episodes (free: no AI calls) and use
 it for every episode."""
 
@@ -160,7 +160,7 @@ def get_label_icon(
 
 class PreviewBody(BaseModel):
     style: dict[str, Any] | None = None  # edits to try (merged over the current style)
-    design: bool = False  # ask the AI model to design a style first (one request)
+    design: bool = False  # ask the AI model to design a style first (one request, or two when the first answer can't be read)
 
 
 @router.post("/shows/{show_id}/style/preview")

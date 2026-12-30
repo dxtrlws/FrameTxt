@@ -8,7 +8,7 @@ export const TOP_LIMIT = 0.3;
 
 export const ZONE_NAMES: Record<string, string> = {
   bottom_left: "Bottom left",
-  bottom_center: "Bottom centre",
+  bottom_center: "Bottom center",
   bottom_right: "Bottom right",
   middle_left: "Middle left",
   middle_right: "Middle right",
