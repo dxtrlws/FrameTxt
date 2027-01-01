@@ -20,7 +20,7 @@ import { Poster } from "./Library";
 import { libraryAddress } from "../libraryPlace";
 import { save, saved } from "../saved";
 import { server, sendNote } from "../server";
-import { BUSY, canTick, EpisodeCard, MissingTile, needsCheck, TickAll, TickedBar, useTicks } from "./SeasonGrid";
+import { BUSY, canTick, EpisodeCard, MissingTile, needsCheck, onlyTheirs, TickAll, TickedBar, useTicks } from "./SeasonGrid";
 import { everywhereText, ServerBoxes, ServerPills } from "./ServerPills";
 
 /** The artist's card is on the server and there's nothing to pick. */
@@ -365,14 +365,14 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
     }
   };
 
-  // An episode waiting for its real title: lay it out by hand with the title it has now.
-  const layOutAnyway = async (ep: EpisodeRow) => {
+  /** Lay one episode out by hand after asking, and go to its card. */
+  const askAndLayOut = async (ep: EpisodeRow, question: { title: string; text: string; action: string }) => {
     if (asking.current) return; // a double-click
     asking.current = true;
     try {
       const cost = await oneCardCost(show.id);
       if (!here.current) return;
-      if (!(await confirm({ title: "Lay out with this title?", text: `"${ep.title || "Untitled"}" looks like a placeholder title.`, cost, action: "Lay out anyway" }))) return;
+      if (!(await confirm({ ...question, cost }))) return;
       const r = await api.post<{ card_id: number | null }>(`/api/episodes/${ep.id}/layout`, {});
       if (r.card_id) navigate(`/cards/${r.card_id}`);
       else await reload();
@@ -445,7 +445,14 @@ export function ShowDetail({ id, status, onChanged }: { id: number; status: Stat
   const sendHere = eps.filter((e) => e.status === "approved").length;
   const elsewhere = [...ticked].filter((c) => !eps.some((e) => e.card_id === c)).length;
   const open = (ep: EpisodeRow) => {
-    if (ep.waiting_title && !showsArtist(ep)) void layOutAnyway(ep);
+    const placeholder = ep.waiting_title ? `"${ep.title || "Untitled"}" looks like a placeholder title.` : "";
+    if (onlyTheirs(ep))
+      void askAndLayOut(ep, {
+        title: `Make a FrameTxt card for "${ep.title || "Untitled"}"?`,
+        text: `The artist's card stays on ${label} until you choose FrameTxt's. ${placeholder}`.trim(),
+        action: "Make a card",
+      });
+    else if (ep.waiting_title && !showsArtist(ep)) void askAndLayOut(ep, { title: "Lay out with this title?", text: placeholder, action: "Lay out anyway" });
     else if (!ep.card_id) return;
     // From Review, a card still waiting opens there again.
     else if (from && (canTick(ep) || ep.artist_pick)) navigate(`/review?show=${show.id}&card=${ep.card_id}`);

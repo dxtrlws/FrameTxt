@@ -230,7 +230,7 @@ def over_artists(db: Session, show: Show) -> list[Card]:
     ours = links.with_ours(db, show.id)
     return [
         c for c in restorable(db, cards)
-        if (row := rows.get(c.episode_id)) is not None and (row.on_server or row.in_original)
+        if (row := rows.get(c.episode_id)) is not None and (row.on_server or row.in_original is not False)
         and all(link.in_original is not False for link in ours.get(c.episode_id, []))
     ]
 
@@ -284,6 +284,7 @@ def _undo_layout(card: Card) -> None:
         card.status = "applied"
     else:
         card.status = "needs_review" if card.current_version_id else "none"
+        aura.never_made(card)
     card.send_again = card.redo_after = False
 
 
@@ -505,6 +506,7 @@ def _settle(db: Session, job: Job | None, card_id: int | None, error: str | None
         card = db.get(Card, card_id)
         if card is not None and not aura.back_to_review(aura.Cover(db, [card.episode.show_id]), card):
             card.status = "failed"
+            aura.never_made(card)
         ep = db.get(Episode, card.episode_id) if card else None
         show = db.get(Show, ep.show_id) if ep else None
         events.log(

@@ -40,7 +40,25 @@ services:
       - tofa-data:/data
       - ${TESTENV_SHARED}/media:/media
 
+  # Artists' cards, to try by hand. Only FrameTxt reads from it: nothing but its own pages change it. It waits for the settings
+  # `servers.sh up` writes, and takes them in when they've changed (AURA renames the file once it has).
+  aura:
+    image: ghcr.io/mediux-team/aura:${AURA_TAG:-latest}
+    ports: ["${TESTENV_BIND:-127.0.0.1}:${AURA_TEST_PORT:-13000}:3000"]
+    environment: [AURA_IMPORT_CONFIG=true]
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until [ -f /setup/config.yaml ]; do sleep 0.5; done
+        cmp -s /setup/config.yaml /config/last-setup || { cp /setup/config.yaml /config/config.yaml && cp /setup/config.yaml /config/last-setup; }
+        exec /app/main
+    volumes:
+      - aura-config:/config
+      - ${TESTENV_SHARED}/data/aura:/setup:ro
+
 volumes:
+  aura-config:
   jellyfin-config:
   emby-config:
   plex-config:

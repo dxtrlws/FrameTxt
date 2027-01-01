@@ -598,6 +598,27 @@ def test_ignoring_aura_while_its_down(s, older):
     assert _same(s.tofa.picture(uid(100 + s.n)), s.theirs), "what was there is kept, also in place of an older original"
 
 
+def test_an_original_that_may_be_the_artists_is_kept(s):
+    """Another app replaced the card there. Its picture doesn't take the place of an original that couldn't be told."""
+    from app.db import session_scope
+    from app.models import EpisodeLink
+
+    s.aura_has()
+    s.on_jellyfin()
+    s.sync()
+    _use_frametxts(s, "jellyfin")
+    with session_scope() as db:
+        link = db.query(EpisodeLink).filter_by(server_id=s.ids["jellyfin"], episode_id=s.ep).one()
+        original, link.in_original = link.original_asset_id, None
+    _ignore(s, True)
+    s.on_jellyfin(_other())
+    s.sync()
+    s.broken = True
+    _use_frametxts(s, "jellyfin")
+    with session_scope() as db:
+        assert db.query(EpisodeLink).filter_by(server_id=s.ids["jellyfin"], episode_id=s.ep).one().original_asset_id == original
+
+
 def test_restore_brings_an_upload_back_without_aura(s):
     """Tofa showed another app's upload before FrameTxt's first card. Its own picture isn't uploaded over itself."""
     ep = s.tofa.episode(uid(100 + s.n))
@@ -782,6 +803,137 @@ def test_another_apps_upload_comes_back_on_a_main_tofa(client, fake_tofa):  # no
     client.post(f"/api/cards/{eps[0]['card_id']}/restore")
     _drain()
     assert _same(fake_tofa.picture(uid(100 + n)), _other())
+
+
+# -- a main server that can't say where a picture is from (#162) ------------------------------------------
+
+
+@pytest.fixture
+def on_jellyfin(client, fake_jellyfin, fake_aura):  # noqa: F811
+    """Jellyfin as the main server, with a set for its first episode. AURA dates a set that's only saved like one it sent."""
+    from test_jellyfin import _setup
+
+    _setup(client, fake_jellyfin)
+    fake_aura.routes[("GET", "/api/images/mediux/item")] = lambda r: fake_aura._authed(r, lambda _r: (200, _noise(3)))
+    fake_aura.show([(1, 1)], rating_key=gid(100), downloaded="2099-01-01T00:00:00Z", modified=OLD)
+    return fake_jellyfin
+
+
+def _first(client):  # noqa: F811
+    return next(e for s in client.get("/api/shows").json()["shows"] if s["title"] == "Harbor Lights"
+                for season in client.get(f"/api/shows/{s['id']}").json()["seasons"] for e in season["episodes"]
+                if (e["season"], e["number"]) == (1, 1))
+
+
+def test_only_saved_isnt_showing_on_a_main_jellyfin(client, fake_aura, on_jellyfin):  # noqa: F811
+    _on(client, fake_aura)
+    assert not _first(client)["artist_covers"]
+    on_jellyfin.change_picture(gid(101), _again(_noise(3)))
+    client.post("/api/sync")
+    assert _first(client)["artist_covers"]
+    on_jellyfin.change_picture(gid(101), _other())
+    client.post("/api/sync")
+    assert not _first(client)["artist_covers"]
+
+
+@pytest.mark.parametrize("theirs", [True, False])
+def test_what_replaced_a_card_on_a_main_jellyfin(client, fake_aura, on_jellyfin, theirs):  # noqa: F811
+    _on(client, fake_aura)
+    client.post(f"/api/episodes/{_first(client)['id']}/layout", json={})
+    _drain()
+    card = _first(client)["card_id"]
+    _send(client, card)
+    on_jellyfin.change_picture(gid(101), _again(_noise(3)) if theirs else _other())
+    client.post("/api/sync")
+    assert _status(client, card) == ("artist" if theirs else "stale")
+    assert _first(client)["artist_covers"] == theirs
+
+
+def test_a_main_jellyfin_is_looked_at_again_when_it_couldnt_be_told(client, fake_aura, on_jellyfin):  # noqa: F811
+    """Until the artist's image can be read, AURA's word counts: nothing goes over what may be their card."""
+    image = fake_aura.routes.pop(("GET", "/api/images/mediux/item"))
+    _on(client, fake_aura)
+    assert _first(client)["artist_covers"]
+    fake_aura.routes[("GET", "/api/images/mediux/item")] = image
+    client.post("/api/sync")
+    assert not _first(client)["artist_covers"]
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_restore_on_a_main_jellyfin_when_it_couldnt_be_told(client, fake_aura, on_jellyfin, older):  # noqa: F811
+    """`older`: FrameTxt's card was there before, so there's an original from before both."""
+    fake_aura.routes.pop(("GET", "/api/images/mediux/item"))
+    card = _first(client)["card_id"]
+    if older:
+        _send(client, card)
+    on_jellyfin.change_picture(gid(101), _again(_noise(3)))
+    _on(client, fake_aura)
+    client.post("/api/sync")
+    assert _first(client)["artist_covers"] and _status(client, card) == "artist"
+    client.post(f"/api/episodes/{_first(client)['id']}/layout", json={})
+    _drain()
+    assert client.post(f"/api/cards/{card}/pick", json={"use": "frametxt"}).status_code == 200
+    _drain()
+    assert _status(client, card) == "applied"
+    assert on_jellyfin.pictures[gid(101)] == client.get(f"/api/cards/{card}/render").content
+    client.post(f"/api/cards/{card}/restore")
+    _drain()
+    assert _same(on_jellyfin.pictures[gid(101)], _noise(3)) and _status(client, card) == "artist"
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_an_earlier_version_still_shows_on_a_main_jellyfin(client, fake_aura, on_jellyfin, readable):  # noqa: F811
+    """The artist changed a card that's showing. Until AURA puts the new one there, it's still the artist's."""
+    on_jellyfin.change_picture(gid(101), _again(_noise(3)))
+    _on(client, fake_aura)
+    assert _first(client)["artist_covers"]
+    answer = (200, _lettered(_noise(3), (0.05, 0.3, 0.95, 0.9))) if readable else (500, {"status": "error", "error": {"message": "gone"}})
+    fake_aura.routes[("GET", "/api/images/mediux/item")] = lambda r: fake_aura._authed(r, lambda _r: answer)
+    fake_aura.show([(1, 1)], rating_key=gid(100), downloaded=OLD, modified="2026-12-30T00:00:00Z")
+    for _ in range(2):
+        client.post("/api/sync")
+        assert _first(client)["artist_covers"]
+    on_jellyfin.change_picture(gid(101), _other())
+    client.post("/api/sync")
+    assert not _first(client)["artist_covers"]
+
+
+def test_what_an_older_version_got_wrong_is_put_right(client, fake_aura, on_jellyfin):  # noqa: F811
+    """After migration 0032: known for this picture, but not for sure."""
+    from app.db import session_scope
+    from app.models import ArtistCard
+
+    _on(client, fake_aura)
+    with session_scope() as db:
+        db.query(ArtistCard).update({"on_server": True, "judged_image": None})
+    assert _first(client)["artist_covers"]
+    client.post("/api/sync")
+    assert not _first(client)["artist_covers"]
+
+
+@pytest.mark.parametrize("upgraded", [False, True])
+def test_a_guess_doesnt_outlive_restore_on_a_main_jellyfin(client, fake_aura, on_jellyfin, upgraded):  # noqa: F811
+    """Picked over a set that was only saved, while that couldn't be told. `upgraded`: before migration 0032."""
+    from app.db import session_scope
+    from app.models import ArtistCard
+
+    image = fake_aura.routes.pop(("GET", "/api/images/mediux/item"))
+    on_jellyfin.change_picture(gid(101), _other())
+    _on(client, fake_aura)
+    client.post(f"/api/episodes/{_first(client)['id']}/layout", json={})
+    _drain()
+    card = _first(client)["card_id"]
+    client.post(f"/api/cards/{card}/pick", json={"use": "frametxt"})
+    _drain()
+    assert _status(client, card) == "applied"
+    if upgraded:
+        with session_scope() as db:
+            db.query(ArtistCard).update({"in_original": None, "judged_image": None})
+    fake_aura.routes[("GET", "/api/images/mediux/item")] = image
+    client.post(f"/api/cards/{card}/restore")
+    _drain()
+    client.post("/api/sync")
+    assert not _first(client)["artist_covers"] and _status(client, card) != "artist"
 
 
 # -- episodes with only an artist's card (#84) --------------------------------------------------
@@ -1104,3 +1256,62 @@ def test_sending_when_the_artists_card_couldnt_be_checked(s):
     s.client.post(f"/api/cards/{s.card}/apply")
     _drain()
     assert s.status() == "applied" and s.client.get("/api/queue").json()["summary"]["failed"] == 0
+
+
+@pytest.mark.parametrize("theirs", [True, False])
+def test_a_guess_doesnt_outlive_the_swap(client, fake_aura, on_jellyfin, fake_tofa, theirs):  # noqa: F811
+    """The old main server was a Jellyfin whose picture couldn't be compared. As another server it's looked at again."""
+    from types import SimpleNamespace
+
+    from faketofa import TOKEN
+
+    image = fake_aura.routes.pop(("GET", "/api/images/mediux/item"))
+    on_jellyfin.change_picture(gid(101), _again(_noise(3)) if theirs else _other())
+    assert add_server(client, "/api/servers/tofa/api-key", {"base_url": fake_tofa.url, "api_key": TOKEN}).status_code == 200
+    client.post("/api/sync")
+    _on(client, fake_aura)
+    client.post("/api/sync")
+    assert _first(client)["artist_covers"]
+    card = _first(client)["card_id"]
+    _make_main(SimpleNamespace(client=client, ids={"tofa": _servers(client, card)["tofa"]["server_id"]}))
+    client.post("/api/sync")
+    assert _servers(client, card)["jellyfin"]["state"] == "artist", "still can't be told"
+    fake_aura.routes[("GET", "/api/images/mediux/item")] = image
+    client.post("/api/sync")
+    assert (_servers(client, card)["jellyfin"]["state"] == "artist") == theirs
+
+
+@pytest.mark.parametrize("theirs", [True, False])
+@pytest.mark.parametrize("kind", ["plex", "tofa"])
+def test_an_original_that_couldnt_be_told_on_the_new_main_server(client, fake_plex, fake_tofa, fake_jellyfin, fake_aura, kind, theirs):  # noqa: F811
+    """Kept while AURA couldn't be read. Restore uploads it on Plex, which doesn't make it the artist's."""
+    from types import SimpleNamespace
+
+    from fakeplex import TOKEN as PLEX_TOKEN
+    from faketofa import TOKEN
+    from test_jellyfin import _setup
+
+    _setup(client, fake_jellyfin)
+    if kind == "plex":
+        added = add_server(client, "/api/plex/manual", {"base_url": fake_plex.url, "token": PLEX_TOKEN})
+    else:
+        added = add_server(client, "/api/servers/tofa/api-key", {"base_url": fake_tofa.url, "api_key": TOKEN})
+    assert added.status_code == 200, added.text
+    if theirs:
+        fake_plex.change_thumb("101", _again(_noise(3))) if kind == "plex" else fake_tofa.change_picture(uid(101), _again(_noise(3)))
+    client.post("/api/sync")
+    fake_aura.show([(1, 1)], rating_key=gid(100), downloaded=None, modified=OLD)
+    _on(client, fake_aura)  # the artist's image can't be read yet
+    card = _first(client)["card_id"]
+    _send(client, card)
+    server = _servers(client, card)[kind]
+    assert server["state"] == "sent"
+    _make_main(SimpleNamespace(client=client, ids={kind: server["server_id"]}), kind)
+    client.post(f"/api/cards/{card}/restore")
+    _drain()
+    client.post("/api/sync")
+    assert _first(client)["artist_covers"] == (kind == "plex" or theirs), "can't be told, unless Tofa says it's its own picture"
+    fake_aura.routes[("GET", "/api/images/mediux/item")] = lambda r: fake_aura._authed(r, lambda _r: (200, _noise(3)))
+    for _ in range(2):
+        client.post("/api/sync")
+        assert _first(client)["artist_covers"] == theirs and (_status(client, card) == "artist") == theirs

@@ -156,7 +156,7 @@ def test_two_workers_making_the_same_theme(database):
         assert db.scalar(select(func.count(ThemeRow.id))) == 1
 
 
-@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029", "0030", "0031"])
+@pytest.mark.parametrize("start", ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029", "0030", "0031", "0032"])
 def test_upgrading_keeps_cards(tmp_path, start):
     """An older database with a card in it keeps every row when upgraded. Migrations rebuild tables
     (SQLite batch mode); with foreign keys on, dropping the old episode or card table cascaded and
@@ -369,3 +369,52 @@ def test_upgrading_keeps_what_was_approved(tmp_path):
     dbmod.run_migrations(f"sqlite:///{path}")
     con = sqlite3.connect(path)
     assert [r[0] for r in con.execute("select approved_version_id from card order by id")] == [9, 9, 9, 9, 5, None, 9, 5, 9, 0]
+
+
+@pytest.mark.parametrize(("kind", "again"), [("jellyfin", True), ("emby", True), ("plex", False)])
+def test_upgrading_looks_at_artists_cards_again(tmp_path, kind, again):
+    """0032: only where the main server can't say where a picture is from. What was known stays until then."""
+    import sqlite3
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    path = tmp_path / "old.db"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(dbmod.__file__).parent / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.upgrade(cfg, "0031")
+    con = sqlite3.connect(path)
+    now = "2026-12-01 00:00:00"
+
+    def insert(table, **values):
+        for _, name, typ, notnull, default, _pk in con.execute(f"pragma table_info({table})"):
+            if name not in values and notnull and default is None:
+                values[name] = 0 if any(k in typ.upper() for k in ("INT", "BOOL", "FLOAT")) else now if "DATE" in typ.upper() else "{}" if "JSON" in typ.upper() else "x"
+        con.execute(f"insert into {table} ({','.join(values)}) values ({','.join('?' * len(values))})", list(values.values()))
+
+    insert("media_server", id=1, kind=kind, role="main")
+    insert("library", id=1, server_id=1)
+    insert("show", id=1, library_id=1)
+    insert("episode", id=1, show_id=1)
+    insert("episode", id=2, show_id=1, remote_id="2")
+    insert("artist_card", id=1, episode_id=1, on_server=1, judged_thumb="t", judged_image="i@2026-12-01T00:00:00", in_original=1, image_id="i", modified_at="2026-12-01 00:00:00.000000")
+    insert("artist_card", id=2, episode_id=2, image_id="newer")
+    insert("media_server", id=2, kind=kind, role="extra", name="Was main")
+    insert("media_server", id=4, kind=kind, role="extra", name="Renamed since")
+    insert("event", id=2, entity_type="plex_server", entity_id=4, action="server_connected")
+    insert("media_server", id=3, kind=kind, role="extra", name="Never main")
+    insert("event", id=1, entity_type="plex_server", entity_id=1, action="main_server_changed", details='{"old": "Was main"}')
+    insert("episode_link", id=3, episode_id=1, server_id=3, remote_id="1", artist_there=1, judged_image="i@2026-12-01T00:00:00", in_original=1)
+    insert("episode_link", id=4, episode_id=1, server_id=4, remote_id="1", artist_there=1, judged_image="i@2026-12-01T00:00:00", in_original=1)
+    for episode in (1, 2):
+        insert("episode_link", id=episode, episode_id=episode, server_id=2, remote_id=str(episode), artist_there=1, judged_image="i@2026-12-01T00:00:00", in_original=1)
+    con.commit()
+    con.close()
+    dbmod.run_migrations(f"sqlite:///{path}")
+    con = sqlite3.connect(path)
+    image = "i@2026-12-01T00:00:00"
+    assert con.execute("select on_server, judged_thumb, judged_image, in_original from artist_card where id = 1").fetchone() == ((1, "t", None, None) if again else (1, "t", image, 1))
+    assert con.execute("select in_original from episode_link order by id").fetchall() == [(None if again else 1,)] * 2 + [(1,), (None if again else 1,)]
+    assert con.execute("select artist_there, judged_image from episode_link order by id").fetchall() == [(1, None if again else image), (1, image), (1, image), (1, None if again else image)], "a newer version can't be compared"

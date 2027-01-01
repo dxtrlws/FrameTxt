@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The folder every checkout and worktree shares, for servers.sh and copy.sh to source from FrameTxt's top folder:
 #   .env     settings, keys and your own servers' addresses (.env.example says what can be in it)
-#   data/    the test Tofa's key, and the original picture while a test on your own servers runs
+#   data/    the test Tofa's key, the test AURA's settings, and the original picture while a test on your own servers runs
 #   media/   the sample videos
 # It's outside the repo, so git can't pick it up and deleting a worktree doesn't lose it.
 shared=${TESTENV_SHARED:-$HOME/.config/frametxt-testenv}
@@ -9,7 +9,7 @@ shared=${TESTENV_SHARED:-$HOME/.config/frametxt-testenv}
 # Makes the folder the first time, with what the main checkout's testenv has from before there was a shared one.
 prepare_shared() {
   local main old new
-  mkdir -p "$shared/data/home" "$shared/media"
+  mkdir -p "$shared/data/home" "$shared/data/aura" "$shared/media"
   chmod 700 "$shared"
   if [ ! -f "$shared/.env" ]; then
     main=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || main=$PWD/.git

@@ -41,6 +41,9 @@ export function canTick(ep: EpisodeRow): boolean {
   return !!ep.card_id && !!ep.version_id && !showsArtist(ep) && !ep.waiting_title && (ep.status === "needs_review" || ep.status === "stale");
 }
 
+/** The artist's card is there and FrameTxt never made one, so its picture offers to. */
+export const onlyTheirs = (ep: EpisodeRow) => showsArtist(ep) && (!ep.card_id || ep.status === "none");
+
 /** The picture an episode has: FrameTxt's card, the artist's, or (`view` "original") the one the server had before. */
 function pictureOf(ep: EpisodeRow, view: "new" | "original", width: number): string | null {
   const plain = plexImage(ep.thumb, width, Math.round((width * 9) / 16)) ?? null;
@@ -78,7 +81,7 @@ export function EpisodeCard({
   const waits = ep.waiting_title && !artist;
   const busy = BUSY.includes(ep.status);
   const src = pictureOf(ep, view, width);
-  const status = ep.artist_pick ? PICK : artist ? ARTIST : pills && ON_SERVER.has(ep.status) ? null : STATUS[ep.status];
+  const status = ep.artist_pick ? PICK : artist && ep.status !== "failed" ? ARTIST : pills && ON_SERVER.has(ep.status) ? null : STATUS[ep.status];
   // Approving counts as having looked, but a still nobody picked is still missing then
   const flags = artist || busy ? [] : (ep.status === "needs_review" ? checkFlags(ep.flags) : (ep.flags ?? []).filter((f) => f === "pick_a_still")).map(flagText);
   const placed = ep.layout_source === "vision_model" ? "Your AI model chose the spot" : ep.layout_source === "rules" ? "FrameTxt's built-in rules chose the spot" : null;
@@ -88,8 +91,8 @@ export function EpisodeCard({
         <button
           type="button"
           onClick={onOpen}
-          disabled={!ep.card_id && !waits}
-          title={waits ? "Lay it out with this title anyway" : (!artist && placed) || undefined}
+          disabled={!ep.card_id && !waits && !onlyTheirs(ep)}
+          title={waits ? "Lay it out with this title anyway" : onlyTheirs(ep) ? "Make a FrameTxt card for this episode too" : (!artist && placed) || undefined}
           className={cx(
             "relative block w-full overflow-hidden rounded-lg bg-raised text-left ring-poster/0 transition enabled:hover:ring-2 enabled:hover:ring-poster disabled:cursor-default",
             ticked && "outline-2 outline-offset-2 outline-text",

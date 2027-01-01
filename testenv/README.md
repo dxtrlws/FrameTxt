@@ -1,7 +1,8 @@
 # Test servers
 
-Real Plex, Jellyfin, Emby and Tofa servers in Docker, with sample shows, to check that FrameTxt works with each. And
-Dex, a small real sign-in provider, to check single sign-on.
+Real Plex, Jellyfin, Emby and Tofa servers in Docker, with sample shows, to check that FrameTxt works with each. A real
+[AURA](https://github.com/mediux-team/aura), to check what it does with artists' cards. And Dex, a small real sign-in
+provider, to check single sign-on.
 The normal tests (`backend/tests`) use fake servers. This is for what fakes can't show: a new server version, a
 changed API, how a server really handles a picture.
 
@@ -12,12 +13,12 @@ The servers here are separate from your own, unless you ask for yours (below). O
 From FrameTxt's top folder:
 
 ```bash
-testenv/servers.sh up        # start the servers, make the sample videos and libraries, and start FrameTxt
-testenv/servers.sh check     # send a card to each server and put it back
+testenv/servers.sh up        # start the servers and AURA, make the sample videos and libraries, and start FrameTxt
+testenv/servers.sh check     # send a card to each server and put it back, with artists' cards and without
 testenv/servers.sh down      # stop the servers and this checkout's FrameTxt, keep the data
 ```
 
-`up` and `check` build FrameTxt from this checkout each time. Add names for just some servers: `up jellyfin`, `check plex tofa`.
+`up` and `check` build FrameTxt from this checkout each time. Add names for just some: `up jellyfin`, `check plex tofa`, `check aura`.
 `testenv/servers.sh help` lists every command.
 
 ## What's shared
@@ -30,21 +31,22 @@ What they share is in `~/.config/frametxt-testenv/`, outside the repo (`TESTENV_
 | | |
 |---|---|
 | `.env` | Settings, keys, and your own servers' addresses. `.env.example` says what can be in it |
-| `data/` | The test Tofa's API key, and an original picture while a check on your own servers runs |
+| `data/` | The test Tofa's API key, AURA's settings, and an original picture while a check on your own servers runs |
 | `media/` | The sample videos (about 125 MB) |
 
 The first run makes it, and takes over the `.env`, Tofa key and videos from the main checkout's `testenv/` if they're there.
 
 ## The libraries
 
-Every server has the same two, to try mapping libraries between servers with:
+Every server has the same three. The first two are to try mapping libraries between servers with:
 
 | Library | Folder | Shows |
 |---|---|---|
 | TV | `/media/TV` | Harbor Lights (3 episodes), Copper Canyon (2) |
 | TV 4K | `/media/TV 4K` | Copper Canyon (2), as separate items. Only 4K by name: the videos are as small as the others |
+| TV AURA | `/media/TV AURA` | Matlock (5), for the checks with AURA. Its videos are made up too, but AURA only knows real shows |
 
-`up` adds the ones a server hasn't got, also to servers set up before there was a TV 4K. Every check but `swap` only uses TV.
+`up` adds the ones a server hasn't got, also to servers set up before there was one. `swap` uses TV and TV 4K, the checks with AURA only TV AURA, and the others only TV.
 
 `up` says OK only when the server lists every episode above, in each library it has. While one is missing it tells the server to
 scan (the test Tofa has to notice by itself), and after two minutes it fails and names what's missing. Other shows in these folders don't count.
@@ -61,6 +63,29 @@ and restores them all.
 It uses its own empty FrameTxt, so the one in your browser stays as it is. If a check fails, FrameTxt's log is in
 `testenv/data/logs/`. A server that isn't running or ready says `SKIPPED`, which is not a pass. One you ask for by name has to
 be running.
+
+## Artists' cards
+
+`check` ends with two checks on a real AURA, or run only those with `check aura`. They use one real set of title cards from
+MediUX, which has them for some of Matlock's episodes and not for others. It needs internet, but no MediUX account.
+
+| Check | AURA's and FrameTxt's main server | What it looks at |
+|---|---|---|
+| `aura on plex` | Plex, with every other server that's up as another one | All of the list below |
+| `aura on jellyfin` | Jellyfin alone, which can't say where a picture is from | The first three |
+
+1. A set that's only saved in AURA covers nothing.
+2. An artist's card that's showing covers its episode, and laying out, approving and sending the whole show leaves it and FrameTxt's card for it alone.
+3. An episode without one gets FrameTxt's card.
+4. The artist's card replaces a sent one: FrameTxt's steps aside, or asks in "Ask me each time".
+5. Picking FrameTxt's card sends it, and Restore brings the artist's back, on every server.
+6. With AURA down, what was known stays, also when the whole show is sent. With AURA off, artists' cards don't count, and FrameTxt's go over them.
+
+FrameTxt only ever reads from AURA, and the check fails if it asks for anything else. Each check has an AURA of its own, empty
+every time and removed afterwards, and puts every picture back. They use the newest AURA; `AURA_TAG` in the shared `.env` picks another.
+
+If MediUX can't be reached they say `SKIPPED`, or fail if you asked for `aura` by name. If the set is gone or has changed
+they always fail: choose another one in `artists.py`.
 
 ## Your own servers
 
@@ -99,8 +124,8 @@ testenv/upgrade.sh 2.3.1    # from that release
 ```
 
 It makes an account on the published version, starts this checkout on the same data, and checks that the browser is still
-signed in, the password works, the database is updated and a sample card is still in it. It doesn't try pictures or
-media servers.
+signed in, the password works, the database is updated, and a sample card and an artist's card are still in it, with what was known about the artist's.
+It doesn't try pictures or media servers.
 
 ## Keep a copy to try
 
@@ -119,6 +144,21 @@ After `up`, FrameTxt is at <http://localhost:8790>. One worktree's at a time: `u
 | Emby | <http://localhost:18097> | `frametxt` / `frametxt-test` | `http://emby:8096` |
 | Plex | <http://localhost:18400/web> | none | `http://172.31.79.10:32400`, any token (by hand) |
 | Tofa | <http://localhost:13333> | your tofa.tv account | `http://tofa:33333` and the API key |
+
+## Try artists' cards by hand
+
+`up` also starts an AURA for you, set up with the test servers, at <http://localhost:13000> (password `frametxt-test`).
+The checks don't touch what's saved in it. In FrameTxt, under **Settings → AURA**:
+
+| Field | Value |
+|---|---|
+| Address | `http://aura:3000` |
+| API key | `aura_frametxt-test` |
+
+In AURA, open Matlock in TV AURA, choose a set and download its title cards. Then choose Check AURA now in FrameTxt. Not while a
+check runs: it uses the same episodes, and puts back the pictures from before it started.
+
+`up` gives AURA its settings again when they'd be different (other servers are running, or a key changed), in place of what you changed there. What's saved stays until `reset`.
 
 ## Single sign-on
 
@@ -160,13 +200,13 @@ Tofa has to be claimed with a tofa.tv account, once for all worktrees:
 testenv/servers.sh claim-tofa    # prints a link: open it, sign in and approve
 ```
 
-It then adds both libraries and makes an API key ("Metadata and artwork edits" access), saved in the shared folder as
+It then adds all three libraries and makes an API key ("Metadata and artwork edits" access), saved in the shared folder as
 `data/tofa.key`. That's also the key to give FrameTxt when you connect Tofa by hand. To use a key you made yourself (Tofa:
 Settings → API → API keys), put it in the shared `.env` as `TOFA_API_KEY`.
 
 That key can't add libraries or start a scan. Tofa notices new files by itself; when it doesn't, `up` says where to press Scan
-now. If your Tofa was claimed before there was a TV 4K, `up` says what to add by hand in Tofa. Until
-then everything else works, and `swap` uses Tofa only as another server.
+now. If your Tofa was claimed before there was a TV 4K or a TV AURA, `up` says what to add by hand in Tofa.
+Until then everything else works: `swap` uses Tofa only as another server, and the checks with AURA leave it out and say so.
 
 Each claim adds a server to your Tofa account, so nothing else claims it or deletes the claim: `reset` keeps it. To claim it
 again, run `testenv/servers.sh forget-tofa` and remove the old server from your account.
@@ -180,7 +220,7 @@ again, run `testenv/servers.sh forget-tofa` and remove the old server from your 
 - **Tofa's Restore** only takes away FrameTxt's own card. A picture another app uploaded since stays, so the check
   removes the one it uploaded itself.
 - **Not checked by `check`:** single sign-on (by hand, above), webhooks,
-  AURA, Kometa, TMDB stills, AI placement, and files next to the video.
+  waiting for an artist, Kometa, TMDB stills, AI placement, and files next to the video.
 - Passwords here are public. Keep the ports on your own machine (`TESTENV_BIND`).
 
 ## Start over
@@ -189,5 +229,5 @@ again, run `testenv/servers.sh forget-tofa` and remove the old server from your 
 testenv/servers.sh reset
 ```
 
-It deletes the data of the test Plex, Jellyfin and Emby and of this worktree's FrameTxt, and what worktrees that are gone left in
+It deletes the data of the test Plex, Jellyfin, Emby and AURA and of this worktree's FrameTxt, and what worktrees that are gone left in
 Docker. Tofa and the shared folder stay.

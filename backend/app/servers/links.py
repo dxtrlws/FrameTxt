@@ -529,7 +529,7 @@ def _backup(client, link_id: int, shows_artists: bool | None, ignored: bool = Fa
         link = db.get(EpisodeLink, link_id)
         row = db.get(Asset, link.original_asset_id) if link.original_asset_id else None
         settled = link.state in SENT or (row is not None and assets.abs_path(row).exists())
-        thumb, remote_id, has_artists = link.server_thumb, link.remote_id, bool(link.in_original)
+        thumb, remote_id, has_artists = link.server_thumb, link.remote_id, link.in_original is not False
     if settled and shows_artists is None and not ignored:
         raise ServerError(f"FrameTxt couldn't check whether {client.label} shows the artist's card, so nothing was sent there")
     if settled and (shows_artists is False or (shows_artists is None and has_artists)):
@@ -930,6 +930,13 @@ def _is_artists(client, remote_id: str, current: bytes, theirs: bytes, mine: byt
         return None
 
 
+def shows_artists_card(client, remote_id: str, episode_id: int, current: bytes, theirs: bytes, sent: int | None) -> bool | None:
+    """The same for the main server, which was sent version `sent` (None: nothing)."""
+    with session_scope() as db:
+        mine = _mine(db, episode_id, sent)
+    return _is_artists(client, remote_id, current, theirs, mine)
+
+
 def _judged(link: EpisodeLink, thumb: str, theirs: aura.Theirs, there: bool) -> None:
     link.artist_there, link.judged_thumb, link.judged_image = there, thumb, theirs.key
 
@@ -984,7 +991,7 @@ def _artist_now(client, link_id: int, pictures: aura.Pictures, *, ignored: bool 
     thumb = client.episode_thumb(remote_id)
     if not thumb or thumb == sent_thumb:
         return False
-    if there and judged[0] == thumb:
+    if there and judged[0] == thumb and judged[1] is not None:
         out: bool | None = True
     elif there is False and judged == (thumb, theirs.key):
         return False
@@ -1027,7 +1034,10 @@ def settle_artists(db: Session, show_ids: list[int] | None = None) -> None:
         theirs = known.get(link.episode_id)
         if link.state != ARTIST:
             if theirs is not None:
+                sure = link.judged_image is not None
                 _shows_artists(db, link, link.judged_thumb, theirs)
+                if not sure:
+                    link.judged_image = None  # it still has to be looked at
         elif theirs is None:
             link.state = "stale" if link.sent_version_id is not None else ""
             card = db.scalars(select(Card).where(Card.episode_id == link.episode_id)).first()
@@ -1126,7 +1136,7 @@ def check_links(server_id: int, client) -> dict:
             checked += 1
             if now == ours or version_id is None:  # None: another episode's card, being replaced
                 continue
-        elif theirs is None or (judged[0] == now if was == ARTIST else judged == (now, theirs.key)):
+        elif theirs is None or (judged[0] == now and judged[1] is not None if was == ARTIST else judged == (now, theirs.key)):
             continue  # nothing new to tell the artist's card by
         if was == "":
             if new > PROGRESS_FROM and looked % PROGRESS_FROM == 0:

@@ -363,7 +363,7 @@ backend/tests/        pytest suite with fake media servers
 frontend/src/         React + Tailwind web UI; src/card is the browser copy of the renderer
 docker/               container start script, Unraid template
 scripts/              setup.sh, check.sh (every check) and the scan for keys and private files
-testenv/              real media servers and a sign-in provider in Docker, to test with
+testenv/              real media servers, AURA and a sign-in provider in Docker, to test with
 docs/                 developer notes (docs/dev), release checklist, README screenshots
 ```
 

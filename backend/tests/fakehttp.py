@@ -57,6 +57,15 @@ class FakeHTTP:
             def do_POST(self):  # noqa: N802
                 self._handle("POST")
 
+            def do_PUT(self):  # noqa: N802
+                self._handle("PUT")
+
+            def do_PATCH(self):  # noqa: N802
+                self._handle("PATCH")
+
+            def do_DELETE(self):  # noqa: N802
+                self._handle("DELETE")
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)

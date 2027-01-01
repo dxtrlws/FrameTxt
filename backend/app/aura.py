@@ -521,10 +521,43 @@ def _shows_a_version(server, thumb: str, card_id: int) -> bool:
         return False
 
 
+THEIRS, NOT_THEIRS = "the_artists", "not_the_artists"  # a `source` that came from comparing the pictures
+
+
+def seen(server, remote_id: str, episode_id: int, thumb: str, source: str, pictures: Pictures) -> str:
+    """`source`, or what the pictures say when the server doesn't know where the one it shows is from. AURA's dates can't
+    tell: a set that's only saved gets one too. Still "unknown" when a picture couldn't be read."""
+    from .servers import links
+
+    if source != "unknown":
+        return source
+    with session_scope() as db:
+        theirs = known(db, episode_id, ignored=True).get(episode_id)
+        sent = db.scalar(select(Card.applied_version_id).where(Card.episode_id == episode_id))
+    image = pictures.get(theirs) if theirs is not None else None
+    if image is None:
+        return source
+    try:
+        current = server.image(thumb).content
+    except ServerError as exc:
+        log.info("Episode %s: couldn't download the server's picture %s (%s)", episode_id, thumb, exc)
+        return source
+    there = links.shows_artists_card(server, remote_id, episode_id, current, image, sent)
+    return source if there is None else THEIRS if there else NOT_THEIRS
+
+
+def _note_judged(row: ArtistCard, thumb: str | None, source: str) -> None:
+    """What was worked out is for this picture. When it couldn't be told it still counts, but the next check looks again."""
+    row.judged_thumb, row.judged_image = thumb, None if source == "unknown" else row.image_key
+
+
 def is_artists(row: ArtistCard, ep: Episode, card: Card | None, source: str) -> bool:
     """Whether the picture the server shows, which isn't FrameTxt's, is the artist's card. `source` is where
     the server says it came from (plex_apply.what_replaced). AURA uploads a card, or saves it in the media folder;
-    a server that can't say (Jellyfin, Emby) leaves AURA's own word that it put the card there."""
+    for a server that can't say (Jellyfin, Emby) `seen` compared the pictures. When it couldn't either, AURA's own word that it
+    put the card there counts for now, so nothing goes over what may be an artist's card."""
+    if source in (THEIRS, NOT_THEIRS):
+        return source == THEIRS
     sent = card.applied_at if card is not None else None
     if sent is not None and row.downloaded_at is not None and row.downloaded_at < sent - CLOCK_SLACK:
         return False  # AURA did nothing since FrameTxt's card was sent: something else replaced it
@@ -546,6 +579,7 @@ def _judge(server, live: bool, say: Callable[[str], None], show_id: int | None =
 
     todo: list[tuple[int, int, str]] = []
     with session_scope() as db:
+        pictures = Pictures(db)
         stmt = select(ArtistCard, Episode, Card).join(Episode, Episode.id == ArtistCard.episode_id).outerjoin(Card, Card.episode_id == Episode.id)
         if show_id is not None:
             stmt = stmt.where(Episode.show_id == show_id)
@@ -577,17 +611,25 @@ def _judge(server, live: bool, say: Callable[[str], None], show_id: int | None =
                 continue  # the change check compares the pictures first: Kometa's badges on FrameTxt's card aren't the artist's
             if row.on_server is not None and row.judged_thumb == ep.server_thumb and row.judged_image == row.image_key:
                 continue
-            seen = ep.server_thumb
+            now = ep.server_thumb
+            guessed = bool(row.on_server) and row.judged_thumb == now and row.judged_image is None
             waits = card.id if card is not None and card.status != "applied" and fresh_stills.status(db, card) == "applied" else None
-        if waits is not None and _shows_a_version(server, seen, waits):
+        if waits is not None and _shows_a_version(server, now, waits):
             continue  # sent, and it only waits for Fresh TMDB stills: the change check looks at it once it's back
         source = what_replaced(server, remote_id)["source"]
+        if guessed and source != "plex_agent":
+            source = "unknown"  # after a Restore, the upload is FrameTxt's own, whoever's picture it is: only comparing tells
+        source = seen(server, remote_id, ep_id, now, source, pictures)
+        if guessed and source == "unknown":
+            continue
         with session_scope() as db:
             row, ep = db.get(ArtistCard, row_id), db.get(Episode, ep_id)
-            if row is None or ep is None or ep.server_thumb != seen:
+            if row is None or ep is None or ep.server_thumb != now:
                 continue
+            if row.on_server and row.judged_thumb == now and row.judged_image is not None and source in (NOT_THEIRS, "unknown"):
+                source = THEIRS  # known to be theirs, and the artist has changed it since: the server still shows the earlier one
             row.on_server = is_artists(row, ep, ep.card, source)
-            row.judged_thumb, row.judged_image = seen, row.image_key
+            _note_judged(row, now, source)
             log.debug("Episode %s: artist's card by %s on the server: %s (%s)", ep_id, row.creator, row.on_server, source)
 
 
@@ -746,6 +788,13 @@ def back_to_review(cover: Cover, card: Card) -> bool:
     return True
 
 
+def never_made(card: Card) -> None:
+    """A layout failed or was given up, and FrameTxt has no card: asking for one by hand doesn't count any more, so an
+    artist's card covers the episode again."""
+    if card.current_version_id is None:
+        card.episode.own_card = False
+
+
 def step_aside(db: Session, card: Card, row: ArtistCard | None, *, action: str = "artist_took_over") -> None:
     """The artist's card shows from now on; FrameTxt's is kept, out of Review and bulk actions."""
     since = _filled_since(db, card)
@@ -780,6 +829,8 @@ def settle(db: Session, show_ids: list[int] | None = None) -> int:
                 card.status = "needs_review"
                 events.log(db, "card", "artist_gone", card.id, episode_id=ep.id)
                 moved += 1
+        elif covered and card.status == "failed" and card.current_version_id is None:
+            card.status = "none"  # there's no card to step aside
         elif covered and cover.cfg.mode == "wins":
             step_aside(db, card, cover.rows[ep.id])
             moved += 1
@@ -792,8 +843,8 @@ def settle(db: Session, show_ids: list[int] | None = None) -> int:
     return moved
 
 
-def replaced(db: Session, card: Card, source: str) -> str | None:
-    """The change check found another picture where FrameTxt's card was. When it's the artist's: "aside" (their card
+def replaced(db: Session, card: Card, thumb: str, source: str) -> str | None:
+    """The change check found another picture, `thumb`, where FrameTxt's card was. When it's the artist's: "aside" (their card
     wins; FrameTxt's steps aside) or "ask" (to Review for a pick). None when it isn't."""
     ep = card.episode
     cfg = config(db)
@@ -803,7 +854,7 @@ def replaced(db: Session, card: Card, source: str) -> str | None:
     if row is None:
         return None
     row.on_server = is_artists(row, ep, card, source)
-    row.judged_thumb, row.judged_image = ep.server_thumb, row.image_key
+    _note_judged(row, thumb, source)
     if not row.on_server:
         return None
     if cfg.mode == "wins" and not ep.own_card:
@@ -844,9 +895,9 @@ def keep(db: Session, card: Card, row: ArtistCard) -> None:
 
 
 def original_is_artists(db: Session, ep: Episode) -> bool:
-    """The picture backed up from the main server before FrameTxt's card is the artist's."""
+    """The picture backed up from the main server before FrameTxt's card is the artist's, or may be."""
     row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
-    return row is not None and row.in_original and ep.original_thumb_asset_id is not None
+    return row is not None and row.in_original is not False and ep.original_thumb_asset_id is not None
 
 
 def over_artists(db: Session, ep: Episode) -> bool:
@@ -860,7 +911,7 @@ def after_backup(db: Session, ep: Episode, artists: bool) -> None:
     """The original was just saved: whether it's the artist's card."""
     row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
     if row is not None:
-        row.in_original = artists
+        row.in_original = None if artists and row.judged_image is None else artists
 
 
 def after_send(db: Session, ep: Episode) -> None:
@@ -871,11 +922,13 @@ def after_send(db: Session, ep: Episode) -> None:
 
 
 def after_restore(db: Session, ep: Episode, had_backup: bool) -> None:
-    """The original is back, uploaded by FrameTxt: it's only the artist's card if that was the one backed up."""
+    """The original is back, uploaded by FrameTxt: it's only the artist's card if that was the one backed up.
+    When that couldn't be told, it counts as theirs until the next check has looked."""
     ep.own_card = False
     row = db.scalars(select(ArtistCard).where(ArtistCard.episode_id == ep.id)).first()
     if row is not None:
-        row.on_server, row.judged_thumb, row.judged_image = row.in_original and had_backup, ep.server_thumb, row.image_key
+        row.on_server, row.judged_thumb = had_backup and row.in_original is not False, ep.server_thumb
+        row.judged_image = None if row.on_server and row.in_original is None else row.image_key
 
 
 # -- holding new episodes --------------------------------------------------------------------

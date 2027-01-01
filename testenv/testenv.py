@@ -1,7 +1,8 @@
 """Sets up the test media servers and checks FrameTxt against them. Runs in the `tools` container, started by
-servers.sh (README.md). Someone's own servers are in home.py.
+servers.sh (README.md). The checks with AURA are in artists.py, and someone's own servers in home.py.
 
     setup    make the sample videos, finish each server's first-run setup, add the libraries it hasn't got, wait for the scan
+    aura     wait for the AURA to try by hand, once `setup` has written its settings
     tofa     claim the Tofa server: prints a link to approve in your browser, then adds the libraries and an API key
     check    send a card to each real server through FrameTxt, look at what the server shows, and put it back
     status   which servers are up, and their versions
@@ -30,14 +31,19 @@ sys.path.insert(0, "/app")
 USER, PASSWORD = "frametxt", "frametxt-test"  # on every test server
 FRAMETXT_PASSWORD = "a-long-test-password-7"  # in the FrameTxt a check starts
 MEDIA = Path("/media")
-TV, TV_4K = "TV", "TV 4K"
+TV, TV_4K, TV_AURA = "TV", "TV 4K", "TV AURA"
 SHOWS = {
     "Harbor Lights (2021)": [(1, 1, "The Long Pier"), (1, 2, "Riptide"), (2, 1, "Low Water")],
     "Copper Canyon (2019)": [(1, 1, "Dust"), (1, 2, "The Stranger at the Well")],
 }
 # Each library's shows, in the folder with its name. TV 4K has a show that's in TV too, to try mapping libraries between
-# servers with. Every check but `swap` only uses TV.
-LIBRARIES = {TV: SHOWS, TV_4K: {"Copper Canyon (2019)": SHOWS["Copper Canyon (2019)"]}}
+# servers with. TV AURA has a real show, as AURA only knows those, and only artists.py uses it. The other checks only use TV.
+LIBRARIES = {
+    TV: SHOWS,
+    TV_4K: {"Copper Canyon (2019)": SHOWS["Copper Canyon (2019)"]},
+    TV_AURA: {"Matlock (2024)": [(1, 1, "Pilot"), (1, 2, "Rome in a Day"), (1, 9, "Friends"), (1, 10, "Crash Helmets On"), (1, 11, "A Traitor in Thine Own House")]},
+}
+TMDB_IDS = {"Matlock (2024)": 226174}
 URLS = {
     "jellyfin": "http://jellyfin:8096",
     "emby": "http://emby:8096",
@@ -137,9 +143,11 @@ def make_video(library: str, folder: str, season: int, number: int, title: str) 
 
 
 def make_nfo(library: str, folder: str) -> None:
-    """Titles for the made-up shows, which no online database knows (Jellyfin and Emby read these)."""
+    """Titles for the made-up shows, which no online database knows, and the real one's id (Jellyfin and Emby read these)."""
     show, year = folder[:-1].split(" (")
-    (MEDIA / library / folder / "tvshow.nfo").write_text(f"<tvshow><title>{show}</title><year>{year}</year></tvshow>\n")
+    (MEDIA / library / folder / "tvshow.nfo").write_text(
+        f"<tvshow><title>{show}</title><year>{year}</year>"
+        + (f'<uniqueid type="tmdb" default="true">{tmdb}</uniqueid><tmdbid>{tmdb}</tmdbid>' if (tmdb := TMDB_IDS.get(folder)) else "") + "</tvshow>\n")
     for season, number, title in LIBRARIES[library][folder]:
         path = video_path(library, folder, season, number, title).with_suffix(".nfo")
         path.write_text(f"<episodedetails><title>{title}</title><season>{season}</season><episode>{number}</episode></episodedetails>\n")
@@ -272,9 +280,14 @@ def setup_emby(url: str) -> None:
                          headers={"X-Emby-Token": signed.token}, timeout=30))
 
 
+def which(title: str) -> str:
+    """Which of LIBRARIES a library with this title is. Any other name counts as TV: someone may have added that one by hand."""
+    return title if title in LIBRARIES else TV
+
+
 def missing(titles: list[str]) -> list[str]:
-    """The libraries a server with these hasn't got. Any other name counts as TV: someone may have added that one by hand."""
-    there = {TV_4K if title == TV_4K else TV for title in titles}
+    """The libraries a server with these hasn't got."""
+    there = {which(title) for title in titles}
     return [name for name in LIBRARIES if name not in there]
 
 
@@ -295,7 +308,8 @@ def add_library(kind: str, server, name: str) -> bool:
             "LibraryOptions": {"PathInfos": [{"Path": folder}]}}))
     elif kind == "plex":
         ok(server.plex.session.post(f"{url}/library/sections", timeout=60, params={
-            "name": name, "type": "show", "agent": "tv.plex.agents.none", "scanner": "Plex TV Series", "language": "en-US", "location": folder}))
+            "name": name, "type": "show", "scanner": "Plex TV Series", "language": "en-US", "location": folder,
+            "agent": "tv.plex.agents.series" if name == TV_AURA else "tv.plex.agents.none"}))  # only the real show can be looked up
     else:
         resp = add_to_tofa(server.session, f"{url}/api/v1", name)
         if resp.status_code == 403:
@@ -345,15 +359,10 @@ def start_scan(kind: str, server) -> bool:
     return True
 
 
-def in_library(title: str, library: str) -> bool:
-    """Whether a library with this title is TV or TV 4K. TV is every one but TV 4K, as in `missing`."""
-    return (title == TV_4K) == (library == TV_4K)
-
-
 def samples(listed) -> dict:
-    """The made-up episodes among `listed` (show title, season, episode, anything), by show, season and episode. The media folder
+    """The sample episodes among `listed` (show title, season, episode, anything), by show, season and episode. The media folder
     has other shows too, so only these count."""
-    names = {title: show_name(folder) for folder in SHOWS for title in (folder, show_name(folder))}  # with the year or without
+    names = {title: show_name(folder) for shows in LIBRARIES.values() for folder in shows for title in (folder, show_name(folder))}  # with the year or without
     out: dict = {}
     for title, season, number, item in listed:
         if title in names:
@@ -362,23 +371,23 @@ def samples(listed) -> dict:
 
 
 def on_server(server, library: str) -> dict:
-    """The made-up episodes the server lists in TV or TV 4K, and its ids for them."""
+    """The sample episodes the server lists in one of LIBRARIES, and its ids for them."""
     listed = []
     for lib in server.tv_libraries():
-        if in_library(lib.title, library):
+        if which(lib.title) == library:
             titles = {show.remote_id: show.title for show in server.shows(lib.key)}
             listed += [(titles.get(ep.show_remote_id), ep.season, ep.number, ep.remote_id) for ep in server.episodes(lib.key)]
     return samples(listed)
 
 
 def missing_samples(library: str, found: dict) -> list[str]:
-    """The library's made-up episodes that aren't among `found`, to name in a message."""
+    """The library's sample episodes that aren't among `found`, to name in a message."""
     wanted = [(show_name(folder), season, number) for folder, eps in LIBRARIES[library].items() for season, number, _title in eps]
     return [f"{show} S{season:02d}E{number:02d} in {library}" for show, season, number in wanted if (show, season, number) not in found]
 
 
 def wait_for_samples(kind: str, server, libraries: list[str]) -> None:
-    """Until the server lists every made-up episode of these libraries and isn't scanning. It's told to scan while one is
+    """Until the server lists every sample episode of these libraries and isn't scanning. It's told to scan while one is
     missing: it doesn't always notice by itself that a file was added."""
     absent: list[str] | None = None  # None: not read yet, so nothing is known to be missing
     may_scan = True
@@ -429,7 +438,7 @@ def setup_one(kind: str) -> str:
     settle(kind, server)
     made = plex_pictures(server) if kind == "plex" else 0
     return (f"{server.identity().version}, every sample episode in {' and '.join(waited_for)} is there, {counted(scanned(server))}" + (f" ({made} without a picture from Plex got a sample one)" if made else "")
-            + (f"\n         {by_hand(not_added)}. The checks work without it." if not_added else ""))
+            + (f"\n         {by_hand(not_added)}. The checks work without {'it' if len(not_added) == 1 else 'them'}." if not_added else ""))
 
 
 def settle(kind: str, server) -> None:
@@ -527,12 +536,13 @@ class FrameTxt:
         if extra:
             self.post(f"/servers/adding/{got['adding']}", {})
 
-    def libraries_on(self, in_4k: bool = False) -> None:
-        """All, or all but TV 4K, so every card a check makes is for the copy in TV."""
+    def libraries_on(self, *wanted: str) -> None:
+        """Only these of LIBRARIES, or only TV, so every card a check makes is for the copy in it."""
+        wanted = wanted or (TV,)
         libs = self.get("/libraries")["libraries"]
-        if not any(lib["title"] != TV_4K for lib in libs):
-            raise Failed("FrameTxt found no TV library")
-        self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": in_4k or lib["title"] != TV_4K} for lib in libs]})
+        if absent := set(wanted) - {which(lib["title"]) for lib in libs}:
+            raise Failed(f"FrameTxt found no {' or '.join(sorted(absent))} library")
+        self.call("PUT", "/libraries", {"libraries": [{"id": lib["id"], "enabled": which(lib["title"]) in wanted} for lib in libs]})
 
     def others(self) -> list[dict]:
         return self.get("/servers")["extras"]
@@ -611,7 +621,11 @@ class FrameTxt:
 
     def close(self) -> None:
         self.proc.terminate()
-        self.proc.wait(20)
+        try:
+            self.proc.wait(20)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
 
 
 def difference(a: bytes, b: bytes) -> float:
@@ -667,8 +681,8 @@ def expect_shows(server, remote_id: str, want: bytes | None, what: str) -> None:
 
 
 def in_frametxt(app: FrameTxt, library: str) -> dict:
-    """The made-up episodes FrameTxt has from TV or TV 4K."""
-    return samples((ep["show"], ep["season"], ep["number"], ep) for ep in app.episodes() if in_library(ep["library"], library))
+    """The sample episodes FrameTxt has from one of LIBRARIES."""
+    return samples((ep["show"], ep["season"], ep["number"], ep) for ep in app.episodes() if which(ep["library"]) == library)
 
 
 def pick(app: FrameTxt, show: str, season: int, number: int) -> dict:
@@ -803,7 +817,7 @@ def check_swap(kinds: list[str], port: int, step) -> str:
     has_4k = [k for k, c in clients.items() if any(lib.title == TV_4K for lib in c.tv_libraries())]
     if len(has_4k) < 2:
         raise Skip(f"it needs two servers with {TV_4K}")
-    items = {(k, lib): find(c, "Copper Canyon", 1, 1, lib) for k, c in clients.items() for lib in LIBRARIES if lib == TV or k in has_4k}
+    items = {(k, lib): find(c, "Copper Canyon", 1, 1, lib) for k, c in clients.items() for lib in (TV, TV_4K) if lib == TV or k in has_4k}
     before = {(k, lib): shown(clients[k], remote) for (k, lib), remote in items.items()}
     first, *rest = has_4k
     with tempfile.TemporaryDirectory() as tmp:
@@ -814,15 +828,15 @@ def check_swap(kinds: list[str], port: int, step) -> str:
             app.start()
             step(f"connect {first} and add the rest")
             app.connect(first)
-            app.libraries_on(in_4k=True)
+            app.libraries_on(TV, TV_4K)
             app.sync()
             for kind in kinds:
                 if kind != first:
                     app.connect(kind, extra=True)
             step("map the libraries")
-            main = {lib["title"] == TV_4K: lib["id"] for lib in app.get("/servers")["main"]["libraries"]}
+            main = {which(lib["title"]): lib["id"] for lib in app.get("/servers")["main"]["libraries"]}
             for server in app.others():
-                chosen = [{"id": lib["id"], "source_id": main[lib["title"] == TV_4K]} for lib in server["libraries"]]
+                chosen = [{"id": lib["id"], "enabled": which(lib["title"]) != TV_AURA, "source_id": main.get(which(lib["title"]))} for lib in server["libraries"]]
                 app.call("PUT", f"/servers/{server['id']}", {"libraries": chosen})
             app.sync()
             until("the other servers to be read", lambda: all(s["last_sync_at"] for s in app.others()), 60, 0.5)
@@ -832,7 +846,7 @@ def check_swap(kinds: list[str], port: int, step) -> str:
             app.call("PUT", "/settings/stills", {"prefer": "frame", "use_plex": False})
             step("lay out both cards")
             card_of = {}
-            for library in LIBRARIES:
+            for library in (TV, TV_4K):
                 if ep := in_frametxt(app, library).get(("Copper Canyon", 1, 1)):
                     card_of[library] = app.lay_out(ep["id"])
                     cards.append(card_of[library])
@@ -933,18 +947,23 @@ def report(name: str, fn) -> str:
         result, note = "skipped", str(exc)
     except Exception as exc:  # any surprise is a failed check, and the others still run
         result, note = "failed", f"at \"{step.last}\": {exc if isinstance(exc, Failed) else repr(exc)}"
-    print(f"{result.upper():8} {name:9} {time.monotonic() - start:4.0f} s  {note}\n", end="", flush=True)
+    print(f"{result.upper():8} {name:15} {time.monotonic() - start:4.0f} s  {note}\n", end="", flush=True)
     return result
 
 
 def main() -> int:
     command, named = (sys.argv[1] if len(sys.argv) > 1 else "status"), sys.argv[2:]
-    kinds = named or list(URLS)
-    if command not in ("setup", "tofa", "check", "status") or any(k not in URLS for k in kinds):
-        print(__doc__, f"\nServers: {', '.join(URLS)}")
+    kinds = [name for name in named if name != "aura"] or ([] if named else list(URLS))
+    with_aura = not named or "aura" in named
+    if command not in ("setup", "aura", "tofa", "check", "status") or any(k not in URLS for k in kinds):
+        print(__doc__, f"\nServers: {', '.join(URLS)}, aura")
         return 2
     if command == "tofa":
         return claim_tofa()
+    import artists  # not at the top: it uses what's in here
+
+    if command == "aura":
+        return 1 if report("aura", lambda step: artists.wait_for_mine()) == "failed" else 0
     if command == "setup":
         make_media()
         jobs = {k: (lambda step, k=k: setup_one(k)) for k in kinds}
@@ -959,17 +978,26 @@ def main() -> int:
             raise (Failed if named else Skip)(f"not running: testenv/servers.sh up {kind}")
         return jobs[kind](step)
 
-    with ThreadPoolExecutor(len(jobs)) as pool:
+    with ThreadPoolExecutor(len(jobs) or 1) as pool:
         results = dict(zip(jobs, pool.map(lambda k: report(k, lambda step: job(k, step)), jobs), strict=True))
     if command == "check":
         up = [k for k, r in results.items() if r != "skipped"]
         if len(up) > 1:
             results["together"] = report("together", lambda step: check_together(up, 8810, step))
             results["swap"] = report("swap", lambda step: check_swap(up, 8811, step))
+        if with_aura:
+            for i, main_server in enumerate(artists.MAINS):
+                name = f"aura on {main_server}"
+                results[name] = report(name, lambda step, kind=main_server, port=8812 + i: artists.check(kind, port, step, asked="aura" in named))
+    if command == "setup" and with_aura:
+        results["aura"] = report("aura", lambda step: artists.set_up_mine())
+    if command == "status" and with_aura:
+        results["aura"] = report("aura", lambda step: artists.status())
     if "ok" not in results.values():
         return 1  # nothing was tried, so nothing passed
     return 1 if "failed" in results.values() else 0
 
 
 if __name__ == "__main__":
+    sys.modules["testenv"] = sys.modules["__main__"]  # so artists.py gets this one, not a second copy with its own Failed and Skip
     sys.exit(main())

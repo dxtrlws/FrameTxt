@@ -459,7 +459,7 @@ def _build(
             ep.thumb_locked, ep.keeps_theirs = bool(link.get("locked")), link.get("state") == links.KEPT
             if artist is not None:
                 artist.on_server, artist.judged_thumb = link.get("artist_there"), link.get("judged_thumb")
-                artist.judged_image, artist.in_original = link.get("judged_image"), bool(link.get("in_original"))
+                artist.judged_image, artist.in_original = link.get("judged_image"), link.get("in_original", False)
             now = states[remote_id]
             if card is not None and now is not None:
                 sent = now["applied_version_id"]
