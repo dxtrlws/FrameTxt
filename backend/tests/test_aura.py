@@ -61,8 +61,10 @@ class FakeAura(FakeHTTP):
 
 @pytest.fixture
 def fake_aura():
+    """FrameTxt may only read from AURA, whatever a test does with it."""
     with FakeAura() as a:
         yield a
+        assert {r["method"] for r in a.requests} <= {"GET"}
 
 
 @pytest.fixture
@@ -579,6 +581,67 @@ def test_a_failed_layout_keeps_the_choice(client, fake_plex, fake_aura, monkeypa
     assert client.post(f"/api/cards/{card_id}/approve").status_code == 409
     client.post("/api/sync")
     assert _eps(client)[1, 1]["artist_pick"]
+
+
+def _only_theirs(client, fake_plex, fake_aura, mode):
+    """E1 shows the artist's card, and FrameTxt never made one."""
+    _connect(client, fake_plex)
+    fake_aura.show([(1, 1)], downloaded="2099-01-01T00:00:00Z")
+    fake_plex.change_thumb("101", _noise(1))
+    _on(client, fake_aura, mode=mode)
+    client.post("/api/sync")
+    ep = _eps(client)[1, 1]
+    assert ep["artist_covers"] and ep["card_id"] is None
+    return ep["id"]
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+def test_making_a_card_next_to_the_artists(client, fake_plex, fake_aura, mode):
+    """It waits for a pick, and the artist's stays on Plex."""
+    ep_id = _only_theirs(client, fake_plex, fake_aura, mode)
+    shown, uploads = fake_plex.episode("101")["thumb"], len(fake_plex.uploads)
+    card_id = client.post(f"/api/episodes/{ep_id}/layout", json={}).json()["card_id"]
+    _drain()
+    for _ in range(2):
+        ep = _eps(client)[1, 1]
+        assert ep["artist_pick"] and ep["status"] == "needs_review"
+        assert client.get(f"/api/cards/{card_id}").json()["artist"]["pick"]
+        assert fake_plex.episode("101")["thumb"] == shown and len(fake_plex.uploads) == uploads
+        client.post("/api/sync")
+
+
+@pytest.mark.parametrize("mode", ["wins", "ask"])
+@pytest.mark.parametrize("how", ["fails", "cleared", "cancelled", "ignored"])
+def test_a_first_card_that_isnt_made_leaves_the_artists(client, fake_plex, fake_aura, monkeypatch, mode, how):
+    from app import worker
+    from app.pipeline import PipelineError
+
+    ep_id = _only_theirs(client, fake_plex, fake_aura, mode)
+    row, _ = _show(client)
+
+    def fails(*_a, **_k):
+        raise PipelineError("No still", "error")
+
+    monkeypatch.setattr(worker, "run_card", fails)
+    bulk = client.get(f"/api/shows/{row['id']}/layout/count").json()["episodes"]
+    client.post(f"/api/episodes/{ep_id}/layout", json={})
+    if how == "cancelled":
+        client.post("/api/queue/cancel", json={})
+    if how == "ignored":
+        client.put(f"/api/shows/{row['id']}/aura", json={"off": True})
+    _drain()
+    if how == "ignored":  # the show ignores AURA while the layout ends
+        client.put(f"/api/shows/{row['id']}/aura", json={"off": False})
+    if how in ("cleared", "ignored"):
+        client.post("/api/queue/clear", json={})
+    for _ in range(2):
+        ep = _eps(client)[1, 1]
+        assert ep["artist_covers"] and not ep["artist_pick"]
+        assert how == "fails" or ep["status"] == "none"
+        assert client.get(f"/api/shows/{row['id']}/layout/count").json()["episodes"] == bulk
+        client.post("/api/sync")
+    assert _eps(client)[1, 1]["status"] == "none"
+    assert "artist_took_over" not in _actions(client), "there was no card to take over from"
 
 
 def test_a_covered_card_changed_by_hand_isnt_counted_as_replaced(client, fake_plex, fake_aura):

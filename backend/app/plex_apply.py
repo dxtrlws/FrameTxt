@@ -412,6 +412,7 @@ def check_applied(client=None) -> dict:
         ]
         if rows and client is None:
             client = _client(db)
+        pictures = aura.Pictures(db)
     log.info("Checking %d cards on Plex for changes", len(rows))
     for card_id, ep_id, remote_id, now, ours, version_id, label_changes in rows:
         checked += 1
@@ -445,6 +446,7 @@ def check_applied(client=None) -> dict:
         different = diff is not None and diff >= SAME_PICTURE
         by_kometa = kometa.after_change(client, remote_id, diff, label_changes) if different else None
         replaced = what_replaced(client, remote_id) if different and by_kometa is None else None
+        source = aura.seen(client, remote_id, ep_id, now, replaced["source"], pictures) if replaced is not None else None
         with session_scope() as db:
             card = db.get(Card, card_id)
             if card is None or card.status != "applied":
@@ -470,7 +472,7 @@ def check_applied(client=None) -> dict:
                 continue
             who = {"source": "kometa", "provider": ""} if by_kometa == "replaced" else (replaced or {"source": "unknown", "provider": ""})
             # Kometa's badges on a picture that isn't ours: whoever uploaded that picture, it was another app
-            artist = aura.replaced(db, card, "another_app" if by_kometa == "replaced" else who["source"])
+            artist = aura.replaced(db, card, now, "another_app" if by_kometa == "replaced" else source or "unknown")
             if artist == "aside":
                 by_artist += 1
                 log.info("Card %s (Plex item %s): an artist's card from AURA took over (difference %.1f)", card_id, remote_id, diff)

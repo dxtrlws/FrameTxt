@@ -210,7 +210,8 @@ class ArtistCard(Base):
     """An artist's title card for an episode, saved in AURA (aura.py). One per episode.
 
     `on_server`: the media server shows it now (None: not known yet). That was worked out for the picture in
-    `judged_thumb` and the image in `judged_image`, and is only asked again when one of them changes."""
+    `judged_thumb` and the image in `judged_image`, and is only asked again when one of them changes. `judged_image` None:
+    it couldn't be told for sure, so `on_server` counts for now and the next check asks again."""
 
     __tablename__ = "artist_card"
 
@@ -226,8 +227,8 @@ class ArtistCard(Base):
     on_server: Mapped[bool | None] = mapped_column(Boolean)
     judged_thumb: Mapped[str | None] = mapped_column(String(500))
     judged_image: Mapped[str | None] = mapped_column(String(250))
-    # The episode's backed-up original is this artist's card (FrameTxt's was sent over it by hand).
-    in_original: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # The episode's backed-up original is this artist's card (FrameTxt's was sent over it by hand). None: it couldn't be told.
+    in_original: Mapped[bool | None] = mapped_column(Boolean, default=False, server_default=false())
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     @property
@@ -245,7 +246,8 @@ class EpisodeLink(Base):
     with a `sent_version_id`, the card did get there).
 
     `artist_there`: whether the picture `judged_thumb` is the artist's card (also where nothing was sent), from the image in
-    `judged_image` (None: not known). Only asked again when the picture changes, or, when it wasn't theirs, the image.
+    `judged_image` (None: not known for sure, so asked again). Otherwise only asked again when the picture changes, or, when it
+    wasn't theirs, the image.
 
     One row per item on that server: an episode can have several there (Tofa keeps a show's TV and 4K copies as
     two shows, each with its own episodes and pictures), and each of them gets the card. An item there belongs

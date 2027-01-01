@@ -47,6 +47,27 @@ services:
       - .:/testenv
       - ${TESTENV_SHARED}/data:/shared
       - ${TESTENV_SHARED}/media:/media
+      - aura-check:/aura-check
+
+  # A check's own AURAs, one for each main server: empty every time, and removed afterwards by servers.sh. The check saves a
+  # set in them, never in the one to try by hand. Each waits for the settings the check writes.
+  aura-plex: &aura-check
+    image: ghcr.io/mediux-team/aura:${AURA_TAG:-latest}
+    profiles: [aura-check]
+    labels: [frametxt.aura-check]  # how servers.sh finds what a killed check left, also another worktree's
+    environment: {AURA_FOR: plex}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until [ -f "/aura-check/$$AURA_FOR/config.yaml" ]; do sleep 0.5; done
+        cp "/aura-check/$$AURA_FOR/config.yaml" /config/ && exec /app/main
+    tmpfs: [/config]
+    volumes:
+      - aura-check:/aura-check:ro
+  aura-jellyfin:
+    <<: *aura-check
+    environment: {AURA_FOR: jellyfin}
 
   # `servers.sh check home`. The only one that's told about your own servers.
   home:
@@ -66,6 +87,9 @@ services:
       HOME_TOFA_API_KEY: ${HOME_TOFA_API_KEY:-}
 
 volumes:
+  aura-check:
+    labels:
+      frametxt.worktree: ${TESTENV_WORKTREE}
   frametxt-config:
     labels:
       frametxt.worktree: ${TESTENV_WORKTREE}

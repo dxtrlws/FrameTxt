@@ -89,5 +89,6 @@ testenv/servers.sh up       # if they aren't running
 testenv/servers.sh check
 ```
 
-It builds this checkout, sends a card to each test server and restores it, and makes each one the main server in turn. `check home` does that on the owner's own servers:
+It builds this checkout, sends a card to each test server and restores it, makes each one the main server in turn, and tries
+artists' cards with a real AURA. `check home` does that on the owner's own servers:
 only when they ask for it. Never run `claim-tofa` or `forget-tofa` for them: each claim adds a server to their Tofa account.

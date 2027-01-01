@@ -6,7 +6,8 @@ episode to an artist's title card.
 ## What it knows
 
 After each sync it reads which episodes have an artist's title card from AURA (read only; API as in its v1.2.0 source),
-into `artist_card` and `show.aura_sets`. AURA not answering keeps what was last known and never fails a sync.
+into `artist_card` and `show.aura_sets`. FrameTxt never changes anything in AURA: every call is a GET, which the tests' fake
+AURA and the real one's check both insist on. AURA not answering keeps what was last known and never fails a sync.
 
 Ask everything through `Cover` (what the words mean to people is in `GLOSSARY.md`):
 
@@ -15,6 +16,12 @@ Ask everything through `Cover` (what the words mean to people is in `GLOSSARY.md
 - **Waiting:** the show has a set, no card yet, still in the wait since `first_seen_at`.
 - **To pick** (`Cover.to_pick`, `artist_pick` in the API): in Review while the server shows the artist's, whatever
   `own_card` says.
+
+Whether the main server shows the artist's card: Plex and Tofa say whether a picture was uploaded, which
+counts as the artist's card when AURA has one (they don't say who uploaded it). Jellyfin and Emby can't, so there the
+pictures are compared (`aura.seen`), as on other servers. AURA's dates prove nothing: a set that's only saved gets one too. They only
+count while the artist's image can't be read (`judged_image` is empty then), and the next check looks again. Once it's known to be
+theirs it stays so until the server's picture changes, also when the artist has a newer version.
 
 ## What leaves an episode alone
 
@@ -49,9 +56,16 @@ it (`_library_names`), so they're still found after Make main when the names dif
 episode AURA has one for only stays ready to send when the new main server shows one of FrameTxt's, or its picture was looked at
 and isn't the artist's (`swap._on_new_main`). The rest go to Review.
 
+## Checking on a real AURA
+
+After changing `aura.py`, or what other code does with artists' cards: `testenv/servers.sh check aura` (`testenv/README.md`,
+Artists' cards). `testenv/artists.py` has the cases.
+
 ## Frontend
 
 - `artist.tsx`: shared bits. `SettingsAura.tsx`: the settings page.
 - `PickCard.tsx`: the choice, in place of the editor.
+- A covered episode without a card from FrameTxt: its picture on the show page asks to make one (`askAndLayOut`), which goes
+  to the choice.
 - `ArtistCard.tsx`: the card's page while its status is `artist`.
 - `MatchArtist.tsx` (`/shows/:id/match`): `ai/style_ai.match_style`, always one AI request, only on the button.
