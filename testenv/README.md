@@ -124,8 +124,8 @@ testenv/upgrade.sh 2.3.1    # from that release
 ```
 
 It makes an account on the published version, starts this checkout on the same data, and checks that the browser is still
-signed in, the password works, the database is updated and a sample card is still in it. It doesn't try pictures or
-media servers.
+signed in, the password works, the database is updated, and a sample card and an artist's card are still in it, with what was known about the artist's.
+It doesn't try pictures or media servers.
 
 ## Keep a copy to try
 
